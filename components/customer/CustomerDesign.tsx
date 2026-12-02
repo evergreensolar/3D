@@ -1,4 +1,5 @@
 "use client";
+import { Icon, IconTile } from "@/components/ui/Icon";
 // Customer design page: the 3D viewer plus "Talk to a designer" (booking, joining the video call
 // on the same screen, reschedule / cancel) and "Approve design" (video + OTP).
 import { useCallback, useState } from "react";
@@ -47,18 +48,19 @@ export function CustomerDesign({ viewer, token, versionId, versionNumber, consen
   }
 
   const topBar = (
-    <div className="space-y-2 border-b border-slate-200 bg-slate-50 p-3">
+    <div className="space-y-2 p-3 pb-0">
       {approvedAt ? (
-        <div className="rounded-xl bg-green-50 p-3 text-sm text-green-800 ring-1 ring-green-200">✅ <b>You approved Version {versionNumber}</b> on {formatIST(approvedAt)}. Thank you!</div>
+        <div className="flex items-center gap-3 rounded-2xl bg-money-50 p-3 text-sm text-slate-700 ring-1 ring-money-500/20"><IconTile name="shield" tone="money" /><span><b className="text-money-600">You approved Version {versionNumber}</b><br /><span className="text-xs">{formatIST(approvedAt)} · Thank you!</span></span></div>
       ) : (
         <div className="grid grid-cols-2 gap-2">
-          <button className="btn-secondary px-2" onClick={() => setPanel(panel === "book" ? "none" : "book")}>📅 {meeting ? "Reschedule" : "Talk to a designer"}</button>
-          <button className="btn-primary px-2" onClick={() => setPanel("approve")}>✅ Approve design</button>
+          <button className="btn-secondary px-2" onClick={() => setPanel(panel === "book" ? "none" : "book")}><Icon name="video" className="h-4 w-4 text-meet-600" />{meeting ? "Reschedule" : "Talk to a designer"}</button>
+          <button className="btn-sun px-2" onClick={() => setPanel("approve")}><Icon name="shield" className="h-4 w-4" />Approve design</button>
         </div>
       )}
       {meeting && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2.5 text-sm ring-1 ring-violet-200">
-          <span className="min-w-0 flex-1">🎥 Meeting with <b>{meeting.designer}</b><br /><span className="text-xs text-slate-600">{formatIST(meeting.startsAt, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} IST</span></span>
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-meet-50 p-2.5 text-sm ring-1 ring-meet-500/20">
+          <IconTile name="video" tone="meet" className="bg-white" />
+          <span className="min-w-0 flex-1">Meeting with <b>{meeting.designer}</b><br /><span className="text-xs text-slate-600">{formatIST(meeting.startsAt, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} IST</span></span>
           {meeting.joinable ? (
             <button className="btn-primary px-3 py-1.5" onClick={() => setCall(true)}>Join call</button>
           ) : <span className="text-xs text-slate-500">Join opens 15 min before</span>}
@@ -66,8 +68,8 @@ export function CustomerDesign({ viewer, token, versionId, versionNumber, consen
         </div>
       )}
       {panel === "book" && (
-        <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
-          <p className="mb-2 text-sm font-semibold">Pick a time for a video call with our designer</p>
+        <div className="rounded-2xl bg-white p-3 ring-1 ring-black/5 shadow-[var(--shadow-card)]">
+          <p className="mb-2 text-sm font-semibold text-ink">Pick a time for a video call with our designer</p>
           <SlotPicker endpoint={`/api/p/${token}/slots`} onPick={book} busy={busy} />
         </div>
       )}

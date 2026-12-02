@@ -215,26 +215,29 @@ export function DesignViewer(p: DesignViewerProps) {
         <LoadingOverlay done={panelCount !== null} error={error} />
 
         {full ? (
-          <button className="absolute left-3 top-3 z-40 rounded-xl bg-slate-900/85 px-3 py-2 text-sm font-semibold text-white shadow" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
+          <button className="absolute left-3 top-3 z-40 rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(15,30,69,0.3)]" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
             ← Back
           </button>
         ) : (
-          <button className="absolute bottom-3 right-3 z-30 hidden rounded-xl bg-white/90 px-3 py-2 text-xs font-semibold shadow-sm ring-1 ring-black/10 sm:block" onClick={enterFull} title="Full screen">⛶ Full screen</button>
+          <button className="absolute bottom-3 right-3 z-30 hidden glass rounded-full px-4 py-2 text-xs font-semibold text-ink sm:block" onClick={enterFull} title="Full screen">⛶ Full screen</button>
         )}
         {/* time readout */}
-        <div className={`pointer-events-none absolute z-30 left-3 ${full ? "top-16" : "top-3"} rounded-xl bg-white/90 px-3 py-2 text-xs shadow-sm ring-1 ring-black/5 backdrop-blur`}>
-          <div className="font-semibold text-slate-900">{day} {MONTHS[month - 1]} · {formatHour(hour)} IST</div>
+        <div className={`pointer-events-none absolute z-30 left-3 ${full ? "top-16" : "top-3"} glass flex items-center gap-2.5 rounded-2xl px-3 py-2 text-xs`}>
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sun-50 text-sun-600"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg></span>
+          <div>
+          <div className="num text-[13px] font-bold text-ink">{day} {MONTHS[month - 1]} · {formatHour(hour)} IST</div>
           {sun && (sun.sun.up ? (
             <div className="text-slate-600">Sun {Math.round(sun.sun.altitudeDeg)}° high, from {compassPoint(sun.sun.azimuthDeg)}</div>
           ) : <div className="text-slate-600">Sun is below the horizon</div>)}
+          </div>
         </div>
 
         {/* compass HUD */}
-        <div className="pointer-events-none absolute right-3 top-3 h-12 w-12 rounded-full bg-white/90 shadow-sm ring-1 ring-black/5" title="North">
+        <div className="glass pointer-events-none absolute right-3 top-3 h-12 w-12 rounded-full" title="North">
           <div ref={compassRef} className="h-full w-full transition-transform duration-75">
             <svg viewBox="0 0 48 48" className="h-full w-full">
-              <path d="M24 6 L29 24 L19 24 Z" fill="#dc2626" />
-              <path d="M24 42 L29 24 L19 24 Z" fill="#9ca3af" />
+              <path d="M24 6 L29 24 L19 24 Z" fill="#f43f5e" />
+              <path d="M24 42 L29 24 L19 24 Z" fill="#c3cfea" />
               <text x="24" y="17" textAnchor="middle" fontSize="7" fontWeight="700" fill="#fff">N</text>
             </svg>
           </div>
@@ -242,14 +245,14 @@ export function DesignViewer(p: DesignViewerProps) {
 
         {p.overlay}
         {commentPicking && (
-          <div className="absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-xl bg-violet-700 px-3 py-2 text-xs text-white shadow">
+          <div className="absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full bg-meet-600 px-4 py-2 text-xs text-white shadow-[0_8px_20px_rgba(124,58,237,0.3)]">
             Tap the spot on the model your comment is about · <button className="underline" onClick={() => setCommentPicking(false)}>Cancel</button>
           </div>
         )}
         <NavPad api={api} dragMode={dragMode} setDragMode={setDragMode} measuring={measuring} full={full} onFull={() => (full ? (history.state?.evgFull ? history.back() : exitFull()) : enterFull())}
           setMeasuring={(on) => { setMeasuring(on); setPending(null); if (on) setTab("details"); }} />
         {measuring && (
-          <div className="absolute left-3 top-[72px] max-w-[60%] rounded-xl bg-pink-600 px-3 py-2 text-xs text-white shadow">
+          <div className="absolute left-3 top-[72px] max-w-[60%] rounded-2xl bg-alert-500 px-3 py-2 text-xs text-white shadow-[0_8px_20px_rgba(244,63,94,0.3)]">
             {pending ? "Tap the second point" : "Tap the first point on the model"}
             <div className="mt-1 flex gap-3 font-semibold">
               {sessionMeasures.length > 0 && <button className="underline" onClick={() => setSessionMeasures((s) => s.slice(0, -1))}>Undo</button>}
@@ -260,14 +263,14 @@ export function DesignViewer(p: DesignViewerProps) {
 
         {/* shading status */}
         {sun?.sun.up && panelCount !== null && panelCount > 0 && (
-          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-white/90 px-3 py-2 text-xs shadow-sm ring-1 ring-black/5 backdrop-blur sm:right-auto sm:max-w-[70%]`}>
-            <span className="font-semibold text-slate-900">
+          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-3.5 py-2.5 text-xs sm:right-auto sm:max-w-[70%]`}>
+            <span className={`chip px-2.5 py-1 ${sun.shadedPanels === 0 ? "bg-money-50 text-money-600 ring-money-500/20" : "bg-sun-50 text-sun-600 ring-sun-100"}`}>
               {sun.shadedPanels === 0 ? "No shade on any panel" : `${sun.shadedPanels} of ${panelCount} panels have shade`}
             </span>
             <span className="text-slate-600">{sun.areaShadedPct.toFixed(1)}% of panel area</span>
             {sunnyKw !== null && (
               <span className="basis-full text-slate-700">
-                Output now: <b className="text-brand-700">sunny day ≈ {sunnyKw.toFixed(1)} kW</b> clean · {sunnyDustyKw!.toFixed(1)} kW dusty
+                Output at this time: <b className="num text-ink">sunny day ≈ {sunnyKw.toFixed(1)} kW</b> clean · {sunnyDustyKw!.toFixed(1)} kW dusty
                 <span className="text-slate-500"> · average weather ≈ {avgKw!.toFixed(1)} kW</span>
               </span>
             )}
@@ -282,20 +285,20 @@ export function DesignViewer(p: DesignViewerProps) {
       </div>
 
       {full && (
-        <div className="fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-3 rounded-xl bg-white/95 px-3 py-2 shadow ring-1 ring-black/10">
-          <button className="btn-primary h-9 w-9 shrink-0 p-0" onClick={() => setPlaying((x) => !x)} aria-label={playing ? "Pause" : "Animate the day"}>{playing ? "❚❚" : "▶"}</button>
+        <div className="glass fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-3 rounded-full px-3 py-2">
+          <button className="btn-primary h-9 w-9 shrink-0 rounded-full p-0" onClick={() => setPlaying((x) => !x)} aria-label={playing ? "Pause" : "Animate the day"}>{playing ? "❚❚" : "▶"}</button>
           <input aria-label="Time of day" type="range" min={5} max={19} step={1 / 12} value={hour} onChange={(e) => { setPlaying(false); setHour(Number(e.target.value)); }} className="min-w-0 flex-1" />
           <span className="w-24 shrink-0 text-right text-xs font-semibold">{day} {MONTHS[month - 1]} {formatHour(hour)}</span>
         </div>
       )}
       {/* controls */}
-      <div className="flex max-h-[54vh] flex-col border-t border-slate-200 lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
+      <div className="flex max-h-[54vh] flex-col border-t border-slate-100 bg-white lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
         {p.topBar}
-        <div className="flex border-b border-slate-200 px-1" role="tablist">
+        <div className="mx-3 mt-3 flex gap-0.5 overflow-x-auto rounded-full bg-slate-100 p-1 [scrollbar-width:none]" role="tablist">
           {([["sun", "Sun"], ["energy", "Generation"], ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-              className={`flex-1 px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 -mb-px whitespace-nowrap ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500"}`}
+              className={`flex-1 whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold transition-all duration-300 ${tab === t ? "bg-brand-600 text-white shadow-[0_4px_12px_rgba(15,30,69,0.25)]" : "text-slate-500 hover:text-ink"}`}
             >
               {label}
             </button>
@@ -308,7 +311,7 @@ export function DesignViewer(p: DesignViewerProps) {
                 {DATE_PRESETS.map((d) => (
                   <button
                     key={d.id} onClick={() => pickPreset(d.month, d.day)}
-                    className={`chip ${activePreset === d.id ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`}
+                    className={`chip shrink-0 ${activePreset === d.id ? "bg-sun-400 text-ink ring-sun-400 shadow-[0_6px_14px_rgba(245,163,0,0.3)]" : "bg-white text-slate-600 ring-black/8 hover:text-ink"}`}
                   >
                     {d.label} <span className="ml-1 opacity-75">{d.short}</span>
                   </button>
@@ -317,8 +320,8 @@ export function DesignViewer(p: DesignViewerProps) {
 
               <div>
                 <div className="flex justify-between text-sm">
-                  <label htmlFor="month" className="font-medium text-slate-700">Month</label>
-                  <span className="font-semibold">{day} {MONTHS[month - 1]}</span>
+                  <label htmlFor="month" className="eyebrow">Month</label>
+                  <span className="num font-bold text-ink">{day} {MONTHS[month - 1]}</span>
                 </div>
                 <input id="month" type="range" min={1} max={12} step={1} value={month}
                   onChange={(e) => { setMonth(Number(e.target.value)); setDay(MONTH_DAY); }} />
@@ -327,8 +330,8 @@ export function DesignViewer(p: DesignViewerProps) {
 
               <div>
                 <div className="flex justify-between text-sm">
-                  <label htmlFor="hour" className="font-medium text-slate-700">Time of day</label>
-                  <span className="font-semibold">{formatHour(hour)}</span>
+                  <label htmlFor="hour" className="eyebrow">Time of day</label>
+                  <span className="num font-bold text-ink">{formatHour(hour)}</span>
                 </div>
                 <input id="hour" type="range" min={5} max={19} step={1 / 12} value={hour}
                   onChange={(e) => { setPlaying(false); setHour(Number(e.target.value)); }} />
@@ -346,9 +349,9 @@ export function DesignViewer(p: DesignViewerProps) {
                     <><svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor"><path d="M5 3l12 7-12 7z" /></svg>Animate the day</>
                   )}
                 </button>
-                <label className="flex items-center gap-2 text-sm text-slate-700">
-                  <input type="checkbox" className="h-5 w-5 accent-brand-600" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />
-                  Highlight shade
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+                  <input type="checkbox" className="toggle" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />
+                  Show shade
                 </label>
               </div>
               {panelCount === 0 && (
@@ -379,11 +382,11 @@ export function DesignViewer(p: DesignViewerProps) {
 
           {tab === "details" && (
             <div className="space-y-4">
-              <dl className="divide-y divide-slate-100 text-sm">
+              <dl className="divide-y divide-slate-100 rounded-2xl bg-canvas px-4 text-sm ring-1 ring-black/5">
                 {p.details.map((d) => (
                   <div key={d.label} className="flex justify-between gap-4 py-2">
                     <dt className="text-slate-500">{d.label}</dt>
-                    <dd className="text-right font-medium text-slate-900">{d.value}</dd>
+                    <dd className="text-right font-semibold text-ink">{d.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -433,7 +436,7 @@ function LoadingOverlay({ done, error }: { done: boolean; error: string | null }
   const { progress } = useProgress();
   if (done && !error) return null;
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-sky-100/80">
+    <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-[#d9e8ff] to-[#fff4dc]">
       <div className="w-56 text-center">
         {error ? (
           <p className="text-sm text-red-700">Could not load the 3D model. Please check your connection and reload.<br /><span className="text-xs text-red-500">{error}</span></p>
@@ -441,7 +444,7 @@ function LoadingOverlay({ done, error }: { done: boolean; error: string | null }
           <>
             <p className="text-sm font-medium text-slate-700">Loading 3D design…</p>
             <div className="mt-2 h-2 rounded-full bg-white">
-              <div className="h-2 rounded-full bg-brand-600 transition-all" style={{ width: `${Math.max(5, progress)}%` }} />
+              <div className="h-2 rounded-full bg-gradient-to-r from-sun-300 to-sun-500 transition-all" style={{ width: `${Math.max(5, progress)}%` }} />
             </div>
           </>
         )}

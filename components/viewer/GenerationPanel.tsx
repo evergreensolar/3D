@@ -7,7 +7,7 @@ import type { EnergyEstimate } from "@/lib/energy/model";
 import { MONTHS, formatHour } from "@/lib/time";
 
 const CLEAN = "#2563eb";
-const DIRTY = "#b45309";
+const DIRTY = "#f5a300";
 const AVG = "#64748b";
 const fmt = (n: number) => Math.round(n).toLocaleString("en-IN");
 
@@ -79,9 +79,9 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
 
 function Stat({ label, value, unit, note, strong }: { label: string; value: string; unit: string; note?: string; strong?: boolean }) {
   return (
-    <div className={`rounded-xl p-3 ring-1 ${strong ? "bg-brand-50 ring-brand-100" : "bg-white ring-slate-200"}`}>
+    <div className={`rounded-2xl p-3 ring-1 ${strong ? "bg-energy-50 ring-energy-500/15" : "bg-canvas ring-black/5"}`}>
       <div className="text-[11px] text-slate-500">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums text-slate-900">{value} <span className="text-xs font-normal text-slate-500">{unit}</span></div>
+      <div className="num mt-0.5 text-xl font-bold text-ink">{value} <span className="text-xs font-semibold text-muted">{unit}</span></div>
       {note && <div className="text-[11px] text-slate-500">{note}</div>}
     </div>
   );
@@ -133,7 +133,7 @@ function MonthlyBars({ energy, k, month, onMonth }: { energy: EnergyEstimate; k:
             );
           })}
         </svg>
-        <div className="pointer-events-none absolute -top-2 rounded-lg bg-slate-900 px-2 py-1 text-[11px] text-white shadow"
+        <div className="pointer-events-none absolute -top-2 tip-in rounded-xl bg-brand-600 px-2.5 py-1 text-[11px] text-white shadow-lg"
           style={{ left: `${Math.min(80, Math.max(20, ((L + shown * slot + slot / 2) / W) * 100))}%`, transform: "translateX(-50%)", whiteSpace: "nowrap" }}>
           {MONTHS[shown]}: <b>{fmt(energy.months[shown].clean * k)}</b> cleaned · {fmt(energy.months[shown].dirty * k)} not
         </div>
