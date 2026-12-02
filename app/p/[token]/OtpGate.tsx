@@ -48,11 +48,16 @@ export function OtpGate({ token, maskedMobile }: { token: string; maskedMobile: 
   }
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-gradient-to-b from-brand-50 to-white p-4">
-      <div className="card w-full max-w-sm p-6">
-        <Logo />
-        <h1 className="mt-6 text-xl font-semibold">Your rooftop solar design</h1>
-        <p className="mt-1 text-sm text-gray-600">
+    <main className="flex min-h-dvh items-center justify-center p-4">
+      <div className="w-full max-w-sm">
+      <div className="hero-sun reveal relative mb-3 overflow-hidden rounded-[28px] p-6 text-ink">
+        <p className="eyebrow text-ink/60">Evergreen Solar · Your design</p>
+        <p className="mt-2 text-2xl leading-tight font-bold tracking-tight">See your roof in 3D, with real sun and shadows.</p>
+      </div>
+      <div className="card reveal w-full p-6" style={{ ["--i" as string]: 1 }}>
+        <Logo subtitle="Rooftop solar design" />
+        <h1 className="mt-6 text-xl font-bold tracking-tight text-ink">Your rooftop solar design</h1>
+        <p className="mt-1 text-sm text-slate-600">
           See your system in 3D with real sun and shadows. For your privacy, we will send a 6-digit code to your registered mobile <b className="whitespace-nowrap">{maskedMobile}</b>.
         </p>
 
@@ -75,17 +80,18 @@ export function OtpGate({ token, maskedMobile }: { token: string; maskedMobile: 
             {devCode && <p className="rounded-lg bg-amber-50 p-2 text-center text-xs text-amber-800">Development mode — code: <b>{devCode}</b></p>}
             <button className="btn-primary w-full py-3 text-base" disabled={busy || code.length !== 6}>{busy ? "Checking…" : "View my design"}</button>
             <div className="flex items-center justify-between text-sm">
-              <button type="button" className="text-brand-700 font-medium disabled:text-gray-400" disabled={cooldown > 0 || busy} onClick={() => send(channel)}>
+              <button type="button" className="text-brand-700 font-medium disabled:text-slate-400" disabled={cooldown > 0 || busy} onClick={() => send(channel)}>
                 {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
               </button>
-              <button type="button" className="text-gray-600 disabled:text-gray-400" disabled={cooldown > 0 || busy} onClick={() => send(channel === "SMS" ? "WHATSAPP" : "SMS")}>
+              <button type="button" className="text-slate-600 disabled:text-slate-400" disabled={cooldown > 0 || busy} onClick={() => send(channel === "SMS" ? "WHATSAPP" : "SMS")}>
                 Use {channel === "SMS" ? "WhatsApp" : "SMS"} instead
               </button>
             </div>
           </form>
         )}
         {error && <p className="mt-3 text-sm text-red-600" role="alert">{error}</p>}
-        <p className="mt-6 text-xs text-gray-400">No app or account needed. Having trouble? Call your Evergreen Solar contact.</p>
+        <p className="mt-6 text-xs text-slate-400">No app or account needed. Having trouble? Call your Evergreen Solar contact.</p>
+      </div>
       </div>
     </main>
   );

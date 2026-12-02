@@ -23,12 +23,17 @@ export const STATUS_LABEL: Record<ProjectStatus, string> = {
 };
 
 export const STATUS_STYLE: Record<ProjectStatus, string> = {
-  UPLOADED: "bg-gray-100 text-gray-700 ring-gray-200",
-  SENT_TO_CUSTOMER: "bg-blue-50 text-blue-700 ring-blue-200",
-  COMMENTS_PENDING: "bg-amber-50 text-amber-800 ring-amber-200",
-  MEETING_BOOKED: "bg-violet-50 text-violet-700 ring-violet-200",
-  REVISED: "bg-cyan-50 text-cyan-800 ring-cyan-200",
-  APPROVED: "bg-green-50 text-green-700 ring-green-200",
+  UPLOADED: "bg-slate-50 text-slate-600 ring-slate-200",
+  SENT_TO_CUSTOMER: "bg-energy-50 text-energy-600 ring-energy-500/20",
+  COMMENTS_PENDING: "bg-alert-50 text-alert-600 ring-alert-500/20",
+  MEETING_BOOKED: "bg-meet-50 text-meet-600 ring-meet-500/20",
+  REVISED: "bg-brand-50 text-brand-600 ring-brand-200",
+  APPROVED: "bg-money-50 text-money-600 ring-money-500/20",
+};
+
+/** Semantic tone of each stage (used for icon tiles, dots and heatmap tiles). */
+export const STATUS_TONE: Record<ProjectStatus, "neutral" | "energy" | "alert" | "meet" | "navy" | "money"> = {
+  UPLOADED: "neutral", SENT_TO_CUSTOMER: "energy", COMMENTS_PENDING: "alert", MEETING_BOOKED: "meet", REVISED: "navy", APPROVED: "money",
 };
 
 export const VERSION_STATUS_LABEL: Record<VersionStatus, string> = {
@@ -45,4 +50,25 @@ export async function latestReadyVersion(projectId: string) {
 
 export async function logEvent(projectId: string, type: string, actor: string, data?: object) {
   await db.projectEvent.create({ data: { projectId, type, actor, data: data as never } });
+}
+
+/** Human sentence + tone for an activity-feed event. */
+export function eventText(type: string): { text: string; icon: string; tone: "sun" | "navy" | "money" | "energy" | "meet" | "alert" | "neutral" } {
+  const M: Record<string, [string, string, "sun" | "navy" | "money" | "energy" | "meet" | "alert" | "neutral"]> = {
+    "project.created": ["New project created", "plus", "navy"],
+    "project.updated": ["Project details updated", "layers", "neutral"],
+    "version.uploaded": ["New design version uploaded", "upload", "navy"],
+    "version.ready": ["3D view & PDF report ready", "sun", "sun"],
+    "panels.tagged": ["Panels tagged on the model", "panel", "sun"],
+    "report.sent": ["Design sent to the customer", "arrow", "energy"],
+    "customer.verified": ["Customer opened the design", "check", "energy"],
+    "comment.customer": ["Customer left a comment", "chat", "alert"],
+    "comment.team": ["Team replied to a comment", "chat", "neutral"],
+    "meeting.booked": ["Meeting booked", "calendar", "meet"],
+    "meeting.cancelled": ["Meeting cancelled", "calendar", "neutral"],
+    "meeting.notes": ["Meeting notes added", "calendar", "meet"],
+    "design.approved": ["Design approved on video", "shield", "money"],
+  };
+  const [text, icon, tone] = M[type] ?? [type.replace(/[._]/g, " "), "grid", "neutral"];
+  return { text, icon, tone };
 }

@@ -152,7 +152,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
 
       <section className="card p-4 sm:p-6">
         <h2 className="font-semibold">Site location & orientation</h2>
-        <p className="mt-1 text-xs text-gray-500">Paste a Google Maps link or &quot;22.5726, 88.3639&quot; to fill the coordinates.</p>
+        <p className="mt-1 text-xs text-slate-500">Paste a Google Maps link or &quot;22.5726, 88.3639&quot; to fill the coordinates.</p>
         <div className="mt-4 grid gap-4 sm:grid-cols-6">
           <div className="sm:col-span-6">
             <input className="input" placeholder="Paste Google Maps link or coordinates" value={paste} onChange={(e) => onPaste(e.target.value)} />
@@ -166,7 +166,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
           <Field k="northOffsetDeg" label="Model north rotation (°)" className="sm:col-span-2">
             <input id="northOffsetDeg" className="input" inputMode="decimal" value={v.northOffsetDeg} onChange={set("northOffsetDeg")} />
           </Field>
-          <p className="text-xs text-gray-500 sm:col-span-6">
+          <p className="text-xs text-slate-500 sm:col-span-6">
             North rotation: the compass bearing that SketchUp&apos;s green axis points to. Keep 0 if the model is drawn with the green axis pointing true north
             (SketchUp → Window → Model Info → Geo-location → north angle).
           </p>
@@ -175,7 +175,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
 
       <section className="card p-4 sm:p-6">
         <h2 className="font-semibold">Panels</h2>
-        <p className="mt-1 text-xs text-gray-500">
+        <p className="mt-1 text-xs text-slate-500">
           Only the panel rating is needed. The number of panels, system size (kW), tilt, direction and structure height
           are measured from the SketchUp model automatically.
         </p>
@@ -206,15 +206,15 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {([[false, "Upload SketchUp model", "GLB / DAE exported from SketchUp"], [true, "Design in the portal", "Draw the roof on satellite imagery, place panels automatically"]] as const).map(([val, title, sub]) => (
               <button type="button" key={String(val)} onClick={() => setDesignHere(val)}
-                className={`rounded-xl p-3 text-left ring-1 ${designHere === val ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-gray-300"}`}>
+                className={`rounded-xl p-3 text-left ring-1 ${designHere === val ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-300"}`}>
                 <div className="text-sm font-semibold">{title}</div>
-                <div className="text-xs text-gray-500">{sub}</div>
+                <div className="text-xs text-slate-500">{sub}</div>
               </button>
             ))}
           </div>
           {!designHere && <>
           <h3 className="mt-5 text-sm font-semibold">SketchUp model</h3>
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-slate-500">
             Export <b>.glb</b> (preferred) or <b>.dae</b> (COLLADA). For .dae with textures, zip the .dae together with its texture folder.
             Name each panel component &quot;Solar Panel …&quot; so shading can be calculated per panel.
           </p>
@@ -222,7 +222,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
             type="file" accept=".glb,.dae,.zip,model/gltf-binary" className="mt-4 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:font-semibold file:text-brand-700"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
-          {file && <p className="mt-2 text-xs text-gray-600">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</p>}
+          {file && <p className="mt-2 text-xs text-slate-600">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</p>}
           {err("model")}
           </>}
         </section>

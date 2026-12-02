@@ -198,7 +198,7 @@ export function PanelEditor(p: {
             </Suspense>
           </Canvas>
         ) : (
-          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-gray-600">
+          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-600">
             {loadError ? <span className="text-red-700">Could not open the model: {loadError}</span> : <>Opening the uploaded model… {progress ? `${progress}%` : ""}</>}
           </div>
         )}
@@ -208,33 +208,33 @@ export function PanelEditor(p: {
         </div>
       </div>
 
-      <aside className="max-h-[50vh] w-full overflow-y-auto border-t border-gray-200 bg-white p-4 lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
-        <div className="text-xs text-gray-500"><Link href={`/team/projects/${p.projectId}`} className="hover:underline">{p.projectCode}</Link> / Version {p.versionNumber}</div>
+      <aside className="max-h-[50vh] w-full overflow-y-auto border-t border-slate-200 bg-white p-4 lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
+        <div className="text-xs text-slate-500"><Link href={`/team/projects/${p.projectId}`} className="hover:underline">{p.projectCode}</Link> / Version {p.versionNumber}</div>
         <h1 className="text-lg font-semibold">Tag panels</h1>
-        <p className="mt-1 text-xs text-gray-500">Click a panel in the model. Mark it with its Wp, then use “same name” or “same size” to select all the others in one go.</p>
+        <p className="mt-1 text-xs text-slate-500">Click a panel in the model. Mark it with its Wp, then use “same name” or “same size” to select all the others in one go.</p>
 
         <div className="mt-4 rounded-xl bg-brand-50 p-3">
-          <div className="text-2xl font-semibold tabular-nums">{tags.size} <span className="text-sm font-normal text-gray-600">panels</span> · {(totalWp / 1000).toFixed(2)} <span className="text-sm font-normal text-gray-600">kWp</span></div>
-          {byWp.size > 0 && <div className="mt-1 text-xs text-gray-600">{[...byWp].sort((a, b) => b[0] - a[0]).map(([w, c]) => `${c} × ${w} Wp`).join(" · ")}</div>}
-          {auto && <div className="mt-1 text-xs text-gray-600">Found automatically — check and correct, then save.</div>}
+          <div className="text-2xl font-semibold tabular-nums">{tags.size} <span className="text-sm font-normal text-slate-600">panels</span> · {(totalWp / 1000).toFixed(2)} <span className="text-sm font-normal text-slate-600">kWp</span></div>
+          {byWp.size > 0 && <div className="mt-1 text-xs text-slate-600">{[...byWp].sort((a, b) => b[0] - a[0]).map(([w, c]) => `${c} × ${w} Wp`).join(" · ")}</div>}
+          {auto && <div className="mt-1 text-xs text-slate-600">Found automatically — check and correct, then save.</div>}
           {unaddressable > 0 && <div className="mt-1 text-xs text-amber-800">{unaddressable} more panel(s) were found by material only; tag them by clicking if you switch to manual tags.</div>}
         </div>
 
         <section className="mt-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Selection</h2>
-            <label className="flex items-center gap-2 text-xs text-gray-600">
+            <label className="flex items-center gap-2 text-xs text-slate-600">
               <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={multi} onChange={(e) => setMulti(e.target.checked)} />
               Select several (or Shift+click)
             </label>
           </div>
           {sel.length === 0 ? (
-            <p className="text-sm text-gray-500">Nothing selected — click a part of the model.</p>
+            <p className="text-sm text-slate-500">Nothing selected — click a part of the model.</p>
           ) : sel.length === 1 && selected ? (
-            <div className="rounded-lg ring-1 ring-gray-200 p-3 text-sm">
+            <div className="rounded-lg ring-1 ring-slate-200 p-3 text-sm">
               <div className="font-medium break-all">{label(selected)}</div>
-              {shape && <div className="text-xs text-gray-500">{(shape.long * 1000).toFixed(0)} × {(shape.short * 1000).toFixed(0)} × {(shape.thick * 1000).toFixed(0)} mm</div>}
-              <div className="text-xs text-gray-500">{selectedTag ? `Tagged: ${selectedTag.wp} Wp panel` : "Not a panel"}</div>
+              {shape && <div className="text-xs text-slate-500">{(shape.long * 1000).toFixed(0)} × {(shape.short * 1000).toFixed(0)} × {(shape.thick * 1000).toFixed(0)} mm</div>}
+              <div className="text-xs text-slate-500">{selectedTag ? `Tagged: ${selectedTag.wp} Wp panel` : "Not a panel"}</div>
               {chain && (
                 <div className="mt-2 flex gap-2">
                   <button className="btn-secondary px-3 py-1.5 text-xs" disabled={chain.level >= chain.nodes.length - 1} onClick={() => moveLevel(1)}>Up one level (bigger)</button>
@@ -265,14 +265,14 @@ export function PanelEditor(p: {
 
         {msg && <p className={`mt-3 rounded-lg p-2 text-xs ${msg.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>{msg.text}</p>}
 
-        <section className="mt-6 space-y-2 border-t border-gray-100 pt-4">
+        <section className="mt-6 space-y-2 border-t border-slate-100 pt-4">
           {p.locked ? <p className="text-sm text-amber-800">This version is approved and locked.</p> : (
             <>
               <button className="btn-primary w-full py-3" disabled={!!busy || !root || tags.size === 0} onClick={() => save(false)}>
                 {busy === "save" ? "Saving…" : `Save ${tags.size} panels & recalculate`}
               </button>
               <button className="btn-ghost w-full text-xs" disabled={!!busy} onClick={() => save(true)}>Use automatic detection instead</button>
-              {dirty && <p className="text-center text-xs text-gray-500">Unsaved changes</p>}
+              {dirty && <p className="text-center text-xs text-slate-500">Unsaved changes</p>}
             </>
           )}
         </section>

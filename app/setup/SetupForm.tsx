@@ -35,7 +35,7 @@ export function SetupForm({ defaultAppUrl }: { defaultAppUrl: string }) {
       <section className="card space-y-4 p-5">
         <div>
           <h2 className="font-semibold">1. Database (MySQL / MariaDB)</h2>
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-slate-500">
             In Hostinger: hPanel → Websites → Databases → Management. Create a database, then copy its name, username and password here.
             The host is usually <b>localhost</b>.
           </p>
@@ -62,7 +62,7 @@ export function SetupForm({ defaultAppUrl }: { defaultAppUrl: string }) {
         {input("adminName", "Your name", { required: true })}
         {input("adminEmail", "Email", { type: "email", required: true })}
         {input("adminPassword", "Password (min 8 characters)", { type: "password", minLength: 8, required: true })}
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+        <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.demo} onChange={set("demo")} />
           Add a demo project with a sample rooftop model
         </label>

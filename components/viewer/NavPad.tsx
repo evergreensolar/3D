@@ -20,7 +20,7 @@ export function NavPad({ api, dragMode, setDragMode, measuring, setMeasuring, fu
     onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
   });
   const [open, setOpen] = useState(true);
-  const B = "flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-white/90 text-sm sm:text-base font-semibold text-gray-800 shadow-sm ring-1 ring-black/10 active:bg-brand-50 select-none";
+  const B = "flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-white/90 text-sm sm:text-base font-semibold text-slate-800 shadow-sm ring-1 ring-black/10 active:bg-brand-50 select-none";
   const disabled = !api;
   return (
     // z-30 keeps the pad above measurement labels drawn on the model

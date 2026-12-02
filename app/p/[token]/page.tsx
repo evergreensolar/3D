@@ -38,7 +38,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
         <div className="card max-w-sm p-6">
           <Logo />
           <p className="mt-4 font-semibold">Dear {addressCustomer(project)},</p>
-          <p className="mt-2 text-sm text-gray-600">Your 3D design is being prepared. Please check again in a few minutes.</p>
+          <p className="mt-2 text-sm text-slate-600">Your 3D design is being prepared. Please check again in a few minutes.</p>
         </div>
       </main>
     );
@@ -54,15 +54,16 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2.5">
-        <Logo className="text-sm" />
-        <div className="min-w-0 text-right">
-          <div className="truncate text-sm font-semibold">{project.systemSizeKw ? `${project.systemSizeKw} kW · ` : ""}{project.code}</div>
-          <div className="text-xs text-gray-500">Design Version {version.number}{version.lockedAt ? " · ✅ Approved" : ""}</div>
+      <header className="flex items-center justify-between gap-3 border-b border-white/60 bg-canvas/80 px-4 py-2.5 backdrop-blur-xl">
+        <Logo subtitle="Your solar design" />
+        <div className="flex min-w-0 items-center gap-2">
+          {project.systemSizeKw ? <span className="chip hidden bg-sun-50 text-sun-600 ring-sun-100 sm:inline-flex"><span className="num">{project.systemSizeKw}</span> kWp</span> : null}
+          <span className={`chip ${version.lockedAt ? "bg-money-50 text-money-600 ring-money-500/20" : "bg-white text-slate-600 ring-black/5"}`}>{version.lockedAt ? "Approved · " : ""}Version {version.number}</span>
         </div>
       </header>
-      <div className="border-b border-brand-100 bg-brand-50 px-4 py-1.5 text-xs text-gray-700">
-        Namaskar {addressCustomer(project)} — pick any month and time to see the sun and shadows on your roof.
+      <div className="flex items-center gap-2 bg-gradient-to-r from-sun-50 via-white to-energy-50 px-4 py-2 text-xs text-slate-700">
+        <i className="h-1.5 w-1.5 shrink-0 rounded-full bg-sun-500 breathe" />
+        <span className="truncate"><b className="font-semibold text-ink">Namaskar {addressCustomer(project)}</b> — pick any month and time to see the sun and shadows on your roof.</span>
       </div>
       <div className="min-h-0 flex-1">
         <CustomerDesign

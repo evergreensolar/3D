@@ -22,10 +22,10 @@ export function UsersAdmin({ users, meId }: { users: { id: string; name: string;
     <div className="space-y-6">
       <section className="card overflow-x-auto p-0">
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs text-gray-500"><tr><th className="p-3">Name</th><th className="p-3">Email</th><th className="p-3">Role</th><th className="p-3">Status</th><th className="p-3" /></tr></thead>
+          <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-3">Name</th><th className="p-3">Email</th><th className="p-3">Role</th><th className="p-3">Status</th><th className="p-3" /></tr></thead>
           <tbody>
             {users.map((u) => (
-              <tr key={u.id} className="border-t border-gray-100">
+              <tr key={u.id} className="border-t border-slate-100">
                 <td className="p-3 font-medium">{u.name}</td>
                 <td className="p-3">{u.email}</td>
                 <td className="p-3">
@@ -36,7 +36,7 @@ export function UsersAdmin({ users, meId }: { users: { id: string; name: string;
                 <td className="p-3">{u.active ? "Active" : "Deactivated"}</td>
                 <td className="p-3 text-right">
                   {u.id !== meId && <button className="text-xs text-brand-700" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? "Deactivate" : "Reactivate"}</button>}
-                  <button className="ml-3 text-xs text-gray-600" onClick={() => { const pw = prompt(`New password for ${u.name} (min 8 characters)`); if (pw) patch(u.id, { password: pw }); }}>Reset password</button>
+                  <button className="ml-3 text-xs text-slate-600" onClick={() => { const pw = prompt(`New password for ${u.name} (min 8 characters)`); if (pw) patch(u.id, { password: pw }); }}>Reset password</button>
                 </td>
               </tr>
             ))}
@@ -53,9 +53,9 @@ export function UsersAdmin({ users, meId }: { users: { id: string; name: string;
           <input className="input" placeholder="Password (min 8 characters)" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </div>
         <button className="btn-primary mt-3" disabled={!f.name || !f.email || f.password.length < 8} onClick={add}>Add member</button>
-        <p className="mt-2 text-xs text-gray-500">Designers start with Mon–Sat 11:00–19:00 working hours; they can change them under Availability.</p>
+        <p className="mt-2 text-xs text-slate-500">Designers start with Mon–Sat 11:00–19:00 working hours; they can change them under Availability.</p>
       </section>
-      {msg && <p className="text-sm text-gray-700">{msg}</p>}
+      {msg && <p className="text-sm text-slate-700">{msg}</p>}
     </div>
   );
 }

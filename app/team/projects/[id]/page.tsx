@@ -22,6 +22,11 @@ import { videoProvider } from "@/lib/video";
 import { joinableNow } from "@/lib/meetings";
 import { sha256, verifyRecord } from "@/lib/approval";
 import { fixedOtpCode } from "@/lib/auth/otp";
+import { PageHeader, StatStrip, CardHead, Chip, rv } from "@/components/ui/kit";
+import { Icon } from "@/components/ui/Icon";
+import { Liquid } from "@/components/ui/charts";
+import { MONTHS } from "@/lib/time";
+import { eventText } from "@/lib/projects";
 
 export const dynamic = "force-dynamic";
 
@@ -68,21 +73,36 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const link = `${env.appUrl}/p/${p.shareToken}`;
   const canEdit = user.role !== "SALES";
   const noPanels = ready?.detectedPanelCount === 0;
+  const est = ready?.energyEstimate as unknown as EnergyEstimate | null;
+  const shading = ready?.shadingSummary as unknown as ShadingSummary | null;
+  const unitsYear = est && p.systemSizeKw ? Math.round(est.annual.clean * p.systemSizeKw) : 0;
+  const shadePct = shading ? shading.annualPct : null;
+  const sentence = p.status === "APPROVED" ? "The customer has approved this design on video."
+    : p.status === "COMMENTS_PENDING" ? "The customer left comments that need a reply."
+    : p.status === "MEETING_BOOKED" ? "A video meeting with the customer is booked."
+    : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."
+    : busy ? "The 3D view and report are being prepared." : ready ? "The design is ready to send to the customer." : "Start by designing the system or uploading a model.";
+  const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
 
   return (
-    <main className="mx-auto max-w-7xl p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="text-xs text-gray-500"><Link href="/team" className="hover:underline">Projects</Link> / {p.code}</div>
-          <h1 className="text-xl font-semibold">{p.customerName} <span className="font-normal text-gray-500">· {kwLabel(p)}</span></h1>
-          <div className="text-sm text-gray-500">{p.address}</div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className={`chip ${STATUS_STYLE[p.status]}`}>{p.status === "APPROVED" ? "✅ " : ""}{STATUS_LABEL[p.status]}</span>
-          {canEdit && <Link href={`/team/projects/${p.id}/design`} className="btn-secondary">Design Studio</Link>}
-          {canEdit && latest && <Link href={`/team/projects/${p.id}/panels`} className="btn-secondary">Tag panels</Link>}
-          {canEdit && <Link href={`/team/projects/${p.id}/edit`} className="btn-secondary">Edit details</Link>}
-        </div>
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <PageHeader
+        eyebrow={[p.code, STATUS_LABEL[p.status], p.designer?.name ?? "Unassigned"]}
+        title={p.customerName}
+        sentence={<>{p.address}. {sentence}</>}
+        right={<StatStrip stats={[
+          { label: "System", value: p.systemSizeKw ?? 0, decimals: 2, unit: "kWp", context: p.panelCount ? `${p.panelCount} panels` : "size pending" },
+          { label: "Units a year", value: unitsYear, unit: "kWh", context: unitsYear ? `≈ ${Math.round(unitsYear / 12).toLocaleString("en-IN")} a month` : "after processing" },
+          { label: "Shade", value: shadePct ?? 0, decimals: 1, unit: "%", context: shadePct === null ? "after processing" : shadePct < 3 ? "almost none" : "of panel area, year avg." },
+        ]} />}
+      />
+      <div {...rv(4)} className="reveal mt-5 flex flex-wrap items-center gap-2">
+        <span className={`chip ${STATUS_STYLE[p.status]}`}><i className="h-1.5 w-1.5 rounded-full bg-current" />{STATUS_LABEL[p.status]}</span>
+        <span className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
+        {canEdit && <Link href={`/team/projects/${p.id}/design`} className="btn-secondary"><Icon name="ruler" className="h-4 w-4" />Design Studio</Link>}
+        {canEdit && latest && <Link href={`/team/projects/${p.id}/panels`} className="btn-secondary"><Icon name="panel" className="h-4 w-4" />Tag panels</Link>}
+        {canEdit && <Link href={`/team/projects/${p.id}/edit`} className="btn-secondary"><Icon name="layers" className="h-4 w-4" />Edit details</Link>}
+        <Link href="/team/projects" className="btn-ghost ml-auto"><Icon name="folder" className="h-4 w-4" />All projects</Link>
       </div>
 
       {refreshing && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">This design was made with an older version of the portal — updating the 3D view, shading, generation and PDF report now.</p>}
@@ -99,8 +119,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           {canEdit && <> <Link href={`/team/projects/${p.id}/panels`} className="font-semibold underline">Tag the panels yourself</Link> — click them in the model and enter their Wp.</>}
         </div>
       )}
-      <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_340px]">
-        <div className="card h-[78vh] min-h-[560px] overflow-hidden">
+      <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_360px]">
+        <div {...rv(5)} className="reveal card h-[78vh] min-h-[560px] overflow-hidden">
           {modelUrl && ready ? (
             <DesignViewer
               modelUrl={modelUrl}
@@ -119,20 +139,32 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             p.versions.length === 0 && canEdit ? (
               <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
                 <p className="text-base font-semibold">No design yet</p>
-                <p className="max-w-sm text-sm text-gray-500">Design the system here on satellite imagery, or upload a model exported from SketchUp.</p>
+                <p className="max-w-sm text-sm text-slate-500">Design the system here on satellite imagery, or upload a model exported from SketchUp.</p>
                 <Link href={`/team/projects/${p.id}/design`} className="btn-primary">Open Design Studio</Link>
                 <div className="w-72"><UploadVersion projectId={p.id} label="Upload SketchUp model" /></div>
               </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-sm text-gray-500">The 3D view appears here once processing finishes.</div>
+              <div className="flex h-full items-center justify-center text-sm text-slate-500">The 3D view appears here once processing finishes.</div>
             )
           )}
         </div>
 
-        <aside className="space-y-4">
-          <section className="card p-4">
-            <h2 className="font-semibold">Share with customer</h2>
-            <p className="mt-1 text-xs text-gray-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with an OTP on {p.customerMobile}.</p>
+        <aside {...rv(6)} className="reveal space-y-4">
+          {shading && (
+            <section className="card card-hover p-5">
+              <CardHead icon="sun" tone="sun" title="Sun on the panels" subtitle="Share of panel area in sunlight, year average" chip={<Chip tone={shading.annualPct < 3 ? "money" : shading.annualPct < 10 ? "sun" : "alert"}>{shading.annualPct < 3 ? "Excellent" : shading.annualPct < 10 ? "Good" : "Shaded"}</Chip>} />
+              <div className="mt-4 flex items-center gap-4">
+                <Liquid value={100 - shading.annualPct} tone="sun" size={112} label="in sun" />
+                <div className="min-w-0 text-xs text-muted">
+                  {est && p.systemSizeKw ? <p><b className="text-ink">{Math.round(est.months[monthNow].clean * p.systemSizeKw).toLocaleString("en-IN")} kWh</b> expected in {MONTHS[monthNow]} with regular cleaning; <b className="text-ink">{Math.round(est.months[monthNow].dirty * p.systemSizeKw).toLocaleString("en-IN")}</b> if never cleaned.</p> : null}
+                  <p className="mt-2">Worst month: <b className="text-ink">{MONTHS[[...shading.months].sort((a, b) => b.shadedPct - a.shadedPct)[0].month - 1]}</b> ({[...shading.months].sort((a, b) => b.shadedPct - a.shadedPct)[0].shadedPct.toFixed(1)}% shade).</p>
+                </div>
+              </div>
+            </section>
+          )}
+          <section className="card p-5">
+            <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp, SMS or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
+            <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with an OTP on {p.customerMobile}.</p>
             {fixedOtpCode("SMS") && (
               <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
                 No SMS service is connected yet, so the customer&apos;s code is always <b>{fixedOtpCode("SMS")}</b>. Tell the customer when you share the link.
@@ -140,16 +172,16 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             )}
             <div className="mt-3"><CopyLink url={link} /></div>
             <div className="mt-4"><SendToCustomer projectId={p.id} hasEmail={!!p.customerEmail} disabled={!ready} /></div>
-            {p.sentToCustomerAt && <p className="mt-2 text-xs text-gray-500">Last sent {formatIST(p.sentToCustomerAt)}</p>}
+            {p.sentToCustomerAt && <p className="mt-2 text-xs text-slate-500">Last sent {formatIST(p.sentToCustomerAt)}</p>}
           </section>
 
           {approval && approvalCheck && (
-            <section className="card p-4 ring-2 ring-green-300">
-              <h2 className="font-semibold text-green-800">✅ Approved by customer</h2>
-              <p className="mt-1 text-xs text-gray-600">Version {approval.versionNumber} · {formatIST(approval.approvedAt)} · video + OTP</p>
+            <section className="card p-5 ring-2 ring-money-500/30">
+              <CardHead icon="shield" tone="money" title="Approved by customer" subtitle="Video + OTP, tamper-evident" chip={<Chip tone="money" dot>Locked</Chip>} />
+              <p className="mt-1 text-xs text-slate-600">Version {approval.versionNumber} · {formatIST(approval.approvedAt)} · video + OTP</p>
               <video src={approvalCheck.url} controls playsInline className="mt-2 aspect-[4/3] w-full rounded-lg bg-black" />
-              <blockquote className="mt-2 rounded-lg bg-gray-50 p-2 text-xs">“{approval.consentText}”</blockquote>
-              <dl className="mt-2 space-y-0.5 text-[11px] text-gray-600">
+              <blockquote className="mt-2 rounded-lg bg-slate-50 p-2 text-xs">“{approval.consentText}”</blockquote>
+              <dl className="mt-2 space-y-0.5 text-[11px] text-slate-600">
                 <div><dt className="inline font-medium">Customer:</dt> <dd className="inline">{approval.customerName} · {approval.customerMobile}</dd></div>
                 <div><dt className="inline font-medium">IP / device:</dt> <dd className="inline break-all">{approval.ip ?? "–"} · {approval.userAgent?.slice(0, 90) ?? "–"}</dd></div>
                 <div><dt className="inline font-medium">Video SHA-256:</dt> <dd className="inline break-all font-mono">{approval.videoSha256}</dd></div>
@@ -168,8 +200,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             }))}
           />
 
-          <section className="card p-4">
-            <h2 className="font-semibold">Report</h2>
+          <section className="card p-5">
+            <CardHead icon="layers" tone="navy" title="PDF report" subtitle="Summary, views, shading, generation" chip={ready?.reportKey ? <Chip tone="money">Ready</Chip> : busy ? <Chip tone="sun" dot>Creating</Chip> : undefined} />
             {busy ? (
               <p className="mt-2 text-sm text-blue-800">A new report is being created…</p>
             ) : ready?.reportKey ? (
@@ -179,53 +211,53 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               </div>
             ) : null}
             {!busy && (ready?.reportKey && ready.processedAt ? (
-              <p className="mt-2 text-xs text-gray-500">Report created {formatIST(ready.processedAt)}</p>
-            ) : <p className="mt-2 text-sm text-gray-500">Not generated yet.</p>)}
+              <p className="mt-2 text-xs text-slate-500">Report created {formatIST(ready.processedAt)}</p>
+            ) : <p className="mt-2 text-sm text-slate-500">Not generated yet.</p>)}
             {ready && (
-              <p className="mt-2 text-xs text-gray-500">
+              <p className="mt-2 text-xs text-slate-500">
                 Version {ready.number} · {ready.detectedPanelCount} panels found in the model{p.systemSizeKw ? ` = ${p.systemSizeKw} kWp` : ""} · year-average shading {(ready.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? "–"}%
               </p>
             )}
           </section>
 
-          <section className="card p-4">
-            <h2 className="font-semibold">Versions</h2>
-            <ul className="mt-2 divide-y divide-gray-100 text-sm">
+          <section className="card p-5">
+            <CardHead icon="upload" tone="navy" title="Versions" subtitle="Newest is shown to the customer" chip={<Chip tone="navy">v{latest?.number ?? 0}</Chip>} />
+            <ul className="mt-2 divide-y divide-slate-100 text-sm">
               {p.versions.map((v) => (
                 <li key={v.id} className="flex items-center justify-between gap-2 py-2">
                   <div>
                     <div className="font-medium">Version {v.number}</div>
-                    <div className="text-xs text-gray-500">{v.originalFilename} · {v.uploadedBy.name} · {formatIST(v.createdAt, { dateStyle: "medium" })}</div>
+                    <div className="text-xs text-slate-500">{v.originalFilename} · {v.uploadedBy.name} · {formatIST(v.createdAt, { dateStyle: "medium" })}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-gray-600">{VERSION_STATUS_LABEL[v.status]}</span>
+                    <span className="text-xs text-slate-600">{VERSION_STATUS_LABEL[v.status]}</span>
                     {canEdit && v.status === "READY" && !v.lockedAt && <Reprocess projectId={p.id} versionId={v.id} />}
                   </div>
                 </li>
               ))}
             </ul>
             {canEdit && p.versions.length > 0 && p.status !== "APPROVED" && (
-              <div className="mt-3 border-t border-gray-100 pt-3">
+              <div className="mt-3 border-t border-slate-100 pt-3">
                 <UploadVersion projectId={p.id} />
-                <p className="mt-1 text-[11px] text-gray-400">Or open the Design Studio to change the design there. The customer link always shows the newest version.</p>
+                <p className="mt-1 text-[11px] text-slate-400">Or open the Design Studio to change the design there. The customer link always shows the newest version.</p>
               </div>
             )}
           </section>
 
-          <section className="card p-4">
-            <h2 className="font-semibold">Activity</h2>
-            <ul className="mt-2 space-y-1.5 text-xs text-gray-600">
-              {[...p.events.map((e) => ({ at: e.createdAt, text: e.type.replace(".", " "), key: e.id })),
+          <section className="card p-5">
+            <CardHead icon="bolt" tone="sun" title="Activity" subtitle="Everything that happened, newest first" />
+            <ul className="mt-2 space-y-1.5 text-xs text-slate-600">
+              {[...p.events.map((e) => ({ at: e.createdAt, text: eventText(e.type).text, key: e.id })),
                 ...p.notifications.map((n) => ({ at: n.createdAt, text: `${n.channel.toLowerCase()} ${n.template.replace("_", " ")} → ${n.status.toLowerCase()}${n.error ? ` (${n.error.slice(0, 60)})` : ""}`, key: n.id }))]
                 .sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 14)
                 .map((e) => (
                   <li key={e.key} className="flex justify-between gap-3">
                     <span>{e.text}</span>
-                    <span className="shrink-0 text-gray-400">{formatIST(e.at, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+                    <span className="shrink-0 text-slate-400">{formatIST(e.at, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
                   </li>
                 ))}
             </ul>
-            <p className="mt-3 text-xs text-gray-400">Designer: {p.designer?.name ?? "Unassigned"}</p>
+            <p className="mt-3 text-xs text-slate-400">Designer: {p.designer?.name ?? "Unassigned"}</p>
           </section>
         </aside>
       </div>

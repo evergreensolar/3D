@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { formatIST } from "@/lib/time";
 import { AvailabilityForm } from "./AvailabilityForm";
+import { PageHeader, StatStrip, rv } from "@/components/ui/kit";
 
 export const metadata = { title: "Availability" };
 
@@ -14,20 +15,28 @@ export default async function AvailabilityPage({ searchParams }: { searchParams:
     me.role === "ADMIN" ? db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : Promise.resolve([]),
   ]);
   return (
-    <main className="mx-auto max-w-3xl p-4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">Availability — {u.name}</h1>
-        {people.length > 1 && (
-          <form className="flex gap-1">
-            <select name="user" defaultValue={userId} className="input w-auto py-1.5 text-sm">{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-            <button className="btn-secondary px-3 py-1.5">Show</button>
-          </form>
-        )}
-      </div>
-      <p className="mb-4 text-sm text-gray-500">Customers can book meetings only inside these hours, for the next 14 days. Booked meetings and leave are never double-booked.</p>
+    <main className="mx-auto max-w-4xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <PageHeader
+        eyebrow={["Hours", u.name, `${u.slotMinutes}-minute meetings`]}
+        title="When customers can book you"
+        sentence="Customers pick a slot inside these hours for the next 14 days. Booked meetings and leave are never double-booked."
+        right={<StatStrip stats={[
+          { label: "Days a week", value: new Set(u.availability.map((a) => a.weekday)).size, context: "with hours" },
+          { label: "Hours", value: u.availability.reduce((h, a) => h + (a.endMinute - a.startMinute) / 60, 0), decimals: 1, unit: "h", context: "per week" },
+          { label: "Leave", value: u.timeOff.length, context: "upcoming" },
+        ]} />}
+      />
+      {people.length > 1 && (
+        <form {...rv(4)} className="reveal mt-6 flex gap-1.5">
+          <select name="user" defaultValue={userId} className="input w-auto py-2 text-sm" aria-label="Designer">{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <button className="btn-primary">Show</button>
+        </form>
+      )}
+      <div {...rv(5)} className="reveal mt-6">
       <AvailabilityForm key={u.id} userId={u.id} slotMinutes={u.slotMinutes}
         weekly={u.availability.map((a) => ({ weekday: a.weekday, startMinute: a.startMinute, endMinute: a.endMinute }))}
         leave={u.timeOff.map((t) => ({ id: t.id, label: `${formatIST(t.startsAt)} → ${formatIST(t.endsAt)}${t.reason ? ` · ${t.reason}` : ""}` }))} />
+      </div>
     </main>
   );
 }

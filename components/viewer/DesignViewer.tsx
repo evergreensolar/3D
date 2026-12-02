@@ -215,7 +215,7 @@ export function DesignViewer(p: DesignViewerProps) {
         <LoadingOverlay done={panelCount !== null} error={error} />
 
         {full ? (
-          <button className="absolute left-3 top-3 z-40 rounded-xl bg-gray-900/85 px-3 py-2 text-sm font-semibold text-white shadow" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
+          <button className="absolute left-3 top-3 z-40 rounded-xl bg-slate-900/85 px-3 py-2 text-sm font-semibold text-white shadow" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
             ← Back
           </button>
         ) : (
@@ -223,10 +223,10 @@ export function DesignViewer(p: DesignViewerProps) {
         )}
         {/* time readout */}
         <div className={`pointer-events-none absolute z-30 left-3 ${full ? "top-16" : "top-3"} rounded-xl bg-white/90 px-3 py-2 text-xs shadow-sm ring-1 ring-black/5 backdrop-blur`}>
-          <div className="font-semibold text-gray-900">{day} {MONTHS[month - 1]} · {formatHour(hour)} IST</div>
+          <div className="font-semibold text-slate-900">{day} {MONTHS[month - 1]} · {formatHour(hour)} IST</div>
           {sun && (sun.sun.up ? (
-            <div className="text-gray-600">Sun {Math.round(sun.sun.altitudeDeg)}° high, from {compassPoint(sun.sun.azimuthDeg)}</div>
-          ) : <div className="text-gray-600">Sun is below the horizon</div>)}
+            <div className="text-slate-600">Sun {Math.round(sun.sun.altitudeDeg)}° high, from {compassPoint(sun.sun.azimuthDeg)}</div>
+          ) : <div className="text-slate-600">Sun is below the horizon</div>)}
         </div>
 
         {/* compass HUD */}
@@ -261,18 +261,18 @@ export function DesignViewer(p: DesignViewerProps) {
         {/* shading status */}
         {sun?.sun.up && panelCount !== null && panelCount > 0 && (
           <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-white/90 px-3 py-2 text-xs shadow-sm ring-1 ring-black/5 backdrop-blur sm:right-auto sm:max-w-[70%]`}>
-            <span className="font-semibold text-gray-900">
+            <span className="font-semibold text-slate-900">
               {sun.shadedPanels === 0 ? "No shade on any panel" : `${sun.shadedPanels} of ${panelCount} panels have shade`}
             </span>
-            <span className="text-gray-600">{sun.areaShadedPct.toFixed(1)}% of panel area</span>
+            <span className="text-slate-600">{sun.areaShadedPct.toFixed(1)}% of panel area</span>
             {sunnyKw !== null && (
-              <span className="basis-full text-gray-700">
+              <span className="basis-full text-slate-700">
                 Output now: <b className="text-brand-700">sunny day ≈ {sunnyKw.toFixed(1)} kW</b> clean · {sunnyDustyKw!.toFixed(1)} kW dusty
-                <span className="text-gray-500"> · average weather ≈ {avgKw!.toFixed(1)} kW</span>
+                <span className="text-slate-500"> · average weather ≈ {avgKw!.toFixed(1)} kW</span>
               </span>
             )}
             {highlight && sun.shadedPanels > 0 && (
-              <span className="flex items-center gap-2 text-gray-600">
+              <span className="flex items-center gap-2 text-slate-600">
                 <i className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500" />partly
                 <i className="inline-block h-2.5 w-2.5 rounded-sm bg-red-600" />mostly
               </span>
@@ -289,13 +289,13 @@ export function DesignViewer(p: DesignViewerProps) {
         </div>
       )}
       {/* controls */}
-      <div className="flex max-h-[54vh] flex-col border-t border-gray-200 lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
+      <div className="flex max-h-[54vh] flex-col border-t border-slate-200 lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
         {p.topBar}
-        <div className="flex border-b border-gray-200 px-1" role="tablist">
+        <div className="flex border-b border-slate-200 px-1" role="tablist">
           {([["sun", "Sun"], ["energy", "Generation"], ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-              className={`flex-1 px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 -mb-px whitespace-nowrap ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-gray-500"}`}
+              className={`flex-1 px-1 py-3 text-xs sm:text-sm font-semibold border-b-2 -mb-px whitespace-nowrap ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500"}`}
             >
               {label}
             </button>
@@ -308,7 +308,7 @@ export function DesignViewer(p: DesignViewerProps) {
                 {DATE_PRESETS.map((d) => (
                   <button
                     key={d.id} onClick={() => pickPreset(d.month, d.day)}
-                    className={`chip ${activePreset === d.id ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-gray-700 ring-gray-300"}`}
+                    className={`chip ${activePreset === d.id ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`}
                   >
                     {d.label} <span className="ml-1 opacity-75">{d.short}</span>
                   </button>
@@ -317,22 +317,22 @@ export function DesignViewer(p: DesignViewerProps) {
 
               <div>
                 <div className="flex justify-between text-sm">
-                  <label htmlFor="month" className="font-medium text-gray-700">Month</label>
+                  <label htmlFor="month" className="font-medium text-slate-700">Month</label>
                   <span className="font-semibold">{day} {MONTHS[month - 1]}</span>
                 </div>
                 <input id="month" type="range" min={1} max={12} step={1} value={month}
                   onChange={(e) => { setMonth(Number(e.target.value)); setDay(MONTH_DAY); }} />
-                <div className="flex justify-between text-[10px] text-gray-400">{MONTHS.map((m) => <span key={m}>{m[0]}</span>)}</div>
+                <div className="flex justify-between text-[10px] text-slate-400">{MONTHS.map((m) => <span key={m}>{m[0]}</span>)}</div>
               </div>
 
               <div>
                 <div className="flex justify-between text-sm">
-                  <label htmlFor="hour" className="font-medium text-gray-700">Time of day</label>
+                  <label htmlFor="hour" className="font-medium text-slate-700">Time of day</label>
                   <span className="font-semibold">{formatHour(hour)}</span>
                 </div>
                 <input id="hour" type="range" min={5} max={19} step={1 / 12} value={hour}
                   onChange={(e) => { setPlaying(false); setHour(Number(e.target.value)); }} />
-                <div className="flex justify-between text-[11px] text-gray-500">
+                <div className="flex justify-between text-[11px] text-slate-500">
                   <span>☀ rise {formatHour(light.sunrise)}</span>
                   <span>set {formatHour(light.sunset)}</span>
                 </div>
@@ -346,7 +346,7 @@ export function DesignViewer(p: DesignViewerProps) {
                     <><svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor"><path d="M5 3l12 7-12 7z" /></svg>Animate the day</>
                   )}
                 </button>
-                <label className="flex items-center gap-2 text-sm text-gray-700">
+                <label className="flex items-center gap-2 text-sm text-slate-700">
                   <input type="checkbox" className="h-5 w-5 accent-brand-600" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />
                   Highlight shade
                 </label>
@@ -354,13 +354,13 @@ export function DesignViewer(p: DesignViewerProps) {
               {panelCount === 0 && (
                 <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">No solar panels were recognised in this model, so shading cannot be highlighted.</p>
               )}
-              <p className="text-xs text-gray-500">Use the buttons on the right to move (▲▼◀▶), rotate (⟲⟳) and zoom (+ −); ⌂ resets the view. “Rotate / Move” sets what a one-finger drag does. 📏 measures between two points. Sun position is calculated for the exact site location.</p>
+              <p className="text-xs text-slate-500">Use the buttons on the right to move (▲▼◀▶), rotate (⟲⟳) and zoom (+ −); ⌂ resets the view. “Rotate / Move” sets what a one-finger drag does. 📏 measures between two points. Sun position is calculated for the exact site location.</p>
             </div>
           )}
 
           {tab === "energy" && (
             p.energy ? <GenerationPanel energy={p.energy} kwp={p.kwp ?? null} month={month} hour={hour} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); }} />
-              : <p className="text-sm text-gray-500">The generation estimate is not available for this version yet. Re-process it to calculate.</p>
+              : <p className="text-sm text-slate-500">The generation estimate is not available for this version yet. Re-process it to calculate.</p>
           )}
 
           {tab === "comments" && cfg && (
@@ -374,16 +374,16 @@ export function DesignViewer(p: DesignViewerProps) {
 
           {tab === "summary" && (
             p.summary ? <ShadingChart summary={p.summary} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} />
-              : <p className="text-sm text-gray-500">The yearly summary is not available yet.</p>
+              : <p className="text-sm text-slate-500">The yearly summary is not available yet.</p>
           )}
 
           {tab === "details" && (
             <div className="space-y-4">
-              <dl className="divide-y divide-gray-100 text-sm">
+              <dl className="divide-y divide-slate-100 text-sm">
                 {p.details.map((d) => (
                   <div key={d.label} className="flex justify-between gap-4 py-2">
-                    <dt className="text-gray-500">{d.label}</dt>
-                    <dd className="text-right font-medium text-gray-900">{d.value}</dd>
+                    <dt className="text-slate-500">{d.label}</dt>
+                    <dd className="text-right font-medium text-slate-900">{d.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -395,7 +395,7 @@ export function DesignViewer(p: DesignViewerProps) {
               )}
               {(savedMeasures.length > 0 || sessionMeasures.length > 0) && (
                 <div>
-                  <h3 className="text-sm font-semibold text-gray-900">Measurements</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Measurements</h3>
                   <ul className="mt-2 space-y-2 text-sm">
                     {[...savedMeasures.map((m, i) => ({ m, i, saved: true })), ...sessionMeasures.map((m, i) => ({ m, i, saved: false }))].map(({ m, i, saved }) => {
                       const dist = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]);
@@ -407,7 +407,7 @@ export function DesignViewer(p: DesignViewerProps) {
                           <i className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${saved ? "bg-amber-500" : "bg-pink-500"}`} />
                           {p.annotateVersionId ? (
                             <input className="input min-w-0 flex-1 px-2 py-1 text-xs" placeholder="Label, e.g. Structure height" value={m.label ?? ""} onChange={(e) => setLabel(e.target.value)} />
-                          ) : <span className="min-w-0 flex-1 truncate text-xs text-gray-600">{m.label || (saved ? "Dimension" : "Your measurement")}</span>}
+                          ) : <span className="min-w-0 flex-1 truncate text-xs text-slate-600">{m.label || (saved ? "Dimension" : "Your measurement")}</span>}
                           <span className="shrink-0 text-xs font-semibold tabular-nums">{dist.toFixed(2)} m{dh > 0.05 && Math.abs(dh - dist) > 0.05 ? ` · ↕${dh.toFixed(2)}` : ""}</span>
                           {(!saved || p.annotateVersionId) && <button className="text-xs text-red-600" onClick={remove} title="Remove">✕</button>}
                         </li>
@@ -417,7 +417,7 @@ export function DesignViewer(p: DesignViewerProps) {
                   {p.annotateVersionId && (
                     <button className="btn-secondary mt-2 w-full" onClick={saveMeasures}>Save measurements for the customer</button>
                   )}
-                  {measureMsg && <p className="mt-1 text-xs text-gray-600">{measureMsg}</p>}
+                  {measureMsg && <p className="mt-1 text-xs text-slate-600">{measureMsg}</p>}
                 </div>
               )}
               {p.extra}
@@ -439,7 +439,7 @@ function LoadingOverlay({ done, error }: { done: boolean; error: string | null }
           <p className="text-sm text-red-700">Could not load the 3D model. Please check your connection and reload.<br /><span className="text-xs text-red-500">{error}</span></p>
         ) : (
           <>
-            <p className="text-sm font-medium text-gray-700">Loading 3D design…</p>
+            <p className="text-sm font-medium text-slate-700">Loading 3D design…</p>
             <div className="mt-2 h-2 rounded-full bg-white">
               <div className="h-2 rounded-full bg-brand-600 transition-all" style={{ width: `${Math.max(5, progress)}%` }} />
             </div>

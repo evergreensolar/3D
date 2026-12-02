@@ -19,11 +19,11 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
   return (
     <div>
       <div className="flex items-baseline justify-between">
-        <h3 className="text-sm font-semibold text-gray-900">Panel area in shade, by month</h3>
-        <span className="text-xs text-gray-500">9 AM – 4 PM</span>
+        <h3 className="text-sm font-semibold text-slate-900">Panel area in shade, by month</h3>
+        <span className="text-xs text-slate-500">9 AM – 4 PM</span>
       </div>
-      <p className="mt-0.5 text-xs text-gray-500">
-        Year average <b className="text-gray-900">{summary.annualPct}%</b>. Lower is better.
+      <p className="mt-0.5 text-xs text-slate-500">
+        Year average <b className="text-slate-900">{summary.annualPct}%</b>. Lower is better.
       </p>
       <div className="relative mt-2">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto select-none" role="img" aria-label="Bar chart of percentage of panel area shaded for each month">
@@ -67,7 +67,7 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
         </svg>
         {shown !== null && (
           <div
-            className="pointer-events-none absolute -top-1 rounded-lg bg-gray-900 px-2 py-1 text-xs text-white shadow"
+            className="pointer-events-none absolute -top-1 rounded-lg bg-slate-900 px-2 py-1 text-xs text-white shadow"
             style={{ left: `${Math.min(80, Math.max(20, ((L + shown * slot + slot / 2) / W) * 100))}%`, transform: "translateX(-50%)", whiteSpace: "nowrap" }}
           >
             {MONTHS[shown]}: <b>{summary.months[shown].shadedPct}%</b> shaded
@@ -75,10 +75,10 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
         )}
       </div>
       <details className="mt-2 text-xs">
-        <summary className="cursor-pointer text-gray-600">Show table by time of day</summary>
+        <summary className="cursor-pointer text-slate-600">Show table by time of day</summary>
         <div className="mt-2 overflow-x-auto">
           <table className="w-full text-right tabular-nums">
-            <thead className="text-gray-500">
+            <thead className="text-slate-500">
               <tr>
                 <th className="text-left font-medium pr-2">Month</th>
                 {summary.hours.filter(Number.isInteger).map((h) => <th key={h} className="font-medium px-1">{formatHour(h).replace(":00", "")}</th>)}
@@ -87,7 +87,7 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
             </thead>
             <tbody>
               {summary.matrix.map((row, mi) => (
-                <tr key={mi} className={mi % 2 ? "" : "bg-gray-50"}>
+                <tr key={mi} className={mi % 2 ? "" : "bg-slate-50"}>
                   <td className="text-left pr-2">{MONTHS[mi]}</td>
                   {summary.hours.map((h, k) => (Number.isInteger(h) ? <td key={k} className="px-1">{row[k]}</td> : null))}
                   <td className="pl-1 font-semibold">{summary.months[mi].shadedPct}</td>
@@ -96,7 +96,7 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-gray-500">{summary.method}</p>
+        <p className="mt-2 text-slate-500">{summary.method}</p>
       </details>
     </div>
   );

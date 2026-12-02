@@ -43,8 +43,8 @@ export function JitsiCall({ domain, room, displayName, joinUrl, onClose, floatin
     return () => { live = false; api?.dispose(); };
   }, [domain, room, displayName, onClose]);
   return (
-    <div className={`${floating ? "fixed" : "absolute"} z-[60] overflow-hidden rounded-xl bg-gray-900 shadow-2xl ring-1 ring-black/20 ${small ? "bottom-3 left-3 h-40 w-56" : floating ? "bottom-3 left-3 h-[380px] w-[520px] max-w-[95vw]" : "inset-x-2 top-2 h-[55%] sm:inset-auto sm:bottom-3 sm:left-3 sm:h-[340px] sm:w-[460px]"}`}>
-      <div className="flex items-center justify-between bg-gray-800 px-2 py-1 text-xs text-white">
+    <div className={`${floating ? "fixed" : "absolute"} z-[60] overflow-hidden rounded-xl bg-slate-900 shadow-2xl ring-1 ring-black/20 ${small ? "bottom-3 left-3 h-40 w-56" : floating ? "bottom-3 left-3 h-[380px] w-[520px] max-w-[95vw]" : "inset-x-2 top-2 h-[55%] sm:inset-auto sm:bottom-3 sm:left-3 sm:h-[340px] sm:w-[460px]"}`}>
+      <div className="flex items-center justify-between bg-slate-800 px-2 py-1 text-xs text-white">
         <span>🎥 Video call</span>
         <span className="flex gap-3">
           <a className="underline" href={joinUrl} target="_blank" rel="noreferrer">Open in new tab</a>

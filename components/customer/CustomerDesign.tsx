@@ -47,7 +47,7 @@ export function CustomerDesign({ viewer, token, versionId, versionNumber, consen
   }
 
   const topBar = (
-    <div className="space-y-2 border-b border-gray-200 bg-gray-50 p-3">
+    <div className="space-y-2 border-b border-slate-200 bg-slate-50 p-3">
       {approvedAt ? (
         <div className="rounded-xl bg-green-50 p-3 text-sm text-green-800 ring-1 ring-green-200">✅ <b>You approved Version {versionNumber}</b> on {formatIST(approvedAt)}. Thank you!</div>
       ) : (
@@ -58,20 +58,20 @@ export function CustomerDesign({ viewer, token, versionId, versionNumber, consen
       )}
       {meeting && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white p-2.5 text-sm ring-1 ring-violet-200">
-          <span className="min-w-0 flex-1">🎥 Meeting with <b>{meeting.designer}</b><br /><span className="text-xs text-gray-600">{formatIST(meeting.startsAt, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} IST</span></span>
+          <span className="min-w-0 flex-1">🎥 Meeting with <b>{meeting.designer}</b><br /><span className="text-xs text-slate-600">{formatIST(meeting.startsAt, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} IST</span></span>
           {meeting.joinable ? (
             <button className="btn-primary px-3 py-1.5" onClick={() => setCall(true)}>Join call</button>
-          ) : <span className="text-xs text-gray-500">Join opens 15 min before</span>}
+          ) : <span className="text-xs text-slate-500">Join opens 15 min before</span>}
           <button className="text-xs text-red-600" onClick={cancel}>Cancel</button>
         </div>
       )}
       {panel === "book" && (
-        <div className="rounded-xl bg-white p-3 ring-1 ring-gray-200">
+        <div className="rounded-xl bg-white p-3 ring-1 ring-slate-200">
           <p className="mb-2 text-sm font-semibold">Pick a time for a video call with our designer</p>
           <SlotPicker endpoint={`/api/p/${token}/slots`} onPick={book} busy={busy} />
         </div>
       )}
-      {msg && <p className="text-xs text-gray-700">{msg}</p>}
+      {msg && <p className="text-xs text-slate-700">{msg}</p>}
     </div>
   );
 

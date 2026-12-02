@@ -1,28 +1,160 @@
 @import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
 
+/* ============================================================================
+   Evergreen Solar — design tokens (one place for colour, type, radius, shadow,
+   motion). Colour meanings are fixed across every page:
+     sun (amber)  = solar / designs        navy   = emphasis, active, primary
+     money(green) = approvals / savings    energy (blue)  = kWp / generation
+     meet (purple)= meetings / schedule    alert  (rose)  = needs attention
+   ========================================================================== */
 @theme {
-  --color-brand-50: #f0fdf4;
-  --color-brand-100: #dcfce7;
-  --color-brand-500: #16a34a;
-  --color-brand-600: #15803d;
-  --color-brand-700: #166534;
-  --color-brand-900: #052e16;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* "brand" = deep navy emphasis (primary buttons, active states, links) */
+  --color-brand-50: #eef2fb;
+  --color-brand-100: #dde5f5;
+  --color-brand-200: #c3cfea;
+  --color-brand-500: #2d4a8a;
+  --color-brand-600: #0f1e45;
+  --color-brand-700: #0b1736;
+  --color-brand-900: #060e22;
+
+  --color-ink: #0f1e45;
+  --color-muted: #66728a;
+  --color-canvas: #f4f6f9;
+
+  --color-sun-50: #fff8e6;
+  --color-sun-100: #ffefc2;
+  --color-sun-300: #ffd35c;
+  --color-sun-400: #ffc233;
+  --color-sun-500: #f5a300;
+  --color-sun-600: #d98400;
+
+  --color-money-50: #ecfbf2;
+  --color-money-500: #16a34a;
+  --color-money-600: #12833d;
+  --color-energy-50: #edf4ff;
+  --color-energy-500: #3b82f6;
+  --color-energy-600: #2563eb;
+  --color-meet-50: #f4f0ff;
+  --color-meet-500: #8b5cf6;
+  --color-meet-600: #7c3aed;
+  --color-alert-50: #fff1f3;
+  --color-alert-500: #f43f5e;
+  --color-alert-600: #e11d48;
+
+  --radius-card: 24px;
+  --shadow-card: 0 10px 30px rgba(20, 30, 60, 0.06), 0 1px 2px rgba(20, 30, 60, 0.04);
+  --shadow-lift: 0 18px 42px rgba(20, 30, 60, 0.10), 0 2px 6px rgba(20, 30, 60, 0.05);
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 250ms;
+  --dur: 450ms;
+  --dur-slow: 700ms;
+  --stagger: 60ms;
 }
 
 html, body { height: 100%; }
-body { background: #f6f7f5; color: #111827; -webkit-tap-highlight-color: transparent; }
+body {
+  color: var(--color-ink);
+  background:
+    radial-gradient(1200px 600px at 8% -10%, rgba(255, 205, 90, 0.16), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(120, 160, 255, 0.10), transparent 60%),
+    var(--color-canvas);
+  background-attachment: fixed;
+  font-feature-settings: "ss01", "cv11";
+  -webkit-tap-highlight-color: transparent;
+}
+.num { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+:focus-visible { outline: 2px solid var(--color-energy-500); outline-offset: 2px; border-radius: 10px; }
 
-@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none; }
-@layer components {
-.btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }
-.btn-secondary { @apply btn bg-white text-gray-900 ring-1 ring-gray-300 hover:bg-gray-50; }
-.btn-ghost { @apply btn text-gray-700 hover:bg-gray-100; }
-.card { @apply rounded-2xl bg-white ring-1 ring-black/5 shadow-sm; }
-.label { @apply block text-sm font-medium text-gray-700 mb-1; }
-.input { @apply block w-full rounded-xl border-0 bg-white px-3 py-2.5 text-base text-gray-900 ring-1 ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-brand-500 outline-none; }
-.chip { @apply inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition whitespace-nowrap; }
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold whitespace-nowrap disabled:opacity-50 disabled:pointer-events-none;
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+  &:active { transform: scale(0.97); }
 }
 
-/* range sliders large enough for thumbs */
+@layer components {
+  .btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; box-shadow: 0 6px 16px rgba(15, 30, 69, 0.18); }
+  .btn-secondary { @apply btn bg-white text-ink ring-1 ring-black/8 hover:bg-slate-50; box-shadow: 0 2px 6px rgba(20, 30, 60, 0.05); }
+  .btn-ghost { @apply btn text-slate-600 hover:bg-slate-100; }
+  .btn-sun { @apply btn text-ink; background: linear-gradient(135deg, #ffd35c, #ffb020); box-shadow: 0 8px 20px rgba(245, 163, 0, 0.28); }
+
+  .card {
+    @apply bg-white;
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+    border: 1px solid rgba(15, 30, 69, 0.06);
+  }
+  .card-hover { transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+  .card-hover:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift); }
+
+  .label { @apply mb-1 block text-sm font-medium text-slate-600; }
+  .input {
+    @apply block w-full rounded-2xl border-0 bg-white px-3.5 py-2.5 text-base text-ink ring-1 ring-black/10 outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-energy-500;
+    transition: box-shadow var(--dur-fast) var(--ease);
+  }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap ring-1; transition: all var(--dur-fast) var(--ease); }
+  .eyebrow { @apply text-[11px] font-semibold uppercase text-slate-500; letter-spacing: 0.16em; }
+  .glass {
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(14px) saturate(1.4);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    box-shadow: 0 8px 24px rgba(20, 30, 60, 0.10);
+  }
+  .hero-sun {
+    background:
+      repeating-conic-gradient(from 200deg at 85% -10%, rgba(255, 255, 255, 0.10) 0deg 6deg, transparent 6deg 14deg),
+      linear-gradient(135deg, #ffd54a 0%, #ffb020 55%, #ff9a1f 100%);
+  }
+  .hero-navy {
+    background: radial-gradient(600px 300px at 90% 0%, rgba(80, 130, 255, 0.35), transparent 60%), linear-gradient(160deg, #13244f, #0b1736);
+  }
+  .stripes { background-image: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.45) 0 4px, transparent 4px 8px); }
+}
+
+/* ============================== motion =================================== */
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes sweep { from { stroke-dashoffset: var(--c); } }
+@keyframes liquid { from { transform: translateY(100%); } }
+@keyframes wave { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes breathe { 0%, 100% { opacity: 0.55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes flow { to { stroke-dashoffset: -40; } }
+@keyframes drift { from { transform: translateX(-12px); } to { transform: translateX(12px); } }
+@keyframes wobble { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@keyframes tip { from { opacity: 0; transform: translateY(4px) scale(0.96); } to { opacity: 1; transform: none; } }
+
+.page-in { animation: fade var(--dur) var(--ease) both; }
+.reveal { animation: rise var(--dur-slow) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--stagger)); }
+.pop-in { animation: pop var(--dur) var(--ease) both; animation-delay: calc(var(--i, 0) * 25ms + 200ms); }
+.bar-grow { transform-origin: bottom; animation: grow-y var(--dur-slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 55ms + 250ms); transform-box: fill-box; }
+.bar-grow-x { transform-origin: left; animation: grow-x var(--dur-slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 70ms + 250ms); }
+.line-draw { stroke-dasharray: var(--len, 1200); stroke-dashoffset: var(--len, 1200); animation: draw 1.4s var(--ease) 0.25s forwards; }
+.area-fade { animation: fade 0.9s var(--ease) 0.9s both; }
+.breathe { animation: breathe 3.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.flow { stroke-dasharray: 6 14; animation: flow 1.6s linear infinite; }
+.drift { animation: drift 9s ease-in-out infinite alternate; }
+.ring-sweep { animation: sweep 1.3s var(--ease) 0.3s both; }
+.liquid-rise { animation: liquid 1.6s var(--ease) 0.3s both; }
+.wave { animation: wave 4s linear infinite; }
+.tip-in { animation: tip var(--dur-fast) var(--ease) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  .line-draw { stroke-dashoffset: 0; }
+}
+
+/* sliders: glowing thumb */
 input[type="range"] { accent-color: var(--color-brand-600); height: 28px; width: 100%; }
+input[type="range"]::-webkit-slider-thumb { box-shadow: 0 0 0 6px rgba(255, 194, 51, 0.25); }

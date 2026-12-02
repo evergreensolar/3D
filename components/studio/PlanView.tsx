@@ -180,7 +180,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   };
 
   return (
-    <div ref={box} className={`absolute inset-0 select-none overflow-hidden bg-gray-300 ${cursor}`} style={{ touchAction: "none" }}
+    <div ref={box} className={`absolute inset-0 select-none overflow-hidden bg-slate-300 ${cursor}`} style={{ touchAction: "none" }}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       {tiles.map((t) => (
@@ -263,7 +263,7 @@ function ScaleBar({ scale, units }: { scale: number; units: "ft" | "m" }) {
   const nice = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => n >= target * 0.6) ?? 500;
   return (
     <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-white/90 px-2 py-1 text-[10px] font-medium">
-      <div className="h-1.5 border-x-2 border-b-2 border-gray-800" style={{ width: nice * unitM * scale }} />
+      <div className="h-1.5 border-x-2 border-b-2 border-slate-800" style={{ width: nice * unitM * scale }} />
       {nice} {units === "ft" ? "ft" : "m"}
     </div>
   );

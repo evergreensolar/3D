@@ -1,32 +1,41 @@
-import Link from "next/link";
 import { requireTeamUser } from "@/lib/auth/session";
 import { logout } from "@/app/login/actions";
-import { Logo } from "@/components/Logo";
+import { db } from "@/lib/db";
+import { TopNav, type NavItem } from "@/components/ui/TopNav";
+import { eventText } from "@/lib/projects";
+import { formatIST } from "@/lib/time";
 
 // Never pre-render team pages at build time (the database is configured at runtime via /setup).
 export const dynamic = "force-dynamic";
 
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTeamUser();
+  const [byStatus, events] = await Promise.all([
+    db.project.groupBy({ by: ["status"], _count: { _all: true } }),
+    db.projectEvent.findMany({ orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
+  ]);
+  const items: NavItem[] = [
+    { href: "/team", label: "Home", icon: "home" },
+    { href: "/team/projects", label: "Projects", icon: "folder" },
+    { href: "/team/calendar", label: "Calendar", icon: "calendar" },
+    { href: "/team/availability", label: "Hours", icon: "clock" },
+    ...(user.role === "ADMIN" ? [{ href: "/team/library", label: "Library", icon: "layers" }, { href: "/team/users", label: "Team", icon: "users" }] : []),
+  ];
   return (
     <div className="min-h-full">
-      <header className="sticky top-0 z-20 border-b border-gray-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-2.5">
-          <Link href="/team"><Logo className="text-sm" /></Link>
-          <span className="hidden rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 sm:inline">Design Portal</span>
-          <nav className="ml-auto flex items-center gap-1">
-            <Link href="/team" className="btn-ghost px-2 py-2 sm:px-3">Projects</Link>
-            <Link href="/team/calendar" className="btn-ghost px-2 py-2 sm:px-3">Calendar</Link>
-            <Link href="/team/availability" className="btn-ghost hidden px-3 py-2 sm:inline-flex">Availability</Link>
-            {user.role === "ADMIN" && <Link href="/team/library" className="btn-ghost hidden px-3 py-2 sm:inline-flex">Library</Link>}
-            {user.role === "ADMIN" && <Link href="/team/users" className="btn-ghost hidden px-3 py-2 sm:inline-flex">Team</Link>}
-            {user.role !== "SALES" && <Link href="/team/projects/new" className="btn-primary px-3 py-2">+ New</Link>}
-            <form action={logout}>
-              <button className="btn-ghost px-3 py-2" title={`${user.name} (${user.role.toLowerCase()})`}>Sign out</button>
-            </form>
-          </nav>
-        </div>
-      </header>
+      <TopNav
+        items={items}
+        user={{ name: user.name, role: user.role }}
+        logout={logout}
+        review={{
+          inReview: byStatus.filter((b) => ["SENT_TO_CUSTOMER", "COMMENTS_PENDING", "MEETING_BOOKED"].includes(b.status)).reduce((n, b) => n + b._count._all, 0),
+          approved: byStatus.find((b) => b.status === "APPROVED")?._count._all ?? 0,
+        }}
+        bell={events.map((e) => ({
+          id: e.id, at: e.createdAt.toISOString(), href: `/team/projects/${e.project.id}`,
+          text: eventText(e.type).text, sub: `${e.project.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
+        }))}
+      />
       {children}
     </div>
   );

@@ -50,20 +50,20 @@ export function CommentsPanel({ comments, team, locked, picking, pendingPoint, a
           {error && <p className="text-xs text-red-600">{error}</p>}
         </div>
       )}
-      <p className="text-xs text-gray-500">{comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"} · ${open} open` : "No comments yet."}</p>
+      <p className="text-xs text-slate-500">{comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"} · ${open} open` : "No comments yet."}</p>
       <ul className="space-y-3">
         {[...comments].reverse().map((c) => (
-          <li key={c.id} id={`c-${c.id}`} className={`rounded-xl p-3 ring-1 ${activeId === c.id ? "ring-2 ring-violet-500" : "ring-gray-200"} ${c.resolvedAt ? "opacity-70" : ""}`}>
+          <li key={c.id} id={`c-${c.id}`} className={`rounded-xl p-3 ring-1 ${activeId === c.id ? "ring-2 ring-violet-500" : "ring-slate-200"} ${c.resolvedAt ? "opacity-70" : ""}`}>
             <div className="flex items-start gap-2">
               {c.anchor ? (
-                <button onClick={() => onSelect(c.id)} className={`flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white ${c.resolvedAt ? "bg-gray-400" : "bg-violet-600"}`} title="Show on model">{c.n}</button>
-              ) : <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-gray-200 px-1 text-[11px]">💬</span>}
+                <button onClick={() => onSelect(c.id)} className={`flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white ${c.resolvedAt ? "bg-slate-400" : "bg-violet-600"}`} title="Show on model">{c.n}</button>
+              ) : <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 px-1 text-[11px]">💬</span>}
               <div className="min-w-0 flex-1">
-                <div className="text-xs text-gray-500"><b className="text-gray-800">{c.author}</b> · {formatIST(c.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}{c.resolvedAt ? " · ✓ resolved" : ""}</div>
+                <div className="text-xs text-slate-500"><b className="text-slate-800">{c.author}</b> · {formatIST(c.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}{c.resolvedAt ? " · ✓ resolved" : ""}</div>
                 <p className="mt-0.5 whitespace-pre-wrap text-sm">{c.body}</p>
                 {c.replies.map((r) => (
-                  <div key={r.id} className={`mt-2 rounded-lg p-2 text-sm ${r.fromCustomer ? "bg-gray-50" : "bg-brand-50"}`}>
-                    <div className="text-xs text-gray-500"><b className="text-gray-800">{r.author}</b> · {formatIST(r.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div>
+                  <div key={r.id} className={`mt-2 rounded-lg p-2 text-sm ${r.fromCustomer ? "bg-slate-50" : "bg-brand-50"}`}>
+                    <div className="text-xs text-slate-500"><b className="text-slate-800">{r.author}</b> · {formatIST(r.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div>
                     <p className="whitespace-pre-wrap">{r.body}</p>
                   </div>
                 ))}

@@ -72,16 +72,16 @@ export function AvailabilityForm({ userId, slotMinutes, weekly, leave }: {
         </div>
         <button className="btn-secondary mt-3" disabled={!lv.date} onClick={addLeave}>Add leave</button>
         <ul className="mt-3 space-y-1 text-sm">
-          {leave.length === 0 && <li className="text-gray-500">No leave planned.</li>}
+          {leave.length === 0 && <li className="text-slate-500">No leave planned.</li>}
           {leave.map((l) => (
-            <li key={l.id} className="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-1.5">
+            <li key={l.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5">
               <span>{l.label}</span>
               <button className="text-xs text-red-600" onClick={async () => { await fetch(`/api/team/timeoff/${l.id}`, { method: "DELETE" }); router.refresh(); }}>Remove</button>
             </li>
           ))}
         </ul>
       </section>
-      {msg && <p className="text-sm text-gray-700">{msg}</p>}
+      {msg && <p className="text-sm text-slate-700">{msg}</p>}
     </div>
   );
 }

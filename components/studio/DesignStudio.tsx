@@ -133,35 +133,35 @@ export function DesignStudio(p: {
 
   return (
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
-      <div className="relative min-h-[55vh] flex-1 overflow-hidden bg-gray-200">
+      <div className="relative min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
         {view === "2d"
           ? <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} />
           : <Preview3D d={d} metas={metas} />}
         <div className="absolute left-3 top-3 z-10 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5">
           {(["2d", "3d"] as const).map((v) => (
-            <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === v ? "bg-brand-600 text-white" : "text-gray-700"}`}>{v === "2d" ? "Plan" : "3D view"}</button>
+            <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "2d" ? "Plan" : "3D view"}</button>
           ))}
           {view === "2d" && (
             <>
-              <span className="mx-1 w-px bg-gray-200" />
-              <button onClick={() => setTool(tool === "measure" ? "select" : "measure")} className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tool === "measure" ? "bg-pink-600 text-white" : "text-gray-700"}`}>📏 Measure</button>
-              <label className="flex items-center gap-1 px-2 text-xs text-gray-700">Map
+              <span className="mx-1 w-px bg-slate-200" />
+              <button onClick={() => setTool(tool === "measure" ? "select" : "measure")} className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tool === "measure" ? "bg-pink-600 text-white" : "text-slate-700"}`}>📏 Measure</button>
+              <label className="flex items-center gap-1 px-2 text-xs text-slate-700">Map
                 <input type="range" min={0} max={1} step={0.1} value={satellite} onChange={(e) => setSatellite(Number(e.target.value))} className="h-4 w-16" />
               </label>
             </>
           )}
         </div>
         {view === "2d" && hint && (
-          <div className="absolute left-1/2 top-14 z-10 max-w-[90%] -translate-x-1/2 rounded-xl bg-gray-900/90 px-3 py-2 text-xs text-white shadow">
+          <div className="absolute left-1/2 top-14 z-10 max-w-[90%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
             {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
           </div>
         )}
         {view === "2d" && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
       </div>
 
-      <aside className="flex max-h-[45vh] w-full flex-col border-t border-gray-200 bg-white lg:max-h-none lg:w-[400px] lg:border-l lg:border-t-0">
-        <div className="border-b border-gray-100 p-3">
-          <div className="text-xs text-gray-500"><Link href={`/team/projects/${p.projectId}`} className="hover:underline">{p.projectCode}</Link> · {p.customerName}</div>
+      <aside className="flex max-h-[45vh] w-full flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-[400px] lg:border-l lg:border-t-0">
+        <div className="border-b border-slate-100 p-3">
+          <div className="text-xs text-slate-500"><Link href={`/team/projects/${p.projectId}`} className="hover:underline">{p.projectCode}</Link> · {p.customerName}</div>
           <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
             <Stat label="Panels" value={String(stats.panels)} />
             <Stat label="System" value={`${stats.kwp.toFixed(2)} kWp`} />
@@ -169,9 +169,9 @@ export function DesignStudio(p: {
             <Stat label="Warnings" value={String(warnings)} bad={warnings > 0} />
           </div>
         </div>
-        <div className="flex border-b border-gray-200 px-1 text-xs sm:text-sm">
+        <div className="flex border-b border-slate-200 px-1 text-xs sm:text-sm">
           {([["roof", "Roof"], ["structures", "Structures"], ["obstacles", "Obstructions"], ["inverter", "Inverter"]] as [Tab, string][]).map(([t, l]) => (
-            <button key={t} onClick={() => setTab(t)} className={`-mb-px flex-1 border-b-2 px-1 py-2.5 font-semibold ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-gray-500"}`}>{l}</button>
+            <button key={t} onClick={() => setTab(t)} className={`-mb-px flex-1 border-b-2 px-1 py-2.5 font-semibold ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500"}`}>{l}</button>
           ))}
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
@@ -183,7 +183,7 @@ export function DesignStudio(p: {
           {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} />}
         </div>
-        <div className="border-t border-gray-100 p-3">
+        <div className="border-t border-slate-100 p-3">
           {error && <p className="mb-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{error}</p>}
           {warnings > 0 && <p className="mb-2 text-xs text-red-700">⚠ {warnings} structure(s) outside the roof or on an obstruction.</p>}
           <button className="btn-primary w-full py-3" disabled={!!saving} onClick={save}>{saving ?? `Save design (${stats.panels} panels, ${stats.kwp.toFixed(2)} kWp)`}</button>
@@ -196,7 +196,7 @@ export function DesignStudio(p: {
 // ---------------------------------------------------------------- small inputs
 
 function Stat({ label, value, bad }: { label: string; value: string; bad?: boolean }) {
-  return <div className={`rounded-lg px-1 py-1.5 ${bad ? "bg-red-50 text-red-700" : "bg-brand-50"}`}><div className="text-[10px] text-gray-500">{label}</div><div className="text-xs font-semibold tabular-nums sm:text-sm">{value}</div></div>;
+  return <div className={`rounded-lg px-1 py-1.5 ${bad ? "bg-red-50 text-red-700" : "bg-brand-50"}`}><div className="text-[10px] text-slate-500">{label}</div><div className="text-xs font-semibold tabular-nums sm:text-sm">{value}</div></div>;
 }
 
 function Num({ label, value, onChange, step, min, max }: { label: string; value: number; onChange: (v: number) => void; step: number; min: number; max: number }) {
@@ -204,7 +204,7 @@ function Num({ label, value, onChange, step, min, max }: { label: string; value:
   useEffect(() => setText(String(value)), [value]);
   return (
     <label className="block">
-      <span className="mb-1 block text-[11px] font-medium text-gray-600">{label}</span>
+      <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>
       <input className="input px-2 py-1.5 text-sm" inputMode="decimal" type="number" step={step} min={min} max={max} value={text}
         onChange={(e) => { setText(e.target.value); const v = parseFloat(e.target.value); if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v))); }} />
     </label>
@@ -219,7 +219,7 @@ function Len({ label, value, units, onChange }: { label?: string; value: number;
   const commit = () => { const m = parseLen(text, units); if (m && m > 0) onChange(m); else setBad(true); };
   return (
     <label className="block">
-      {label && <span className="mb-1 block text-[11px] font-medium text-gray-600">{label}</span>}
+      {label && <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>}
       <input className={`input px-2 py-1.5 text-sm ${bad ? "ring-red-400" : ""}`} value={text} placeholder={units === "ft" ? `40' 6"` : "12.3"}
         onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
     </label>
@@ -229,7 +229,7 @@ function Len({ label, value, units, onChange }: { label?: string; value: number;
 function Stepper({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
   return (
     <div>
-      <span className="mb-1 block text-[11px] font-medium text-gray-600">{label}</span>
+      <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>
       <div className="flex items-center gap-1">
         <button className="btn-secondary h-8 w-8 p-0" disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
         <span className="w-8 text-center font-semibold tabular-nums">{value}</span>
@@ -267,15 +267,15 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
   return (
     <>
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-gray-600">Units</span>
+        <span className="text-xs font-semibold text-slate-600">Units</span>
         <div className="flex gap-1">
           {(["ft", "m"] as const).map((x) => (
-            <button key={x} onClick={() => update((q) => { q.units = x; return q; })} className={`chip ${u === x ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-gray-700 ring-gray-300"}`}>{x === "ft" ? "Feet & inches" : "Metres"}</button>
+            <button key={x} onClick={() => update((q) => { q.units = x; return q; })} className={`chip ${u === x ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`}>{x === "ft" ? "Feet & inches" : "Metres"}</button>
           ))}
         </div>
       </div>
 
-      <details className="rounded-xl p-3 ring-1 ring-gray-200" open={!d.building.outline.length}>
+      <details className="rounded-xl p-3 ring-1 ring-slate-200" open={!d.building.outline.length}>
         <summary className="cursor-pointer font-semibold">▭ Rectangle roof</summary>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <Len label="East–west length" value={rw} units={u} onChange={setRw} />
@@ -284,13 +284,13 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
         <button className="btn-secondary mt-2 w-full" onClick={() => setOutline(rectangle(rw, rd))}>Draw rectangle</button>
       </details>
 
-      <details className="rounded-xl p-3 ring-1 ring-gray-200">
+      <details className="rounded-xl p-3 ring-1 ring-slate-200">
         <summary className="cursor-pointer font-semibold">↳ Site survey: walk the edges</summary>
-        <p className="mt-1 text-xs text-gray-500">Start at any corner and enter each side in order: direction and length. The last side closes the roof automatically.</p>
+        <p className="mt-1 text-xs text-slate-500">Start at any corner and enter each side in order: direction and length. The last side closes the roof automatically.</p>
         <ol className="mt-2 space-y-1.5">
           {steps.map((s, i) => (
             <li key={i} className="grid grid-cols-[20px_88px_1fr_24px] items-center gap-1.5">
-              <span className="text-xs text-gray-400">{i + 1}.</span>
+              <span className="text-xs text-slate-400">{i + 1}.</span>
               <select className="input px-1.5 py-1.5 text-sm" value={DIRS.find(([, b]) => b === s.bearing) ? s.bearing : -1}
                 onChange={(e) => setSteps(steps.map((x, k) => (k === i ? { ...x, bearing: Number(e.target.value) } : x)))}>
                 {DIRS.map(([n, b]) => <option key={n} value={b}>{bearingLong(b)}</option>)}
@@ -302,12 +302,12 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
         </ol>
         <div className="mt-2 flex items-center justify-between text-xs">
           <button className="font-semibold text-brand-700" onClick={() => setSteps([...steps, { bearing: ((steps[steps.length - 1]?.bearing ?? 0) + 90) % 360, length: 3 }])}>+ Add side</button>
-          <span className="text-gray-500">Closing side: {gap > 0.005 ? `${bearingLong(bearingOf(walked[0][0] - walked[walked.length - 1][0], walked[0][1] - walked[walked.length - 1][1]))} ${fmtLen(gap, u)}` : "closed ✓"}</span>
+          <span className="text-slate-500">Closing side: {gap > 0.005 ? `${bearingLong(bearingOf(walked[0][0] - walked[walked.length - 1][0], walked[0][1] - walked[walked.length - 1][1]))} ${fmtLen(gap, u)}` : "closed ✓"}</span>
         </div>
         <button className="btn-secondary mt-2 w-full" disabled={steps.length < 2} onClick={() => setOutline(centre(walked))}>Draw from survey</button>
       </details>
 
-      <details className="rounded-xl p-3 ring-1 ring-gray-200">
+      <details className="rounded-xl p-3 ring-1 ring-slate-200">
         <summary className="cursor-pointer font-semibold">✎ Trace on the satellite map</summary>
         <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap sides to N/S/E/W</label>
         <button className="btn-secondary mt-2 w-full" onClick={() => { update((x) => { x.building.outline = []; return x; }); setTool("outline"); }}>{tool === "outline" ? "Tracing… (click corners)" : "Start tracing"}</button>
@@ -316,19 +316,19 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
       {edges.length >= 3 && (
         <div className="rounded-xl p-3 ring-1 ring-brand-200">
           <div className="font-semibold">Sides of the roof</div>
-          <p className="text-xs text-gray-500">{isRectangle(d.building.outline) ? "Rectangle: changing a side also changes the opposite side." : "Change a length to match your survey; the following corners move with it."}</p>
+          <p className="text-xs text-slate-500">{isRectangle(d.building.outline) ? "Rectangle: changing a side also changes the opposite side." : "Change a length to match your survey; the following corners move with it."}</p>
           <ul className="mt-2 space-y-1.5">
             {edges.map((e) => (
               <li key={e.i} className="grid grid-cols-[1fr_110px] items-center gap-2">
-                <span className="text-xs"><b>{bearingLong(e.side)}</b> side <span className="text-gray-400">({bearingName(e.bearing)}-running)</span></span>
+                <span className="text-xs"><b>{bearingLong(e.side)}</b> side <span className="text-slate-400">({bearingName(e.bearing)}-running)</span></span>
                 {e.i < edges.length - 1 || isRectangle(d.building.outline)
                   ? <Len value={e.length} units={u} onChange={(m) => update((x) => { x.building.outline = setSideLength(x.building.outline, e.i, m); return x; })} />
-                  : <span className="text-right text-xs font-semibold">{fmtLen(e.length, u)} <span className="font-normal text-gray-400">(closing)</span></span>}
+                  : <span className="text-right text-xs font-semibold">{fmtLen(e.length, u)} <span className="font-normal text-slate-400">(closing)</span></span>}
               </li>
             ))}
           </ul>
           <div className="mt-3">
-            <div className="text-[11px] font-medium text-gray-600">Line up with the satellite photo</div>
+            <div className="text-[11px] font-medium text-slate-600">Line up with the satellite photo</div>
             <div className="mt-1 flex flex-wrap gap-1">
               {([["←", -0.25, 0], ["→", 0.25, 0], ["↑", 0, -0.25], ["↓", 0, 0.25]] as const).map(([l, dx, dz]) => <button key={l} className="btn-secondary h-8 w-8 p-0" onClick={() => shift(dx, dz)}>{l}</button>)}
               <button className="btn-secondary h-8 px-2 text-xs" onClick={() => rotate(-1)}>⟲ 1°</button>
@@ -345,18 +345,18 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
         <Len label="Floor height" value={d.building.floorHeight} units={u} onChange={(m) => update((x) => { x.building.floorHeight = m; return x; })} />
         <Len label="Parapet height" value={Math.max(0.01, d.building.parapet)} units={u} onChange={(m) => update((x) => { x.building.parapet = m; return x; })} />
       </div>
-      <p className="text-xs text-gray-500">Roof level {fmtLen(roofHeight(d), u)} above ground.</p>
+      <p className="text-xs text-slate-500">Roof level {fmtLen(roofHeight(d), u)} above ground.</p>
 
-      <div className="rounded-xl p-3 ring-1 ring-gray-200">
+      <div className="rounded-xl p-3 ring-1 ring-slate-200">
         <div className="font-semibold">Roof type</div>
         <div className="mt-2 flex gap-1">
-          <button className={`chip ${d.building.roof.type === "flat" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-gray-700 ring-gray-300"}`} onClick={() => update((x) => { x.building.roof = { type: "flat" }; return x; })}>Flat (RCC)</button>
-          <button className={`chip ${d.building.roof.type === "mono" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-gray-700 ring-gray-300"}`} onClick={() => update((x) => { x.building.roof = { type: "mono", slopeDeg: 10, downBearing: 180 }; return x; })}>Sloped (tin shed)</button>
+          <button className={`chip ${d.building.roof.type === "flat" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`} onClick={() => update((x) => { x.building.roof = { type: "flat" }; return x; })}>Flat (RCC)</button>
+          <button className={`chip ${d.building.roof.type === "mono" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`} onClick={() => update((x) => { x.building.roof = { type: "mono", slopeDeg: 10, downBearing: 180 }; return x; })}>Sloped (tin shed)</button>
         </div>
         {d.building.roof.type === "mono" && (
           <div className="mt-2 grid grid-cols-2 gap-2">
             <Num label="Slope (°)" value={d.building.roof.slopeDeg} step={1} min={1} max={45} onChange={(v) => update((x) => { if (x.building.roof.type === "mono") x.building.roof.slopeDeg = v; return x; })} />
-            <label className="block"><span className="mb-1 block text-[11px] font-medium text-gray-600">Slopes down towards</span>
+            <label className="block"><span className="mb-1 block text-[11px] font-medium text-slate-600">Slopes down towards</span>
               <select className="input px-2 py-1.5 text-sm" value={d.building.roof.downBearing} onChange={(e) => update((x) => { if (x.building.roof.type === "mono") x.building.roof.downBearing = Number(e.target.value); return x; })}>
                 {DIRS.map(([n, b]) => <option key={n} value={b}>{bearingLong(b)}</option>)}
               </select>
@@ -393,30 +393,30 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
           <span className="font-semibold">Add a structure</span>
           {isAdmin && <Link href="/team/library" className="text-xs font-semibold text-brand-700">Manage library →</Link>}
         </div>
-        <p className="mb-2 text-xs text-gray-500">Drag onto the roof, or click then click the roof.</p>
+        <p className="mb-2 text-xs text-slate-500">Drag onto the roof, or click then click the roof.</p>
         <div className="grid grid-cols-2 gap-2">
-          <div {...dragProps("param")} className={`cursor-grab rounded-xl p-2 text-xs ring-1 ${tool === "place:block:param" ? "ring-2 ring-brand-500" : "ring-gray-200"} hover:bg-gray-50`}>
+          <div {...dragProps("param")} className={`cursor-grab rounded-xl p-2 text-xs ring-1 ${tool === "place:block:param" ? "ring-2 ring-brand-500" : "ring-slate-200"} hover:bg-slate-50`}>
             <div className="flex h-16 items-center justify-center rounded-lg bg-blue-50 text-2xl">▦</div>
             <div className="mt-1 font-semibold">Adjustable structure</div>
-            <div className="text-gray-500">rows × columns, any Wp</div>
+            <div className="text-slate-500">rows × columns, any Wp</div>
           </div>
           {templates.map((t) => (
-            <div key={t.id} {...dragProps(t.id)} className={`cursor-grab rounded-xl p-2 text-xs ring-1 ${tool === `place:block:${t.id}` ? "ring-2 ring-brand-500" : "ring-gray-200"} hover:bg-gray-50`}>
+            <div key={t.id} {...dragProps(t.id)} className={`cursor-grab rounded-xl p-2 text-xs ring-1 ${tool === `place:block:${t.id}` ? "ring-2 ring-brand-500" : "ring-slate-200"} hover:bg-slate-50`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {t.thumbUrl ? <img src={t.thumbUrl} alt="" draggable={false} className="h-16 w-full rounded-lg object-cover" /> : <div className="h-16 rounded-lg bg-gray-100" />}
+              {t.thumbUrl ? <img src={t.thumbUrl} alt="" draggable={false} className="h-16 w-full rounded-lg object-cover" /> : <div className="h-16 rounded-lg bg-slate-100" />}
               <div className="mt-1 font-semibold leading-tight">{t.name}</div>
-              <div className="text-gray-500">{t.panelCount} × {t.wp} Wp = {((t.panelCount * t.wp) / 1000).toFixed(2)} kWp</div>
+              <div className="text-slate-500">{t.panelCount} × {t.wp} Wp = {((t.panelCount * t.wp) / 1000).toFixed(2)} kWp</div>
             </div>
           ))}
         </div>
-        {templates.length === 0 && <p className="mt-2 text-xs text-gray-500">No ready-made structures yet{isAdmin ? " — add them in the library." : "."}</p>}
+        {templates.length === 0 && <p className="mt-2 text-xs text-slate-500">No ready-made structures yet{isAdmin ? " — add them in the library." : "."}</p>}
       </div>
 
       {selBlock && (
         <div className="space-y-3 rounded-xl p-3 ring-2 ring-orange-300">
           <div className="flex items-center justify-between">
             <span className="font-semibold">{selBlock.kind === "param" ? `Structure ${selBlock.rows} × ${selBlock.cols}` : metas[selBlock.templateId]?.name ?? "Structure"}</span>
-            <span className="text-xs text-gray-600">{blockStats(selBlock, metas).panels} panels · {blockStats(selBlock, metas).kwp.toFixed(2)} kWp</span>
+            <span className="text-xs text-slate-600">{blockStats(selBlock, metas).panels} panels · {blockStats(selBlock, metas).kwp.toFixed(2)} kWp</span>
           </div>
           {blockIssues(d, selBlock, metas).map((w) => <p key={w} className="rounded-lg bg-red-50 p-1.5 text-xs text-red-700">⚠ {w}</p>)}
           {selBlock.kind === "param" ? (
@@ -434,7 +434,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
                 <Len label="Gap between rows" value={Math.max(0.01, selBlock.rowGap)} units={u} onChange={(m) => setBlock(selBlock.id, { rowGap: m })} />
               </div>
               <div>
-                <span className="mb-1 block text-[11px] font-medium text-gray-600">Panels face: {bearingLong(selBlock.facing)} ({Math.round(selBlock.facing)}°)</span>
+                <span className="mb-1 block text-[11px] font-medium text-slate-600">Panels face: {bearingLong(selBlock.facing)} ({Math.round(selBlock.facing)}°)</span>
                 <div className="flex flex-wrap gap-1">
                   {([["S", 180], ["E", 90], ["W", 270], ["N", 0]] as const).map(([n, b]) => <button key={n} className="btn-secondary h-8 px-2.5 text-xs" onClick={() => setBlock(selBlock.id, { facing: b })}>{n}</button>)}
                   <button className="btn-secondary h-8 px-2 text-xs" onClick={() => setBlock(selBlock.id, { facing: (selBlock.facing + 355) % 360 })}>⟲ 5°</button>
@@ -445,21 +445,21 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               {d.building.roof.type === "mono" && (
                 <button className="btn-secondary w-full text-xs" onClick={() => d.building.roof.type === "mono" && setBlock(selBlock.id, { tilt: d.building.roof.slopeDeg, facing: d.building.roof.downBearing, height: 0.12, rowGap: 0.02 })}>Flush on the sloped roof</button>
               )}
-              <p className="text-xs text-gray-500">Click a panel (when the structure is selected) to remove it; click again to put it back.</p>
+              <p className="text-xs text-slate-500">Click a panel (when the structure is selected) to remove it; click again to put it back.</p>
               {selBlock.removed.length > 0 && <button className="text-xs font-semibold text-brand-700" onClick={() => setBlock(selBlock.id, { removed: [] })}>Restore {selBlock.removed.length} removed panel(s)</button>}
             </>
           ) : (
             <>
               <Stepper label="Copies side by side" value={selBlock.repeat} min={1} max={20} onChange={(v) => setBlock(selBlock.id, { repeat: v })} />
               <div>
-                <span className="mb-1 block text-[11px] font-medium text-gray-600">Rotate ({Math.round(selBlock.rot)}°)</span>
+                <span className="mb-1 block text-[11px] font-medium text-slate-600">Rotate ({Math.round(selBlock.rot)}°)</span>
                 <div className="flex flex-wrap gap-1">
                   {[-90, -15, -5, 5, 15, 90].map((r) => <button key={r} className="btn-secondary h-8 px-2 text-xs" onClick={() => setBlock(selBlock.id, { rot: (selBlock.rot + r + 360) % 360 })}>{r > 0 ? `⟳ ${r}°` : `⟲ ${-r}°`}</button>)}
                 </div>
               </div>
             </>
           )}
-          <p className="text-[11px] text-gray-500">Drag to move · arrow keys nudge (Shift = bigger steps) · Delete removes.</p>
+          <p className="text-[11px] text-slate-500">Drag to move · arrow keys nudge (Shift = bigger steps) · Delete removes.</p>
           <div className="flex gap-2">
             <button className="btn-secondary flex-1" onClick={() => dup(selBlock)}>⧉ Duplicate</button>
             <button className="btn-ghost flex-1 text-red-700" onClick={() => del(selBlock)}>Delete</button>
@@ -467,7 +467,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
         </div>
       )}
 
-      <details className="rounded-xl p-3 ring-1 ring-gray-200">
+      <details className="rounded-xl p-3 ring-1 ring-slate-200">
         <summary className="cursor-pointer font-semibold">⚡ Fill the roof automatically</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">
           <Num label="Panel Wp" value={a.wp} step={5} min={100} max={1000} onChange={(v) => setA("wp", v)} />
@@ -491,9 +491,9 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               const bad = blockIssues(d, b, metas).length > 0;
               return (
                 <li key={b.id}>
-                  <button className={`flex w-full justify-between rounded-lg px-2 py-1.5 text-left text-xs ${selBlock?.id === b.id ? "bg-orange-50" : "hover:bg-gray-50"}`} onClick={() => setSel({ kind: "block", id: b.id })}>
+                  <button className={`flex w-full justify-between rounded-lg px-2 py-1.5 text-left text-xs ${selBlock?.id === b.id ? "bg-orange-50" : "hover:bg-slate-50"}`} onClick={() => setSel({ kind: "block", id: b.id })}>
                     <span>{i + 1}. {b.kind === "param" ? `Structure ${b.rows}×${b.cols}` : metas[b.templateId]?.name ?? "Missing template"}{b.kind === "library" && b.repeat > 1 ? ` ×${b.repeat}` : ""}{bad ? " ⚠" : ""}</span>
-                    <span className="tabular-nums text-gray-600">{s.panels} × {s.wp} Wp</span>
+                    <span className="tabular-nums text-slate-600">{s.panels} × {s.wp} Wp</span>
                   </button>
                 </li>
               );
@@ -514,7 +514,7 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool }: {
   const u = d.units;
   return (
     <>
-      <p className="text-xs text-gray-500">Add everything that can cast shade. Click a button, then click the map. Drag to move.</p>
+      <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the map. Drag to move.</p>
       <div className="grid grid-cols-2 gap-2">
         {(Object.keys(OBSTACLE_PRESETS) as ObstacleKind[]).map((k) => (
           <button key={k} className={`btn-secondary px-2 py-2 text-xs ${tool === `place:obstacle:${k}` ? "ring-2 ring-brand-500" : ""}`} onClick={() => setTool(`place:obstacle:${k}`)}>+ {OBSTACLE_PRESETS[k].name}</button>
@@ -529,14 +529,14 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool }: {
             <Len label="Height" value={sel.h} units={u} onChange={(m) => setObstacle(sel.id, { h: m })} />
             <Num label="Rotate (°)" value={sel.rot} step={5} min={-180} max={180} onChange={(v) => setObstacle(sel.id, { rot: v })} />
           </div>
-          <label className="flex items-center gap-2 text-xs text-gray-700">
+          <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={sel.onRoof} onChange={(e) => setObstacle(sel.id, { onRoof: e.target.checked })} />
             Stands on the roof (untick if it stands on the ground)
           </label>
           <button className="btn-ghost w-full text-red-700" onClick={() => { update((x) => { x.obstacles = x.obstacles.filter((o) => o.id !== sel.id); return x; }); setSel(null); }}>Delete</button>
         </div>
       ) : (
-        <ul className="space-y-1 text-xs text-gray-600">
+        <ul className="space-y-1 text-xs text-slate-600">
           {d.obstacles.length === 0 && <li>No obstructions yet.</li>}
           {d.obstacles.map((o) => <li key={o.id}><button className="hover:underline" onClick={() => setSel({ kind: "obstacle", id: o.id })}>{o.name}</button> · {fmtLen(o.h, u)} {o.onRoof ? "on roof" : "from ground"}</li>)}
         </ul>
@@ -570,7 +570,7 @@ function Preview3D({ d, metas }: { d: Design; metas: Record<string, TemplateMeta
   const [lib, setLib] = useState<LibraryModels | null>(null);
   useEffect(() => { let live = true; libraryFor(d, metas).then((l) => live && setLib(l)).catch(() => live && setLib({})); return () => { live = false; }; }, [d, metas]);
   const scene = useMemo(() => (lib ? buildDesignScene(d, lib) : null), [d, lib]);
-  if (!scene) return <div className="flex h-full items-center justify-center text-sm text-gray-600">Loading structures…</div>;
+  if (!scene) return <div className="flex h-full items-center justify-center text-sm text-slate-600">Loading structures…</div>;
   const box = new THREE.Box3().setFromObject(scene);
   const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
   const r = box.isEmpty() ? 20 : Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);

@@ -227,7 +227,7 @@ function Pins({ pins, onClick }: { pins: Pin[]; onClick?: (id: string) => void }
         <Html key={p.id} position={p.point} zIndexRange={[25, 0]} style={{ transform: "translate(-50%, -100%)" }}>
           <button
             onClick={() => onClick?.(p.id)}
-            className={`flex h-7 min-w-7 items-center justify-center rounded-full rounded-bl-none px-1.5 text-xs font-bold text-white shadow-md ring-2 ring-white ${p.resolved ? "bg-gray-400" : "bg-violet-600"} ${p.active ? "scale-125" : ""}`}
+            className={`flex h-7 min-w-7 items-center justify-center rounded-full rounded-bl-none px-1.5 text-xs font-bold text-white shadow-md ring-2 ring-white ${p.resolved ? "bg-slate-400" : "bg-violet-600"} ${p.active ? "scale-125" : ""}`}
             title={`Comment ${p.n}`}
           >{p.n}</button>
         </Html>

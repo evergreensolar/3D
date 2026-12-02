@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/ui/kit";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
@@ -13,9 +14,9 @@ export default async function EditProjectPage({ params }: { params: Promise<{ id
   if (!p) notFound();
   const s = (x: unknown) => (x === null || x === undefined ? "" : String(x));
   return (
-    <main className="mx-auto max-w-3xl p-4">
-      <h1 className="mb-1 text-xl font-semibold">Edit {p.code}</h1>
-      <p className="mb-4 text-sm text-gray-500">Changing the location, north rotation or panel rating re-processes the latest version (new shading and PDF).</p>
+    <main className="mx-auto max-w-3xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <PageHeader eyebrow={[p.code, "Edit details"]} title={p.customerName} sentence="Changing the location, north rotation or panel rating re-processes the latest version, with new shading and a new PDF." />
+      <div className="mt-8" />
       <ProjectForm
         mode="edit" projectId={p.id} designers={await listDesigners()}
         initial={{

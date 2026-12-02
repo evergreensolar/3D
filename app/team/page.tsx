@@ -1,123 +1,266 @@
 import Link from "next/link";
-import type { Prisma, ProjectStatus } from "@prisma/client";
+import type { ProjectStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
-import { STATUS_LABEL, STATUS_STYLE, VERSION_STATUS_LABEL } from "@/lib/projects";
-import { formatIST, istDate } from "@/lib/time";
-import { kwLabel } from "@/lib/details";
+import { STATUS_LABEL, STATUS_STYLE, STATUS_TONE, eventText } from "@/lib/projects";
+import { formatIST, MONTHS, IST_OFFSET_MIN } from "@/lib/time";
+import { HeroScene } from "@/components/home/HeroScene";
+import { ClockChip, AutoRefresh } from "@/components/home/live";
+import { greetingFor } from "@/lib/greeting";
+import type { EnergyEstimate } from "@/lib/energy/model";
+import { PageHeader, StatStrip, CardHead, Chip, Progress, rv } from "@/components/ui/kit";
+import { IconTile, Icon } from "@/components/ui/Icon";
+import { Bars, Ring, AreaNow } from "@/components/ui/charts";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Projects" };
+export const metadata = { title: "Home" };
 
 const ORDER: ProjectStatus[] = ["UPLOADED", "SENT_TO_CUSTOMER", "COMMENTS_PENDING", "MEETING_BOOKED", "REVISED", "APPROVED"];
 
-export default async function ProjectsPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; designer?: string; from?: string; to?: string }> }) {
+function ago(d: Date, now: number) {
+  const m = Math.round((now - d.getTime()) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const days = Math.round(h / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+const istYm = (d: Date) => { const s = new Date(d.getTime() + IST_OFFSET_MIN * 60000); return { y: s.getUTCFullYear(), m: s.getUTCMonth() }; };
+
+export default async function HomePage() {
   const user = await requireTeamUser();
-  const { q, status, designer, from, to } = await searchParams;
-  const base: Prisma.ProjectWhereInput = {};
-  if (designer) base.designerId = designer === "none" ? null : designer;
-  const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split("-").map(Number) : null);
-  const f = ymd(from), t = ymd(to);
-  if (f || t) base.createdAt = { ...(f ? { gte: istDate(f[0], f[1], f[2], 0) } : {}), ...(t ? { lt: istDate(t[0], t[1], t[2], 24) } : {}) };
-  if (q) {
-    // MySQL collation (utf8mb4_unicode_ci) is already case-insensitive.
-    base.OR = [
-      { customerName: { contains: q } }, { code: { contains: q } },
-      { customerMobile: { contains: q.replace(/\D/g, "") || q } }, { address: { contains: q } },
-    ];
-  }
-  const where: Prisma.ProjectWhereInput = { ...base, ...(status && status in STATUS_LABEL ? { status: status as ProjectStatus } : {}) };
-  const [projects, counts, designers, upcoming] = await Promise.all([
-    db.project.findMany({
-      where, orderBy: { updatedAt: "desc" }, take: 300,
-      include: { designer: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1 }, _count: { select: { comments: { where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" } } } } },
-    }),
-    db.project.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
-    db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+  const now = new Date();
+  const nowMs = now.getTime();
+  const weekEnd = new Date(nowMs + 7 * 86400000);
+  const mine = user.role === "DESIGNER" ? { designerId: user.id } : {};
+  const [projects, upcoming, meetingsWeek, events, openComments, failed] = await Promise.all([
+    db.project.findMany({ select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, panelCount: true, createdAt: true, updatedAt: true, sentToCustomerAt: true,
+      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { energyEstimate: true } } } }),
     db.meeting.findMany({
-      where: { status: "BOOKED", endsAt: { gt: new Date() }, ...(user.role === "DESIGNER" ? { designerId: user.id } : {}) },
-      orderBy: { startsAt: "asc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
+      where: { status: "BOOKED", endsAt: { gt: now }, ...mine }, orderBy: { startsAt: "asc" }, take: 4,
+      include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
     }),
+    db.meeting.count({ where: { status: "BOOKED", startsAt: { gte: now, lt: weekEnd } } }),
+    db.projectEvent.findMany({ orderBy: { createdAt: "desc" }, take: 6, include: { project: { select: { id: true, customerName: true, code: true } } } }),
+    db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" }, _count: { _all: true } }),
+    db.designVersion.findMany({ where: { status: "FAILED" }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
-  const count = (s: ProjectStatus) => counts.find((c) => c.status === s)?._count._all ?? 0;
-  const total = counts.reduce((n, c) => n + c._count._all, 0);
-  const qs = (o: Record<string, string | undefined>) => "?" + new URLSearchParams(Object.entries({ q, status, designer, from, to, ...o }).filter(([, v]) => v) as [string, string][]).toString();
+
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const count = (s: ProjectStatus) => projects.filter((p) => p.status === s).length;
+  const total = projects.length;
+  const kwp = projects.reduce((s, p) => s + (p.systemSizeKw ?? 0), 0);
+  // Expected generation from each design's own estimate (per kWp × kWp, cleaned regularly).
+  const monthly = Array(12).fill(0) as number[];
+  const unitsOf = (p: (typeof projects)[number]) => {
+    const e = p.versions[0]?.energyEstimate as unknown as EnergyEstimate | null;
+    return e && p.systemSizeKw ? e.annual.clean * p.systemSizeKw : 0;
+  };
+  for (const p of projects) {
+    const e = p.versions[0]?.energyEstimate as unknown as EnergyEstimate | null;
+    if (e && p.systemSizeKw) e.months.forEach((m, i) => { monthly[i] += m.clean * p.systemSizeKw!; });
+  }
+  const totals = (list: typeof projects) => ({
+    homes: list.length, kwp: list.reduce((s, p) => s + (p.systemSizeKw ?? 0), 0),
+    panels: list.reduce((s, p) => s + (p.panelCount ?? 0), 0), units: list.reduce((s, p) => s + unitsOf(p), 0),
+  });
+  const unitsYear = monthly.reduce((a, b) => a + b, 0);
+  const bestM = monthly.indexOf(Math.max(...monthly)), worstM = monthly.indexOf(Math.min(...monthly));
+  const approved = count("APPROVED");
+  const sent = projects.filter((p) => p.status !== "UPLOADED").length;
+  const awaiting = count("SENT_TO_CUSTOMER") + count("COMMENTS_PENDING") + count("MEETING_BOOKED");
+  const cur = istYm(now);
+  const approvedThisMonth = (await db.approval.findMany({ select: { approvedAt: true } })).filter((a) => { const t = istYm(a.approvedAt); return t.y === cur.y && t.m === cur.m; }).length;
+
+  // kWp designed per month, last 6 months (current month is still in progress → striped).
+  const months = Array.from({ length: 6 }, (_, i) => { const k = cur.y * 12 + cur.m - 5 + i; return { y: Math.floor(k / 12), m: k % 12 }; });
+  const perMonth = months.map(({ y, m }) => projects.filter((p) => { const t = istYm(p.createdAt); return t.y === y && t.m === m; }).reduce((s, p) => s + (p.systemSizeKw ?? 0), 0));
+  const last = perMonth[4], thisM = perMonth[5];
+  const avg5 = perMonth.slice(0, 5).reduce((a, b) => a + b, 0) / 5;
+
+  const attention = [
+    ...openComments.map((c) => ({ id: "c" + c.projectId, p: byId.get(c.projectId), text: `${c._count._all} open comment${c._count._all > 1 ? "s" : ""} to answer`, tone: "alert" as const, icon: "chat" })),
+    ...failed.map((f) => ({ id: "f" + f.projectId + f.number, p: byId.get(f.projectId), text: `Version ${f.number} failed to process`, tone: "alert" as const, icon: "layers" })),
+    ...projects.filter((p) => p.status === "UPLOADED" && nowMs - p.createdAt.getTime() > 2 * 86400000).map((p) => ({ id: "u" + p.id, p, text: "Ready, but not sent to the customer", tone: "sun" as const, icon: "arrow" })),
+  ].filter((a) => a.p).slice(0, 4);
+
+  const firstName = user.name.split(/\s+/)[0];
 
   return (
-    <main className="mx-auto max-w-7xl p-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-xl font-semibold">Projects</h1>
-        <form className="flex w-full flex-wrap gap-2 lg:w-auto">
-          <input name="q" defaultValue={q} placeholder="Search name, code, mobile, address" className="input min-w-0 flex-1 lg:w-64" />
-          <select name="designer" defaultValue={designer ?? ""} className="input w-auto">
-            <option value="">All designers</option>
-            <option value="none">Unassigned</option>
-            {designers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-          <input type="date" name="from" defaultValue={from} className="input w-auto" title="Created from" />
-          <input type="date" name="to" defaultValue={to} className="input w-auto" title="Created to" />
-          {status && <input type="hidden" name="status" value={status} />}
-          <button className="btn-secondary">Filter</button>
-        </form>
-      </div>
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <AutoRefresh />
+      <PageHeader
+        eyebrow={["Home", formatIST(now, { weekday: "long" }), `${total} projects`]}
+        title={<>{greetingFor(now)}, {firstName}</>}
+        sentence={awaiting ? <>{awaiting} customer{awaiting > 1 ? "s are" : " is"} looking at a design right now, and {attention.length ? `${attention.length} thing${attention.length > 1 ? "s need" : " needs"} your attention.` : "nothing needs your attention."}</> : <>All designs are with the team. A good day to send a few to customers.</>}
+        right={<div className="flex flex-col items-stretch gap-2 sm:items-end"><div className="flex justify-end"><ClockChip /></div><StatStrip stats={[
+          { label: "Active projects", value: total - approved, context: `${total} in total` },
+          { label: "With customers", value: awaiting, context: "sent, not approved", tone: "energy" },
+          { label: "Approved", value: approvedThisMonth, context: `this month · ${approved} all time`, tone: "money" },
+        ]} /></div>}
+      />
 
-      {/* pipeline */}
-      <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
-        <Link href={qs({ status: undefined })} className={`chip shrink-0 ${!status ? "bg-gray-900 text-white ring-gray-900" : "bg-white ring-gray-300"}`}>All · {total}</Link>
-        {ORDER.map((s, i) => (
-          <Link key={s} href={qs({ status: s })} className={`chip shrink-0 ${status === s ? "ring-2 ring-gray-900" : ""} ${STATUS_STYLE[s]}`}>
-            {i > 0 && <span className="mr-1 text-gray-400">→</span>}{STATUS_LABEL[s]} · {count(s)}
-          </Link>
-        ))}
-      </div>
+      <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
+        {/* hero */}
+        <section {...rv(4)} className="reveal lg:col-span-8 lg:row-span-2">
+          <HeroScene v={{ all: totals(projects), approved: totals(projects.filter((p) => p.status === "APPROVED")) }} />
+        </section>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_300px]">
-        <div>
-          {projects.length === 0 ? (
-            <div className="card p-10 text-center text-gray-500">No projects match. <Link className="font-semibold text-brand-700" href="/team/projects/new">Create a project</Link>.</div>
+        {/* approval ring */}
+        <section {...rv(5)} className="reveal card card-hover p-6 lg:col-span-4">
+          <CardHead icon="shield" tone="money" title="Approval rate" subtitle="Designs sent → approved on video" chip={<Chip tone="money">{approved} approved</Chip>} />
+          <div className="mt-5 flex items-center gap-5">
+            <Ring value={sent ? (approved / sent) * 100 : 0} tone="money" size={112} />
+            <div className="min-w-0 text-sm text-muted">
+              <p><b className="text-ink">{approved} of {sent}</b> designs sent to customers have been approved.</p>
+              <p className="mt-2 text-xs">{awaiting ? `${awaiting} more are with customers now.` : "No designs waiting on customers."}</p>
+            </div>
+          </div>
+        </section>
+
+        {/* needs attention */}
+        <section {...rv(6)} className="reveal card card-hover p-6 lg:col-span-4">
+          <CardHead icon="bell" tone="alert" title="Needs attention" subtitle="Customers waiting on the team" chip={<Chip tone={attention.length ? "alert" : "money"} dot={attention.length > 0}>{attention.length ? `${attention.length} open` : "All clear"}</Chip>} />
+          {attention.length === 0 ? (
+            <p className="mt-6 text-sm text-muted">Nothing is waiting. Every comment is answered and every design is processed.</p>
           ) : (
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {projects.map((p) => {
-                const v = p.versions[0];
+            <ul className="mt-4 space-y-1.5">
+              {attention.map((a) => (
+                <li key={a.id}><Link href={`/team/projects/${a.p!.id}`} className="flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-slate-50">
+                  <IconTile name={a.icon} tone={a.tone} className="h-8 w-8" />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-ink">{a.p!.customerName}</span><span className="block truncate text-xs text-muted">{a.text}</span></span>
+                  <Icon name="arrow" className="h-4 w-4 text-slate-300" />
+                </Link></li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* today's output */}
+        <section {...rv(7)} className="reveal card card-hover p-6 lg:col-span-7">
+          <CardHead icon="sun" tone="sun" title="Expected generation" subtitle={`All ${kwp.toFixed(1)} kWp designed · by month, from the design estimates`} chip={<Chip tone="sun">Per year</Chip>} />
+          <div className="mt-5 grid grid-cols-3 gap-3 sm:gap-4">
+            <div><div className="text-[11px] text-muted">A year</div><div className="num text-xl font-bold sm:text-3xl text-ink">{Math.round(unitsYear / 1000).toLocaleString("en-IN")}<span className="ml-1 text-xs font-semibold text-muted">MWh</span></div><div className="text-[11px] text-muted">≈ ₹{(unitsYear * 7.5 / 100000).toFixed(1)} lakh of power at ₹7.5/unit</div></div>
+            <div><div className="text-[11px] text-muted">Best month</div><div className="num text-xl font-bold sm:text-3xl text-ink">{Math.round(monthly[bestM]).toLocaleString("en-IN")}<span className="ml-1 text-xs font-semibold text-muted">kWh</span></div><div className="text-[11px] text-muted">{unitsYear ? MONTHS[bestM] : "—"}</div></div>
+            <div><div className="text-[11px] text-muted">Lowest month</div><div className="num text-xl font-bold sm:text-3xl text-ink">{Math.round(monthly[worstM]).toLocaleString("en-IN")}<span className="ml-1 text-xs font-semibold text-muted">kWh</span></div><div className="text-[11px] text-muted">{unitsYear ? `${MONTHS[worstM]} · monsoon clouds` : "—"}</div></div>
+          </div>
+          <div className="mt-4">
+            {unitsYear ? (
+              <AreaNow hours={monthly.map((_, i) => i + 1)} actual={monthly} forecast={monthly} nowHour={cur.m + 1} tone="sun" unit="kWh" label="Expected generation by month, with this month marked"
+                ticks={[1, 3, 5, 7, 9, 11].map((m) => ({ x: m, label: MONTHS[m - 1] }))} />
+            ) : <p className="py-10 text-center text-sm text-muted">Generation appears here once designs are processed.</p>}
+          </div>
+          <div className="mt-2 flex gap-4 text-[11px] text-muted">
+            <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-4 rounded bg-sun-500" />Up to this month</span>
+            <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-4 border-t-2 border-dashed border-sun-500/60" />Rest of the year</span>
+            <span>· panels cleaned regularly</span>
+          </div>
+        </section>
+
+        {/* kWp per month */}
+        <section {...rv(8)} className="reveal card card-hover p-6 lg:col-span-5">
+          <CardHead icon="chart" tone="navy" title="Capacity designed" subtitle="kWp per month, last 6 months" chip={<Chip tone="navy">{MONTHS[cur.m]} so far</Chip>} />
+          <div className="mt-5 flex items-end justify-between gap-4">
+            <div>
+              <div className="num text-4xl font-bold text-ink">{thisM.toFixed(1)}<span className="ml-1 text-sm font-semibold text-muted">kWp</span></div>
+              <div className="mt-1 text-xs text-muted">{last ? <>{thisM >= last ? "▲" : "▼"} {Math.abs(Math.round(((thisM - last) / last) * 100))}% vs {MONTHS[months[4].m]}</> : "First designs this period"} · avg {avg5.toFixed(1)} kWp</div>
+            </div>
+          </div>
+          <div className="mt-4"><Bars data={perMonth.map((v) => Math.round(v * 10) / 10)} labels={months.map((x) => MONTHS[x.m])} current={5} striped={5} tone="navy" /></div>
+        </section>
+
+        {/* meetings */}
+        <section {...rv(9)} className="reveal card card-hover flex flex-col p-6 lg:col-span-5">
+          <CardHead icon="video" tone="meet" title="Upcoming meetings" subtitle={user.role === "DESIGNER" ? "Your video calls with customers" : "Video calls with customers"} chip={<Chip tone="meet">{meetingsWeek} this week</Chip>} />
+          {upcoming.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center">
+              <span className="relative flex h-16 w-16 items-center justify-center rounded-3xl bg-meet-50 text-meet-600"><Icon name="calendar" className="h-7 w-7" /><i className="breathe absolute -top-1 -right-1 h-3 w-3 rounded-full bg-sun-400" /></span>
+              <p className="max-w-xs text-sm text-muted">No meetings booked yet. Customers pick a slot from their design link, inside your weekly hours.</p>
+              <Link href="/team/availability" className="btn-secondary">Check my hours</Link>
+            </div>
+          ) : (
+            <ul className="mt-4 space-y-2">
+              {upcoming.map((m, i) => (
+                <li key={m.id}>
+                  <Link href={`/team/projects/${m.project.id}`} className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 transition-colors ${i === 0 ? "bg-brand-600 text-white shadow-[0_10px_24px_rgba(15,30,69,0.22)]" : "hover:bg-slate-50"}`}>
+                    <span className={`flex w-12 shrink-0 flex-col items-center rounded-xl py-1 ${i === 0 ? "bg-white/10" : "bg-meet-50 text-meet-600"}`}>
+                      <span className="text-[10px] font-semibold uppercase">{formatIST(m.startsAt, { month: "short" })}</span>
+                      <span className="num text-lg leading-none font-bold">{formatIST(m.startsAt, { day: "numeric" })}</span>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{m.project.customerName}</span>
+                      <span className={`block truncate text-xs ${i === 0 ? "text-white/70" : "text-muted"}`}>{formatIST(m.startsAt, { weekday: "short", hour: "numeric", minute: "2-digit" })} · {m.designer.name}</span>
+                    </span>
+                    {i === 0 && <span className="chip bg-sun-400 text-ink ring-0">Next</span>}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link href="/team/calendar" className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">Open calendar <Icon name="arrow" className="h-3.5 w-3.5" /></Link>
+        </section>
+
+        {/* pipeline */}
+        <section {...rv(10)} className="reveal card card-hover p-6 lg:col-span-3">
+          <CardHead icon="grid" tone="energy" title="Pipeline" subtitle="Projects by stage" />
+          <ul className="mt-4 space-y-3">
+            {ORDER.map((s) => {
+              const n = count(s);
+              return (
+                <li key={s}>
+                  <Link href={`/team/projects?status=${s}`} className="group block">
+                    <div className="mb-1 flex items-center justify-between text-xs"><span className="font-medium text-slate-600 group-hover:text-ink">{STATUS_LABEL[s]}</span><span className="num font-bold text-ink">{n}</span></div>
+                    <Progress value={total ? (n / total) * 100 : 0} tone={STATUS_TONE[s]} />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {/* activity */}
+        <section {...rv(11)} className="reveal card card-hover p-6 lg:col-span-4">
+          <CardHead icon="bolt" tone="sun" title="Activity" subtitle="What just happened" chip={<Chip tone="money" dot>Latest</Chip>} />
+          {events.length === 0 ? <p className="mt-6 text-sm text-muted">No activity yet.</p> : (
+            <ol className="relative mt-4 space-y-3 before:absolute before:top-2 before:bottom-2 before:left-4 before:w-px before:bg-slate-100">
+              {events.map((e) => {
+                const t = eventText(e.type);
                 return (
-                  <li key={p.id}>
-                    <Link href={`/team/projects/${p.id}`} className="card block p-4 hover:ring-brand-500/40">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold">{p.customerName}</div>
-                          <div className="text-xs text-gray-500">{p.code} · {kwLabel(p)}{p.panelCount ? ` · ${p.panelCount} panels` : ""}</div>
-                        </div>
-                        <span className={`chip ${STATUS_STYLE[p.status]}`}>{STATUS_LABEL[p.status]}</span>
-                      </div>
-                      <div className="mt-2 line-clamp-1 text-sm text-gray-600">{p.address}</div>
-                      <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
-                        <span>{v ? `v${v.number} · ${VERSION_STATUS_LABEL[v.status]}` : "No design yet"}{p._count.comments ? ` · 💬 ${p._count.comments} open` : ""}</span>
-                        <span>{p.designer?.name ?? "Unassigned"} · {formatIST(p.updatedAt, { dateStyle: "medium" })}</span>
-                      </div>
+                  <li key={e.id} className="tip-in relative flex gap-3">
+                    <IconTile name={t.icon} tone={t.tone} className="relative h-8 w-8 ring-4 ring-white" />
+                    <Link href={`/team/projects/${e.project.id}`} className="min-w-0 flex-1 hover:underline">
+                      <span className="block truncate text-sm font-semibold text-ink">{t.text}</span>
+                      <span className="block truncate text-xs text-muted">{e.project.customerName} · {ago(e.createdAt, nowMs)}</span>
                     </Link>
                   </li>
                 );
               })}
-            </ul>
+            </ol>
           )}
-        </div>
-        <aside className="card h-fit p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold">Upcoming meetings</h2>
-            <Link href="/team/calendar" className="text-xs font-semibold text-brand-700">Calendar →</Link>
-          </div>
-          {upcoming.length === 0 && <p className="mt-2 text-sm text-gray-500">None booked.</p>}
-          <ul className="mt-2 space-y-2">
-            {upcoming.map((m) => (
-              <li key={m.id} className="rounded-lg bg-violet-50 p-2 text-xs">
-                <div className="font-semibold">{formatIST(m.startsAt, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div>
-                <Link href={`/team/projects/${m.project.id}`} className="text-brand-700 hover:underline">{m.project.code} · {m.project.customerName}</Link>
-                <div className="text-gray-500">{m.designer.name}</div>
-              </li>
-            ))}
-          </ul>
-        </aside>
+        </section>
       </div>
+
+      {/* recent projects strip */}
+      <section {...rv(12)} className="reveal mt-5">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-[15px] font-semibold text-ink">Recently updated</h2>
+          <Link href="/team/projects" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">All projects <Icon name="arrow" className="h-3.5 w-3.5" /></Link>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[...projects].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, 4).map((p) => (
+            <Link key={p.id} href={`/team/projects/${p.id}`} className="card card-hover block p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0"><div className="truncate text-sm font-semibold text-ink">{p.customerName}</div><div className="text-xs text-muted">{p.code}</div></div>
+                <span className={`chip px-2 py-1 text-[10px] ${STATUS_STYLE[p.status]}`}>{STATUS_LABEL[p.status]}</span>
+              </div>
+              <div className="num mt-3 text-2xl font-bold text-ink">{p.systemSizeKw ?? <span className="text-base font-semibold text-muted">Size pending</span>}{p.systemSizeKw ? <span className="ml-1 text-xs font-semibold text-muted">kWp</span> : null}</div>
+              <div className="text-[11px] text-muted">Updated {ago(p.updatedAt, nowMs)}</div>
+            </Link>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }

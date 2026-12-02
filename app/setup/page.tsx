@@ -17,7 +17,7 @@ export default async function SetupPage() {
       <div className="mx-auto max-w-xl py-6">
         <Logo className="text-lg" />
         <h1 className="mt-6 text-2xl font-semibold">Welcome — let&apos;s set up the Design Portal</h1>
-        <p className="mt-1 text-sm text-gray-600">This page appears only once. It connects the portal to your MySQL database, creates all the tables, and creates your admin login.</p>
+        <p className="mt-1 text-sm text-slate-600">This page appears only once. It connects the portal to your MySQL database, creates all the tables, and creates your admin login.</p>
         <SetupForm defaultAppUrl={`${proto}://${host}`} />
       </div>
     </main>

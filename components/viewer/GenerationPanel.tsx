@@ -37,10 +37,10 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
 
       <div>
         <div className="flex items-baseline justify-between">
-          <h3 className="text-sm font-semibold text-gray-900">Typical day in {MONTHS[month - 1]}</h3>
-          <span className="text-xs text-gray-500">{fmt((m.clean * k) / m.days)} {unit}/day on average</span>
+          <h3 className="text-sm font-semibold text-slate-900">Typical day in {MONTHS[month - 1]}</h3>
+          <span className="text-xs text-slate-500">{fmt((m.clean * k) / m.days)} {unit}/day on average</span>
         </div>
-        <div className="mt-1 flex gap-3 text-[11px] text-gray-600">
+        <div className="mt-1 flex gap-3 text-[11px] text-slate-600">
           {energy.profileClear && <span className="flex items-center gap-1"><i className="inline-block h-0.5 w-4" style={{ background: CLEAN }} />Sunny day</span>}
           <span className="flex items-center gap-1"><i className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: AVG }} />Average weather</span>
         </div>
@@ -48,14 +48,14 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
       </div>
 
       <details className="text-xs">
-        <summary className="cursor-pointer text-gray-600">Show monthly table</summary>
+        <summary className="cursor-pointer text-slate-600">Show monthly table</summary>
         <table className="mt-2 w-full text-right tabular-nums">
-          <thead className="text-gray-500">
+          <thead className="text-slate-500">
             <tr><th className="text-left font-medium">Month</th><th className="font-medium">Cleaned</th><th className="font-medium">Not cleaned</th><th className="font-medium">Per day</th></tr>
           </thead>
           <tbody>
             {energy.months.map((x, i) => (
-              <tr key={i} className={i % 2 ? "" : "bg-gray-50"}>
+              <tr key={i} className={i % 2 ? "" : "bg-slate-50"}>
                 <td className="text-left">{MONTHS[i]}</td><td>{fmt(x.clean * k)}</td><td>{fmt(x.dirty * k)}</td><td>{((x.clean * k) / x.days).toFixed(1)}</td>
               </tr>
             ))}
@@ -63,8 +63,8 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
           </tbody>
         </table>
       </details>
-      <details className="text-xs text-gray-500">
-        <summary className="cursor-pointer text-gray-600">How this is estimated</summary>
+      <details className="text-xs text-slate-500">
+        <summary className="cursor-pointer text-slate-600">How this is estimated</summary>
         <p className="mt-2">{energy.method}</p>
         <ul className="mt-2 list-disc space-y-0.5 pl-4">
           <li>Cleaned: panels washed every 1–2 weeks ({energy.assumptions.soilingCleanPct}% dust loss).</li>
@@ -79,10 +79,10 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
 
 function Stat({ label, value, unit, note, strong }: { label: string; value: string; unit: string; note?: string; strong?: boolean }) {
   return (
-    <div className={`rounded-xl p-3 ring-1 ${strong ? "bg-brand-50 ring-brand-100" : "bg-white ring-gray-200"}`}>
-      <div className="text-[11px] text-gray-500">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums text-gray-900">{value} <span className="text-xs font-normal text-gray-500">{unit}</span></div>
-      {note && <div className="text-[11px] text-gray-500">{note}</div>}
+    <div className={`rounded-xl p-3 ring-1 ${strong ? "bg-brand-50 ring-brand-100" : "bg-white ring-slate-200"}`}>
+      <div className="text-[11px] text-slate-500">{label}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums text-slate-900">{value} <span className="text-xs font-normal text-slate-500">{unit}</span></div>
+      {note && <div className="text-[11px] text-slate-500">{note}</div>}
     </div>
   );
 }
@@ -104,8 +104,8 @@ function MonthlyBars({ energy, k, month, onMonth }: { energy: EnergyEstimate; k:
   return (
     <div>
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-gray-900">Units by month</h3>
-        <div className="flex gap-3 text-[11px] text-gray-600">
+        <h3 className="text-sm font-semibold text-slate-900">Units by month</h3>
+        <div className="flex gap-3 text-[11px] text-slate-600">
           <span className="flex items-center gap-1"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: CLEAN }} />Cleaned</span>
           <span className="flex items-center gap-1"><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: DIRTY }} />Not cleaned</span>
         </div>
@@ -133,7 +133,7 @@ function MonthlyBars({ energy, k, month, onMonth }: { energy: EnergyEstimate; k:
             );
           })}
         </svg>
-        <div className="pointer-events-none absolute -top-2 rounded-lg bg-gray-900 px-2 py-1 text-[11px] text-white shadow"
+        <div className="pointer-events-none absolute -top-2 rounded-lg bg-slate-900 px-2 py-1 text-[11px] text-white shadow"
           style={{ left: `${Math.min(80, Math.max(20, ((L + shown * slot + slot / 2) / W) * 100))}%`, transform: "translateX(-50%)", whiteSpace: "nowrap" }}>
           {MONTHS[shown]}: <b>{fmt(energy.months[shown].clean * k)}</b> cleaned · {fmt(energy.months[shown].dirty * k)} not
         </div>

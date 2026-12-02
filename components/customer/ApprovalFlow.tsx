@@ -113,14 +113,14 @@ export function ApprovalFlow({ token, versionId, versionNumber, consent, onClose
       <div className="max-h-[95dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 sm:rounded-2xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Approve design Version {versionNumber}</h2>
-          {step !== "sending" && <button className="text-gray-500" onClick={() => { stopRecording(); stopCamera(); step === "done" ? onDone() : onClose(); }}>✕</button>}
+          {step !== "sending" && <button className="text-slate-500" onClick={() => { stopRecording(); stopCamera(); step === "done" ? onDone() : onClose(); }}>✕</button>}
         </div>
 
         {step === "intro" && (
           <div className="mt-3 space-y-3 text-sm">
             <p>To approve, please record a short video of yourself reading this line aloud. Then confirm with a code sent to your mobile.</p>
             <blockquote className="rounded-xl bg-brand-50 p-3 text-base font-medium">“{consent}”</blockquote>
-            <p className="text-xs text-gray-500">The video is stored securely with your name, mobile number, design version, date and time (IST) and device details as your approval record. The design is then locked and installed exactly as shown.</p>
+            <p className="text-xs text-slate-500">The video is stored securely with your name, mobile number, design version, date and time (IST) and device details as your approval record. The design is then locked and installed exactly as shown.</p>
             <button className="btn-primary w-full py-3" onClick={startCamera}>Open front camera</button>
           </div>
         )}
@@ -161,13 +161,13 @@ export function ApprovalFlow({ token, versionId, versionNumber, consent, onClose
           </div>
         )}
 
-        {step === "sending" && <p className="mt-6 text-center text-sm text-gray-700">{progress}</p>}
+        {step === "sending" && <p className="mt-6 text-center text-sm text-slate-700">{progress}</p>}
 
         {step === "done" && (
           <div className="mt-4 space-y-3 text-center">
             <div className="text-5xl">✅</div>
             <p className="text-base font-semibold">Thank you! Design Version {versionNumber} is approved.</p>
-            <p className="text-sm text-gray-600">Our team will contact you with the next steps.</p>
+            <p className="text-sm text-slate-600">Our team will contact you with the next steps.</p>
             <button className="btn-primary w-full" onClick={onDone}>Close</button>
           </div>
         )}
