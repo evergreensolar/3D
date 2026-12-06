@@ -225,3 +225,15 @@ test("drawing inference: snaps to 90°, lines up with corners, closes on the fir
   assert.ok(inferPoint([...pts, [0, 6]], [0.1, 0.1], 20).close);
   assert.deepEqual(atLength([10, 6], [4, 6], 7.5), [2.5, 6]);
 });
+
+test("AC cable: aluminium armoured is sized up for the same current and drop", () => {
+  const { groups } = orientationGroups([...Array(12)].map(() => facing(180, 15)), 0);
+  const base = suggestDesign(groups, mod, dual);
+  assert.equal(base.acCable, "al", "company standard for new designs");
+  const al = evaluate({ ...base, acRunM: 30 }, ctx(12));
+  const cu = evaluate({ ...base, acRunM: 30, acCable: "cu" }, ctx(12));
+  assert.ok(al.cables[1].mm2 >= cu.cables[1].mm2);
+  assert.match(al.cables[1].spec, /Al XLPE armoured.*bimetallic/);
+  assert.ok(al.cables[1].dropPct <= 1.5 && cu.cables[1].dropPct <= 1.5);
+  assert.match(al.losses.find((l) => l.label.startsWith("AC cable"))!.note!, /Al$/);
+});

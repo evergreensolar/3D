@@ -29,6 +29,8 @@ import { Liquid } from "@/components/ui/charts";
 import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
 import { electricalView, savedEngineering } from "@/lib/engineering/store";
+import { financeInputs, monthlyKwh, projectFinance } from "@/lib/finance/view";
+import { SavingsCard } from "./SavingsCard";
 
 export const dynamic = "force-dynamic";
 
@@ -85,6 +87,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     : p.status === "MEETING_BOOKED" ? "A video meeting with the customer is booked."
     : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."
     : busy ? "The 3D view and report are being prepared." : ready ? "The design is ready to send to the customer." : "Start by designing the system or uploading a model.";
+  const genMonths = monthlyKwh(est, p.systemSizeKw);
+  const savings = projectFinance(p, est);
   const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
 
   return (
@@ -138,6 +142,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               kwp={p.systemSizeKw}
               details={projectDetails(p, ready)}
               electrical={electricalView(p, ready, addressCustomer(p))}
+              savings={savings}
               reportUrl={`/api/team/versions/${ready.id}/report`}
             />
           ) : (
@@ -167,6 +172,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               </div>
             </section>
           )}
+          {genMonths && p.systemSizeKw ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={p.systemSizeKw} monthlyKwh={genMonths} canEdit /> : null}
           <section className="card p-5">
             <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp, SMS or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
             <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with an OTP on {p.customerMobile}.</p>

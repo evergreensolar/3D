@@ -60,6 +60,7 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "version.uploaded": ["New design version uploaded", "upload", "navy"],
     "version.ready": ["3D view & PDF report ready", "sun", "sun"],
     "panels.tagged": ["Panels tagged on the model", "panel", "sun"],
+    "finance.saved": ["Tariff & consumption saved (bill savings)", "sun", "money"],
     "engineering.saved": ["Electrical design saved (inverter, strings, SLD)", "bolt", "energy"],
     "report.sent": ["Design sent to the customer", "arrow", "energy"],
     "customer.verified": ["Customer opened the design", "check", "energy"],

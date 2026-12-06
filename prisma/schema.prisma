@@ -98,6 +98,9 @@ model Project {
   shareToken         String        @unique
   sentToCustomerAt   DateTime?
 
+  // Tariff and consumption for the bill-savings figures (no price) (lib/finance/model.ts FinanceInputs).
+  finance            Json?
+
   designerId         String?
   designer           User?         @relation("ProjectDesigner", fields: [designerId], references: [id])
   createdById        String

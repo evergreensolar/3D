@@ -18,6 +18,7 @@ import type { Measure } from "@/components/viewer/Scene3D";
 import { OtpGate } from "./OtpGate";
 import { projectDetails } from "@/lib/details";
 import { electricalView } from "@/lib/engineering/store";
+import { projectFinance } from "@/lib/finance/view";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Your solar design", referrer: "no-referrer" };
@@ -88,6 +89,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             kwp: project.systemSizeKw,
             details: projectDetails(project, version),
             electrical: electricalView(project, version, addressCustomer(project)),
+            savings: projectFinance(project, version.energyEstimate as unknown as EnergyEstimate | null),
             reportUrl: version.reportKey ? `/api/p/${token}/report` : undefined,
             comments: { endpoint: `/api/p/${token}/comments`, team: false, locked: !!version.lockedAt },
           }}

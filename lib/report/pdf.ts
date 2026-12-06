@@ -21,6 +21,7 @@ import { compassPoint } from "@/lib/scene/sun";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { engineeringPages, pdfText } from "./engineering";
 import { planFromPanels } from "@/lib/engineering/stringplan";
+import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
 
 export interface ReportImage {
   label: string;
@@ -52,6 +53,8 @@ export async function buildReportPdf(o: {
   engineering?: { design: EngineeringDesign; result: EngineeringResult } | null;
   /** panels.json entries, for the string layout drawing. */
   panels?: { center: number[]; normal: number[]; tris: number[] }[] | null;
+  /** Bill savings from the saved tariff and consumption. */
+  finance?: { inputs: FinanceInputs; result: FinanceResult } | null;
 }): Promise<Buffer> {
   const { project: p, version: v, summary } = o;
   const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: `Solar design report ${p.code} v${v.number}`, Author: "Evergreen Solar" } });
@@ -308,6 +311,87 @@ export async function buildReportPdf(o: {
       `Panel temperature ${a.tempCoeffPctPerC}%/°C, inverter ${a.inverterEffPct}%, other losses ${a.otherLossPct}%. Performance ratio ${E.performanceRatio}. Figures are for an average year; actual generation varies with weather (about ±10%).`,
     ].forEach((t) => doc.text(`•  ${t}`, 40, doc.y, { width: pageW }).moveDown(0.25));
     }
+  }
+
+  // ---------------- Bill savings (tariff & consumption; no price)
+  if (o.finance && o.detectedPanelCount) {
+    const { inputs: fi, result: fr } = o.finance;
+    const rs = (x: number) => `Rs. ${n0(x)}`;
+    const rsL = (x: number) => (Math.abs(x) >= 100000 ? `Rs. ${(x / 100000).toFixed(2)} lakh` : rs(x));
+    doc.addPage();
+    header("Electricity bill savings");
+    doc.font("Helvetica-Bold").fontSize(13).fill(INK).text("What the system saves on your electricity bill", 40, doc.y);
+    doc.moveDown(0.6);
+    const tiles: [string, string, string][] = [
+      ["Saving a month", rs(fr.monthlySaving), "first year, average"],
+      ["Saving a year", rs(fr.firstYearSaving), `at Rs. ${fi.tariff}/unit today`],
+      [`Saving in ${fr.years.length} years`, rsL(fr.totalSaving), `tariff rising ${fi.tariffEscalationPct}%/year`],
+      fr.offsetPct !== null ? ["Use covered by solar", `${fr.offsetPct}%`, `${n0(fr.firstYearUnits)} of ${n0((fi.monthlyUnits ?? 0) * 12)} units`] : ["Units a year", n0(fr.firstYearUnits), "from solar"],
+    ];
+    const tw = (pageW - 3 * 10) / 4, ty0 = doc.y;
+    tiles.forEach(([label, val, u], i) => {
+      const x = 40 + i * (tw + 10);
+      doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#ecfbf2" : "#f5f7fb");
+      doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty0 + 8, { width: tw - 16 });
+      doc.fill(INK).font("Helvetica-Bold").fontSize(15).text(val, x + 8, ty0 + 21, { width: tw - 16 });
+      doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty0 + 41, { width: tw - 16 });
+    });
+    doc.y = ty0 + 74;
+    if (fr.billNow !== null && fr.billAfter !== null) {
+      doc.font("Helvetica-Bold").fontSize(11).fill(INK).text("Monthly bill (energy charge)", 40, doc.y);
+      const by = doc.y + 6, bw = pageW - 200;
+      ([["Today", fr.billNow, "#94a3b8"], ["With solar", Math.max(0, fr.billAfter), "#16a34a"]] as [string, number, string][]).forEach(([k, val, c], i) => {
+        const yy = by + i * 20;
+        doc.font("Helvetica").fontSize(9).fill(MUTED).text(k, 40, yy + 2, { width: 80 });
+        doc.roundedRect(120, yy, Math.max(3, (bw * val) / Math.max(1, fr.billNow!)), 12, 3).fill(c);
+        doc.font("Helvetica-Bold").fontSize(9).fill(INK).text(rs(val), 128 + bw, yy + 2, { width: 70 });
+      });
+      doc.y = by + 46;
+    }
+    // monthly table
+    const cols = ["Month", "Solar units", "Units used", "Bill today", "Bill with solar", "Saving"];
+    const cwid = [70, 85, 85, 90, 100, pageW - 430];
+    let ty = doc.y + 4, xx = 40;
+    doc.font("Helvetica-Bold").fontSize(8).fill(MUTED);
+    cols.forEach((c, i) => { doc.text(c, xx, ty, { width: cwid[i], align: i ? "right" : "left" }); xx += cwid[i]; });
+    ty += 13;
+    const bill = (x: number | null) => (x === null ? "-" : x < 0 ? `credit ${rs(-x)}` : rs(x));
+    const sum = (k: "billWithout" | "billWith" | "saving") => fr.months.reduce((a, m) => a + (m[k] ?? 0), 0);
+    const mrows = [...fr.months.map((m) => [MONTHS[m.month - 1], n0(m.generation), m.use === null ? "-" : n0(m.use), bill(m.billWithout), bill(m.billWith), rs(m.saving)]),
+      ["Year", n0(fr.firstYearUnits), fi.monthlyUnits ? n0(fi.monthlyUnits * 12) : "-", fi.monthlyUnits ? rs(sum("billWithout")) : "-", fi.monthlyUnits ? bill(sum("billWith")) : "-", rs(sum("saving"))]];
+    mrows.forEach((r, ri) => {
+      if (ri % 2 === 0) doc.rect(40, ty - 2, pageW, 12).fill("#f9fafb");
+      doc.fill(INK).font(ri === 12 ? "Helvetica-Bold" : "Helvetica").fontSize(8);
+      xx = 40;
+      r.forEach((c, i) => { doc.text(String(c), xx, ty, { width: cwid[i], align: i ? "right" : "left" }); xx += cwid[i]; });
+      ty += 12;
+    });
+    doc.y = ty + 10;
+    // savings over the years: every 5th year
+    doc.font("Helvetica-Bold").fontSize(11).fill(INK).text("Savings over the years", 40, doc.y);
+    ty = doc.y + 4; xx = 40;
+    const ycols = ["Year", "Solar units", "Bill without solar", "Bill with solar", "Saving", "Total saved"];
+    const ywid = [60, 85, 105, 100, 85, pageW - 435];
+    doc.font("Helvetica-Bold").fontSize(8).fill(MUTED);
+    ycols.forEach((c, i) => { doc.text(c, xx, ty, { width: ywid[i], align: i ? "right" : "left" }); xx += ywid[i]; });
+    ty += 13;
+    fr.years.filter((r) => r.year === 1 || r.year % 5 === 0 || r.year === fr.years.length).forEach((r, ri) => {
+      if (ri % 2 === 0) doc.rect(40, ty - 2, pageW, 12).fill("#f9fafb");
+      doc.fill(INK).font("Helvetica").fontSize(8);
+      xx = 40;
+      [String(r.year), n0(r.generation), rs(r.billWithout), rs(Math.max(0, r.billWith)), rs(r.saving), rsL(r.cumulative)].forEach((c, i) => { doc.text(c, xx, ty, { width: ywid[i], align: i ? "right" : "left" }); xx += ywid[i]; });
+      ty += 12;
+    });
+    doc.y = ty + 10;
+    doc.font("Helvetica-Bold").fontSize(10).fill("#15803d")
+      .text(`Cleaner air: about ${fr.co2TonnesYear} tonnes of CO2 avoided a year - like planting ${n0(fr.treesEquivalent)} trees - and ${n0(fr.coalTonnesLife)} tonnes of coal not burnt in ${fr.years.length} years.`, 40, doc.y, { width: pageW });
+    doc.moveDown(0.5).font("Helvetica").fontSize(8).fill(MUTED);
+    [
+      `Without solar this electricity would cost about ${rsL(fr.billWithoutTotal)} over ${fr.years.length} years.`,
+      `Tariff Rs. ${fi.tariff}/unit rising ${fi.tariffEscalationPct}% a year; ${fi.monthlyUnits ? `use ${n0(fi.monthlyUnits)} units a month; units beyond the year's use credited at Rs. ${fi.exportRate}/unit (net metering); ` : "every solar unit counted at the tariff; "}panel output falls ${fi.degradationPct}% a year. Fixed/demand charges and taxes on the bill are not included.`,
+      "Generation is for an average year with regular cleaning; actual savings vary with weather, use and tariff changes.",
+      ...(fi.monthlyUnits ? ["The month table settles each month on its own; with net metering, units left over in one month carry forward, so the yearly saving above can be a little higher than the sum of the months."] : []),
+    ].forEach((t) => doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25));
   }
 
   // ---------------- Electrical design: strings, SLD, earthing, BOM

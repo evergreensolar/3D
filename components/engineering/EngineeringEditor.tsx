@@ -8,6 +8,7 @@ import { adjustedYield, autoStrings, evaluate, invertersNeeded, poaTable, rankIn
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
 import type { EngineeringDesign, InverterSpec, ModuleSpec, OrientationGroup, PvString } from "@/lib/engineering/types";
 import { SldView } from "./Sld";
+import { SearchSelect } from "@/components/ui/SearchSelect";
 import { StringLegend, StringPlanView } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { CardHead, Chip } from "@/components/ui/kit";
@@ -94,7 +95,9 @@ export function EngineeringEditor(p: {
   const groupLabel = (id: string) => d.groups.find((g) => g.id === id)?.label ?? id;
 
   return (
-    <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] [&>*]:min-w-0">
+    <div className="mt-6 space-y-5">
+    {/* inputs + live result; the result panel stays in view only beside the inputs */}
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] [&>*]:min-w-0">
       {/* ------------------------------------------------ left: inputs */}
       <div className="min-w-0 space-y-5">
         <section className="card p-5">
@@ -126,14 +129,8 @@ export function EngineeringEditor(p: {
             </div>
             <div>
               <label className="label" htmlFor="mod">Module</label>
-              <select id="mod" className="input" value={d.moduleId ?? ""} disabled={ro} onChange={(e) => pickModule(e.target.value)}>
-                {!d.moduleId && <option value="">{d.module.make} {d.module.model} (saved)</option>}
-                {mods.map((mk) => (
-                  <optgroup key={mk} label={mk}>
-                    {modList.filter((m) => m.make === mk).map((m) => <option key={m.id} value={m.id}>{m.spec.wp} Wp · {m.model} · {m.spec.tech}{m.spec.dcr ? " · DCR" : ""}</option>)}
-                  </optgroup>
-                ))}
-              </select>
+              <SearchSelect id="mod" value={d.moduleId ?? ""} disabled={ro} onChange={pickModule} placeholder="Search make, model, Wp…" emptyLabel={`${d.module.make} ${d.module.model} (saved)`}
+                options={mods.flatMap((mk) => modList.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.wp} Wp · ${m.model}`, hint: `${m.spec.tech}${m.spec.dcr ? " · DCR" : " · non-DCR"}` })))} />
             </div>
           </div>
           <dl className="mt-3 grid grid-cols-3 gap-2 text-xs sm:grid-cols-6">
@@ -164,14 +161,8 @@ export function EngineeringEditor(p: {
           <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
             <div>
               <label className="label" htmlFor="inv">All inverters</label>
-              <select id="inv" className="input" value={d.inverterId ?? ""} disabled={ro} onChange={(e) => pickInverter(e.target.value)}>
-                {!d.inverterId && <option value="">{d.inverter.make} {d.inverter.model} (saved)</option>}
-                {invMakes.map((mk) => (
-                  <optgroup key={mk} label={mk}>
-                    {p.inverters.filter((m) => m.make === mk).map((m) => <option key={m.id} value={m.id}>{m.spec.acKw} kW · {m.model} · {m.spec.phase === 1 ? "1-ph" : "3-ph"} · {m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · {m.spec.maxInputA} A</option>)}
-                  </optgroup>
-                ))}
-              </select>
+              <SearchSelect id="inv" value={d.inverterId ?? ""} disabled={ro} onChange={pickInverter} placeholder="Search make, model, kW, phase…" emptyLabel={`${d.inverter.make} ${d.inverter.model} (saved)`}
+                options={invMakes.flatMap((mk) => p.inverters.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.acKw} kW · ${m.model}`, hint: `${m.spec.phase === 1 ? "1-ph" : "3-ph"} · ${m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · ${m.spec.maxInputA} A` })))} />
             </div>
             <div>
               <label className="label" htmlFor="ninv">How many</label>
@@ -252,6 +243,14 @@ export function EngineeringEditor(p: {
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             <div><label className="label">DC run (one way)</label><Num value={d.dcRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, dcRunM: n }))} /></div>
             <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
+            <div>
+              <label className="label" htmlFor="accable">AC cable</label>
+              <select id="accable" className="input" value={d.acCable ?? "cu"} disabled={ro} onChange={(e) => update((x) => ({ ...x, acCable: e.target.value as "cu" | "al" }))}>
+                <option value="al">Aluminium armoured (XLPE)</option>
+                <option value="cu">Copper armoured (XLPE)</option>
+              </select>
+              <p className="mt-1 text-[11px] text-muted">{r.cables[1].mm2} mm² · drop {r.cables[1].dropPct.toFixed(2)} %</p>
+            </div>
             <div><label className="label">Coldest morning</label><Num value={d.site.minC} min={-30} max={30} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, minC: n } }))} /></div>
             <div><label className="label">Hottest day</label><Num value={d.site.maxAmbC} min={20} max={55} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, maxAmbC: n } }))} /></div>
             <div>
@@ -307,7 +306,7 @@ export function EngineeringEditor(p: {
       </div>
 
       {/* ------------------------------------------------ right: live result */}
-      <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+      <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pb-2">
         <section className="card overflow-hidden">
           <div className={`px-5 py-4 ${r.score === "fail" ? "bg-alert-50" : r.score === "warn" ? "bg-sun-50" : "bg-money-50"}`}>
             <div className="flex items-center gap-2">
@@ -360,10 +359,11 @@ export function EngineeringEditor(p: {
           </ul>
         </section>
       </aside>
+    </div>
 
       {/* ------------------------------------------------ full width: SLD, earthing, BOM */}
       {plan && (
-        <section className="card p-5 lg:col-span-2">
+        <section className="card min-w-0 p-5">
           <CardHead icon="grid" tone="navy" title="String layout" subtitle="Top view, north up. Each panel shows string · position in the wiring order — the installer follows these numbers. Also in the PDF." chip={plan.unassigned ? <Chip tone="sun">{plan.unassigned} panels not connected</Chip> : <Chip tone="money">All panels connected</Chip>} />
           <div className="mt-4 rounded-2xl bg-white p-2 ring-1 ring-slate-100">
             <StringPlanView plan={plan} className="mx-auto block max-h-[560px] w-full" />
@@ -371,14 +371,14 @@ export function EngineeringEditor(p: {
           <div className="mt-3"><StringLegend plan={plan} /></div>
         </section>
       )}
-      <section className="card p-5 lg:col-span-2">
+      <section className="card min-w-0 p-5">
         <CardHead icon="bolt" tone="sun" title="Single line diagram" subtitle="Updates as you change the inverter and strings. Also in the PDF report." chip={<button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={downloadSvg}>Download SVG</button>} />
         <div className="mt-4 overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-100">
           <SldView sld={sld} className="block w-full min-w-[860px]" />
         </div>
       </section>
 
-      <section className="card p-5 lg:col-span-2">
+      <section className="card min-w-0 p-5">
         <CardHead icon="shield" tone="money" title="Earthing plan" subtitle="Three separate pits — where each part is earthed" />
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           {r.earthing.map((e, i) => (
@@ -410,7 +410,7 @@ export function EngineeringEditor(p: {
         </div>
       </section>
 
-      <section className="card p-5 lg:col-span-2">
+      <section className="card min-w-0 p-5">
         <CardHead icon="folder" tone="navy" title="Indicative bill of materials" subtitle="Main items only — the final BOM is made after the project is confirmed" />
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[620px] text-left text-[13px]">

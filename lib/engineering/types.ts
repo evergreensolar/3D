@@ -76,6 +76,8 @@ export interface EngineeringDesign {
   groups: OrientationGroup[];
   dcRunM: number; // one-way string cable run, array → inverter
   acRunM: number; // inverter → ACDB → meter
+  /** AC cable conductor: "al" = aluminium XLPE armoured (company standard), "cu" = copper armoured. Missing = copper (older designs). */
+  acCable?: "cu" | "al";
   site: { minC: number; maxAmbC: number };
   earthing: { pits: number; laType: "conventional" | "ese"; material?: EarthMaterial };
   mounting?: "elevated" | "flush"; // flush on the roof runs hotter

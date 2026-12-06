@@ -89,7 +89,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "box", x: AC.x, y: top - 8, w: AC.w, h: Math.max(100, bot - top + 16), title: "ACDB · IP65", lines: [], tone: "ac", dashed: true });
   const outY = (top + bot) / 2;
   invRows.forEach((ir) => {
-    items.push({ type: "wire", pts: [[INV.x + INV.w, ir.mid], [AC.x + 20, ir.mid]], kind: "ac", label: `${r.cables[1].mm2} mm²`, labelAt: [INV.x + INV.w + 8, ir.mid - 6] });
+    items.push({ type: "wire", pts: [[INV.x + INV.w, ir.mid], [AC.x + 20, ir.mid]], kind: "ac", label: `${r.cables[1].mm2} mm² ${d.acCable === "al" ? "Al" : "Cu"}`, labelAt: [INV.x + INV.w + 8, ir.mid - 6] });
     items.push({ type: "sym", kind: "mcb", x: AC.x + 40, y: ir.mid, label: r.protection.acMcb.split(" MCB ")[1]?.split(",")[0] ?? "MCB" });
     items.push({ type: "wire", pts: [[AC.x + 55, ir.mid], [AC.x + 90, ir.mid], [AC.x + 90, outY]], kind: "ac" });
   });

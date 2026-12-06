@@ -16,6 +16,7 @@ import type {
 } from "./types";
 
 export const RHO_CU = 0.0225; // Ω·mm²/m, copper at ~70 °C
+export const RHO_AL = 0.036; // Ω·mm²/m, aluminium at ~70 °C
 export const WB_SITE = { minC: 5, maxAmbC: 42 }; // West Bengal plains: coldest morning, hottest afternoon
 const CELL_RISE = 28; // °C above ambient at full sun (roof-mounted, ventilated)
 
@@ -221,6 +222,7 @@ const ISOLATORS = [16, 20, 25, 32, 40, 50, 63];
 const MCBS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125];
 const DC_CABLE: [number, number][] = [[4, 44], [6, 57], [10, 79]]; // mm², A (EN 50618, on tray, derated)
 const AC_CABLE: [number, number][] = [[2.5, 24], [4, 32], [6, 41], [10, 57], [16, 76], [25, 101], [35, 125]]; // Cu, multicore
+const AC_CABLE_AL: [number, number][] = [[4, 25], [6, 32], [10, 44], [16, 59], [25, 78], [35, 96], [50, 116], [70, 145]]; // Al XLPE armoured, multicore, in air (IS 7098, derated)
 
 function pickCable(table: [number, number][], designA: number, dropOf: (mm2: number) => number, maxDrop: number) {
   for (const [mm2, amp] of table) if (amp >= designA && dropOf(mm2) <= maxDrop) return mm2;
@@ -360,21 +362,24 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const dcMm2 = pickCable(DC_CABLE, dcDesignA, dcDrop, 1.5);
   const acI = inv.maxAcA;
   const acV = inv.phase === 1 ? 230 : 415;
-  const acDrop = (mm2: number) => ((inv.phase === 1 ? 2 : Math.sqrt(3)) * d.acRunM * acI * RHO_CU / (mm2 * acV)) * 100;
+  const acAl = d.acCable === "al";
+  const acDrop = (mm2: number) => ((inv.phase === 1 ? 2 : Math.sqrt(3)) * d.acRunM * acI * (acAl ? RHO_AL : RHO_CU) / (mm2 * acV)) * 100;
   const mcb = STD(MCBS, 1.25 * acI);
-  const acMm2 = pickCable(AC_CABLE, mcb, acDrop, 1.5);
+  const acMm2 = pickCable(acAl ? AC_CABLE_AL : AC_CABLE, mcb, acDrop, 1.5);
   const acCores = inv.phase === 1 ? "2C" : "4C";
-  const E = earthConductors(d.earthing.material ?? "copper", acMm2);
-  if (E.acBumped) add("warn", "AC earth conductor", `The AC cable is ${acMm2} mm², so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${E.acMm2} mm² Cu, or 19 × 3 mm GI strip.`);
+  const acMetal = acAl ? "Al" : "Cu";
+  // earth conductor sized against the copper-equivalent area of the phase conductor
+  const E = earthConductors(d.earthing.material ?? "copper", acAl ? acMm2 * 0.61 : acMm2);
+  if (E.acBumped) add("warn", "AC earth conductor", `The AC cable is ${acMm2} mm² ${acMetal}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${E.acMm2} mm² Cu, or 19 × 3 mm GI strip.`);
   const cables: CableSize[] = [
     { label: "DC string cable", mm2: dcMm2, designA: dcDesignA, dropPct: dcDrop(dcMm2), lengthM: d.dcRunM, spec: `${dcMm2} mm² Cu solar cable, 1.5 kV DC, EN 50618 / IS 17293 (red +, black −)` },
-    { label: "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² Cu XLPE armoured, 1.1 kV (IS 7098)` },
+    { label: "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² ${acMetal} XLPE armoured, 1.1 kV (IS 7098)${acAl ? ", Al-Cu bimetallic lugs at the inverter & MCB" : ""}` },
     { label: "Equipment earthing (DC side)", mm2: E.dcMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.dc },
     { label: "Equipment earthing (AC side)", mm2: E.acMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.ac },
     { label: "Lightning arrester down conductor", mm2: E.laMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.la },
   ];
   if (dcDrop(dcMm2) > 1.5) add("warn", "DC voltage drop", `${dcDrop(dcMm2).toFixed(2)} % over ${d.dcRunM} m even with ${dcMm2} mm² — shorten the run.`);
-  if (acDrop(acMm2) > 1.5) add("warn", "AC voltage drop", `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm².`);
+  if (acDrop(acMm2) > 1.5) add("warn", "AC voltage drop", `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm² ${acMetal}.`);
 
   const losses = [
     { label: "Orientation / string mismatch", pct: totMis, note: totMis < 0.5 ? "Each direction has its own MPPT or equal strings" : "Panels facing different ways share an MPPT or a string" },
@@ -383,7 +388,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { label: "Inverter clipping (average day)", pct: clip, note: `${clipSunny.toFixed(1)} % on clear sunny days` },
     { label: "Inverter conversion", pct: 100 - inv.effPct, note: `${inv.effPct} % max efficiency` },
     { label: "DC cable (at full sun)", pct: dcDrop(dcMm2), note: `${d.dcRunM} m of ${dcMm2} mm²` },
-    { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm²` },
+    { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm² ${acMetal}` },
   ];
   if (ctx.shadingPct != null) losses.unshift({ label: "Shading (year average)", pct: ctx.shadingPct, note: "Ray-traced from the 3D model" });
 
@@ -415,7 +420,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { item: "Grid-tie inverter", spec: `${inv.make} ${inv.model} · ${inv.acKw} kW · ${inv.phase === 1 ? "single" : "three"} phase · ${inv.mpptCount} MPPT`, qty: nInv, unit: "nos" },
     { item: "Mounting structure", spec: "As per the 3D design", qty: 1, unit: "set" },
     { item: "DC cable", spec: `${dcMm2} mm² Cu solar cable (red & black)`, qty: Math.ceil(strLen / 10) * 10, unit: "m (approx.)" },
-    { item: "AC cable", spec: `${acCores} × ${acMm2} mm² Cu armoured`, qty: Math.ceil((d.acRunM * 1.1) / 5) * 5, unit: "m (approx.)" },
+    { item: "AC cable", spec: `${acCores} × ${acMm2} mm² ${acMetal} armoured${acAl ? " + bimetallic lugs" : ""}`, qty: Math.ceil((d.acRunM * 1.1) / 5) * 5, unit: "m (approx.)" },
     { item: "DCDB & ACDB", spec: "With isolator, SPDs, MCB (ratings in Protection)", qty: nInv, unit: "set" },
     { item: "Earthing", spec: `3 chemical earth pits (DC, AC, LA) · ${E.short}`, qty: Math.max(3, d.earthing.pits), unit: "pits" },
     { item: "Lightning arrester", spec: d.earthing.laType === "ese" ? "ESE with mast" : "Conventional, 1 m spike", qty: 1, unit: "nos" },
@@ -468,7 +473,7 @@ export function rankInverters<T extends { spec: InverterSpec }>(list: T[], kwp: 
 export function suggestDesign(groups: OrientationGroup[], m: ModuleSpec & { id?: string }, inv: InverterSpec & { id?: string }, inverterCount = 1): EngineeringDesign {
   return {
     version: 1, moduleId: m.id ?? null, module: strip(m), inverterId: inv.id ?? null, inverter: strip(inv), inverterCount,
-    mppts: autoStrings(groups, m, inv, inverterCount), groups, dcRunM: 20, acRunM: 15, site: { ...WB_SITE }, earthing: { pits: 3, laType: "conventional", material: "copper" },
+    mppts: autoStrings(groups, m, inv, inverterCount), groups, dcRunM: 20, acRunM: 15, acCable: "al", site: { ...WB_SITE }, earthing: { pits: 3, laType: "conventional", material: "copper" },
   };
 }
 

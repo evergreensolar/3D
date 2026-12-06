@@ -2,6 +2,8 @@
 import dynamic from "next/dynamic";
 import type { ElectricalView } from "@/lib/engineering/store";
 import { ElectricalPanel } from "@/components/engineering/ElectricalPanel";
+import { SavingsPanel } from "@/components/finance/SavingsPanel";
+import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useProgress } from "@react-three/drei";
 import type { SunResult } from "@/lib/scene/stage";
@@ -47,9 +49,11 @@ export interface DesignViewerProps {
   overlay?: React.ReactNode;
   /** Saved electrical design: equipment, SLD and earthing. */
   electrical?: ElectricalView | null;
+  /** Bill savings from the saved tariff and consumption. */
+  savings?: { inputs: FinanceInputs; result: FinanceResult } | null;
 }
 
-type Tab = "sun" | "energy" | "comments" | "summary" | "details" | "electrical";
+type Tab = "sun" | "energy" | "savings" | "comments" | "summary" | "details" | "electrical";
 const PLAY_SECONDS = 14;
 
 export function DesignViewer(p: DesignViewerProps) {
@@ -299,7 +303,7 @@ export function DesignViewer(p: DesignViewerProps) {
       <div className="flex max-h-[54vh] flex-col border-t border-slate-100 bg-white lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
         {p.topBar}
         <div className="mx-3 mt-3 flex gap-0.5 overflow-x-auto rounded-full bg-slate-100 p-1 [scrollbar-width:none]" role="tablist">
-          {([["sun", "Sun"], ["energy", "Generation"], ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
+          {([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
               className={`flex-1 whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold transition-all duration-300 ${tab === t ? "bg-brand-600 text-white shadow-[0_4px_12px_rgba(15,30,69,0.25)]" : "text-slate-500 hover:text-ink"}`}
@@ -369,6 +373,8 @@ export function DesignViewer(p: DesignViewerProps) {
             p.energy ? <GenerationPanel energy={p.energy} kwp={p.kwp ?? null} month={month} hour={hour} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); }} />
               : <p className="text-sm text-slate-500">The generation estimate is not available for this version yet. Re-process it to calculate.</p>
           )}
+
+          {tab === "savings" && p.savings && <SavingsPanel r={p.savings.result} tariff={p.savings.inputs.tariff} />}
 
           {tab === "comments" && cfg && (
             <CommentsPanel comments={comments} team={cfg.team} locked={cfg.locked} picking={commentPicking} pendingPoint={!!commentPoint}
