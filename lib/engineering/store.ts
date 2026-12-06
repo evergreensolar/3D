@@ -12,6 +12,8 @@ import { buildConnection, discomFor } from "./connection";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
 import type { ModelPanelSize } from "./calc";
 import { stringShading, type StringShade } from "./stringshade";
+import { DEFAULT_REAR } from "./bifacial";
+import type { Layout } from "@/lib/scene/layout";
 import { planFromPanels } from "./stringplan";
 
 /** Long and short side (m) of a panel's top surface: smallest rectangle around its corners in the panel plane. */
@@ -134,9 +136,16 @@ export async function versionStringShade(p: Pick<Project, "latitude" | "longitud
 }
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
-export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount">): { design: EngineeringDesign; result: EngineeringResult } | null {
-  const design = v.engineering as unknown as EngineeringDesign | null;
-  if (!design?.module || !design.inverter) return null;
+export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }): { design: EngineeringDesign; result: EngineeringResult } | null {
+  const raw = v.engineering as unknown as EngineeringDesign | null;
+  if (!raw?.module || !raw.inverter) return null;
+  // designs saved before the bifacial gain: panel height and mounting from the 3D model
+  const lay = v.layout as Layout | null | undefined;
+  const design: EngineeringDesign = raw.rear ? raw : {
+    ...raw,
+    rear: { ...DEFAULT_REAR, heightM: lay?.frontClearM != null && lay.backClearM != null ? Math.round(((lay.frontClearM + lay.backClearM) / 2) * 10) / 10 : null },
+    mounting: raw.mounting ?? (lay?.mount === "flush" ? "flush" : raw.mounting),
+  };
   const result = evaluate(design, {
     lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg,
     energy: v.energyEstimate as unknown as EnergyEstimate | null, panelsAvailable: v.detectedPanelCount ?? 0,
@@ -154,7 +163,7 @@ export interface ElectricalView {
 }
 
 /** What the 3D viewer shows about the electrical design (customer link and team page). */
-export function electricalView(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg" | "code" | "customerName">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount">, customer?: string): ElectricalView | null {
+export function electricalView(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg" | "code" | "customerName">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, customer?: string): ElectricalView | null {
   const eng = savedEngineering(p, v);
   if (!eng) return null;
   const { design: d, result: r } = eng;
@@ -173,6 +182,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
       { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
       ...(r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
+      ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below)` }] : []),
       { label: "Heat loss", value: `${r.thermal.annualLossPct.toFixed(1)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },
       { label: "Protection", value: `DC & AC surge protection, ${r.protection.acMcb.split(",")[0]}` },
     ],

@@ -19,7 +19,7 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "lengthMm", label: "Length", type: "num", unit: "mm" }, { k: "widthMm", label: "Width", type: "num", unit: "mm" }, { k: "weightKg", label: "Weight", type: "num", unit: "kg" },
     { k: "maxSeriesFuseA", label: "Max series fuse", type: "num", unit: "A" }, { k: "maxSystemV", label: "Max system voltage", type: "num", unit: "V" }, { k: "warrantyYears", label: "Power warranty", type: "num", unit: "years" },
     { k: "noct", label: "NOCT / NMOT", type: "num", unit: "°C" },
-    { k: "dcr", label: "DCR (domestic content)", type: "bool" }, { k: "bifacial", label: "Bifacial", type: "bool" },
+    { k: "dcr", label: "DCR (domestic content)", type: "bool" }, { k: "bifacial", label: "Bifacial", type: "bool" }, { k: "bifaciality", label: "Bifaciality (rear ÷ front)", type: "num", unit: "e.g. 0.80" },
   ],
   inverter: [
     { k: "make", label: "Make" }, { k: "model", label: "Model" }, { k: "phase", label: "Phase", type: "phase" }, { k: "acKw", label: "Rated AC power", type: "num", unit: "kW" }, { k: "maxAcA", label: "Max AC current", type: "num", unit: "A" },

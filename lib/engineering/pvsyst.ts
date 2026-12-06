@@ -58,7 +58,7 @@ function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
     widthMm: (() => { const w = num(m, "Width"); return w ? Math.round(w < 10 ? w * 1000 : w) : undefined; })(),
     weightKg: num(m, "Weight"),
     maxSystemV: num(m, "VMaxIEC", "VMaxUL"),
-    bifacial: bif, dcr: false, source: "pan",
+    bifacial: bif, ...(bif ? { bifaciality: num(m, "BifacialityFactor") } : {}), dcr: false, source: "pan",
   };
   if (spec.tkPmax === undefined) { spec.tkPmax = -0.35; guessed.push("Power temperature coefficient (−0.35 %/°C)"); }
   if (spec.maxSystemV === undefined) { spec.maxSystemV = 1500; guessed.push("Max system voltage (1500 V)"); }

@@ -134,7 +134,19 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   table([{ h: "Loss", w: 170 }, { h: "%", w: 50, align: "right" }, { h: "Why", w: 280 }], r.losses.map((l) => [l.label, f1(l.pct), l.note]), { title: tA });
   if (yld) {
     doc.font("Helvetica").fontSize(9).fill(C.INK).text(T(`Expected generation after these losses: about ${n0(yld.adjusted)} units (kWh) a year`), 40, doc.y, { width: W(), continued: true })
-      .fill(C.MUTED).text(T(`  (${n0(yld.base)} before mismatch and clipping).`));
+      .fill(C.MUTED).text(T(`  (${n0(yld.base)} before mismatch and clipping${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`));
+    doc.moveDown(0.6);
+  }
+
+  {
+    const b = r.bifacial;
+    h2("Bifacial rear side", tA);
+    const txt = b.bifacial
+      ? b.flush
+        ? `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %), but flush on the roof its rear side gets no light: no extra generation. On a raised structure (about 2 m) it would add about ${f1(b.if2m)} %.`
+        : `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %). The rear side gets light reflected from the ${b.surface.toLowerCase()} (albedo ${b.albedo}) ${f1(b.heightM)} m below the panels${b.measured ? ", measured in the 3D model" : ""}: about +${f1(b.gainPct)} % extra generation, included above.${b.albedo < 0.5 ? ` A white reflective roof coating would make it about +${f1(b.ifWhite)} %.` : ""}${b.heightM < 1.5 ? ` At 2 m height: about +${f1(b.if2m)} %.` : ""}`
+      : `${m.make} ${m.model} is monofacial: only the front side makes power.${!b.flush && b.ifBifacial >= 1 ? ` A bifacial module on this structure would add about ${f1(b.ifBifacial)} %.` : ""}`;
+    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(txt + " Rear gain = bifaciality x roof albedo x height factor; indicative."), 40, doc.y, { width: W() });
     doc.moveDown(0.6);
   }
 

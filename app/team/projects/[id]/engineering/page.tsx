@@ -7,6 +7,8 @@ import { listEquipment, versionGroups } from "@/lib/engineering/store";
 import { panelSizeMatch, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { siteExtremes } from "@/lib/engineering/climate";
 import { discomFor } from "@/lib/engineering/connection";
+import type { Layout } from "@/lib/scene/layout";
+import { DEFAULT_REAR } from "@/lib/engineering/bifacial";
 import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
@@ -68,6 +70,11 @@ export default async function EngineeringPage({ params, searchParams }: { params
     initial = suggestDesign(groups, { ...mod.spec, id: mod.id }, { ...inv.spec, id: inv.id }, inv.count, climate);
   }
 
+  // bifacial rear gain: mounting and panel height from the 3D model
+  const lay = version.layout as unknown as Layout | null;
+  const modelHeightM = lay?.frontClearM != null && lay.backClearM != null ? Math.round(((lay.frontClearM + lay.backClearM) / 2) * 10) / 10 : null;
+  if (!initial.rear) initial = { ...initial, rear: { ...DEFAULT_REAR, heightM: modelHeightM } };
+  if (!initial.mounting && lay?.mount) initial = { ...initial, mounting: lay.mount === "flush" ? "flush" : "elevated" };
   const shading = version.shadingSummary as unknown as ShadingSummary | null;
   const canEdit = user.role !== "SALES";
   return (
@@ -77,7 +84,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={version.energyEstimate as unknown as EnergyEstimate | null} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
-        climate={climate} modelPanel={panelSize} discom={discomFor(project.latitude, project.longitude)}
+        climate={climate} modelPanel={panelSize} modelHeightM={modelHeightM} discom={discomFor(project.latitude, project.longitude)}
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}

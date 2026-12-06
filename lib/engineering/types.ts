@@ -21,6 +21,8 @@ export interface ModuleSpec {
   dcr: boolean; // Domestic Content Requirement (needed for PM Surya Ghar subsidy)
   noct?: number; // °C (NOCT / NMOT), default 45
   bifacial?: boolean;
+  /** Rear / front efficiency (datasheet "bifaciality", e.g. 0.80). */
+  bifaciality?: number;
   source?: string; // "pan" when imported from a PVsyst .PAN file
   warrantyYears?: number;
   note?: string;
@@ -85,6 +87,8 @@ export interface EngineeringDesign {
   site: { minC: number; maxAmbC: number };
   earthing: { pits: number; laType: "conventional" | "ese"; material?: EarthMaterial };
   mounting?: "elevated" | "flush"; // flush on the roof runs hotter
+  /** What is under the panels and how high they sit — for the bifacial rear gain. */
+  rear?: import("./bifacial").RearSetup;
   savedAt?: string;
   savedBy?: string;
   /** String-wise shading worked out from the 3D model when saved (refreshed when the model is processed again). */
@@ -144,4 +148,6 @@ export interface EngineeringResult {
   score: CheckLevel;
   /** Shading loss string by string (null when the model has no per-section shade data). */
   stringShade: import("./stringshade").StringShade | null;
+  /** Rear-side gain of a bifacial module (and what a bifacial one would give, for monofacial). */
+  bifacial: import("./bifacial").BifacialResult;
 }

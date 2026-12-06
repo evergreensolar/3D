@@ -107,7 +107,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
     project, version: { ...version, processedAt }, images, summary: r.summary,
     liveUrl: `${appUrl}/p/${project.shareToken}`, detectedPanelCount: r.panelCount, energy: r.energy, layout: r.layout,
     engineering: engineering
-      ? savedEngineering(project, { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount })
+      ? savedEngineering(project, { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount, layout: r.layout })
       : null,
     panels: r.panelsFile.panels,
     finance: projectFinance(project, r.energy),

@@ -302,3 +302,19 @@ test("connection diagram: company layout with this design's ratings", async () =
   assert.ok(texts.some((t) => t.startsWith(`MCB ${mcbA} A`)));
   assert.equal(discomFor(19.07, 72.88), "DISCOM");
 });
+
+test("bifacial rear gain: height, roof and mounting", async () => {
+  const { bifacialResult } = await import("@/lib/engineering/bifacial");
+  const topcon = { make: "X", model: "Y", wp: 590, tech: "N-type TOPCon bifacial" } as never;
+  const perc = { make: "X", model: "Z", wp: 540, tech: "Mono PERC" } as never;
+  const g = (module: never, mounting: "elevated" | "flush", surface: "concrete" | "white", albedo: number, heightM: number | null) =>
+    bifacialResult({ module, mounting, rear: { surface, albedo, heightM } });
+  const high = g(topcon, "elevated", "concrete", 0.25, 2);
+  assert.ok(high.bifacial && high.gainPct >= 4 && high.gainPct <= 6.5, `concrete 2 m: ${high.gainPct}`);
+  assert.ok(g(topcon, "elevated", "white", 0.6, 2).gainPct > 10, "white roof");
+  assert.ok(g(topcon, "elevated", "concrete", 0.25, 0.4).gainPct < high.gainPct / 1.5, "low structure gains less");
+  assert.equal(g(topcon, "flush", "concrete", 0.25, 2).gainPct, 0, "flush: no rear light");
+  const mono = g(perc, "elevated", "concrete", 0.25, 2);
+  assert.equal(mono.gainPct, 0);
+  assert.ok(mono.ifBifacial > 3, "shows what a bifacial module would add");
+});

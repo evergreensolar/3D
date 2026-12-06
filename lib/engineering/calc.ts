@@ -8,6 +8,7 @@
 //   • DC design current = 1.25 × Isc, string fuses only with ≥ 3 strings in parallel (1.5–2.4 × Isc),
 //   • voltage drop ≤ 1.5 % DC and ≤ 1.5 % AC (cable losses stay inside the 8 % general loss allowance).
 import { irradianceTable, panelPoa, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
+import { bifacialResult } from "./bifacial";
 import { compassPoint } from "@/lib/scene/sun";
 import { cellTemp, fmtHour, moduleV, mpptVoltage, nominalDcV, thermal, DEFAULT_NOCT } from "./sim";
 import type {
@@ -486,11 +487,16 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { item: "Net meter & solar meter", spec: `As per DISCOM (${inv.phase === 1 ? "1-phase" : "3-phase"})`, qty: 1, unit: "set" },
   ];
 
+  const bif = bifacialResult(d);
+  if (bif.bifacial && bif.flush) add("warn", "Bifacial module, but flush mounted", `${m.make} ${m.model} is bifacial, but flush on the roof its rear side gets no light — no extra generation. On a raised structure (about 2 m) it would add about ${bif.if2m} %. Otherwise a monofacial module does the same job.`);
+  else if (bif.bifacial) add("ok", `Bifacial rear gain +${bif.gainPct} %`, `${bif.note} Bifaciality ${Math.round(bif.phi * 100)} %, roof albedo ${bif.albedo}.${bif.albedo < 0.5 ? ` A white reflective roof coating would make it about +${bif.ifWhite} %.` : ""}${bif.heightM < 1.5 ? ` At 2 m height: about +${bif.if2m} %.` : ""}`);
+
   const score: CheckLevel = checks.some((c) => c.level === "fail") ? "fail" : checks.some((c) => c.level === "warn") ? "warn" : "ok";
   return {
     panelsUsed: usedPanels, panelsAvailable: ctx.panelsAvailable, dcKwp, acKw, dcAcRatio: ratio, mppts, checks: checks.sort((a, b) => rank(a.level) - rank(b.level)),
     losses, mismatchPct: totMis, clippingPct: clip, voltageLossPct: totVolt, stringRange: { min: L.nMin, rec: nRec, max: Math.min(L.nMax, L.nMppt || L.nMax) }, thermal: th, inverters, cables, cableOptions, protection, earthing, bom, score,
     stringShade: ss,
+    bifacial: bif,
   };
 }
 
@@ -503,7 +509,7 @@ export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, in
   // the estimate already holds 1 % mismatch and its own temperature model: correct both for this design
   const thermalK = r.thermal ? (1 - r.thermal.annualLossPct / 100) / (1 - r.thermal.modelLossPct / 100) : 1;
   // the estimate holds shade panel by panel; series wiring adds the string effect
-  const shadeK = 1 - (r.stringShade?.extraPct ?? 0) / 100;
+  const shadeK = (1 - (r.stringShade?.extraPct ?? 0) / 100) * (1 + (r.bifacial?.gainPct ?? 0) / 100);
   const k = (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
   return { base, adjusted: base * k };
 }

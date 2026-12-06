@@ -14,6 +14,7 @@ import { SearchSelect } from "@/components/ui/SearchSelect";
 import { StringLegend, StringPlanView, StringShadeTable } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { stringShading } from "@/lib/engineering/stringshade";
+import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, type BifacialResult, type RearSurface } from "@/lib/engineering/bifacial";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
 
@@ -53,6 +54,8 @@ export function EngineeringEditor(p: {
   discom?: string;
   /** Panel size drawn in the 3D model. */
   modelPanel?: ModelPanelSize | null;
+  /** Height of the panels' middle above the roof, measured in the 3D model (m). */
+  modelHeightM?: number | null;
 }) {
   const router = useRouter();
   const [d, setD] = useState<EngineeringDesign>(p.initial);
@@ -162,6 +165,7 @@ export function EngineeringEditor(p: {
               <b>Panel size does not match the design.</b> The panels drawn in the 3D model are <b>{p.modelPanel.longMm} × {p.modelPanel.shortMm} mm</b>, but {d.module.make} {d.module.wp} Wp is <b>{Math.max(d.module.lengthMm, d.module.widthMm)} × {Math.min(d.module.lengthMm, d.module.widthMm)} mm</b> ({sizeFit.dLong > 0 ? "+" : ""}{sizeFit.dLong} / {sizeFit.dShort > 0 ? "+" : ""}{sizeFit.dShort} mm). Pick a module of the design&apos;s size, or resize the panels to this module in SketchUp and upload again / redesign in Design Studio. The design can&apos;t be saved until they match.
             </div>
           ))}
+          <BifacialBox r={r.bifacial} yearUnits={yld?.adjusted ?? null} />
           {p.modelPanel?.varies && (
             <p className="mt-2 rounded-xl bg-sun-50 p-2.5 text-xs text-sun-600">The 3D model has panels of different sizes ({p.modelPanel.sizes.join(", ")} mm). A project uses one panel — draw all panels the same size.</p>
           )}
@@ -334,6 +338,29 @@ export function EngineeringEditor(p: {
               </select>
             </div>
             <div>
+              <label className="label" htmlFor="rearsurf">Under the panels</label>
+              <select id="rearsurf" className="input" value={d.rear?.surface ?? "concrete"} disabled={ro} onChange={(e) => {
+                const sf = REAR_SURFACES.find((x) => x.id === e.target.value);
+                update((x) => ({ ...x, rear: { ...(x.rear ?? DEFAULT_REAR), surface: e.target.value as RearSurface, albedo: sf ? sf.albedo : (x.rear?.albedo ?? 0.25) } }));
+              }}>
+                {REAR_SURFACES.map((x) => <option key={x.id} value={x.id}>{x.label} · {x.albedo}</option>)}
+                <option value="custom">Custom albedo</option>
+              </select>
+            </div>
+            {d.rear?.surface === "custom" && (
+              <div>
+                <label className="label" htmlFor="albedo">Roof albedo</label>
+                <Num id="albedo" value={d.rear.albedo} min={0.05} max={0.9} step={0.05} disabled={ro} onChange={(n) => update((x) => ({ ...x, rear: { ...(x.rear ?? DEFAULT_REAR), albedo: n } }))} />
+              </div>
+            )}
+            {d.mounting !== "flush" && (
+              <div>
+                <label className="label" htmlFor="rearh">Panel height above roof</label>
+                <Num id="rearh" value={d.rear?.heightM ?? DEFAULT_HEIGHT_M} min={0} max={10} step={0.1} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, rear: { ...(x.rear ?? DEFAULT_REAR), heightM: n } }))} />
+                <p className="mt-0.5 text-[10.5px] text-muted">{p.modelHeightM != null ? `3D model: ${p.modelHeightM} m (middle of the panels)` : "Not measured in the 3D model"}</p>
+              </div>
+            )}
+            <div>
               <label className="label" htmlFor="la">Lightning arrester</label>
               <select id="la" className="input" value={d.earthing.laType} disabled={ro} onChange={(e) => update((x) => ({ ...x, earthing: { ...x.earthing, laType: e.target.value as "conventional" | "ese" } }))}>
                 <option value="conventional">Conventional spike</option>
@@ -401,6 +428,12 @@ export function EngineeringEditor(p: {
                 <span className={`tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : "text-ink"}`}>{f1(l.pct)} %</span>
               </div>
             ))}
+            {r.bifacial.gainPct > 0 && (
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate text-money-600" title={r.bifacial.note}>Bifacial rear gain</span>
+                <span className="tabular-nums font-semibold text-money-600">+{f1(r.bifacial.gainPct)} %</span>
+              </div>
+            )}
             {yld && (
               <div className="mt-3 rounded-xl bg-energy-50 p-3">
                 <div className="text-[11px] text-energy-600">Expected generation after electrical losses</div>
@@ -509,6 +542,30 @@ export function EngineeringEditor(p: {
           </table>
         </div>
       </section>
+    </div>
+  );
+}
+
+/** Does the bifacial rear side add anything here, and how much. */
+function BifacialBox({ r, yearUnits }: { r: BifacialResult; yearUnits: number | null }) {
+  const extra = (pct: number) => (yearUnits ? ` ≈ ${n0((yearUnits / (1 + r.gainPct / 100)) * (pct / 100))} units a year` : "");
+  const tone = r.bifacial && !r.flush ? "bg-money-50 text-money-600" : r.bifacial ? "bg-sun-50 text-sun-600" : "bg-slate-50 text-slate-600";
+  return (
+    <div className={`mt-3 rounded-xl p-3 text-xs ${tone}`}>
+      <div className="flex items-center justify-between gap-2">
+        <b>{r.bifacial ? (r.flush ? "Bifacial — but no rear gain here" : `Bifacial rear gain: +${r.gainPct.toFixed(1)} %${extra(r.gainPct)}`) : "Monofacial module — no rear gain"}</b>
+        {r.bifacial && <span className="shrink-0 text-[10.5px] opacity-80">bifaciality {Math.round(r.phi * 100)} %</span>}
+      </div>
+      <p className="mt-1">{r.note}</p>
+      {r.bifacial && !r.flush && (
+        <p className="mt-1 opacity-90">
+          Roof albedo {r.albedo} · {r.heightM.toFixed(1)} m high{r.measured ? " (from the 3D model)" : " (default — not measured)"}.
+          {r.albedo < 0.5 && <> With a white reflective roof coating: <b>+{r.ifWhite.toFixed(1)} %</b>.</>}
+          {r.heightM < 1.5 && <> At 2 m height: <b>+{r.if2m.toFixed(1)} %</b>.</>}
+        </p>
+      )}
+      {r.bifacial && r.flush && <p className="mt-1">On a raised structure (about 2 m) the rear would add about <b>+{r.if2m.toFixed(1)} %</b>.</p>}
+      {!r.bifacial && !r.flush && r.ifBifacial >= 1 && <p className="mt-1">A bifacial module (bifaciality 80 %) on this structure would add about <b>+{r.ifBifacial.toFixed(1)} %</b>{extra(r.ifBifacial)}.</p>}
     </div>
   );
 }

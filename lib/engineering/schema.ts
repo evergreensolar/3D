@@ -9,7 +9,7 @@ export const moduleSpecSchema = z.object({
   voc: n(5, 120), isc: n(1, 30), vmp: n(5, 110), imp: n(1, 30),
   tkVoc: n(-1, 0), tkPmax: n(-1, 0), tkIsc: n(0, 0.2),
   lengthMm: n(500, 3500), widthMm: n(300, 2000), weightKg: n(1, 80),
-  maxSeriesFuseA: n(5, 60), maxSystemV: n(600, 1500), dcr: z.boolean(), noct: n(30, 60).optional(), bifacial: z.boolean().optional(), source: z.string().max(20).optional(), warrantyYears: n(1, 40).optional(), note: z.string().max(300).optional(),
+  maxSeriesFuseA: n(5, 60), maxSystemV: n(600, 1500), dcr: z.boolean(), noct: n(30, 60).optional(), bifacial: z.boolean().optional(), bifaciality: n(0.3, 1).optional(), source: z.string().max(20).optional(), warrantyYears: n(1, 40).optional(), note: z.string().max(300).optional(),
 }).refine((m) => m.vmp < m.voc && m.imp < m.isc, { message: "Vmp must be below Voc and Imp below Isc" });
 
 export const inverterSpecSchema = z.object({
@@ -32,4 +32,5 @@ export const engineeringSchema = z.object({
   site: z.object({ minC: n(-30, 30), maxAmbC: n(20, 55) }),
   earthing: z.object({ pits: z.number().int().min(3).max(10), laType: z.enum(["conventional", "ese"]), material: z.enum(["copper", "gi"]).optional() }),
   mounting: z.enum(["elevated", "flush"]).optional(),
+  rear: z.object({ surface: z.enum(["concrete", "white", "tin", "tiles", "ground", "custom"]), albedo: n(0.05, 0.9), heightM: n(0, 10).nullable() }).optional(),
 });
