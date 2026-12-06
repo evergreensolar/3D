@@ -21,7 +21,7 @@ const body = z.discriminatedUnion("kind", [
 /** Admin: add a module or inverter with its datasheet values. */
 export async function POST(req: Request) {
   const user = await getTeamUser();
-  if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can edit the equipment list" }, { status: 403 });
+  if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only an admin or the design head can edit the equipment list" }, { status: 403 });
   const p = body.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid data" }, { status: 400 });
   const { kind, spec } = p.data;

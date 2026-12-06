@@ -8,6 +8,8 @@ import { adjustedYield, autoStrings, evaluate, invertersNeeded, poaTable, rankIn
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
 import type { EngineeringDesign, InverterSpec, ModuleSpec, OrientationGroup, PvString } from "@/lib/engineering/types";
 import { SldView } from "./Sld";
+import { StringLegend, StringPlanView } from "./StringPlan";
+import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
 
@@ -40,6 +42,7 @@ export function EngineeringEditor(p: {
   lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; shadingPct: number | null; panelsAvailable: number;
   groups: OrientationGroup[]; modules: Row<ModuleSpec>[]; inverters: Row<InverterSpec>[];
   initial: EngineeringDesign; saved: boolean; title: { code: string; customer: string; date: string };
+  shapes?: { center: number[]; tris: number[] }[]; of?: string[];
 }) {
   const router = useRouter();
   const [d, setD] = useState<EngineeringDesign>(p.initial);
@@ -53,6 +56,7 @@ export function EngineeringEditor(p: {
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
+  const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
   const yld = adjustedYield(p.energy, r, d.inverter);
   const totalPanels = d.groups.reduce((a, g) => a + g.count, 0);
@@ -182,7 +186,14 @@ export function EngineeringEditor(p: {
         </section>
 
         <section className="card p-5">
-          <CardHead icon="grid" tone="navy" title="Strings on each MPPT" subtitle={`Allowed string length ${L.nMin}–${L.nMax} panels · Voc at ${d.site.minC} °C ${f1(L.vocCold)} V/panel`} chip={!ro ? <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => update(restring)}>Auto-string</button> : undefined} />
+          <CardHead icon="grid" tone="navy" title="Strings on each MPPT" subtitle={`Voc at ${d.site.minC} °C ${f1(L.vocCold)} V/panel · Vmp at ${L.cellHotC.toFixed(0)} °C ${f1(L.vmpHot)} V/panel`} chip={!ro ? <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => update(restring)}>Auto-string</button> : undefined} />
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs">
+            <span className="font-semibold text-ink">Panels per string</span>
+            <span className="chip bg-alert-50 text-alert-600 ring-alert-500/15">min {r.stringRange.min}</span>
+            <span className="chip bg-money-50 text-money-600 ring-money-500/15">best ≥ {r.stringRange.rec}</span>
+            <span className="chip bg-alert-50 text-alert-600 ring-alert-500/15">max {r.stringRange.max}</span>
+            <span className="text-muted">A string turns red outside the limits, amber when it works but loses energy (late start, low inverter efficiency).</span>
+          </div>
           <div className="mt-4 grid gap-3 md:grid-cols-2">
             {d.mppts.map((mp, mi) => {
               const res = r.mppts[mi];
@@ -199,7 +210,11 @@ export function EngineeringEditor(p: {
                     {mp.strings.map((s, si) => (
                       <div key={si} className="rounded-xl bg-white p-2 ring-1 ring-slate-200">
                         <div className="flex items-center justify-between text-[11px] text-muted">
-                          <span>String {si + 1} · {s.segments.reduce((a, x) => a + x.count, 0)} panels in series</span>
+                          {(() => {
+                            const n = s.segments.reduce((a, x) => a + x.count, 0);
+                            const st = n < r.stringRange.min || n > r.stringRange.max ? "bg-alert-500" : n < r.stringRange.rec ? "bg-sun-500" : "bg-money-500";
+                            return <span className="flex items-center gap-1.5"><i className={`h-2 w-2 rounded-full ${st}`} />String {si + 1} · {n} panels in series</span>;
+                          })()}
                           {!ro && <button type="button" className="text-alert-600 hover:underline" onClick={() => setStrings((ss) => ss.filter((_, k) => k !== si))}>Remove</button>}
                         </div>
                         {s.segments.map((seg, gi) => (
@@ -220,8 +235,8 @@ export function EngineeringEditor(p: {
                     )}
                   </div>
                   {res?.strings ? (
-                    <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center text-[10.5px]">
-                      {[["Voc cold", `${res.vocCold.toFixed(0)} V`, res.vocCold > d.inverter.maxDcV], ["Vmp hot", `${res.vmpHot.toFixed(0)} V`, res.vmpHot < d.inverter.mpptMinV], ["Isc", `${f1(res.iscTotal)} A`, res.iscTotal > d.inverter.maxIscA], ["Loss", `${f1(res.mismatchPct)} %`, res.mismatchPct > 3]].map(([k, v, warn]) => (
+                    <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center text-[10.5px]" title={`December start ${res.volt.winterStart.actual ?? "–"} h · voltage loss ${f1(res.volt.lossPct)} %`}>
+                      {[["Voc cold", `${res.vocCold.toFixed(0)} V`, res.vocCold > d.inverter.maxDcV], ["Vmp hot", `${res.vmpHot.toFixed(0)} V`, res.vmpHot < d.inverter.mpptMinV], ["Isc", `${f1(res.iscTotal)} A`, res.iscTotal > d.inverter.maxIscA], ["Loss", `${f1(res.mismatchPct + res.volt.lossPct)} %`, res.mismatchPct + res.volt.lossPct > 2]].map(([k, v, warn]) => (
                         <div key={k as string} className={`rounded-lg px-1 py-1.5 ${warn ? "bg-alert-50 text-alert-600" : "bg-white text-ink ring-1 ring-slate-100"}`}><div className="text-muted">{k}</div><div className="font-semibold tabular-nums">{v}</div></div>
                       ))}
                     </div>
@@ -234,11 +249,18 @@ export function EngineeringEditor(p: {
 
         <section className="card p-5">
           <CardHead icon="ruler" tone="neutral" title="Cable runs, site & lightning protection" subtitle="Used for cable size, voltage drop and the earthing plan" />
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             <div><label className="label">DC run (one way)</label><Num value={d.dcRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, dcRunM: n }))} /></div>
             <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
             <div><label className="label">Coldest morning</label><Num value={d.site.minC} min={-30} max={30} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, minC: n } }))} /></div>
             <div><label className="label">Hottest day</label><Num value={d.site.maxAmbC} min={20} max={55} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, maxAmbC: n } }))} /></div>
+            <div>
+              <label className="label" htmlFor="mnt">Panels mounted</label>
+              <select id="mnt" className="input" value={d.mounting ?? "elevated"} disabled={ro} onChange={(e) => update((x) => ({ ...x, mounting: e.target.value as "elevated" | "flush" }))}>
+                <option value="elevated">Raised structure (air behind)</option>
+                <option value="flush">Flush on the roof (hotter)</option>
+              </select>
+            </div>
             <div>
               <label className="label" htmlFor="la">Lightning arrester</label>
               <select id="la" className="input" value={d.earthing.laType} disabled={ro} onChange={(e) => update((x) => ({ ...x, earthing: { ...x.earthing, laType: e.target.value as "conventional" | "ese" } }))}>
@@ -246,7 +268,41 @@ export function EngineeringEditor(p: {
                 <option value="ese">ESE on mast</option>
               </select>
             </div>
+            <div>
+              <label className="label" htmlFor="earthmat">Earthing conductor</label>
+              <select id="earthmat" className="input" value={d.earthing.material ?? "copper"} disabled={ro} onChange={(e) => update((x) => ({ ...x, earthing: { ...x.earthing, material: e.target.value as "copper" | "gi" } }))}>
+                <option value="copper">4 mm² Cu green (LA 10 mm² Cu)</option>
+                <option value="gi">19 × 3 mm GI strip (DC, AC & LA)</option>
+              </select>
+            </div>
           </div>
+        </section>
+
+        <section className="card p-5">
+          <CardHead icon="sun" tone="sun" title="Panel temperature & heat loss" subtitle={`${d.module.make} ${d.module.wp} Wp · ${d.module.tkPmax} %/°C · NOCT ${r.thermal.noct} °C`} chip={<Chip tone={r.thermal.annualLossPct > 8 ? "alert" : "sun"}>−{f1(r.thermal.annualLossPct)} % a year</Chip>} />
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {[
+              ["Rated (25 °C cell, lab)", `${d.module.wp} W`, "Datasheet power at STC"],
+              [`Hot ${d.site.maxAmbC} °C day, full sun`, `${r.thermal.hotDay.wpAtHot.toFixed(0)} W`, `Cells ≈ ${r.thermal.hotDay.cellC.toFixed(0)} °C → −${f1(r.thermal.hotDay.lossPct)} %`],
+              ["Year average heat loss", `${f1(r.thermal.annualLossPct)} %`, `Estimate assumed ${f1(r.thermal.modelLossPct)} % → ${r.thermal.annualLossPct > r.thermal.modelLossPct ? "a little less" : "a little more"} energy`],
+            ].map(([k, v, sub]) => (
+              <div key={k} className="rounded-xl bg-slate-50 p-3"><div className="text-[11px] text-muted">{k}</div><div className="num text-xl font-bold text-ink">{v}</div><div className="text-[11px] text-muted">{sub}</div></div>
+            ))}
+          </div>
+          <div className="mt-4 grid grid-cols-12 items-end gap-1" aria-label="Heat loss by month">
+            {r.thermal.months.map((mo, i) => {
+              const max = Math.max(...r.thermal.months.map((x) => x.lossPct), 1);
+              return (
+                <div key={i} className="flex flex-col items-center gap-1" title={`Air ${mo.ambC} °C · cells at noon ${mo.cellNoonC} °C · loss ${f1(mo.lossPct)} %`}>
+                  <span className="text-[9.5px] tabular-nums text-muted">{f1(mo.lossPct)}</span>
+                  <div className="w-full rounded-t bg-gradient-to-t from-sun-400 to-alert-500" style={{ height: `${Math.max(4, (mo.lossPct / max) * 70)}px` }} />
+                  <span className="text-[10px] text-muted">{"JFMAMJJASOND"[i]}</span>
+                  <span className="text-[9.5px] tabular-nums text-slate-500">{mo.cellNoonC}°</span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11px] text-muted">Bars: % of energy lost to heat each month. Numbers below: cell temperature at noon. Panels run 20–30 °C hotter than the air; every °C above 25 °C costs {Math.abs(d.module.tkPmax)} % of power.</p>
         </section>
       </div>
 
@@ -306,6 +362,15 @@ export function EngineeringEditor(p: {
       </aside>
 
       {/* ------------------------------------------------ full width: SLD, earthing, BOM */}
+      {plan && (
+        <section className="card p-5 lg:col-span-2">
+          <CardHead icon="grid" tone="navy" title="String layout" subtitle="Top view, north up. Each panel shows string · position in the wiring order — the installer follows these numbers. Also in the PDF." chip={plan.unassigned ? <Chip tone="sun">{plan.unassigned} panels not connected</Chip> : <Chip tone="money">All panels connected</Chip>} />
+          <div className="mt-4 rounded-2xl bg-white p-2 ring-1 ring-slate-100">
+            <StringPlanView plan={plan} className="mx-auto block max-h-[560px] w-full" />
+          </div>
+          <div className="mt-3"><StringLegend plan={plan} /></div>
+        </section>
+      )}
       <section className="card p-5 lg:col-span-2">
         <CardHead icon="bolt" tone="sun" title="Single line diagram" subtitle="Updates as you change the inverter and strings. Also in the PDF report." chip={<button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={downloadSvg}>Download SVG</button>} />
         <div className="mt-4 overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-100">
@@ -346,7 +411,7 @@ export function EngineeringEditor(p: {
       </section>
 
       <section className="card p-5 lg:col-span-2">
-        <CardHead icon="folder" tone="navy" title="Bill of materials" subtitle="Quantities from this design; cable lengths include 10 % extra" />
+        <CardHead icon="folder" tone="navy" title="Indicative bill of materials" subtitle="Main items only — the final BOM is made after the project is confirmed" />
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[620px] text-left text-[13px]">
             <thead><tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-muted"><th className="py-2 pr-3">#</th><th className="py-2 pr-3">Item</th><th className="py-2 pr-3">Specification</th><th className="py-2 text-right">Qty</th></tr></thead>

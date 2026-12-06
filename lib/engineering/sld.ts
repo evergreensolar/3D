@@ -107,17 +107,17 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "box", x: AC.x + AC.w + 160, y: outY - 40, w: 80, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", inv.phase === 1 ? "230 V" : "415 V", "50 Hz"] });
 
   // ---- earth buses and pits
-  items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: "DC earth bus · 6 mm² Cu", labelAt: [DCDB.x - 140, busY - 6] });
+  items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: `DC earth bus · ${earthTxt(r.cables[2])}`, labelAt: [DCDB.x - 140, busY - 6] });
   items.push({ type: "wire", pts: [[DCDB.x + 60, busY], [DCDB.x + 60, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: DCDB.x + 60, y: busY + 110, label: "E1 · DC earth", sub: "Module frames, structure, DC SPD" });
-  items.push({ type: "wire", pts: [[INV.x + INV.w / 2, busY + 70], [ax, busY + 70]], kind: "earth", label: `AC earth bus · ${r.cables[3].mm2} mm² Cu`, labelAt: [INV.x + INV.w / 2 + 10, busY + 64] });
+  items.push({ type: "wire", pts: [[INV.x + INV.w / 2, busY + 70], [ax, busY + 70]], kind: "earth", label: `AC earth bus · ${earthTxt(r.cables[3])}`, labelAt: [INV.x + INV.w / 2 + 10, busY + 64] });
   items.push({ type: "wire", pts: [[INV.x + INV.w + 40, busY + 70], [INV.x + INV.w + 40, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: INV.x + INV.w + 40, y: busY + 110, label: "E2 · AC earth", sub: "Inverter body, ACDB, AC SPD" });
   // lightning arrester with its own pit
   const lx = 140;
   items.push({ type: "box", x: lx - 68, y: busY + 20, w: 136, h: 46, tone: "la", title: "Lightning arrester", lines: [d.earthing.laType === "ese" ? "ESE on mast" : "1 m Cu spike"] });
   items.push({ type: "wire", pts: [[lx, busY + 66], [lx, busY + 110]], kind: "earth" });
-  items.push({ type: "earth", x: lx, y: busY + 110, label: "E3 · LA earth", sub: "Separate pit, own down conductor" });
+  items.push({ type: "earth", x: lx, y: busY + 110, label: "E3 · LA earth", sub: `Own down conductor · ${earthTxt(r.cables[4])}` });
 
   // ---- title block / notes
   const tbx = W - 330, tby = H - 92;
@@ -178,3 +178,5 @@ function symSvg(it: Extract<SldItem, { type: "sym" }>, esc: (t: string) => strin
     case "meter": return `<circle cx="${x}" cy="${y}" r="20" fill="#fff" stroke="#16a34a" stroke-width="1.5"/><text x="${x}" y="${y + 4}" font-size="10" text-anchor="middle" font-weight="700" fill="#16a34a">kWh</text><text x="${x}" y="${y + 36}" font-size="9.5" text-anchor="middle" fill="#334155">${esc(it.label ?? "")}</text>`;
   }
 }
+
+const earthTxt = (c: { mm2: number; spec: string }) => (c.spec.includes("GI") ? "19 × 3 GI strip" : `${c.mm2} mm² Cu`);

@@ -103,6 +103,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
     engineering: version.engineering
       ? savedEngineering(project, { engineering: version.engineering, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount })
       : null,
+    panels: r.panelsFile.panels,
   });
   const panelsKey = keys.panels(project.id, version.number);
   await s.put(panelsKey, Buffer.from(JSON.stringify(r.panelsFile)), { contentType: "application/json" });
@@ -149,6 +150,7 @@ export async function rebuildReport(versionId: string) {
     liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,
     energy: v.energyEstimate as unknown as EnergyEstimate, layout: v.layout as unknown as Layout,
     engineering: savedEngineering(v.project, v),
+    panels: v.panelsKey ? await s.get(v.panelsKey).then((b) => (JSON.parse(b.toString("utf8")) as PanelsFile).panels).catch(() => null) : null,
   });
   const reportKey = v.reportKey ?? keys.report(v.project.id, v.number);
   await s.put(reportKey, pdf, { contentType: "application/pdf" });

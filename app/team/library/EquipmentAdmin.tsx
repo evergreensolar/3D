@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { Chip } from "@/components/ui/kit";
+import { parsePvsyst } from "@/lib/engineering/pvsyst";
 
 type Kind = "module" | "inverter";
 type Spec = ModuleSpec | InverterSpec;
@@ -17,13 +18,14 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "tkVoc", label: "Voc temp. coeff.", type: "num", unit: "%/°C" }, { k: "tkPmax", label: "Pmax temp. coeff.", type: "num", unit: "%/°C" }, { k: "tkIsc", label: "Isc temp. coeff.", type: "num", unit: "%/°C" },
     { k: "lengthMm", label: "Length", type: "num", unit: "mm" }, { k: "widthMm", label: "Width", type: "num", unit: "mm" }, { k: "weightKg", label: "Weight", type: "num", unit: "kg" },
     { k: "maxSeriesFuseA", label: "Max series fuse", type: "num", unit: "A" }, { k: "maxSystemV", label: "Max system voltage", type: "num", unit: "V" }, { k: "warrantyYears", label: "Power warranty", type: "num", unit: "years" },
-    { k: "dcr", label: "DCR (domestic content)", type: "bool" },
+    { k: "noct", label: "NOCT / NMOT", type: "num", unit: "°C" },
+    { k: "dcr", label: "DCR (domestic content)", type: "bool" }, { k: "bifacial", label: "Bifacial", type: "bool" },
   ],
   inverter: [
     { k: "make", label: "Make" }, { k: "model", label: "Model" }, { k: "phase", label: "Phase", type: "phase" }, { k: "acKw", label: "Rated AC power", type: "num", unit: "kW" }, { k: "maxAcA", label: "Max AC current", type: "num", unit: "A" },
     { k: "maxDcV", label: "Max DC voltage", type: "num", unit: "V" }, { k: "mpptMinV", label: "MPPT min", type: "num", unit: "V" }, { k: "mpptMaxV", label: "MPPT max", type: "num", unit: "V" }, { k: "startV", label: "Start voltage", type: "num", unit: "V" },
     { k: "mpptCount", label: "Number of MPPTs", type: "num" }, { k: "stringsPerMppt", label: "Strings per MPPT", type: "num" }, { k: "maxInputA", label: "Max input current / MPPT", type: "num", unit: "A" },
-    { k: "maxIscA", label: "Max Isc / MPPT", type: "num", unit: "A" }, { k: "effPct", label: "Max efficiency", type: "num", unit: "%" }, { k: "maxDcKw", label: "Max PV power", type: "num", unit: "kWp" },
+    { k: "maxIscA", label: "Max Isc / MPPT", type: "num", unit: "A" }, { k: "effPct", label: "Max efficiency", type: "num", unit: "%" }, { k: "maxDcKw", label: "Max PV power", type: "num", unit: "kWp" }, { k: "nomDcV", label: "Nominal DC voltage", type: "num", unit: "V" },
   ],
 };
 
@@ -38,6 +40,23 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [check, setCheck] = useState<{ missing: string[]; guessed: string[] } | null>(null);
+
+  async function importFile(f: File | null) {
+    if (!f) return;
+    setMsg(null); setCheck(null);
+    try {
+      const buf = await f.arrayBuffer();
+      const text = new TextDecoder("windows-1252").decode(buf);
+      const p = parsePvsyst(text, f.name);
+      if (p.kind !== kind) { setMsg({ ok: false, text: `This is ${p.kind === "module" ? "a module (.PAN)" : "an inverter (.OND)"} file — open the ${p.kind === "module" ? "Modules" : "Inverters"} tab to import it.` }); return; }
+      const clean = Object.fromEntries(Object.entries(p.spec).filter(([, v]) => v !== undefined));
+      const existing = items.find((i) => i.make.toLowerCase() === String(clean.make ?? "").toLowerCase() && i.model.toLowerCase() === String(clean.model ?? "").toLowerCase());
+      setEdit({ id: existing?.id ?? null, v: { ...BLANK[kind], ...(existing ? (existing.spec as unknown as Record<string, unknown>) : {}), ...clean } });
+      setCheck({ missing: p.missing, guessed: p.guessed });
+      setMsg({ ok: true, text: `Read ${f.name}${existing ? " — updates the existing entry" : ""}. Check the values, then Save.` });
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
+  }
   const list = items.filter((i) => !q || `${i.make} ${i.model}`.toLowerCase().includes(q.toLowerCase()));
 
   async function save() {
@@ -51,6 +70,7 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
       else if (f.type === "bool") spec[f.k] = !!raw;
       else spec[f.k] = String(raw ?? "");
     }
+    if (typeof edit.v.source === "string") spec.source = edit.v.source;
     const res = edit.id
       ? await fetch(`/api/team/equipment/${edit.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) })
       : await fetch("/api/team/equipment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, spec }) });
@@ -75,7 +95,11 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
         <div className="flex flex-wrap items-center gap-2">
           <input className="input max-w-xs" placeholder={`Search ${kind}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
           <span className="text-xs text-muted">{items.filter((i) => i.active).length} in use · {items.length} total</span>
-          <button className="btn-primary ml-auto" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); }}>Add {kind}</button>
+          <label className="btn-secondary ml-auto cursor-pointer">
+            Import {kind === "module" ? ".PAN" : ".OND"} file
+            <input type="file" className="hidden" accept={kind === "module" ? ".pan,.PAN" : ".ond,.OND"} onChange={(e) => { importFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+          </label>
+          <button className="btn-primary" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); setCheck(null); }}>Add {kind}</button>
         </div>
         <ul className="mt-4 divide-y divide-slate-100">
           {list.map((i) => (
@@ -84,6 +108,7 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
                 <div className="flex items-center gap-2 text-sm font-semibold text-ink">{i.make} {i.model}
                   {kind === "module" && (i.spec as ModuleSpec).dcr && <Chip tone="money">DCR</Chip>}
                   {i.seeded && <Chip>Typical values</Chip>}
+                  {(i.spec as { source?: string }).source && <Chip tone="energy">{(i.spec as { source?: string }).source === "pan" ? ".PAN" : ".OND"}</Chip>}
                 </div>
                 <div className="truncate text-xs text-muted">{sub(i)}</div>
               </div>
@@ -98,7 +123,13 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
         {edit ? (
           <>
             <h2 className="text-[15px] font-semibold text-ink">{edit.id ? "Edit" : "Add"} {kind}</h2>
-            <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC).</p>
+            <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC), or import the PVsyst {kind === "module" ? ".PAN" : ".OND"} file from the manufacturer.</p>
+            {check && (check.missing.length > 0 || check.guessed.length > 0) && (
+              <div className="mt-2 space-y-1 rounded-lg bg-sun-50 p-2 text-[11px] text-sun-600">
+                {check.missing.length > 0 && <p><b>Not in the file — enter from the datasheet:</b> {check.missing.join(", ")}</p>}
+                {check.guessed.length > 0 && <p><b>Filled with a typical value — check:</b> {check.guessed.join(", ")}</p>}
+              </div>
+            )}
             <div className="mt-3 grid grid-cols-2 gap-2.5">
               {FIELDS[kind].map((f) => (
                 <div key={f.k} className={f.k === "make" || f.k === "model" ? "col-span-2" : ""}>
@@ -115,7 +146,7 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
             </div>
             <div className="mt-4 flex gap-2">
               <button className="btn-primary flex-1" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
-              <button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button>
+              <button className="btn-ghost" onClick={() => { setEdit(null); setCheck(null); }}>Cancel</button>
             </div>
           </>
         ) : (

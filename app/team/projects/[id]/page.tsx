@@ -217,7 +217,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               <section className="card p-5">
                 <CardHead icon="bolt" tone="energy" title="Electrical design" subtitle={`${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${d.inverter.make} ${d.inverter.model}`} chip={<Chip tone={r.score === "ok" ? "money" : r.score === "warn" ? "sun" : "alert"}>{r.score === "ok" ? "All pass" : r.score === "warn" ? "Notes" : "Fix needed"}</Chip>} />
                 <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-                  {[["DC", `${r.dcKwp.toFixed(2)} kWp`], ["AC", `${r.acKw} kW`], ["Loss", `${(r.mismatchPct + r.clippingPct).toFixed(1)} %`]].map(([k, v]) => (
+                  {[["DC", `${r.dcKwp.toFixed(2)} kWp`], ["AC", `${r.acKw} kW`], ["Loss", `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} %`]].map(([k, v]) => (
                     <div key={k} className="rounded-xl bg-slate-50 py-2"><dt className="text-[11px] text-muted">{k}</dt><dd className="text-sm font-semibold tabular-nums text-ink">{v}</dd></div>
                   ))}
                 </dl>

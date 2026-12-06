@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 const TABS = [["structures", "Structures"], ["modules", "Modules"], ["inverters", "Inverters"]] as const;
 
 export default async function LibraryPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  await requireTeamUser(["ADMIN"]);
+  await requireTeamUser(["ADMIN", "DESIGN_HEAD"]);
   const { tab: t } = await searchParams;
   const tab = TABS.some(([k]) => k === t) ? t! : "structures";
   const [items, modules, inverters] = await Promise.all([listTemplates(true), listEquipment<ModuleSpec>("module", true), listEquipment<InverterSpec>("inverter", true)]);

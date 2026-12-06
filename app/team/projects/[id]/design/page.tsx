@@ -13,7 +13,7 @@ export const metadata = { title: "Design Studio" };
 const TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 
 export default async function DesignPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireTeamUser(["ADMIN", "DESIGNER"]);
+  const user = await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const { id } = await params;
   const project = await db.project.findUnique({ where: { id } });
   if (!project) notFound();
@@ -31,7 +31,7 @@ export default async function DesignPage({ params }: { params: Promise<{ id: str
       defaultWp={project.panelWattage ?? 550}
       initial={last?.designJson ?? null}
       templates={(await listTemplates()).map(({ description: _d, active: _a, ...t }) => t)}
-      isAdmin={user.role === "ADMIN"}
+      isAdmin={user.role === "ADMIN" || user.role === "DESIGN_HEAD"}
       tileUrl={process.env.MAP_TILE_URL || TILE_URL}
       attribution={process.env.MAP_ATTRIBUTION || "Imagery © Esri, Maxar, Earthstar Geographics"}
     />

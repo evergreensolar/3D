@@ -35,7 +35,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("Upload or design the system first. Once the 3D model is processed, the panel directions are found and you can choose the inverter and strings here.")}</main>;
   }
 
-  const [{ groups, panelCount, wp }, modules, inverters] = await Promise.all([
+  const [{ groups, of, shapes, panelCount, wp }, modules, inverters] = await Promise.all([
     versionGroups(project, version),
     listEquipment<ModuleSpec>("module"),
     listEquipment<InverterSpec>("inverter"),
@@ -69,7 +69,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={version.energyEstimate as unknown as EnergyEstimate | null} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
-        groups={groups} initial={initial} saved={!!saved && same}
+        groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         title={{ code: project.code, customer: addressCustomer(project), date: formatIST(new Date(), { dateStyle: "medium" }) }}

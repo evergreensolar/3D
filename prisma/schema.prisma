@@ -18,6 +18,7 @@ enum Role {
   ADMIN
   DESIGNER
   SALES
+  DESIGN_HEAD // CTO / design head: designer + manages the equipment list and structure library
 }
 
 model User {

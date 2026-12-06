@@ -31,7 +31,7 @@ const body = z.object({
 /** Admin: add a structure-with-modules model to the library. */
 export async function POST(req: Request) {
   const user = await getTeamUser();
-  if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can manage the structure library" }, { status: 403 });
+  if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only admins can manage the structure library" }, { status: 403 });
   const p = body.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid data" }, { status: 400 });
   const d = p.data;

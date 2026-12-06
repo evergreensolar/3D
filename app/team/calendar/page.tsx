@@ -20,7 +20,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const days = dayView ? 1 : 7;
   const end = new Date(startDay.getTime() + days * 86_400_000);
   const seeAll = user.role !== "DESIGNER";
-  const designers = seeAll ? await db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
+  const designers = seeAll ? await db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "DESIGN_HEAD", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
   const designerId = seeAll ? q.designer || undefined : user.id;
   const meetings = await db.meeting.findMany({
     where: { startsAt: { gte: startDay, lt: end }, status: { not: "CANCELLED" }, ...(designerId ? { designerId } : {}) },

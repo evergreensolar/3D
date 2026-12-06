@@ -19,7 +19,8 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     { href: "/team/projects", label: "Projects", icon: "folder" },
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
-    ...(user.role === "ADMIN" ? [{ href: "/team/library", label: "Library", icon: "layers" }, { href: "/team/users", label: "Team", icon: "users" }] : []),
+    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
+    ...(user.role === "ADMIN" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
   ];
   return (
     <div className="min-h-full">

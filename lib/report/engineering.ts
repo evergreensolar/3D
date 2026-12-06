@@ -5,6 +5,7 @@ import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/typ
 import { buildSld, SLD_COLORS, type Sld, type SldItem } from "@/lib/engineering/sld";
 import { adjustedYield, stringLimits } from "@/lib/engineering/calc";
 import type { EnergyEstimate } from "@/lib/energy/model";
+import type { StringPlan } from "@/lib/engineering/stringplan";
 
 /** Standard PDF fonts only have WinAnsi glyphs: swap the few symbols they lack. */
 export const pdfText = (s: string) =>
@@ -19,8 +20,11 @@ export interface EngPdfCtx {
   date: string;
   energy: EnergyEstimate | null;
   colors: { INK: string; MUTED: string; RULE: string; BRAND: string; ACCENT: string };
+  /** Panels coloured by string (needs the panel geometry). */
+  plan?: StringPlan | null;
 }
 
+const MONTHS3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LEVEL = { ok: "#16a34a", warn: "#d97706", fail: "#dc2626" } as const;
 const f1 = (x: number) => x.toFixed(1);
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
@@ -83,7 +87,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   const tiles: [string, string, string, string?][] = [
     ["DC capacity", `${r.dcKwp.toFixed(2)} kWp`, `${r.panelsUsed} × ${m.wp} Wp`],
     ["AC capacity", `${r.acKw} kW`, `DC/AC ratio ${r.dcAcRatio.toFixed(2)}`],
-    ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct)} %`, `mismatch ${f1(r.mismatchPct)} % · clipping ${f1(r.clippingPct)} %`],
+    ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct + r.voltageLossPct)} %`, `mismatch ${f1(r.mismatchPct)} · voltage ${f1(r.voltageLossPct)} · clipping ${f1(r.clippingPct)} %`],
     ["Design check", status, `${r.checks.filter((x) => x.level === "fail").length} fail · ${r.checks.filter((x) => x.level === "warn").length} note`, LEVEL[r.score]],
   ];
   const tw = (W() - 30) / 4, ty0 = doc.y;
@@ -130,6 +134,18 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     doc.moveDown(0.6);
   }
 
+  h2("Panel temperature & heat loss", tA);
+  {
+    const th = r.thermal;
+    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(`${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C, NOCT ${th.noct} °C).`), 40, doc.y, { width: W() });
+    doc.moveDown(0.4);
+    table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
+      ["Air (day)", ...th.months.map((x) => `${x.ambC}°`)],
+      ["Cells, noon", ...th.months.map((x) => `${x.cellNoonC}°`)],
+      ["Heat loss %", ...th.months.map((x) => x.lossPct.toFixed(1))],
+    ], { title: tA, bold: (i) => i === 2 });
+  }
+
   h2("Design checks", tA);
   for (const ch of r.checks) {
     const h = doc.font("Helvetica").fontSize(8.2).heightOfString(T(ch.detail), { width: W() - 18 }) + 13;
@@ -140,6 +156,9 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     doc.fill(C.MUTED).font("Helvetica").fontSize(8.2).text(T(ch.detail), 56, doc.y + 1, { width: W() - 18 });
     doc.y += 4;
   }
+
+  // ---------------------------------------------------------------- Page A2: string layout
+  if (c.plan?.panels.length) drawPlanPage(c, c.plan);
 
   // ---------------------------------------------------------------- Page B: SLD (landscape)
   doc.addPage({ size: "A4", layout: "landscape", margin: 40 });
@@ -194,12 +213,66 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     r.cables.map((x) => [x.lengthM ? `${x.label} · ${x.lengthM} m` : x.label, x.spec, x.designA ? f1(x.designA) : "-", x.lengthM ? `${x.dropPct.toFixed(2)} %` : "-"]), { title: tC });
 
   // ---------------------------------------------------------------- Page D: BOM
-  const tD = "Bill of materials";
-  h2("Bill of materials", tD);
+  const tD = "Indicative bill of materials";
+  h2("Indicative bill of materials (main items)", tD);
   table([{ h: "#", w: 22, align: "right" }, { h: "Item", w: 120 }, { h: "Specification", w: 300 }, { h: "Qty", w: 50, align: "right" }],
     r.bom.map((b, i) => [String(i + 1), b.item, b.spec, `${b.qty} ${b.unit}`]), { title: tD });
   if (doc.y > doc.page.height - 75) { doc.addPage({ size: "A4", layout: "portrait", margin: 40 }); c.header(tD); }
-  doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Designed by ${d.savedBy ?? "Evergreen Solar"}${d.savedAt ? ` on ${d.savedAt.slice(0, 10)}` : ""}. Equipment ratings are from the Evergreen equipment list; final values follow the manufacturer datasheets. Quantities of cable are estimates (+10 %) and are confirmed on site.`), 40, doc.y, { width: W() });
+  doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Designed by ${d.savedBy ?? "Evergreen Solar"}${d.savedAt ? ` on ${d.savedAt.slice(0, 10)}` : ""}. Equipment ratings are from the Evergreen equipment list; final values follow the manufacturer datasheets. This BOM is indicative: the final BOM is prepared after the project is confirmed.`), 40, doc.y, { width: W() });
+}
+
+// ---------------------------------------------------------------- string layout drawing
+function drawPlanPage(c: EngPdfCtx, plan: StringPlan) {
+  const { doc, colors: C } = c;
+  const wide = plan.w > plan.h * 1.15;
+  doc.addPage({ size: "A4", layout: wide ? "landscape" : "portrait", margin: 40 });
+  c.header("String layout");
+  const W = doc.page.width - 80;
+  doc.font("Helvetica").fontSize(8.6).fill(C.MUTED).text(pdfText("Top view, north up. Each panel shows string . position in the wiring order (for example 2.5 = string 2, fifth panel). Strings start from the panel marked .1 and run in number order. Indicative: cable routes are decided on site."), 40, doc.y, { width: W });
+  doc.moveDown(0.5);
+  // legend height
+  const multi = plan.strings.some((s) => s.inverter > 1);
+  const items = plan.strings.map((s) => ({ color: s.color, text: `String ${s.no}: ${multi ? `Inverter ${s.inverter}, ` : ""}MPPT ${s.mppt}, ${s.count} panels` }));
+  if (plan.unassigned) items.push({ color: "#cbd5e1", text: `${plan.unassigned} panels not connected` });
+  const colW = 175, perRow = Math.max(1, Math.floor(W / colW));
+  const legendH = Math.ceil(items.length / perRow) * 13 + 8;
+  const top = doc.y, availH = doc.page.height - top - 50 - legendH - 20;
+  const pad = 1.2;
+  const k = Math.min(W / (plan.w + pad * 2), availH / (plan.h + pad * 2));
+  const ox = 40 + (W - (plan.w + pad * 2) * k) / 2 + pad * k, oy = top + pad * k;
+  const P = (x: number, y: number): [number, number] => [ox + x * k, oy + y * k];
+  const sizes = plan.panels.map((p) => { const xs = p.outline.map((q) => q[0]), ys = p.outline.map((q) => q[1]); return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)); }).sort((a, b) => a - b);
+  const fs = Math.max(3.5, Math.min(9, (sizes[Math.floor(sizes.length / 2)] || 1) * k * 0.3));
+  for (const p of plan.panels) {
+    if (p.outline.length < 3) continue;
+    const [x0, y0] = P(...p.outline[0]);
+    doc.moveTo(x0, y0);
+    for (const q of p.outline.slice(1)) doc.lineTo(...P(...q));
+    doc.closePath().lineWidth(0.6).fillOpacity(p.string ? 0.22 : 1).fillAndStroke(p.string ? p.color : "#f1f5f9", p.string ? p.color : "#94a3b8");
+    doc.fillOpacity(1);
+    if (p.string) {
+      const [cx, cy] = P(p.cx, p.cy);
+      doc.font("Helvetica-Bold").fontSize(fs).fill(p.color).text(`${p.string}.${p.pos}`, cx - 20, cy - fs * 0.45, { width: 40, align: "center", lineBreak: false });
+    }
+  }
+  // north arrow
+  const [nx, ny] = P(plan.w + pad * 0.5, -pad * 0.7);
+  doc.moveTo(nx, ny).lineTo(nx + 6, ny + 16).lineTo(nx, ny + 12).lineTo(nx - 6, ny + 16).closePath().fill(C.INK);
+  doc.font("Helvetica-Bold").fontSize(8).fill(C.INK).text("N", nx - 10, ny + 18, { width: 20, align: "center", lineBreak: false });
+  // scale bar
+  const bar = Math.max(1, Math.round(Math.max(plan.w, plan.h) / 5));
+  const [bx, by] = P(0, plan.h + pad * 0.6);
+  doc.moveTo(bx, by).lineTo(bx + bar * k, by).lineWidth(1.2).strokeColor(C.INK).stroke();
+  [bx, bx + bar * k].forEach((x) => doc.moveTo(x, by - 3).lineTo(x, by + 3).stroke());
+  doc.font("Helvetica").fontSize(7.5).fill(C.MUTED).text(`${bar} m`, bx + bar * k + 5, by - 3.5, { lineBreak: false });
+  // legend
+  let ly = oy + (plan.h + pad) * k + 14;
+  items.forEach((it, i) => {
+    const col = i % perRow, x = 40 + col * colW;
+    if (i && col === 0) ly += 13;
+    doc.rect(x, ly, 8, 8).fill(it.color);
+    doc.font("Helvetica").fontSize(8).fill(C.INK).text(pdfText(it.text), x + 12, ly, { width: colW - 16, lineBreak: false });
+  });
 }
 
 // ---------------------------------------------------------------- SLD drawing

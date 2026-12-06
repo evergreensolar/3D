@@ -24,7 +24,7 @@ export interface Slot { start: Date; end: Date; designerIds: string[] }
 /** Designers who take meetings: the project's designer first, then everyone else with working hours. */
 export async function meetingDesigners(project: Pick<Project, "designerId">) {
   const users = await db.user.findMany({
-    where: { active: true, role: { in: ["DESIGNER", "ADMIN"] }, availability: { some: {} } },
+    where: { active: true, role: { in: ["DESIGNER", "DESIGN_HEAD", "ADMIN"] }, availability: { some: {} } },
     include: { availability: true },
   });
   return users.sort((a, b) => (a.id === project.designerId ? -1 : b.id === project.designerId ? 1 : 0));

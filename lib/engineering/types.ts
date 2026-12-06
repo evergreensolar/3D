@@ -19,6 +19,9 @@ export interface ModuleSpec {
   maxSeriesFuseA: number;
   maxSystemV: number; // 1000 / 1500
   dcr: boolean; // Domestic Content Requirement (needed for PM Surya Ghar subsidy)
+  noct?: number; // °C (NOCT / NMOT), default 45
+  bifacial?: boolean;
+  source?: string; // "pan" when imported from a PVsyst .PAN file
   warrantyYears?: number;
   note?: string;
 }
@@ -39,6 +42,8 @@ export interface InverterSpec {
   maxIscA: number; // per MPPT (short-circuit limit)
   effPct: number; // max / EU efficiency
   maxDcKw?: number; // recommended max PV power
+  nomDcV?: number; // nominal DC (MPP) voltage
+  source?: string; // "ond" when imported from a PVsyst .OND file
   note?: string;
 }
 
@@ -51,6 +56,9 @@ export interface OrientationGroup {
   count: number;
   normal: [number, number, number]; // model frame
 }
+
+/** Company standard earthing: 4 mm² Cu green cable (LA 10 mm² Cu) or 19 × 3 mm GI strip throughout. */
+export type EarthMaterial = "copper" | "gi";
 
 export interface StringSeg { group: string; count: number }
 export interface PvString { segments: StringSeg[] }
@@ -69,7 +77,8 @@ export interface EngineeringDesign {
   dcRunM: number; // one-way string cable run, array → inverter
   acRunM: number; // inverter → ACDB → meter
   site: { minC: number; maxAmbC: number };
-  earthing: { pits: number; laType: "conventional" | "ese" };
+  earthing: { pits: number; laType: "conventional" | "ese"; material?: EarthMaterial };
+  mounting?: "elevated" | "flush"; // flush on the roof runs hotter
   savedAt?: string;
   savedBy?: string;
 }
@@ -91,6 +100,7 @@ export interface MpptResult {
   mismatchPct: number;
   fuseA: number | null; // per-string fuse (only when ≥3 strings in parallel)
   isolatorA: number;
+  volt: import("./sim").VoltageResult;
 }
 
 export interface CableSize { label: string; mm2: number; designA: number; dropPct: number; lengthM: number; spec: string }
@@ -108,6 +118,10 @@ export interface EngineeringResult {
   losses: { label: string; pct: number; note: string }[];
   mismatchPct: number;
   clippingPct: number;
+  voltageLossPct: number; // late start-up / outside the MPPT window
+  stringRange: { min: number; rec: number; max: number }; // panels per string
+  thermal: import("./sim").ThermalResult;
+  inverters: { no: number; kwp: number; ratio: number }[];
   cables: CableSize[];
   protection: { dcSpd: string; acSpd: string; acMcb: string; dcIsolator: string; rccb: string; fuses: string | null };
   earthing: { pit: string; purpose: string; connects: string[]; conductor: string }[];

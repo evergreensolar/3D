@@ -13,7 +13,7 @@ const PREFILL: (keyof ProjectFormValues)[] = [
 ];
 
 export default async function NewProjectPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const user = await requireTeamUser(["ADMIN", "DESIGNER"]);
+  const user = await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const q = await searchParams;
   const designers = await listDesigners();
   const initial: Partial<ProjectFormValues> = { designerId: user.role === "DESIGNER" ? user.id : "" };

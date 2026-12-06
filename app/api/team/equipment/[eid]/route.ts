@@ -11,7 +11,7 @@ const body = z.object({ active: z.boolean().optional(), spec: z.unknown().option
 /** Admin: edit the datasheet values of a module / inverter, or hide / show it. */
 export async function PATCH(req: Request, { params }: { params: Promise<{ eid: string }> }) {
   const user = await getTeamUser();
-  if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can edit the equipment list" }, { status: 403 });
+  if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only an admin or the design head can edit the equipment list" }, { status: 403 });
   const { eid } = await params;
   const row = await db.equipment.findUnique({ where: { id: eid } });
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });

@@ -115,3 +115,78 @@ test("PDF report includes the electrical design pages", async () => {
   const pages = (pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length;
   assert.ok(pages >= 8, `pages ${pages}`);
 });
+
+test("short strings on a dual-MPPT inverter are flagged with a generation loss and a join suggestion", () => {
+  const { groups } = orientationGroups([...Array(6)].map(() => facing(180, 15)), 0);
+  const d = suggestDesign(groups, mod, dual);
+  d.mppts = [{ strings: [{ segments: [{ group: "A", count: 3 }] }] }, { strings: [{ segments: [{ group: "A", count: 3 }] }] }];
+  const r = evaluate(d, ctx(6));
+  const v = r.checks.find((c) => c.title.includes("string voltage too low"));
+  assert.ok(v, r.checks.map((c) => c.title).join(" | "));
+  assert.ok(r.voltageLossPct > 0.3, `voltage loss ${r.voltageLossPct}`);
+  assert.ok(r.checks.some((c) => c.title.includes("join the short strings")));
+  // the same 6 panels as one string: no voltage loss
+  d.mppts = [{ strings: [{ segments: [{ group: "A", count: 6 }] }] }, { strings: [] }];
+  const ok = evaluate(d, ctx(6));
+  assert.ok(ok.voltageLossPct < r.voltageLossPct - 0.5, `one string of 6: ${ok.voltageLossPct}`);
+});
+
+test("module temperature: hotter site and flush mounting lose more; TOPCon loses less than PERC", () => {
+  const { groups } = orientationGroups([...Array(10)].map(() => facing(180, 15)), 0);
+  const base = suggestDesign(groups, mod, dual);
+  const r1 = evaluate(base, ctx(10));
+  const r2 = evaluate({ ...base, mounting: "flush" }, ctx(10));
+  assert.ok(r1.thermal.annualLossPct > 3 && r1.thermal.annualLossPct < 15, `${r1.thermal.annualLossPct}`);
+  assert.ok(r2.thermal.annualLossPct > r1.thermal.annualLossPct);
+  const topcon = defaultModules().find((m) => /TOPCon/.test(m.tech))!;
+  const r3 = evaluate(suggestDesign(groups, topcon, dual), ctx(10));
+  assert.ok(r3.thermal.annualLossPct < r1.thermal.annualLossPct);
+  assert.ok(r1.thermal.hotDay.cellC > 65);
+});
+
+test("PVsyst .PAN and .OND files are read into module / inverter specs", async () => {
+  const { parsePvsyst } = await import("@/lib/engineering/pvsyst");
+  const pan = `PVObject_=pvModule\r\n  Version=7.2\r\n  Flags=$00508043\r\n  PVObject_Commercial=pvCommercial\r\n    Manufacturer=Premier Energies\r\n    Model=PE-620HGB\r\n    Width=1.134\r\n    Height=2.382\r\n    Depth=0.030\r\n    Weight=32.70\r\n  End of PVObject pvCommercial\r\n  Technol=mtSiMono\r\n  NCelS=66\r\n  NCelP=2\r\n  GRef=1000\r\n  TRef=25.0\r\n  PNom=620.0\r\n  Isc=16.000\r\n  Voc=49.30\r\n  Imp=15.150\r\n  Vmp=40.95\r\n  muISC=6.40\r\n  muVocSpec=-123.0\r\n  muPmpReq=-0.290\r\n  VMaxIEC=1500\r\n  BifacialityFactor=0.80\r\nEnd of PVObject pvModule\r\n`;
+  const p = parsePvsyst(pan, "PE-620.PAN");
+  assert.equal(p.kind, "module");
+  const s = p.spec as Record<string, unknown>;
+  assert.equal(s.make, "Premier Energies"); assert.equal(s.wp, 620); assert.equal(s.lengthMm, 2382);
+  assert.equal(s.tkVoc, -0.249); assert.equal(s.tkIsc, 0.04); assert.equal(s.tkPmax, -0.29); assert.equal(s.cells, "132 half-cut");
+  assert.equal(p.missing.length, 0);
+  const ond = `PVObject_=pvGInverter\n  PVObject_Commercial=pvCommercial\n    Manufacturer=Microtek\n    Model=GT 5kW\n  End of PVObject pvCommercial\n  Converter=TConverter\n    PNomConv=5.000\n    PMaxOUT=5.500\n    EfficMax=97.60\n    VOutConv=230.0\n    VMppMin=80\n    VMPPMax=500\n    VAbsMax=550\n    VmppNom=360\n    INomDC=13.50\n    IMaxDC=27.00\n    INomAC=21.7\n    IMaxAC=24.0\n    MonoTri=Mono\n    NbMPPT=2\n    NbInputs=2\n  End of TConverter\nEnd of PVObject pvGInverter\n`;
+  const o = parsePvsyst(ond, "gt5.OND");
+  assert.equal(o.kind, "inverter");
+  const v = o.spec as Record<string, unknown>;
+  assert.equal(v.acKw, 5); assert.equal(v.phase, 1); assert.equal(v.mpptCount, 2); assert.equal(v.maxInputA, 13.5); assert.equal(v.stringsPerMppt, 1); assert.equal(v.nomDcV, 360);
+  assert.ok(o.guessed.some((g) => g.startsWith("Start voltage")));
+});
+
+test("earthing material: 4 mm² Cu (LA 10 mm² Cu) or 19 × 3 GI strip throughout", () => {
+  const { groups } = orientationGroups(Array.from({ length: 10 }, () => facing(180, 15)), 0);
+  const d = suggestDesign(groups, mod, dual);
+  const cu = evaluate(d, ctx(10));
+  assert.match(cu.earthing[0].conductor, /4 mm² Cu/);
+  assert.match(cu.earthing[2].conductor, /10 mm² Cu/);
+  const gi = evaluate({ ...d, earthing: { ...d.earthing, material: "gi" } }, ctx(10));
+  for (const e of gi.earthing) assert.match(e.conductor, /19 × 3 mm GI strip/);
+  assert.ok(gi.bom.some((b) => /GI strip/.test(b.spec)));
+});
+
+test("string layout numbers every connected panel once, in rows, string by string", async () => {
+  const { buildStringPlan } = await import("@/lib/engineering/stringplan");
+  // 2 rows × 6 panels facing south
+  const panels = Array.from({ length: 12 }, (_, i) => {
+    const x = (i % 6) * 1.2, z = Math.floor(i / 6) * 2.5;
+    return { center: [x, 3, z], tris: [x - 0.55, 3, z - 1.1, x + 0.55, 3, z - 1.1, x + 0.55, 3, z + 1.1, x - 0.55, 3, z + 1.1, x - 0.55, 3, z - 1.1, x + 0.55, 3, z + 1.1] };
+  });
+  const { groups, of } = orientationGroups(panels.map(() => facing(180, 15)), 0);
+  const d = suggestDesign(groups, mod, dual);
+  const plan = buildStringPlan(panels, of, d, 0);
+  const used = d.mppts.flatMap((m) => m.strings).reduce((a, s) => a + s.segments.reduce((b, x) => b + x.count, 0), 0);
+  assert.equal(plan.panels.filter((p) => p.string).length, used);
+  assert.equal(new Set(plan.panels.filter((p) => p.string).map((p) => `${p.string}.${p.pos}`)).size, used);
+  assert.ok(plan.w > 6 && plan.h > 4);
+  // first string starts in the top-left corner of the top (north) row
+  const first = plan.panels.find((p) => p.string === 1 && p.pos === 1)!;
+  assert.ok(first.cy < plan.h / 2 && first.cx < 1);
+});

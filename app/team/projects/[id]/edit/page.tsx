@@ -8,7 +8,7 @@ import { ProjectForm } from "@/components/ProjectForm";
 export const metadata = { title: "Edit project" };
 
 export default async function EditProjectPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireTeamUser(["ADMIN", "DESIGNER"]);
+  await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const { id } = await params;
   const p = await db.project.findUnique({ where: { id } });
   if (!p) notFound();

@@ -26,7 +26,7 @@ const TOPCON_144: Class[] = [570, 575, 580, 585, 590].map((wp) => {
     lengthMm: 2278, widthMm: 1134, weightKg: 32, maxSeriesFuseA: 30, maxSystemV: 1500, warrantyYears: 30,
   };
 });
-const TOPCON_132: Class[] = [610, 615, 620].map((wp) => {
+const TOPCON_132: Class[] = [600, 605, 610, 615, 620, 625].map((wp) => {
   const k = (wp - 615) / 5;
   return {
     wp, tech: "N-type TOPCon bifacial", cells: "132 half-cut (210R)", voc: +(49.1 + 0.2 * k).toFixed(2), isc: +(15.95 + 0.05 * k).toFixed(2),
@@ -47,12 +47,22 @@ export function defaultModules(): ModuleSpec[] {
     for (const c of TOPCON_144) out.push({ ...c, make, model: `TOPCon ${c.wp} Wp (DCR)`, dcr: true, note });
   }
   for (const make of IMPORTED) {
-    for (const c of [...PERC_144, ...TOPCON_144, ...TOPCON_132]) out.push({ ...c, make, model: `${c.tech.replace("N-type ", "")} ${c.wp} Wp`, dcr: false, note });
+    for (const c of [...PERC_144, ...TOPCON_144, ...TOPCON_132.filter((x) => x.wp >= 610 && x.wp <= 620)]) out.push({ ...c, make, model: `${c.tech.replace("N-type ", "")} ${c.wp} Wp`, dcr: false, note });
   }
+  // the large-format TOPCon range used by Evergreen: Premier Energies 600–625 Wp, Waaree 610–620 Wp
+  for (const c of TOPCON_132.filter((x) => x.wp !== 605)) out.push({ ...c, make: "Premier Energies", model: `TOPCon ${c.wp} Wp (DCR)`, dcr: true, note });
+  for (const c of TOPCON_132.filter((x) => x.wp >= 610 && x.wp <= 620)) out.push({ ...c, make: "Waaree", model: `TOPCon ${c.wp} Wp (DCR)`, dcr: true, note });
   return out;
 }
 
 const inv = (o: Omit<InverterSpec, "note"> & { note?: string }): InverterSpec => ({ note: "Typical datasheet values — check before use.", ...o });
+
+const PLACEHOLDER = "Class values (not from this make's datasheet) — import the .OND file or enter the datasheet values before use.";
+function gtSeries(make: string, prefix: string): InverterSpec[] {
+  const one = (kw: number, mppt: number) => inv({ make, model: `${prefix} ${kw} kW 1-ph`, phase: 1, acKw: kw, maxAcA: +(kw * 1000 / 230 * 1.05).toFixed(1), maxDcV: 550, mpptMinV: 80, mpptMaxV: 500, startV: 100, mpptCount: mppt, stringsPerMppt: 1, maxInputA: 15, maxIscA: 18, effPct: 97.3, maxDcKw: kw * 1.3, nomDcV: 360, note: PLACEHOLDER });
+  const three = (kw: number, mppt: number, spm: number) => inv({ make, model: `${prefix} ${kw} kW 3-ph`, phase: 3, acKw: kw, maxAcA: +(kw * 1000 / (Math.sqrt(3) * 415) * 1.05).toFixed(1), maxDcV: 1100, mpptMinV: 180, mpptMaxV: 1000, startV: 200, mpptCount: mppt, stringsPerMppt: spm, maxInputA: spm > 1 ? 26 : 15, maxIscA: spm > 1 ? 32 : 20, effPct: 98.2, maxDcKw: kw * 1.3, nomDcV: 600, note: PLACEHOLDER });
+  return [one(3, 1), one(5, 2), one(6, 2), three(8, 2, 1), three(10, 2, 1), three(15, 2, 2), three(20, 2, 2), three(25, 3, 2), three(30, 3, 2), three(50, 4, 3)];
+}
 
 export function defaultInverters(): InverterSpec[] {
   return [
@@ -75,6 +85,9 @@ export function defaultInverters(): InverterSpec[] {
     inv({ make: "Sungrow", model: "SG10RT", phase: 3, acKw: 10, maxAcA: 16.7, maxDcV: 1100, mpptMinV: 160, mpptMaxV: 1000, startV: 180, mpptCount: 2, stringsPerMppt: 2, maxInputA: 25, maxIscA: 32, effPct: 98.6, maxDcKw: 15 }),
     inv({ make: "Huawei", model: "SUN2000-10KTL-M1", phase: 3, acKw: 10, maxAcA: 16.9, maxDcV: 1100, mpptMinV: 140, mpptMaxV: 980, startV: 200, mpptCount: 2, stringsPerMppt: 2, maxInputA: 22, maxIscA: 30, effPct: 98.6, maxDcKw: 15 }),
     inv({ make: "Growatt", model: "MID 15KTL3-X", phase: 3, acKw: 15, maxAcA: 25, maxDcV: 1100, mpptMinV: 200, mpptMaxV: 1000, startV: 250, mpptCount: 2, stringsPerMppt: 2, maxInputA: 26, maxIscA: 32, effPct: 98.6, maxDcKw: 21 }),
+    // Brands used by Evergreen. Placeholder class values until the .OND file / datasheet is imported (Library → Inverters).
+    ...gtSeries("PV Blink", "PVB"),
+    ...gtSeries("Microtek", "Grid-Tie"),
     inv({ make: "Sungrow", model: "SG20RT", phase: 3, acKw: 20, maxAcA: 33.4, maxDcV: 1100, mpptMinV: 160, mpptMaxV: 1000, startV: 180, mpptCount: 2, stringsPerMppt: 2, maxInputA: 25, maxIscA: 32, effPct: 98.5, maxDcKw: 28 }),
   ];
 }

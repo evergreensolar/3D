@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can add team members" }, { status: 403 });
   const p = z.object({
     name: z.string().trim().min(2).max(100), email: z.string().trim().toLowerCase().email(), phone: z.string().max(20).optional(),
-    role: z.enum(["ADMIN", "DESIGNER", "SALES"]), password: z.string().min(8).max(100),
+    role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES"]), password: z.string().min(8).max(100),
   }).safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid details" }, { status: 400 });
   if (await db.user.findUnique({ where: { email: p.data.email } })) return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });

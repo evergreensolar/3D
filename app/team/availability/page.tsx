@@ -12,7 +12,7 @@ export default async function AvailabilityPage({ searchParams }: { searchParams:
   const userId = me.role === "ADMIN" && q.user ? q.user : me.id;
   const [u, people] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: userId }, include: { availability: true, timeOff: { where: { endsAt: { gt: new Date() } }, orderBy: { startsAt: "asc" } } } }),
-    me.role === "ADMIN" ? db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : Promise.resolve([]),
+    me.role === "ADMIN" ? db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "DESIGN_HEAD", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : Promise.resolve([]),
   ]);
   return (
     <main className="mx-auto max-w-4xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">

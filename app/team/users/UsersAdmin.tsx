@@ -30,7 +30,7 @@ export function UsersAdmin({ users, meId }: { users: { id: string; name: string;
                 <td className="p-3">{u.email}</td>
                 <td className="p-3">
                   <select className="input w-auto py-1 text-xs" defaultValue={u.role} disabled={u.id === meId} onChange={(e) => patch(u.id, { role: e.target.value })}>
-                    <option value="ADMIN">Admin</option><option value="DESIGNER">Designer</option><option value="SALES">Sales</option>
+                    <option value="ADMIN">Admin</option><option value="DESIGN_HEAD">Design head / CTO</option><option value="DESIGNER">Designer</option><option value="SALES">Sales</option>
                   </select>
                 </td>
                 <td className="p-3">{u.active ? "Active" : "Deactivated"}</td>
@@ -49,7 +49,7 @@ export function UsersAdmin({ users, meId }: { users: { id: string; name: string;
           <input className="input" placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           <input className="input" placeholder="Email (login)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
           <input className="input" placeholder="Mobile (optional)" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
-          <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="DESIGNER">Designer</option><option value="SALES">Sales</option><option value="ADMIN">Admin</option></select>
+          <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}><option value="DESIGNER">Designer</option><option value="DESIGN_HEAD">Design head / CTO</option><option value="SALES">Sales</option><option value="ADMIN">Admin</option></select>
           <input className="input" placeholder="Password (min 8 characters)" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </div>
         <button className="btn-primary mt-3" disabled={!f.name || !f.email || f.password.length < 8} onClick={add}>Add member</button>

@@ -36,7 +36,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
       include: { designer: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1 }, _count: { select: { comments: { where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" } } } } },
     }),
     db.project.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
-    db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "DESIGN_HEAD", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     db.meeting.findMany({
       where: { status: "BOOKED", endsAt: { gt: new Date() }, ...(user.role === "DESIGNER" ? { designerId: user.id } : {}) },
       orderBy: { startsAt: "asc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
