@@ -1,0 +1,136 @@
+"use client";
+// Admin list of modules / inverters with datasheet values: add, edit, hide.
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+import { Chip } from "@/components/ui/kit";
+
+type Kind = "module" | "inverter";
+type Spec = ModuleSpec | InverterSpec;
+export interface EqItem { id: string; make: string; model: string; spec: Spec; seeded: boolean; active: boolean }
+
+type F = { k: string; label: string; type?: "text" | "num" | "bool" | "phase"; unit?: string };
+const FIELDS: Record<Kind, F[]> = {
+  module: [
+    { k: "make", label: "Make" }, { k: "model", label: "Model" }, { k: "wp", label: "Power", type: "num", unit: "Wp" }, { k: "tech", label: "Technology" }, { k: "cells", label: "Cells" },
+    { k: "voc", label: "Voc", type: "num", unit: "V" }, { k: "vmp", label: "Vmp", type: "num", unit: "V" }, { k: "isc", label: "Isc", type: "num", unit: "A" }, { k: "imp", label: "Imp", type: "num", unit: "A" },
+    { k: "tkVoc", label: "Voc temp. coeff.", type: "num", unit: "%/°C" }, { k: "tkPmax", label: "Pmax temp. coeff.", type: "num", unit: "%/°C" }, { k: "tkIsc", label: "Isc temp. coeff.", type: "num", unit: "%/°C" },
+    { k: "lengthMm", label: "Length", type: "num", unit: "mm" }, { k: "widthMm", label: "Width", type: "num", unit: "mm" }, { k: "weightKg", label: "Weight", type: "num", unit: "kg" },
+    { k: "maxSeriesFuseA", label: "Max series fuse", type: "num", unit: "A" }, { k: "maxSystemV", label: "Max system voltage", type: "num", unit: "V" }, { k: "warrantyYears", label: "Power warranty", type: "num", unit: "years" },
+    { k: "dcr", label: "DCR (domestic content)", type: "bool" },
+  ],
+  inverter: [
+    { k: "make", label: "Make" }, { k: "model", label: "Model" }, { k: "phase", label: "Phase", type: "phase" }, { k: "acKw", label: "Rated AC power", type: "num", unit: "kW" }, { k: "maxAcA", label: "Max AC current", type: "num", unit: "A" },
+    { k: "maxDcV", label: "Max DC voltage", type: "num", unit: "V" }, { k: "mpptMinV", label: "MPPT min", type: "num", unit: "V" }, { k: "mpptMaxV", label: "MPPT max", type: "num", unit: "V" }, { k: "startV", label: "Start voltage", type: "num", unit: "V" },
+    { k: "mpptCount", label: "Number of MPPTs", type: "num" }, { k: "stringsPerMppt", label: "Strings per MPPT", type: "num" }, { k: "maxInputA", label: "Max input current / MPPT", type: "num", unit: "A" },
+    { k: "maxIscA", label: "Max Isc / MPPT", type: "num", unit: "A" }, { k: "effPct", label: "Max efficiency", type: "num", unit: "%" }, { k: "maxDcKw", label: "Max PV power", type: "num", unit: "kWp" },
+  ],
+};
+
+const BLANK: Record<Kind, Record<string, unknown>> = {
+  module: { make: "", model: "", wp: 550, tech: "Mono PERC", cells: "144 half-cut", voc: 49.8, vmp: 41.8, isc: 13.9, imp: 13.1, tkVoc: -0.27, tkPmax: -0.35, tkIsc: 0.048, lengthMm: 2278, widthMm: 1134, weightKg: 27.5, maxSeriesFuseA: 25, maxSystemV: 1500, warrantyYears: 25, dcr: true },
+  inverter: { make: "", model: "", phase: 1, acKw: 5, maxAcA: 22.7, maxDcV: 550, mpptMinV: 80, mpptMaxV: 550, startV: 100, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 97.6, maxDcKw: 7 },
+};
+
+export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] }) {
+  const router = useRouter();
+  const [edit, setEdit] = useState<{ id: string | null; v: Record<string, unknown> } | null>(null);
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const list = items.filter((i) => !q || `${i.make} ${i.model}`.toLowerCase().includes(q.toLowerCase()));
+
+  async function save() {
+    if (!edit) return;
+    setBusy(true); setMsg(null);
+    const spec: Record<string, unknown> = {};
+    for (const f of FIELDS[kind]) {
+      const raw = edit.v[f.k];
+      if (f.type === "num") { if (raw === "" || raw == null) continue; spec[f.k] = Number(raw); }
+      else if (f.type === "phase") spec[f.k] = Number(raw) === 3 ? 3 : 1;
+      else if (f.type === "bool") spec[f.k] = !!raw;
+      else spec[f.k] = String(raw ?? "");
+    }
+    const res = edit.id
+      ? await fetch(`/api/team/equipment/${edit.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) })
+      : await fetch("/api/team/equipment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, spec }) });
+    const j = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) { setMsg({ ok: false, text: j.error ?? "Could not save" }); return; }
+    setMsg({ ok: true, text: "Saved" }); setEdit(null); router.refresh();
+  }
+  async function toggle(i: EqItem) {
+    await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ active: !i.active }) });
+    router.refresh();
+  }
+
+  const sub = (i: EqItem) => {
+    if (kind === "module") { const m = i.spec as ModuleSpec; return `${m.wp} Wp · ${m.tech} · Voc ${m.voc} V · Isc ${m.isc} A`; }
+    const v = i.spec as InverterSpec; return `${v.acKw} kW · ${v.phase === 1 ? "1-ph" : "3-ph"} · ${v.mpptCount} MPPT × ${v.stringsPerMppt} · ${v.mpptMinV}–${v.mpptMaxV} V · ${v.maxInputA} A`;
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] [&>*]:min-w-0">
+      <section className="card p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="input max-w-xs" placeholder={`Search ${kind}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
+          <span className="text-xs text-muted">{items.filter((i) => i.active).length} in use · {items.length} total</span>
+          <button className="btn-primary ml-auto" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); }}>Add {kind}</button>
+        </div>
+        <ul className="mt-4 divide-y divide-slate-100">
+          {list.map((i) => (
+            <li key={i.id} className={`flex flex-wrap items-center gap-3 py-2.5 ${i.active ? "" : "opacity-50"}`}>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-ink">{i.make} {i.model}
+                  {kind === "module" && (i.spec as ModuleSpec).dcr && <Chip tone="money">DCR</Chip>}
+                  {i.seeded && <Chip>Typical values</Chip>}
+                </div>
+                <div className="truncate text-xs text-muted">{sub(i)}</div>
+              </div>
+              <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => { setEdit({ id: i.id, v: { ...(i.spec as unknown as Record<string, unknown>) } }); setMsg(null); }}>Edit</button>
+              <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => toggle(i)}>{i.active ? "Hide" : "Show"}</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <aside className="card p-5 lg:sticky lg:top-20 lg:self-start">
+        {edit ? (
+          <>
+            <h2 className="text-[15px] font-semibold text-ink">{edit.id ? "Edit" : "Add"} {kind}</h2>
+            <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC).</p>
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              {FIELDS[kind].map((f) => (
+                <div key={f.k} className={f.k === "make" || f.k === "model" ? "col-span-2" : ""}>
+                  <label className="label text-[11px]">{f.label}{f.unit ? ` (${f.unit})` : ""}</label>
+                  {f.type === "bool" ? (
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!edit.v[f.k]} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: e.target.checked } })} /> Yes</label>
+                  ) : f.type === "phase" ? (
+                    <select className="input" value={String(edit.v[f.k] ?? 1)} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: Number(e.target.value) } })}><option value="1">Single phase</option><option value="3">Three phase</option></select>
+                  ) : (
+                    <input className="input" inputMode={f.type === "num" ? "decimal" : undefined} value={String(edit.v[f.k] ?? "")} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: e.target.value } })} />
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 flex gap-2">
+              <button className="btn-primary flex-1" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
+              <button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 className="text-[15px] font-semibold text-ink">{kind === "module" ? "Modules" : "Inverters"}</h2>
+            <p className="mt-1 text-sm text-muted">
+              {kind === "module"
+                ? "Designers pick from this list when tagging panels and in the electrical design. Wp, Voc, Isc and the temperature coefficient decide the string length."
+                : "The electrical design recommends inverters from this list. MPPT count, voltage window and current per MPPT decide how the panels are strung."}
+            </p>
+            <p className="mt-2 text-xs text-muted">Items marked “Typical values” were added by the portal with typical datasheet values for that class — check them against the datasheet of the exact model you buy and edit if needed.</p>
+          </>
+        )}
+        {msg && <p className={`mt-3 rounded-lg p-2 text-xs ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
+      </aside>
+    </div>
+  );
+}

@@ -1,0 +1,80 @@
+// Default equipment catalogue. Electrical values are TYPICAL datasheet values for each module class /
+// inverter model, good for design; admins should check them against the exact datasheet (Library →
+// Modules / Inverters) before quoting a project.
+import type { InverterSpec, ModuleSpec } from "./types";
+
+type Class = Omit<ModuleSpec, "make" | "model" | "dcr" | "note">;
+
+// Module classes (STC values) — 182 mm / 210R wafer half-cut modules common on Indian rooftops.
+const PERC_144: Class[] = [530, 540, 545, 550].map((wp) => {
+  const k = (wp - 540) / 10;
+  return {
+    wp, tech: "Mono PERC", cells: "144 half-cut", voc: +(49.6 + 0.15 * k).toFixed(2), isc: +(13.85 + 0.075 * k).toFixed(2),
+    vmp: +(41.6 + 0.2 * k).toFixed(2), imp: +(12.99 + 0.07 * k).toFixed(2), tkVoc: -0.27, tkPmax: -0.35, tkIsc: 0.048,
+    lengthMm: 2278, widthMm: 1134, weightKg: 27.5, maxSeriesFuseA: 25, maxSystemV: 1500, warrantyYears: 25,
+  };
+});
+const PERC_SMALL: Class[] = [{ wp: 440, voc: 49.5, isc: 11.35, vmp: 41.3, imp: 10.66 }, { wp: 445, voc: 49.7, isc: 11.42, vmp: 41.5, imp: 10.73 }].map((c) => ({
+  ...c, tech: "Mono PERC", cells: "144 half-cut", tkVoc: -0.28, tkPmax: -0.36, tkIsc: 0.05, lengthMm: 2094, widthMm: 1038, weightKg: 23.5,
+  maxSeriesFuseA: 20, maxSystemV: 1500, warrantyYears: 25,
+}));
+const TOPCON_144: Class[] = [570, 575, 580, 585, 590].map((wp) => {
+  const k = (wp - 580) / 5;
+  return {
+    wp, tech: "N-type TOPCon bifacial", cells: "144 half-cut", voc: +(51.4 + 0.2 * k).toFixed(2), isc: +(14.2 + 0.05 * k).toFixed(2),
+    vmp: +(42.9 + 0.2 * k).toFixed(2), imp: +(13.53 + 0.05 * k).toFixed(2), tkVoc: -0.25, tkPmax: -0.29, tkIsc: 0.045,
+    lengthMm: 2278, widthMm: 1134, weightKg: 32, maxSeriesFuseA: 30, maxSystemV: 1500, warrantyYears: 30,
+  };
+});
+const TOPCON_132: Class[] = [610, 615, 620].map((wp) => {
+  const k = (wp - 615) / 5;
+  return {
+    wp, tech: "N-type TOPCon bifacial", cells: "132 half-cut (210R)", voc: +(49.1 + 0.2 * k).toFixed(2), isc: +(15.95 + 0.05 * k).toFixed(2),
+    vmp: +(40.8 + 0.2 * k).toFixed(2), imp: +(15.08 + 0.05 * k).toFixed(2), tkVoc: -0.25, tkPmax: -0.29, tkIsc: 0.045,
+    lengthMm: 2382, widthMm: 1134, weightKg: 33, maxSeriesFuseA: 30, maxSystemV: 1500, warrantyYears: 30,
+  };
+});
+
+// Indian manufacturers (DCR lines available) and a few imported brands (non-DCR).
+const INDIAN = ["Waaree", "Adani Solar", "Vikram Solar", "Tata Power Solar", "Premier Energies", "Goldi Solar", "RenewSys", "Saatvik", "Rayzon Solar", "Emmvee"];
+const IMPORTED = ["LONGi", "Jinko Solar", "Trina Solar"];
+
+export function defaultModules(): ModuleSpec[] {
+  const out: ModuleSpec[] = [];
+  const note = "Typical values for this module class — check the exact datasheet.";
+  for (const make of INDIAN) {
+    for (const c of [...PERC_SMALL, ...PERC_144]) out.push({ ...c, make, model: `${c.tech} ${c.wp} Wp (DCR)`, dcr: true, note });
+    for (const c of TOPCON_144) out.push({ ...c, make, model: `TOPCon ${c.wp} Wp (DCR)`, dcr: true, note });
+  }
+  for (const make of IMPORTED) {
+    for (const c of [...PERC_144, ...TOPCON_144, ...TOPCON_132]) out.push({ ...c, make, model: `${c.tech.replace("N-type ", "")} ${c.wp} Wp`, dcr: false, note });
+  }
+  return out;
+}
+
+const inv = (o: Omit<InverterSpec, "note"> & { note?: string }): InverterSpec => ({ note: "Typical datasheet values — check before use.", ...o });
+
+export function defaultInverters(): InverterSpec[] {
+  return [
+    // Single phase, single MPPT
+    inv({ make: "Growatt", model: "MIC 2000TL-X", phase: 1, acKw: 2, maxAcA: 9.5, maxDcV: 500, mpptMinV: 50, mpptMaxV: 500, startV: 50, mpptCount: 1, stringsPerMppt: 1, maxInputA: 13, maxIscA: 16.9, effPct: 97.4, maxDcKw: 2.8 }),
+    inv({ make: "Growatt", model: "MIC 3000TL-X", phase: 1, acKw: 3, maxAcA: 14, maxDcV: 550, mpptMinV: 65, mpptMaxV: 500, startV: 80, mpptCount: 1, stringsPerMppt: 1, maxInputA: 13, maxIscA: 16.9, effPct: 97.6, maxDcKw: 4.2 }),
+    inv({ make: "Solis", model: "Mini 3.6K-4G", phase: 1, acKw: 3.6, maxAcA: 16, maxDcV: 600, mpptMinV: 90, mpptMaxV: 520, startV: 120, mpptCount: 1, stringsPerMppt: 1, maxInputA: 14, maxIscA: 22, effPct: 97.5, maxDcKw: 4.3 }),
+    inv({ make: "Sungrow", model: "SG3.0RS-S", phase: 1, acKw: 3, maxAcA: 13.7, maxDcV: 600, mpptMinV: 40, mpptMaxV: 560, startV: 50, mpptCount: 1, stringsPerMppt: 1, maxInputA: 16, maxIscA: 20, effPct: 97.7, maxDcKw: 4.5 }),
+    // Single phase, dual MPPT
+    inv({ make: "Growatt", model: "MIN 3000TL-X", phase: 1, acKw: 3, maxAcA: 13.6, maxDcV: 550, mpptMinV: 80, mpptMaxV: 550, startV: 100, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 97.6, maxDcKw: 4.5 }),
+    inv({ make: "Growatt", model: "MIN 5000TL-X", phase: 1, acKw: 5, maxAcA: 22.7, maxDcV: 550, mpptMinV: 80, mpptMaxV: 550, startV: 100, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 97.9, maxDcKw: 7 }),
+    inv({ make: "Growatt", model: "MIN 6000TL-X", phase: 1, acKw: 6, maxAcA: 27.2, maxDcV: 550, mpptMinV: 80, mpptMaxV: 550, startV: 100, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 97.9, maxDcKw: 8.4 }),
+    inv({ make: "Solis", model: "S6-GR1P5K", phase: 1, acKw: 5, maxAcA: 25, maxDcV: 600, mpptMinV: 90, mpptMaxV: 520, startV: 120, mpptCount: 2, stringsPerMppt: 1, maxInputA: 16, maxIscA: 22, effPct: 97.7, maxDcKw: 8 }),
+    inv({ make: "Huawei", model: "SUN2000-5KTL-L1", phase: 1, acKw: 5, maxAcA: 25, maxDcV: 600, mpptMinV: 90, mpptMaxV: 560, startV: 120, mpptCount: 2, stringsPerMppt: 1, maxInputA: 12.5, maxIscA: 18, effPct: 98.4, maxDcKw: 7.5 }),
+    inv({ make: "Sungrow", model: "SG5.0RS", phase: 1, acKw: 5, maxAcA: 22.8, maxDcV: 600, mpptMinV: 40, mpptMaxV: 560, startV: 50, mpptCount: 2, stringsPerMppt: 1, maxInputA: 16, maxIscA: 20, effPct: 97.9, maxDcKw: 7.5 }),
+    // Three phase, dual MPPT
+    inv({ make: "Growatt", model: "MOD 8KTL3-X", phase: 3, acKw: 8, maxAcA: 13.3, maxDcV: 1100, mpptMinV: 140, mpptMaxV: 1000, startV: 160, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 98.4, maxDcKw: 12 }),
+    inv({ make: "Growatt", model: "MOD 10KTL3-X", phase: 3, acKw: 10, maxAcA: 16.7, maxDcV: 1100, mpptMinV: 140, mpptMaxV: 1000, startV: 160, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 98.4, maxDcKw: 15 }),
+    inv({ make: "Solis", model: "S5-GR3P10K", phase: 3, acKw: 10, maxAcA: 16, maxDcV: 1100, mpptMinV: 160, mpptMaxV: 850, startV: 180, mpptCount: 2, stringsPerMppt: 2, maxInputA: 22, maxIscA: 34.3, effPct: 98.5, maxDcKw: 14 }),
+    inv({ make: "Sungrow", model: "SG10RT", phase: 3, acKw: 10, maxAcA: 16.7, maxDcV: 1100, mpptMinV: 160, mpptMaxV: 1000, startV: 180, mpptCount: 2, stringsPerMppt: 2, maxInputA: 25, maxIscA: 32, effPct: 98.6, maxDcKw: 15 }),
+    inv({ make: "Huawei", model: "SUN2000-10KTL-M1", phase: 3, acKw: 10, maxAcA: 16.9, maxDcV: 1100, mpptMinV: 140, mpptMaxV: 980, startV: 200, mpptCount: 2, stringsPerMppt: 2, maxInputA: 22, maxIscA: 30, effPct: 98.6, maxDcKw: 15 }),
+    inv({ make: "Growatt", model: "MID 15KTL3-X", phase: 3, acKw: 15, maxAcA: 25, maxDcV: 1100, mpptMinV: 200, mpptMaxV: 1000, startV: 250, mpptCount: 2, stringsPerMppt: 2, maxInputA: 26, maxIscA: 32, effPct: 98.6, maxDcKw: 21 }),
+    inv({ make: "Sungrow", model: "SG20RT", phase: 3, acKw: 20, maxAcA: 33.4, maxDcV: 1100, mpptMinV: 160, mpptMaxV: 1000, startV: 180, mpptCount: 2, stringsPerMppt: 2, maxInputA: 25, maxIscA: 32, effPct: 98.5, maxDcKw: 28 }),
+  ];
+}

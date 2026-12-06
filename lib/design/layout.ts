@@ -60,6 +60,7 @@ export interface PlacedPanel {
   corners: Pt[]; // plan footprint
   center: Pt; // plan centre
   removed: boolean;
+  flip?: boolean; // faces the opposite way (odd row of an east–west tent)
 }
 
 /** Facing direction (unit, plan) and the row direction for a compass azimuth. */
@@ -108,13 +109,19 @@ const rot2 = (x: number, z: number, deg: number): Pt => {
   return [x * c - z * s, x * s + z * c];
 };
 
+/** Gap between the two rows of an east–west pair, at the ridge. */
+export const EW_RIDGE_GAP = 0.04;
+
 export function paramGeometry(b: ParamBlock) {
   const across = b.orientation === "portrait" ? b.panelW : b.panelL;
   const slope = b.orientation === "portrait" ? b.panelL : b.panelW;
   const depth = slope * Math.cos((b.tilt * Math.PI) / 180);
   const W = b.cols * across + (b.cols - 1) * b.colGap;
-  const D = b.rows * depth + (b.rows - 1) * b.rowGap;
-  return { across, slope, depth, W, D };
+  // gap after each row (east–west: tight at the ridge inside a pair, walkway between pairs)
+  const gaps = Array.from({ length: Math.max(0, b.rows - 1) }, (_, r) => (b.eastWest && r % 2 === 0 ? EW_RIDGE_GAP : b.rowGap));
+  const D = b.rows * depth + gaps.reduce((a, x) => a + x, 0);
+  const front = Array.from({ length: b.rows }, (_, r) => D / 2 - r * depth - gaps.slice(0, r).reduce((a, x) => a + x, 0));
+  return { across, slope, depth, W, D, front };
 }
 
 /** Panels of an adjustable block in plan (row 0 = front, facing side). */
@@ -126,10 +133,10 @@ export function paramPanels(b: ParamBlock): PlacedPanel[] {
   const out: PlacedPanel[] = [];
   for (let row = 0; row < b.rows; row++) {
     for (let col = 0; col < b.cols; col++) {
-      const u0 = -g.W / 2 + col * (g.across + b.colGap), v1 = g.D / 2 - row * (g.depth + b.rowGap);
+      const u0 = -g.W / 2 + col * (g.across + b.colGap), v1 = g.front[row];
       const corners: Pt[] = [at(u0, v1 - g.depth), at(u0 + g.across, v1 - g.depth), at(u0 + g.across, v1), at(u0, v1)];
       const key = `${row}:${col}`;
-      out.push({ key, corners, center: at(u0 + g.across / 2, v1 - g.depth / 2), removed: removed.has(key) });
+      out.push({ key, corners, center: at(u0 + g.across / 2, v1 - g.depth / 2), removed: removed.has(key), flip: !!b.eastWest && row % 2 === 1 });
     }
   }
   return out;

@@ -1,0 +1,411 @@
+// Electrical design engine for a rooftop PV system: orientation groups, automatic stringing per MPPT,
+// voltage/current checks against the inverter, mismatch and clipping losses, cable sizing, protection,
+// earthing plan and bill of materials. Pure / isomorphic (no DB, no DOM).
+//
+// Conventions follow IEC 62548 / IS 16221 practice used for Indian rooftop systems:
+//   • string Voc at the coldest cell temperature must stay below the inverter's max DC voltage,
+//   • string Vmp at the hottest cell temperature must stay above the MPPT minimum,
+//   • DC design current = 1.25 × Isc, string fuses only with ≥ 3 strings in parallel (1.5–2.4 × Isc),
+//   • voltage drop ≤ 1.5 % DC and ≤ 1.5 % AC (cable losses stay inside the 8 % general loss allowance).
+import { irradianceTable, panelPoa, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
+import { compassPoint } from "@/lib/scene/sun";
+import type {
+  BomLine, CableSize, Check, CheckLevel, EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec,
+  MpptInput, MpptResult, OrientationGroup, PvString,
+} from "./types";
+
+export const RHO_CU = 0.0225; // Ω·mm²/m, copper at ~70 °C
+export const WB_SITE = { minC: 5, maxAmbC: 42 }; // West Bengal plains: coldest morning, hottest afternoon
+const CELL_RISE = 28; // °C above ambient at full sun (roof-mounted, ventilated)
+
+const NAMES: Record<string, string> = { N: "North", NNE: "North-northeast", NE: "Northeast", ENE: "East-northeast", E: "East", ESE: "East-southeast", SE: "Southeast", SSE: "South-southeast", S: "South", SSW: "South-southwest", SW: "Southwest", WSW: "West-southwest", W: "West", WNW: "West-northwest", NW: "Northwest", NNW: "North-northwest" };
+export const directionName = (az: number) => NAMES[compassPoint(az)] ?? compassPoint(az);
+
+// ---------------------------------------------------------------- orientation groups
+
+/** Groups panels by orientation (tilt within 4°, facing within 12°). Returns groups + each panel's group id. */
+export function orientationGroups(normals: [number, number, number][], northOffsetDeg: number): { groups: OrientationGroup[]; of: string[] } {
+  const groups: (OrientationGroup & { sx: number; sy: number; sz: number })[] = [];
+  const of: string[] = [];
+  for (const n of normals) {
+    const { tilt, azimuth } = tiltAzimuth(n, northOffsetDeg);
+    const flat = tilt < 3;
+    let g = groups.find((x) => Math.abs(x.tilt - tilt) <= 4 && (flat || x.tilt < 3 || Math.abs(((x.azimuth - azimuth + 540) % 360) - 180) <= 12));
+    if (!g) {
+      g = { id: String.fromCharCode(65 + groups.length), label: "", tilt, azimuth, count: 0, normal: n, sx: 0, sy: 0, sz: 0 };
+      groups.push(g);
+    }
+    g.count++; g.sx += n[0]; g.sy += n[1]; g.sz += n[2];
+    of.push(g.id);
+  }
+  return {
+    groups: groups.map(({ sx, sy, sz, ...g }) => {
+      const l = Math.hypot(sx, sy, sz) || 1;
+      const normal: [number, number, number] = [sx / l, sy / l, sz / l];
+      const ta = tiltAzimuth(normal, northOffsetDeg);
+      const tilt = Math.round(ta.tilt), azimuth = Math.round(ta.azimuth) % 360;
+      return { ...g, normal, tilt, azimuth, label: tilt < 3 ? `Flat ${tilt}°` : `${directionName(azimuth)} ${tilt}°` };
+    }),
+    of,
+  };
+}
+
+// ---------------------------------------------------------------- temperatures & string limits
+
+export function stringLimits(m: ModuleSpec, inv: InverterSpec, site = WB_SITE) {
+  const cold = site.minC, hot = site.maxAmbC + CELL_RISE;
+  const vocCold = m.voc * (1 + (m.tkVoc / 100) * (cold - 25));
+  // Vmp moves with temperature roughly like Pmax minus the small current gain.
+  const tkVmp = m.tkPmax - m.tkIsc;
+  const vmpHot = m.vmp * (1 + (tkVmp / 100) * (hot - 25));
+  const vmpCold = m.vmp * (1 + (tkVmp / 100) * (cold - 25));
+  const maxV = Math.min(inv.maxDcV, m.maxSystemV);
+  const nMax = Math.max(0, Math.floor((maxV * 0.98) / vocCold)); // 2 % margin
+  const nMppt = Math.max(0, Math.floor(inv.mpptMaxV / vmpCold));
+  const nMin = Math.max(1, Math.ceil(inv.mpptMinV / vmpHot), Math.ceil(inv.startV / (m.voc * (1 + (m.tkVoc / 100) * (hot - 25)))));
+  const maxParallel = Math.max(1, Math.min(inv.stringsPerMppt, Math.floor(inv.maxIscA / m.isc + 1e-9)));
+  return { vocCold, vmpHot, vmpCold, cellHotC: hot, nMax, nMppt, nHi: Math.max(1, Math.min(nMax, nMppt || nMax)), nMin, maxParallel };
+}
+
+// ---------------------------------------------------------------- automatic stringing
+
+const split = (n: number, parts: number) => Array.from({ length: parts }, (_, i) => Math.floor(n / parts) + (i < n % parts ? 1 : 0));
+
+/**
+ * Suggests strings for every MPPT of `inverterCount` identical inverters. One orientation per MPPT when
+ * there are enough MPPTs; otherwise equal-length strings of each orientation in parallel; as a last resort
+ * one series string across orientations (flagged by the checks).
+ */
+export function autoStrings(groups: OrientationGroup[], m: ModuleSpec, inv: InverterSpec, inverterCount = 1, site = WB_SITE): MpptInput[] {
+  const L = stringLimits(m, inv, site);
+  const slots = inv.mpptCount * Math.max(1, inverterCount);
+  const mppts: MpptInput[] = Array.from({ length: slots }, () => ({ strings: [] }));
+  const gs = [...groups].filter((g) => g.count > 0).sort((a, b) => b.count - a.count);
+  if (!gs.length) return mppts;
+
+  const stringsFor = (count: number) => {
+    let s = Math.max(1, Math.ceil(count / L.nHi));
+    while (s < count && Math.floor(count / s) > L.nHi) s++;
+    return s;
+  };
+
+  if (gs.length <= slots) {
+    // MPPTs per group, proportional to the number of strings each group needs
+    const need = gs.map((g) => stringsFor(g.count));
+    const share = gs.map(() => 1);
+    let free = slots - gs.length;
+    while (free > 0) {
+      // give a spare MPPT to the group with the most strings per MPPT (if it has more than one string)
+      let best = -1, bestLoad = 1;
+      gs.forEach((_, i) => { const load = need[i] / share[i]; if (load > bestLoad && share[i] < need[i]) { best = i; bestLoad = load; } });
+      if (best < 0) break;
+      share[best]++; free--;
+    }
+    let slot = 0;
+    gs.forEach((g, i) => {
+      const strings = split(g.count, Math.max(need[i], share[i]));
+      const perMppt = split(strings.length, share[i]);
+      let k = 0;
+      for (let j = 0; j < share[i]; j++, slot++) {
+        for (let t = 0; t < perMppt[j]; t++, k++) mppts[slot].strings.push({ segments: [{ group: g.id, count: strings[k] }] });
+      }
+    });
+    return mppts;
+  }
+
+  // More orientations than MPPTs: try equal-length parallel strings per MPPT (e.g. east + west on one MPPT)
+  const total = gs.reduce((s, g) => s + g.count, 0);
+  if (slots === 1 && L.maxParallel >= gs.length && gs.every((g) => g.count === gs[0].count) && gs[0].count <= L.nHi) {
+    mppts[0].strings = gs.map((g) => ({ segments: [{ group: g.id, count: g.count }] }));
+    return mppts;
+  }
+  if (slots === 1 && total <= L.nHi) {
+    mppts[0].strings = [{ segments: gs.map((g) => ({ group: g.id, count: g.count })) }];
+    return mppts;
+  }
+  // otherwise spread the groups over the MPPTs by size, each group split into strings
+  const load = mppts.map(() => 0);
+  for (const g of gs) {
+    const i = load.indexOf(Math.min(...load));
+    for (const c of split(g.count, stringsFor(g.count))) mppts[i].strings.push({ segments: [{ group: g.id, count: c }] });
+    load[i] += g.count;
+  }
+  return mppts;
+}
+
+// ---------------------------------------------------------------- losses
+
+const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** POA (W/m²) per group, month (0–11) and half-hour of the representative day. */
+export function poaTable(groups: OrientationGroup[], ctx: { lat: number; lng: number; northOffsetDeg: number }) {
+  const out: Record<string, number[][]> = {};
+  const tables = Array.from({ length: 12 }, (_, m) => irradianceTable(ctx.lat, ctx.lng, ctx.northOffsetDeg, m + 1));
+  for (const g of groups) out[g.id] = tables.map((t) => t.map((irr) => panelPoa(g.normal, irr, 0, 0.2)));
+  return out;
+}
+
+/** Bypass-diode-aware power of one string (relative units: panels × W/m²). */
+function stringPower(s: PvString, poa: Record<string, number>) {
+  const segs = s.segments.filter((x) => x.count > 0);
+  if (!segs.length) return { actual: 0, ideal: 0 };
+  const ideal = segs.reduce((a, x) => a + x.count * (poa[x.group] ?? 0), 0);
+  // the string current settles at one segment's level; brighter panels run at that current,
+  // darker ones are bypassed — the string picks the best option.
+  let actual = 0;
+  for (const t of segs) {
+    const level = poa[t.group] ?? 0;
+    const active = segs.filter((x) => (poa[x.group] ?? 0) >= level - 1e-9).reduce((a, x) => a + x.count, 0);
+    actual = Math.max(actual, active * level);
+  }
+  return { actual, ideal };
+}
+
+const seriesOf = (s: PvString) => s.segments.reduce((a, x) => a + x.count, 0);
+
+/** Mismatch loss of one MPPT (fraction): orientation mixing in series + unequal parallel string lengths. */
+export function mpptMismatch(mp: MpptInput, poa: Record<string, number[][]>, m: ModuleSpec) {
+  const strings = mp.strings.filter((s) => seriesOf(s) > 0);
+  if (!strings.length) return 0;
+  let act = 0, ideal = 0;
+  const nMin = Math.min(...strings.map(seriesOf));
+  const parFactor = strings.map((s) => { const n = seriesOf(s); return n === nMin ? 1 : Math.min(1, (m.isc / m.imp) * (nMin / n)); });
+  for (let mo = 0; mo < 12; mo++) {
+    const hours = Object.values(poa)[0]?.[mo]?.length ?? 0;
+    for (let h = 0; h < hours; h++) {
+      const at: Record<string, number> = {};
+      for (const id in poa) at[id] = poa[id][mo][h];
+      strings.forEach((s, i) => {
+        const p = stringPower(s, at);
+        act += p.actual * parFactor[i] * DAYS[mo];
+        ideal += p.ideal * DAYS[mo];
+      });
+    }
+  }
+  return ideal > 0 ? Math.max(0, 1 - act / ideal) : 0;
+}
+
+/** Energy clipped by the inverter (fraction of AC energy), from the average-day output profile. */
+export function clippingLoss(e: EnergyEstimate | null, kwp: number, acKw: number, sunny = false) {
+  if (!e || !kwp || !acKw) return 0;
+  const prof = sunny && e.profileClear ? e.profileClear : e.profile;
+  let tot = 0, clip = 0;
+  prof.forEach((row, mo) => row.forEach((p) => { const kw = p * kwp; tot += kw * DAYS[mo]; clip += Math.max(0, kw - acKw) * DAYS[mo]; }));
+  return tot ? clip / tot : 0;
+}
+
+// ---------------------------------------------------------------- cables & protection
+
+const STD = (sizes: number[], min: number) => sizes.find((s) => s >= min - 1e-9) ?? sizes[sizes.length - 1];
+const FUSES = [10, 12, 15, 16, 20, 25, 30, 32];
+const ISOLATORS = [16, 20, 25, 32, 40, 50, 63];
+const MCBS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125];
+const DC_CABLE: [number, number][] = [[4, 44], [6, 57], [10, 79]]; // mm², A (EN 50618, on tray, derated)
+const AC_CABLE: [number, number][] = [[2.5, 24], [4, 32], [6, 41], [10, 57], [16, 76], [25, 101], [35, 125]]; // Cu, multicore
+
+function pickCable(table: [number, number][], designA: number, dropOf: (mm2: number) => number, maxDrop: number) {
+  for (const [mm2, amp] of table) if (amp >= designA && dropOf(mm2) <= maxDrop) return mm2;
+  return table[table.length - 1][0];
+}
+
+// ---------------------------------------------------------------- evaluation
+
+export interface EvalContext { lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; panelsAvailable: number; shadingPct?: number | null }
+
+export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Record<string, number[][]>): EngineeringResult {
+  const m = d.module, inv = d.inverter, nInv = Math.max(1, d.inverterCount);
+  const L = stringLimits(m, inv, d.site);
+  const poa = poaCache ?? poaTable(d.groups, ctx);
+  const checks: Check[] = [];
+  const add = (level: CheckLevel, title: string, detail: string) => checks.push({ level, title, detail });
+
+  const groupCount: Record<string, number> = {};
+  for (const g of d.groups) groupCount[g.id] = 0;
+
+  const mppts: MpptResult[] = d.mppts.map((mp, i) => {
+    const strings = mp.strings.filter((s) => seriesOf(s) > 0);
+    for (const s of strings) for (const x of s.segments) groupCount[x.group] = (groupCount[x.group] ?? 0) + x.count;
+    const lens = strings.map(seriesOf);
+    const seriesMax = lens.length ? Math.max(...lens) : 0;
+    const seriesMin = lens.length ? Math.min(...lens) : 0;
+    const groups = [...new Set(strings.flatMap((s) => s.segments.filter((x) => x.count > 0).map((x) => x.group)))];
+    const mismatch = strings.length ? mpptMismatch(mp, poa, m) : 0;
+    const iscTotal = strings.length * m.isc, impTotal = strings.length * m.imp;
+    const fuseA = strings.length >= 3 ? STD(FUSES, 1.5 * m.isc) : null;
+    const r: MpptResult = {
+      index: i, strings: strings.length, seriesMax, vocCold: seriesMax * L.vocCold, vmpHot: seriesMin * L.vmpHot, vmpCold: seriesMax * L.vmpCold,
+      impTotal, iscTotal, kwp: (lens.reduce((a, b) => a + b, 0) * m.wp) / 1000, groups, mismatchPct: mismatch * 100,
+      fuseA, isolatorA: STD(ISOLATORS, 1.25 * Math.max(m.isc, iscTotal)),
+    };
+    if (!strings.length) return r;
+    const tag = `${nInv > 1 ? `Inverter ${Math.floor(i / inv.mpptCount) + 1} · ` : ""}MPPT ${(i % inv.mpptCount) + 1}`;
+    if (r.vocCold > Math.min(inv.maxDcV, m.maxSystemV)) add("fail", `${tag}: voltage too high`, `${seriesMax} panels in series reach ${r.vocCold.toFixed(0)} V on a cold ${d.site.minC} °C morning — above the inverter's ${inv.maxDcV} V limit. Use at most ${L.nMax} panels per string.`);
+    else if (r.vocCold > inv.maxDcV * 0.95) add("warn", `${tag}: close to the voltage limit`, `Cold-morning Voc ${r.vocCold.toFixed(0)} V is within 5 % of the ${inv.maxDcV} V limit.`);
+    else add("ok", `${tag}: cold-morning voltage`, `Voc at ${d.site.minC} °C = ${r.vocCold.toFixed(0)} V (limit ${inv.maxDcV} V).`);
+    if (r.vmpHot < inv.mpptMinV) add("fail", `${tag}: voltage too low in summer`, `${seriesMin} panels give only ${r.vmpHot.toFixed(0)} V at ${L.cellHotC.toFixed(0)} °C cell temperature — below the MPPT range (${inv.mpptMinV}–${inv.mpptMaxV} V). Use at least ${L.nMin} panels per string.`);
+    else if (r.vmpHot < inv.startV) add("warn", `${tag}: late start-up`, `Hot-day Vmp ${r.vmpHot.toFixed(0)} V is below the start voltage ${inv.startV} V; the inverter starts later in the morning.`);
+    else add("ok", `${tag}: hot-day voltage`, `Vmp at ${L.cellHotC.toFixed(0)} °C cell = ${r.vmpHot.toFixed(0)} V (MPPT from ${inv.mpptMinV} V).`);
+    if (r.vmpCold > inv.mpptMaxV) add("warn", `${tag}: above the MPPT range on cold days`, `Vmp ${r.vmpCold.toFixed(0)} V on cold mornings is above ${inv.mpptMaxV} V — the inverter limits output then.`);
+    if (strings.length > inv.stringsPerMppt) add("fail", `${tag}: too many strings`, `${strings.length} strings in parallel; this MPPT takes ${inv.stringsPerMppt}. Use a combiner only if the inverter manual allows it.`);
+    if (iscTotal > inv.maxIscA) add("fail", `${tag}: short-circuit current too high`, `${strings.length} × ${m.isc} A = ${iscTotal.toFixed(1)} A; the MPPT allows ${inv.maxIscA} A Isc.`);
+    else if (impTotal > inv.maxInputA) add("warn", `${tag}: current limited`, `${impTotal.toFixed(1)} A at full sun vs ${inv.maxInputA} A usable input — a little power is clipped around noon (${((1 - inv.maxInputA / impTotal) * 100).toFixed(0)} % at peak).`);
+    else add("ok", `${tag}: current`, `${impTotal.toFixed(1)} A operating (max ${inv.maxInputA} A), Isc ${iscTotal.toFixed(1)} A (max ${inv.maxIscA} A).`);
+    if (seriesMax !== seriesMin) add("warn", `${tag}: strings of different length`, `Strings of ${lens.join(" / ")} panels share one MPPT; the longer strings lose ≈ ${(mismatch * 100).toFixed(1)} % overall. Use equal strings or separate MPPTs.`);
+    const seriesMixed = strings.some((s) => new Set(s.segments.filter((x) => x.count > 0).map((x) => x.group)).size > 1);
+    if (seriesMixed) add(mismatch > 0.06 ? "fail" : "warn", `${tag}: different directions in one string`, `Panels facing ${groups.map((g) => d.groups.find((x) => x.id === g)?.label).join(" + ")} are in series: the string follows the weaker side — estimated loss ${(mismatch * 100).toFixed(1)} %. A dual-MPPT inverter (one MPPT per direction) avoids this.`);
+    else if (groups.length > 1) add(mismatch > 0.03 ? "warn" : "ok", `${tag}: two directions in parallel`, `${groups.map((g) => d.groups.find((x) => x.id === g)?.label).join(" + ")} strings in parallel on one MPPT (equal length) — loss ≈ ${(mismatch * 100).toFixed(1)} %.`);
+    if (fuseA && fuseA > m.maxSeriesFuseA) add("warn", `${tag}: string fuse`, `Needed fuse ${fuseA} A is above the module's max series fuse ${m.maxSeriesFuseA} A.`);
+    return r;
+  });
+
+  // panels accounted for
+  const usedPanels = Math.round(mppts.reduce((a, r) => a + (r.kwp * 1000) / m.wp, 0));
+  for (const g of d.groups) {
+    const c = groupCount[g.id] ?? 0;
+    if (c < g.count) add("warn", `${g.label}: ${g.count - c} panel${g.count - c > 1 ? "s" : ""} not connected`, `Group ${g.id} has ${g.count} panels; ${c} are in strings.`);
+    if (c > g.count) add("fail", `${g.label}: more panels in strings than on the roof`, `Group ${g.id} has ${g.count} panels but ${c} are used in strings.`);
+  }
+  if (ctx.panelsAvailable && usedPanels !== ctx.panelsAvailable) {
+    add("warn", "Panel count differs from the design", `${usedPanels} panels are in strings; the 3D design has ${ctx.panelsAvailable}.`);
+  }
+
+  const dcKwp = (usedPanels * m.wp) / 1000;
+  const acKw = inv.acKw * nInv;
+  const ratio = acKw ? dcKwp / acKw : 0;
+  if (ratio > (inv.maxDcKw ? (inv.maxDcKw * nInv) / acKw : 1.4)) add("fail", "Too much PV for the inverter", `${dcKwp.toFixed(2)} kWp on ${acKw} kW (DC/AC ${ratio.toFixed(2)}) is above the inverter's allowed PV power.`);
+  else if (ratio > 1.3) add("warn", "High DC/AC ratio", `DC/AC ${ratio.toFixed(2)}: more clipping at noon on clear days.`);
+  else if (ratio < 0.8) add("warn", "Inverter larger than needed", `DC/AC ${ratio.toFixed(2)}: a smaller inverter would cost less and run more efficiently.`);
+  else add("ok", "DC/AC ratio", `${dcKwp.toFixed(2)} kWp DC on ${acKw} kW AC = ${ratio.toFixed(2)} (good range 0.9–1.3).`);
+  if (d.groups.length > 1 && inv.mpptCount * nInv < d.groups.length) add("warn", "More directions than MPPTs", `${d.groups.length} panel directions but ${inv.mpptCount * nInv} MPPT input${inv.mpptCount * nInv > 1 ? "s" : ""}. A dual-MPPT inverter lets each direction work at its own best point.`);
+  if (!m.dcr) add("warn", "Module is not DCR", "PM Surya Ghar subsidy needs DCR (domestic content) modules.");
+  if (inv.phase === 1 && acKw > 7) add("warn", "Single-phase above 7 kW", "Most DISCOMs (WBSEDCL / CESC) need a three-phase connection above about 5–7 kW. Check the sanctioned load.");
+
+  // losses
+  const kwpTot = dcKwp;
+  const totMis = mppts.reduce((a, r) => a + r.mismatchPct * r.kwp, 0) / (mppts.reduce((a, r) => a + r.kwp, 0) || 1);
+  const clip = clippingLoss(ctx.energy, kwpTot, acKw) * 100;
+  const clipSunny = clippingLoss(ctx.energy, kwpTot, acKw, true) * 100;
+
+  // cables
+  const strCount = mppts.reduce((a, r) => a + r.strings, 0);
+  const nSer = Math.max(1, ...mppts.map((r) => r.seriesMax));
+  const vStr = nSer * m.vmp;
+  const dcDesignA = 1.25 * m.isc;
+  const dcDrop = (mm2: number) => ((2 * d.dcRunM * m.imp * RHO_CU) / (mm2 * vStr)) * 100;
+  const dcMm2 = pickCable(DC_CABLE, dcDesignA, dcDrop, 1.5);
+  const acI = inv.maxAcA;
+  const acV = inv.phase === 1 ? 230 : 415;
+  const acDrop = (mm2: number) => ((inv.phase === 1 ? 2 : Math.sqrt(3)) * d.acRunM * acI * RHO_CU / (mm2 * acV)) * 100;
+  const mcb = STD(MCBS, 1.25 * acI);
+  const acMm2 = pickCable(AC_CABLE, mcb, acDrop, 1.5);
+  const acCores = inv.phase === 1 ? "2C" : "4C";
+  const peMm2 = acMm2 <= 16 ? Math.max(6, acMm2) : Math.max(16, acMm2 / 2);
+  const cables: CableSize[] = [
+    { label: "DC string cable", mm2: dcMm2, designA: dcDesignA, dropPct: dcDrop(dcMm2), lengthM: d.dcRunM, spec: `${dcMm2} mm² Cu solar cable, 1.5 kV DC, EN 50618 / IS 17293 (red +, black −)` },
+    { label: "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² Cu XLPE armoured, 1.1 kV (IS 7098)` },
+    { label: "Equipment earthing (DC side)", mm2: 6, designA: 0, dropPct: 0, lengthM: 0, spec: "6 mm² Cu, green/yellow, PVC insulated" },
+    { label: "Equipment earthing (AC side)", mm2: peMm2, designA: 0, dropPct: 0, lengthM: 0, spec: `${peMm2} mm² Cu, green/yellow, PVC insulated` },
+  ];
+  if (dcDrop(dcMm2) > 1.5) add("warn", "DC voltage drop", `${dcDrop(dcMm2).toFixed(2)} % over ${d.dcRunM} m even with ${dcMm2} mm² — shorten the run.`);
+  if (acDrop(acMm2) > 1.5) add("warn", "AC voltage drop", `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm².`);
+
+  const losses = [
+    { label: "Orientation / string mismatch", pct: totMis, note: totMis < 0.5 ? "Each direction has its own MPPT or equal strings" : "Panels facing different ways share an MPPT or a string" },
+    { label: "Inverter clipping (average day)", pct: clip, note: `${clipSunny.toFixed(1)} % on clear sunny days` },
+    { label: "Inverter conversion", pct: 100 - inv.effPct, note: `${inv.effPct} % max efficiency` },
+    { label: "DC cable (at full sun)", pct: dcDrop(dcMm2), note: `${d.dcRunM} m of ${dcMm2} mm²` },
+    { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm²` },
+  ];
+  if (ctx.shadingPct != null) losses.unshift({ label: "Shading (year average)", pct: ctx.shadingPct, note: "Ray-traced from the 3D model" });
+
+  const vocMax = Math.max(0, ...mppts.map((r) => r.vocCold));
+  const spdV = [600, 1000, 1200].find((v) => v >= vocMax * 1.2) ?? 1500;
+  const isoA = Math.max(16, ...mppts.map((r) => r.isolatorA));
+  const fuse = mppts.find((r) => r.fuseA)?.fuseA ?? null;
+  const protection = {
+    dcIsolator: `2-pole DC isolator ${isoA} A, ${vocMax > 600 ? "1000" : "600"} V DC, one per MPPT`,
+    dcSpd: `Type II DC SPD, Ucpv ≥ ${Math.ceil(vocMax * 1.2)} V (use ${spdV} V DC), 20/40 kA`,
+    fuses: fuse ? `gPV string fuses ${fuse} A, 1000 V DC, on + and − of each string` : null,
+    acMcb: `${inv.phase === 1 ? "2-pole" : "4-pole"} MCB ${mcb} A, C-curve, 10 kA`,
+    acSpd: `Type II AC SPD, 275 V, ${inv.phase === 1 ? "1P + N" : "3P + N"}, 20/40 kA`,
+    rccb: `${inv.phase === 1 ? "2-pole" : "4-pole"} RCCB ${STD([25, 40, 63, 80, 100], mcb)} A, 300 mA (where the DISCOM requires it)`,
+  };
+
+  const earthing = [
+    { pit: "E1 · DC earth pit", purpose: "PV array and DC side", connects: ["Module frames (earthing clips / lugs on every module)", "Mounting structure (each row bonded)", "DCDB enclosure and DC SPD earth terminal"], conductor: "6 mm² Cu (green/yellow) to a chemical earth electrode, 3 m (IS 3043)" },
+    { pit: "E2 · AC earth pit", purpose: "Inverter and AC side", connects: ["Inverter body / PE terminal", "ACDB enclosure and AC SPD earth terminal", "Meter box / RCCB earth"], conductor: `${peMm2} mm² Cu (green/yellow) to a chemical earth electrode, 3 m (IS 3043)` },
+    { pit: "E3 · Lightning arrester pit", purpose: "Lightning protection", connects: [d.earthing.laType === "ese" ? "ESE lightning arrester on a mast above the highest module" : "Conventional lightning arrester (spike) at least 1 m above the highest module", "Separate down conductor, not run with PV cables"], conductor: "25 × 3 mm GI strip or 16 mm² Cu down conductor, dedicated chemical earth electrode" },
+  ].slice(0, Math.max(3, d.earthing.pits));
+  add("ok", "Earthing", "Three separate earth pits — DC, AC and lightning arrester — each to be tested ≤ 5 Ω and recorded at commissioning.");
+
+  // BOM
+  const strLen = strCount * 2 * d.dcRunM * 1.1;
+  const bom: BomLine[] = [
+    { item: "Solar PV module", spec: `${m.make} ${m.model} · ${m.wp} Wp ${m.tech}${m.dcr ? " · DCR" : ""}`, qty: usedPanels, unit: "nos" },
+    { item: "Grid-tie inverter", spec: `${inv.make} ${inv.model} · ${inv.acKw} kW · ${inv.phase === 1 ? "single" : "three"} phase · ${inv.mpptCount} MPPT`, qty: nInv, unit: "nos" },
+    { item: "Mounting structure", spec: "Hot-dip galvanised / GI structure as per the 3D design, SS fasteners", qty: 1, unit: "set" },
+    { item: "DC cable", spec: `${dcMm2} mm² Cu solar cable 1.5 kV (red & black)`, qty: Math.ceil(strLen / 5) * 5, unit: "m" },
+    { item: "MC4 connectors", spec: "MC4-compatible, 1500 V, IP68 (pairs)", qty: strCount * 2 + 2, unit: "pairs" },
+    { item: "DCDB", spec: `IP65 box with ${protection.dcIsolator.replace(", one per MPPT", "")}, DC SPD${fuse ? `, ${fuse} A string fuses` : ""}`, qty: nInv, unit: "nos" },
+    { item: "ACDB", spec: `IP65 box with ${protection.acMcb}, AC SPD, ${protection.rccb.split(" (")[0]}`, qty: nInv, unit: "nos" },
+    { item: "AC cable", spec: `${acCores} × ${acMm2} mm² Cu XLPE armoured 1.1 kV`, qty: Math.ceil((d.acRunM * 1.1) / 5) * 5, unit: "m" },
+    { item: "Earthing cable", spec: `6 mm² (DC) and ${peMm2} mm² (AC) Cu, green/yellow`, qty: Math.ceil((d.dcRunM + d.acRunM) * 1.5 / 5) * 5, unit: "m" },
+    { item: "Earth pits", spec: "Chemical earthing electrode 3 m with pit cover (DC, AC, LA)", qty: Math.max(3, d.earthing.pits), unit: "nos" },
+    { item: "Lightning arrester", spec: d.earthing.laType === "ese" ? "ESE lightning arrester with mast" : "Conventional copper lightning arrester, 1 m spike", qty: 1, unit: "nos" },
+    { item: "LA down conductor", spec: "25 × 3 mm GI strip / 16 mm² Cu", qty: Math.ceil((d.dcRunM + 10) / 5) * 5, unit: "m" },
+    { item: "Net meter & solar meter", spec: `Bi-directional net meter + generation meter (${inv.phase === 1 ? "1-phase" : "3-phase"}), as per DISCOM`, qty: 1, unit: "set" },
+    { item: "Conduits, trays & accessories", spec: "UV-stabilised PVC conduit / GI tray, cable ties, lugs, danger & caution signs", qty: 1, unit: "lot" },
+  ];
+
+  const score: CheckLevel = checks.some((c) => c.level === "fail") ? "fail" : checks.some((c) => c.level === "warn") ? "warn" : "ok";
+  return {
+    panelsUsed: usedPanels, panelsAvailable: ctx.panelsAvailable, dcKwp, acKw, dcAcRatio: ratio, mppts, checks: checks.sort((a, b) => rank(a.level) - rank(b.level)),
+    losses, mismatchPct: totMis, clippingPct: clip, cables, protection, earthing, bom, score,
+  };
+}
+
+const rank = (l: CheckLevel) => (l === "fail" ? 0 : l === "warn" ? 1 : 2);
+
+/** Expected units a year after the extra electrical losses (mismatch above the 1 % already in the model, clipping, inverter). */
+export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, inv: InverterSpec) {
+  if (!e) return null;
+  const base = e.annual.clean * r.dcKwp;
+  const k = (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97);
+  return { base, adjusted: base * k };
+}
+
+/** Recommended inverters for a design: fits the PV power and has enough MPPTs for the directions. */
+/** How many identical inverters a PV array needs (DC/AC per inverter at most ≈ 1.25, or the inverter's PV limit). */
+export function invertersNeeded(inv: InverterSpec, kwp: number) {
+  const perUnit = Math.min(inv.maxDcKw ?? inv.acKw * 1.4, inv.acKw * 1.25);
+  return Math.max(1, Math.ceil(kwp / perUnit - 1e-9));
+}
+
+/** Recommended inverters for a design: fits the PV power (several units for large roofs) and has enough MPPTs for the directions. */
+export function rankInverters<T extends { spec: InverterSpec }>(list: T[], kwp: number, directions: number) {
+  return [...list]
+    .map((x) => {
+      const count = invertersNeeded(x.spec, kwp);
+      const r = kwp / (x.spec.acKw * count);
+      let s = Math.abs(r - 1.1) * 10; // aim for DC/AC ≈ 1.1
+      if (r < 0.75) s += 20;
+      s += (count - 1) * 3; // fewer, larger inverters are simpler to install
+      if (x.spec.mpptCount * count < Math.min(2, directions)) s += 8;
+      if (x.spec.phase === 1 && x.spec.acKw * count > 7) s += 15; // DISCOMs want three-phase above ~7 kW
+      return { ...x, count, score: s, fits: s < 50 };
+    })
+    .sort((a, b) => a.score - b.score);
+}
+
+/** Default design for a version when nothing is saved yet. */
+export function suggestDesign(groups: OrientationGroup[], m: ModuleSpec & { id?: string }, inv: InverterSpec & { id?: string }, inverterCount = 1): EngineeringDesign {
+  return {
+    version: 1, moduleId: m.id ?? null, module: strip(m), inverterId: inv.id ?? null, inverter: strip(inv), inverterCount,
+    mppts: autoStrings(groups, m, inv, inverterCount), groups, dcRunM: 20, acRunM: 15, site: { ...WB_SITE }, earthing: { pits: 3, laType: "conventional" },
+  };
+}
+
+function strip<T extends { id?: string }>(x: T): Omit<T, "id"> {
+  const { id: _id, ...rest } = x;
+  return rest;
+}

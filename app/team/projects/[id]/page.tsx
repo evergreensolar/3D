@@ -27,6 +27,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Liquid } from "@/components/ui/charts";
 import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
+import { electricalView, savedEngineering } from "@/lib/engineering/store";
 
 export const dynamic = "force-dynamic";
 
@@ -101,6 +102,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         <span className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
         {canEdit && <Link href={`/team/projects/${p.id}/design`} className="btn-secondary"><Icon name="ruler" className="h-4 w-4" />Design Studio</Link>}
         {canEdit && latest && <Link href={`/team/projects/${p.id}/panels`} className="btn-secondary"><Icon name="panel" className="h-4 w-4" />Tag panels</Link>}
+        {ready && <Link href={`/team/projects/${p.id}/engineering`} className="btn-secondary"><Icon name="bolt" className="h-4 w-4" />Electrical design</Link>}
         {canEdit && <Link href={`/team/projects/${p.id}/edit`} className="btn-secondary"><Icon name="layers" className="h-4 w-4" />Edit details</Link>}
         <Link href="/team/projects" className="btn-ghost ml-auto"><Icon name="folder" className="h-4 w-4" />All projects</Link>
       </div>
@@ -133,6 +135,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               energy={ready.energyEstimate as unknown as EnergyEstimate | null}
               kwp={p.systemSizeKw}
               details={projectDetails(p, ready)}
+              electrical={electricalView(p, ready, addressCustomer(p))}
               reportUrl={`/api/team/versions/${ready.id}/report`}
             />
           ) : (
@@ -199,6 +202,30 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               room: video.roomForApi(m.roomName), joinUrl: video.joinUrl(m.roomName), joinable: joinableNow(m), upcoming: m.endsAt.getTime() > Date.now(),
             }))}
           />
+
+          {ready && (() => {
+            const eng = savedEngineering(p, ready);
+            if (!eng) return (
+              <section className="card p-5">
+                <CardHead icon="bolt" tone="energy" title="Electrical design" subtitle="Inverter, strings, SLD, earthing, BOM" chip={<Chip tone="sun">Not done</Chip>} />
+                <p className="mt-2 text-sm text-muted">Choose the module and inverter (single or dual MPPT), string the panels and get the single line diagram, earthing plan and BOM in the report.</p>
+                <Link href={`/team/projects/${p.id}/engineering`} className="btn-primary mt-3 w-full">{canEdit ? "Start electrical design" : "Open"}</Link>
+              </section>
+            );
+            const { design: d, result: r } = eng;
+            return (
+              <section className="card p-5">
+                <CardHead icon="bolt" tone="energy" title="Electrical design" subtitle={`${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${d.inverter.make} ${d.inverter.model}`} chip={<Chip tone={r.score === "ok" ? "money" : r.score === "warn" ? "sun" : "alert"}>{r.score === "ok" ? "All pass" : r.score === "warn" ? "Notes" : "Fix needed"}</Chip>} />
+                <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
+                  {[["DC", `${r.dcKwp.toFixed(2)} kWp`], ["AC", `${r.acKw} kW`], ["Loss", `${(r.mismatchPct + r.clippingPct).toFixed(1)} %`]].map(([k, v]) => (
+                    <div key={k} className="rounded-xl bg-slate-50 py-2"><dt className="text-[11px] text-muted">{k}</dt><dd className="text-sm font-semibold tabular-nums text-ink">{v}</dd></div>
+                  ))}
+                </dl>
+                <p className="mt-2 text-xs text-muted">{d.module.make} {d.module.wp} Wp · {r.mppts.filter((m) => m.strings).map((m) => `${m.strings}×${m.seriesMax}`).join(" + ")} on {d.inverter.mpptCount} MPPT{d.inverter.mpptCount > 1 ? "s" : ""}</p>
+                <Link href={`/team/projects/${p.id}/engineering`} className="btn-secondary mt-3 w-full">Open SLD, earthing & BOM</Link>
+              </section>
+            );
+          })()}
 
           <section className="card p-5">
             <CardHead icon="layers" tone="navy" title="PDF report" subtitle="Summary, views, shading, generation" chip={ready?.reportKey ? <Chip tone="money">Ready</Chip> : busy ? <Chip tone="sun" dot>Creating</Chip> : undefined} />

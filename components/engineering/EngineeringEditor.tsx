@@ -1,0 +1,363 @@
+"use client";
+// Electrical design of a version: pick module & inverter from the equipment list, string the panels onto
+// MPPTs, see every check / loss live, the single line diagram, earthing plan and BOM, then save.
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { EnergyEstimate } from "@/lib/energy/model";
+import { adjustedYield, autoStrings, evaluate, invertersNeeded, poaTable, rankInverters, stringLimits } from "@/lib/engineering/calc";
+import { buildSld, sldSvgString } from "@/lib/engineering/sld";
+import type { EngineeringDesign, InverterSpec, ModuleSpec, OrientationGroup, PvString } from "@/lib/engineering/types";
+import { SldView } from "./Sld";
+import { CardHead, Chip } from "@/components/ui/kit";
+import { Icon } from "@/components/ui/Icon";
+
+export interface Row<T> { id: string; make: string; model: string; spec: T }
+
+const LV = {
+  ok: { dot: "bg-money-500", chip: "money" as const, label: "Pass" },
+  warn: { dot: "bg-sun-500", chip: "sun" as const, label: "Note" },
+  fail: { dot: "bg-alert-500", chip: "alert" as const, label: "Fail" },
+};
+const f1 = (x: number) => x.toFixed(1);
+const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
+
+function Num({ value, onChange, min, max, step = 1, suffix, id, disabled }: { value: number; onChange: (n: number) => void; min: number; max: number; step?: number; suffix?: string; id?: string; disabled?: boolean }) {
+  const [s, setS] = useState(String(value));
+  const [last, setLast] = useState(value);
+  if (value !== last) { setLast(value); setS(String(value)); }
+  return (
+    <div className="relative">
+      <input id={id} className="input pr-9 tabular-nums" inputMode="decimal" value={s} disabled={disabled}
+        onChange={(e) => { setS(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n) && n >= min && n <= max) { setLast(n); onChange(n); } }}
+        onBlur={() => setS(String(value))} step={step} />
+      {suffix && <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted">{suffix}</span>}
+    </div>
+  );
+}
+
+export function EngineeringEditor(p: {
+  versionId: string; projectId: string; versionNumber: number; locked: boolean; canEdit: boolean;
+  lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; shadingPct: number | null; panelsAvailable: number;
+  groups: OrientationGroup[]; modules: Row<ModuleSpec>[]; inverters: Row<InverterSpec>[];
+  initial: EngineeringDesign; saved: boolean; title: { code: string; customer: string; date: string };
+}) {
+  const router = useRouter();
+  const [d, setD] = useState<EngineeringDesign>(p.initial);
+  const [dirty, setDirty] = useState(!p.saved);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [wpFilter, setWpFilter] = useState<string>("");
+  const ro = p.locked || !p.canEdit;
+
+  const ctx = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
+  const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
+  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa]);
+  const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
+  const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
+  const yld = adjustedYield(p.energy, r, d.inverter);
+  const totalPanels = d.groups.reduce((a, g) => a + g.count, 0);
+  const kwpAll = (totalPanels * d.module.wp) / 1000;
+  const ranked = useMemo(() => rankInverters(p.inverters, kwpAll || r.dcKwp, d.groups.length).slice(0, 3), [p.inverters, kwpAll, r.dcKwp, d.groups.length]);
+
+  const update = (fn: (x: EngineeringDesign) => EngineeringDesign) => { setD((x) => fn(structuredClone(x))); setDirty(true); setMsg(null); };
+  const restring = (x: EngineeringDesign) => ({ ...x, mppts: autoStrings(x.groups, x.module, x.inverter, x.inverterCount, x.site) });
+  const pickModule = (id: string) => { const m = p.modules.find((x) => x.id === id); if (m) update((x) => restring({ ...x, moduleId: m.id, module: { ...m.spec } })); };
+  const pickInverter = (id: string) => { const i = p.inverters.find((x) => x.id === id); if (i) update((x) => restring({ ...x, inverterId: i.id, inverter: { ...i.spec }, inverterCount: invertersNeeded(i.spec, (x.groups.reduce((a, g) => a + g.count, 0) * x.module.wp) / 1000) })); };
+
+  const wps = [...new Set(p.modules.map((m) => m.spec.wp))].sort((a, b) => a - b);
+  const modList = p.modules.filter((m) => !wpFilter || String(m.spec.wp) === wpFilter || m.id === d.moduleId);
+  const mods = [...new Set(modList.map((m) => m.make))];
+  const invMakes = [...new Set(p.inverters.map((m) => m.make))];
+
+  async function save() {
+    setBusy(true); setMsg(null);
+    const res = await fetch(`/api/team/versions/${p.versionId}/engineering`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(d) });
+    const j = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) { setMsg({ ok: false, text: j.error ?? "Could not save" }); return; }
+    setDirty(false);
+    setMsg({ ok: true, text: j.report ? "Saved. The PDF report now has the strings, SLD, earthing plan and BOM." : "Saved." });
+    router.refresh();
+  }
+  function downloadSvg() {
+    const blob = new Blob([sldSvgString(sld)], { type: "image/svg+xml" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `SLD-${p.title.code}-v${p.versionNumber}.svg`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  const score = LV[r.score];
+  const groupLabel = (id: string) => d.groups.find((g) => g.id === id)?.label ?? id;
+
+  return (
+    <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] [&>*]:min-w-0">
+      {/* ------------------------------------------------ left: inputs */}
+      <div className="min-w-0 space-y-5">
+        <section className="card p-5">
+          <CardHead icon="panel" tone="sun" title="Panel directions on this roof" subtitle="Found from the 3D model. Panels facing different ways should go on different MPPTs." chip={<Chip tone={d.groups.length > 1 ? "sun" : "money"}>{d.groups.length} direction{d.groups.length === 1 ? "" : "s"}</Chip>} />
+          <div className="mt-4 flex flex-wrap gap-2">
+            {d.groups.map((g) => (
+              <div key={g.id} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand-50 text-xs font-bold text-brand-600">{g.id}</span>
+                <div><div className="text-sm font-semibold text-ink">{g.label}</div><div className="text-[11px] text-muted">{g.count} panels · tilt {g.tilt}° · azimuth {g.azimuth}°</div></div>
+              </div>
+            ))}
+          </div>
+          {d.groups.length > 1 && (
+            <p className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600">
+              The panels face {d.groups.length} different ways (e.g. an east–west structure). Each direction gets its sun at a different time of day, so a string that mixes them follows the weaker side. Use a dual / multi-MPPT inverter and keep each direction on its own MPPT.
+            </p>
+          )}
+        </section>
+
+        <section className="card p-5">
+          <CardHead icon="layers" tone="navy" title="Solar module" subtitle="Make, model and Wp from the equipment list" chip={d.module.dcr ? <Chip tone="money">DCR</Chip> : <Chip tone="alert">Non-DCR</Chip>} />
+          <div className="mt-4 grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+            <div>
+              <label className="label" htmlFor="wpf">Filter by Wp</label>
+              <select id="wpf" className="input" value={wpFilter} onChange={(e) => setWpFilter(e.target.value)}>
+                <option value="">All ratings</option>
+                {wps.map((w) => <option key={w} value={w}>{w} Wp</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="mod">Module</label>
+              <select id="mod" className="input" value={d.moduleId ?? ""} disabled={ro} onChange={(e) => pickModule(e.target.value)}>
+                {!d.moduleId && <option value="">{d.module.make} {d.module.model} (saved)</option>}
+                {mods.map((mk) => (
+                  <optgroup key={mk} label={mk}>
+                    {modList.filter((m) => m.make === mk).map((m) => <option key={m.id} value={m.id}>{m.spec.wp} Wp · {m.model} · {m.spec.tech}{m.spec.dcr ? " · DCR" : ""}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          </div>
+          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs sm:grid-cols-6">
+            {[["Voc", `${d.module.voc} V`], ["Vmp", `${d.module.vmp} V`], ["Isc", `${d.module.isc} A`], ["Imp", `${d.module.imp} A`], ["Voc coeff", `${d.module.tkVoc} %/°C`], ["Size", `${d.module.lengthMm}×${d.module.widthMm}`]].map(([k, v]) => (
+              <div key={k} className="rounded-lg bg-slate-50 px-2.5 py-2"><dt className="text-[10.5px] text-muted">{k}</dt><dd className="font-semibold tabular-nums text-ink">{v}</dd></div>
+            ))}
+          </dl>
+        </section>
+
+        <section className="card p-5">
+          <CardHead icon="bolt" tone="energy" title="Inverter" subtitle={`Recommended for ${f1(kwpAll)} kWp and ${d.groups.length} direction${d.groups.length === 1 ? "" : "s"}`} chip={<Chip tone="energy">{d.inverter.mpptCount} MPPT</Chip>} />
+          <div className="mt-4 grid gap-2 sm:grid-cols-3">
+            {ranked.map((x, i) => {
+              const on = x.id === d.inverterId && x.count === d.inverterCount;
+              return (
+                <button key={x.id} type="button" disabled={ro} onClick={() => pickInverter(x.id)}
+                  className={`rounded-xl border p-3 text-left transition ${on ? "border-energy-500 bg-energy-50 ring-2 ring-energy-500/20" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">{i === 0 ? "Best fit" : `Option ${i + 1}`}</span>
+                    {on && <Icon name="check" className="h-4 w-4 text-energy-600" />}
+                  </div>
+                  <div className="mt-1 truncate text-sm font-semibold text-ink">{x.count > 1 ? `${x.count} × ` : ""}{x.make} {x.model}</div>
+                  <div className="mt-0.5 text-xs text-muted">{x.spec.acKw} kW · {x.spec.phase === 1 ? "1-phase" : "3-phase"} · {x.spec.mpptCount} MPPT · {x.spec.maxInputA} A</div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
+            <div>
+              <label className="label" htmlFor="inv">All inverters</label>
+              <select id="inv" className="input" value={d.inverterId ?? ""} disabled={ro} onChange={(e) => pickInverter(e.target.value)}>
+                {!d.inverterId && <option value="">{d.inverter.make} {d.inverter.model} (saved)</option>}
+                {invMakes.map((mk) => (
+                  <optgroup key={mk} label={mk}>
+                    {p.inverters.filter((m) => m.make === mk).map((m) => <option key={m.id} value={m.id}>{m.spec.acKw} kW · {m.model} · {m.spec.phase === 1 ? "1-ph" : "3-ph"} · {m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · {m.spec.maxInputA} A</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="ninv">How many</label>
+              <Num id="ninv" value={d.inverterCount} min={1} max={20} disabled={ro} onChange={(n) => update((x) => restring({ ...x, inverterCount: Math.round(n) }))} />
+            </div>
+          </div>
+          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs sm:grid-cols-6">
+            {[["MPPT range", `${d.inverter.mpptMinV}–${d.inverter.mpptMaxV} V`], ["Max DC", `${d.inverter.maxDcV} V`], ["Per MPPT", `${d.inverter.maxInputA} A / Isc ${d.inverter.maxIscA} A`], ["Strings/MPPT", String(d.inverter.stringsPerMppt)], ["Max AC", `${d.inverter.maxAcA} A`], ["Efficiency", `${d.inverter.effPct} %`]].map(([k, v]) => (
+              <div key={k} className="rounded-lg bg-slate-50 px-2.5 py-2"><dt className="text-[10.5px] text-muted">{k}</dt><dd className="font-semibold tabular-nums text-ink">{v}</dd></div>
+            ))}
+          </dl>
+        </section>
+
+        <section className="card p-5">
+          <CardHead icon="grid" tone="navy" title="Strings on each MPPT" subtitle={`Allowed string length ${L.nMin}–${L.nMax} panels · Voc at ${d.site.minC} °C ${f1(L.vocCold)} V/panel`} chip={!ro ? <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => update(restring)}>Auto-string</button> : undefined} />
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {d.mppts.map((mp, mi) => {
+              const res = r.mppts[mi];
+              const invNo = Math.floor(mi / d.inverter.mpptCount) + 1, mpNo = (mi % d.inverter.mpptCount) + 1;
+              const setStrings = (fn: (s: PvString[]) => PvString[]) => update((x) => { x.mppts[mi].strings = fn(x.mppts[mi].strings); return x; });
+              const bad = r.checks.some((c) => c.level === "fail" && c.title.startsWith(`${d.inverterCount > 1 ? `Inverter ${invNo} · ` : ""}MPPT ${mpNo}:`));
+              return (
+                <div key={mi} className={`rounded-2xl border p-3.5 ${bad ? "border-alert-500/40 bg-alert-50/40" : "border-slate-200 bg-slate-50/50"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm font-semibold text-ink">{d.inverterCount > 1 ? `Inverter ${invNo} · ` : ""}MPPT {mpNo}</div>
+                    {res?.strings ? <span className="text-xs tabular-nums text-muted">{res.kwp.toFixed(2)} kWp · {res.groups.map(groupLabel).join(" + ")}</span> : <span className="text-xs text-muted">Not used</span>}
+                  </div>
+                  <div className="mt-2 space-y-2">
+                    {mp.strings.map((s, si) => (
+                      <div key={si} className="rounded-xl bg-white p-2 ring-1 ring-slate-200">
+                        <div className="flex items-center justify-between text-[11px] text-muted">
+                          <span>String {si + 1} · {s.segments.reduce((a, x) => a + x.count, 0)} panels in series</span>
+                          {!ro && <button type="button" className="text-alert-600 hover:underline" onClick={() => setStrings((ss) => ss.filter((_, k) => k !== si))}>Remove</button>}
+                        </div>
+                        {s.segments.map((seg, gi) => (
+                          <div key={gi} className="mt-1.5 flex items-center gap-2">
+                            <select className="input py-1.5 text-sm" value={seg.group} disabled={ro} onChange={(e) => setStrings((ss) => { ss[si].segments[gi].group = e.target.value; return ss; })}>
+                              {d.groups.map((g) => <option key={g.id} value={g.id}>{g.id} · {g.label}</option>)}
+                            </select>
+                            <div className="w-24 shrink-0"><Num value={seg.count} min={0} max={60} disabled={ro} suffix="pcs" onChange={(n) => setStrings((ss) => { ss[si].segments[gi].count = Math.round(n); return ss; })} /></div>
+                            {!ro && s.segments.length > 1 && <button type="button" aria-label="Remove part" className="text-lg leading-none text-muted hover:text-alert-600" onClick={() => setStrings((ss) => { ss[si].segments.splice(gi, 1); return ss; })}>×</button>}
+                          </div>
+                        ))}
+                        {!ro && d.groups.length > 1 && <button type="button" className="mt-1.5 text-[11px] font-semibold text-brand-600 hover:underline" onClick={() => setStrings((ss) => { ss[si].segments.push({ group: d.groups.find((g) => !ss[si].segments.some((x) => x.group === g.id))?.id ?? d.groups[0].id, count: 1 }); return ss; })}>+ panels of another direction in this string</button>}
+                      </div>
+                    ))}
+                    {!ro && mp.strings.length < d.inverter.stringsPerMppt + 2 && (
+                      <button type="button" className="w-full rounded-xl border border-dashed border-slate-300 py-1.5 text-xs font-semibold text-muted hover:border-slate-400 hover:text-ink"
+                        onClick={() => setStrings((ss) => [...ss, { segments: [{ group: d.groups[Math.min(mi, d.groups.length - 1)]?.id ?? "A", count: L.nHi }] }])}>+ Add string</button>
+                    )}
+                  </div>
+                  {res?.strings ? (
+                    <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center text-[10.5px]">
+                      {[["Voc cold", `${res.vocCold.toFixed(0)} V`, res.vocCold > d.inverter.maxDcV], ["Vmp hot", `${res.vmpHot.toFixed(0)} V`, res.vmpHot < d.inverter.mpptMinV], ["Isc", `${f1(res.iscTotal)} A`, res.iscTotal > d.inverter.maxIscA], ["Loss", `${f1(res.mismatchPct)} %`, res.mismatchPct > 3]].map(([k, v, warn]) => (
+                        <div key={k as string} className={`rounded-lg px-1 py-1.5 ${warn ? "bg-alert-50 text-alert-600" : "bg-white text-ink ring-1 ring-slate-100"}`}><div className="text-muted">{k}</div><div className="font-semibold tabular-nums">{v}</div></div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="card p-5">
+          <CardHead icon="ruler" tone="neutral" title="Cable runs, site & lightning protection" subtitle="Used for cable size, voltage drop and the earthing plan" />
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div><label className="label">DC run (one way)</label><Num value={d.dcRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, dcRunM: n }))} /></div>
+            <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
+            <div><label className="label">Coldest morning</label><Num value={d.site.minC} min={-30} max={30} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, minC: n } }))} /></div>
+            <div><label className="label">Hottest day</label><Num value={d.site.maxAmbC} min={20} max={55} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, maxAmbC: n } }))} /></div>
+            <div>
+              <label className="label" htmlFor="la">Lightning arrester</label>
+              <select id="la" className="input" value={d.earthing.laType} disabled={ro} onChange={(e) => update((x) => ({ ...x, earthing: { ...x.earthing, laType: e.target.value as "conventional" | "ese" } }))}>
+                <option value="conventional">Conventional spike</option>
+                <option value="ese">ESE on mast</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* ------------------------------------------------ right: live result */}
+      <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+        <section className="card overflow-hidden">
+          <div className={`px-5 py-4 ${r.score === "fail" ? "bg-alert-50" : r.score === "warn" ? "bg-sun-50" : "bg-money-50"}`}>
+            <div className="flex items-center gap-2">
+              <span className={`h-2.5 w-2.5 rounded-full ${score.dot}`} />
+              <span className="text-sm font-semibold text-ink">{r.score === "ok" ? "All checks pass" : r.score === "warn" ? "Works, with notes" : "Needs changes before saving"}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {[["DC", `${r.dcKwp.toFixed(2)}`, "kWp"], ["AC", `${r.acKw}`, "kW"], ["DC/AC", r.dcAcRatio.toFixed(2), ""]].map(([k, v, u]) => (
+                <div key={k}><div className="text-[11px] text-muted">{k}</div><div className="num text-xl font-bold text-ink">{v}<span className="ml-0.5 text-xs font-semibold text-muted">{u}</span></div></div>
+              ))}
+            </div>
+            <div className="mt-1 text-[11px] text-muted">{r.panelsUsed} of {p.panelsAvailable || totalPanels} panels in strings</div>
+          </div>
+          <div className="space-y-1.5 px-5 py-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Losses</div>
+            {r.losses.map((l) => (
+              <div key={l.label} className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate text-slate-600" title={l.note}>{l.label}</span>
+                <span className={`tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : "text-ink"}`}>{f1(l.pct)} %</span>
+              </div>
+            ))}
+            {yld && (
+              <div className="mt-3 rounded-xl bg-energy-50 p-3">
+                <div className="text-[11px] text-energy-600">Expected generation after electrical losses</div>
+                <div className="num text-2xl font-bold text-ink">{n0(yld.adjusted)}<span className="ml-1 text-xs font-semibold text-muted">units / year</span></div>
+                <div className="text-[11px] text-muted">≈ {n0(yld.adjusted / 12)} a month · {n0(yld.base)} before mismatch & clipping</div>
+              </div>
+            )}
+          </div>
+          {!ro && (
+            <div className="border-t border-slate-100 px-5 py-4">
+              <button type="button" className="btn-primary w-full py-3" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : dirty ? "Save electrical design" : "Saved"}</button>
+              {r.score === "fail" && <p className="mt-2 text-center text-[11px] text-alert-600">You can save, but fix the failed checks before installation.</p>}
+              {msg && <p className={`mt-2 rounded-lg p-2 text-xs ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
+            </div>
+          )}
+          {p.locked && <p className="border-t border-slate-100 px-5 py-3 text-xs text-sun-600">This version is approved and locked.</p>}
+        </section>
+
+        <section className="card p-5">
+          <div className="flex items-center justify-between"><h2 className="text-[15px] font-semibold text-ink">Design checks</h2>
+            <span className="text-xs text-muted">{r.checks.filter((c) => c.level === "fail").length} fail · {r.checks.filter((c) => c.level === "warn").length} note</span></div>
+          <ul className="mt-3 max-h-[520px] space-y-2.5 overflow-y-auto pr-1">
+            {r.checks.map((c, i) => (
+              <li key={i} className="flex gap-2.5">
+                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${LV[c.level].dot}`} />
+                <div className="min-w-0"><div className="text-[13px] font-semibold text-ink">{c.title}</div><div className="text-xs text-muted">{c.detail}</div></div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </aside>
+
+      {/* ------------------------------------------------ full width: SLD, earthing, BOM */}
+      <section className="card p-5 lg:col-span-2">
+        <CardHead icon="bolt" tone="sun" title="Single line diagram" subtitle="Updates as you change the inverter and strings. Also in the PDF report." chip={<button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={downloadSvg}>Download SVG</button>} />
+        <div className="mt-4 overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-100">
+          <SldView sld={sld} className="block w-full min-w-[860px]" />
+        </div>
+      </section>
+
+      <section className="card p-5 lg:col-span-2">
+        <CardHead icon="shield" tone="money" title="Earthing plan" subtitle="Three separate pits — where each part is earthed" />
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          {r.earthing.map((e, i) => (
+            <div key={e.pit} className={`rounded-2xl border p-4 ${i === 2 ? "border-violet-300 bg-violet-50/40" : "border-money-500/30 bg-money-50/40"}`}>
+              <div className={`text-sm font-bold ${i === 2 ? "text-violet-700" : "text-money-600"}`}>{e.pit}</div>
+              <div className="text-xs text-muted">{e.purpose}</div>
+              <ul className="mt-2 space-y-1 text-[13px] text-ink">{e.connects.map((c) => <li key={c} className="flex gap-2"><span className="text-muted">•</span>{c}</li>)}</ul>
+              <div className="mt-2 text-[11px] text-muted">{e.conductor}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-5 grid gap-5 md:grid-cols-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Protection</h3>
+            <dl className="mt-2 divide-y divide-slate-100 text-[13px]">
+              {([["DC isolator", r.protection.dcIsolator], ...(r.protection.fuses ? [["String fuses", r.protection.fuses]] : []), ["DC SPD", r.protection.dcSpd], ["AC MCB", r.protection.acMcb], ["AC SPD", r.protection.acSpd], ["RCCB", r.protection.rccb]] as [string, string][]).map(([k, v]) => (
+                <div key={k} className="flex gap-3 py-1.5"><dt className="w-24 shrink-0 text-muted">{k}</dt><dd className="text-ink">{v}</dd></div>
+              ))}
+            </dl>
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Cables</h3>
+            <dl className="mt-2 divide-y divide-slate-100 text-[13px]">
+              {r.cables.map((c) => (
+                <div key={c.label} className="py-1.5"><dt className="flex justify-between text-muted"><span>{c.label}</span>{c.lengthM ? <span className="tabular-nums">{c.lengthM} m · drop {c.dropPct.toFixed(2)} %</span> : null}</dt><dd className="text-ink">{c.spec}</dd></div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section className="card p-5 lg:col-span-2">
+        <CardHead icon="folder" tone="navy" title="Bill of materials" subtitle="Quantities from this design; cable lengths include 10 % extra" />
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[620px] text-left text-[13px]">
+            <thead><tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-muted"><th className="py-2 pr-3">#</th><th className="py-2 pr-3">Item</th><th className="py-2 pr-3">Specification</th><th className="py-2 text-right">Qty</th></tr></thead>
+            <tbody>
+              {r.bom.map((b, i) => (
+                <tr key={b.item} className="border-b border-slate-100"><td className="py-2 pr-3 text-muted">{i + 1}</td><td className="py-2 pr-3 font-medium text-ink">{b.item}</td><td className="py-2 pr-3 text-slate-600">{b.spec}</td><td className="py-2 text-right tabular-nums text-ink">{b.qty} {b.unit}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

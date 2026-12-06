@@ -47,9 +47,32 @@ function tintMesh(mesh: THREE.Mesh, color: THREE.Color | null) {
   mesh.material = ud.__tints[key];
 }
 
+export interface ModuleOption { id: string; make: string; model: string; wp: number; tech: string; dcr: boolean }
+
+/** Module dropdown grouped by make, with Wp, technology and DCR badge. */
+function ModulePicker({ modules, value, onChange }: { modules: ModuleOption[]; value: string; onChange: (m: ModuleOption | null) => void }) {
+  const makes = [...new Set(modules.map((m) => m.make))];
+  return (
+    <div>
+      <label className="label" htmlFor="module">Module make &amp; model</label>
+      <select id="module" className="input" value={value} onChange={(e) => onChange(modules.find((m) => m.id === e.target.value) ?? null)}>
+        <option value="">Choose from the equipment list…</option>
+        {makes.map((mk) => (
+          <optgroup key={mk} label={mk}>
+            {modules.filter((m) => m.make === mk).map((m) => (
+              <option key={m.id} value={m.id}>{m.wp} Wp · {m.model} · {m.tech}{m.dcr ? " · DCR" : ""}</option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function PanelEditor(p: {
   projectId: string; projectCode: string; versionId: string; versionNumber: number; locked: boolean;
   modelUrl: string; format: ModelFormat; defaultWp: number; initialTags: PanelTag[] | null;
+  modules?: ModuleOption[]; initialModuleId?: string | null;
 }) {
   const router = useRouter();
   const [root, setRoot] = useState<THREE.Object3D | null>(null);
@@ -62,6 +85,8 @@ export function PanelEditor(p: {
   const [chain, setChain] = useState<{ nodes: THREE.Object3D[]; level: number } | null>(null);
   const [multi, setMulti] = useState(false);
   const [wp, setWp] = useState(String(p.defaultWp));
+  const [moduleId, setModuleId] = useState<string>(p.initialModuleId ?? "");
+  const pickedModule = p.modules?.find((m) => m.id === moduleId) ?? null;
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -172,7 +197,8 @@ export function PanelEditor(p: {
 
   async function save(useAuto: boolean) {
     setBusy("save"); setMsg(null);
-    const body = useAuto ? { tags: null } : { tags: [...tags].map(([path, t]) => ({ path, wp: t.wp, name: t.name.slice(0, 200) })) };
+    const module = pickedModule ? { make: pickedModule.make, model: pickedModule.model, wp: Math.round(pickedModule.wp) } : null;
+    const body = useAuto ? { tags: null, module } : { tags: [...tags].map(([path, t]) => ({ path, wp: t.wp, name: t.name.slice(0, 200) })), module };
     const r = await fetch(`/api/team/versions/${p.versionId}/panels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setBusy(null); setMsg({ ok: false, text: j.error ?? "Could not save" }); return; }
@@ -253,6 +279,9 @@ export function PanelEditor(p: {
             </div>
           )}
 
+          {!!p.modules?.length && (
+            <ModulePicker modules={p.modules} value={moduleId} onChange={(m) => { setModuleId(m?.id ?? ""); if (m) setWp(String(Math.round(m.wp))); }} />
+          )}
           <div className="flex items-end gap-2">
             <div className="w-28">
               <label className="label" htmlFor="wp">Panel Wp</label>

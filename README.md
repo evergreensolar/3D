@@ -108,6 +108,30 @@ Studio — each creates Version N+1; the customer link shows the newest version.
   page re-checks both hashes every time it is opened.
 - **Team:** admins add designers/sales under **Team** (designers start with Mon–Sat 11:00–19:00).
 
+## 3d. Electrical design (inverter, strings, SLD, earthing, BOM)
+
+Open a project → **Electrical design** (available once a version is processed).
+
+- **Panel directions** are found from the 3D model (e.g. an east–west tent gives "East 10°" and "West 10°").
+- **Module**: dropdown grouped by make, filter by Wp, DCR badge. The same list appears in **Tag panels** and the **Design Studio**.
+- **Inverter**: the three best fits are suggested for the kWp and number of directions (single vs dual / multi MPPT, 1- or 3-phase, how many units). Any inverter can be picked from the full list.
+- **Strings per MPPT**: auto-stringed (one direction per MPPT when possible) and fully editable. Every change re-checks
+  cold-morning Voc vs the inverter's max DC voltage, hot-day Vmp vs the MPPT minimum, current / Isc per MPPT, strings per MPPT,
+  DC/AC ratio, mixed directions in one string (east–west mismatch loss), unequal strings, DCR and single-phase limits.
+- **Losses**: shading, orientation / string mismatch, clipping, inverter, DC and AC cable drop → expected units after losses.
+- **SLD**: PV arrays per MPPT → DCDB (fuses when ≥ 3 strings, isolator, Type II SPD) → inverter(s) → ACDB (MCB, RCCB, SPD) → solar meter → net meter → grid, with the earth buses.
+- **Earthing plan**: E1 DC pit (module frames, structure, DC SPD), E2 AC pit (inverter, ACDB, AC SPD), E3 lightning-arrester pit.
+- **Cables, protection ratings and the BOM** are sized from the design.
+
+**Save** stores it on the version and rebuilds the PDF report, which gets 3–4 new pages (electrical design, SLD in landscape, earthing / protection / cables, BOM).
+The customer link gets an **Electrical** tab with the equipment, the SLD (full screen) and the earthing points.
+
+**Equipment list**: Library → Modules / Inverters (admin). The portal starts with typical values for common Indian makes
+(Waaree, Adani, Vikram, Premier, Goldi, Rayzon, Tata, LONGi, Jinko, Trina; Growatt, Solis, Sungrow, Huawei) marked "Typical values" —
+check each against the datasheet of the model you buy and edit it.
+
+**Design Studio**: a structure can be made an **East–West structure (tent)** — rows back to back, alternately facing east and west.
+
 ## 3b. Guide for the design team (SketchUp)
 
 - **Export**: `File → Export → 3D Model → glTF Binary (.glb)` (SketchUp 2025+, or a glTF exporter extension).

@@ -247,7 +247,7 @@ function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Rec
       {b.kind === "param"
         ? paramPanels(b).map((p) => (
           <polygon key={p.key} data-h="panel" data-id={b.id} data-key={p.key} points={poly(p.corners)}
-            fill={p.removed ? "rgba(255,255,255,0.15)" : "rgba(30,58,138,0.88)"} stroke={p.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}
+            fill={p.removed ? "rgba(255,255,255,0.15)" : p.flip ? "rgba(37,99,235,0.85)" : "rgba(30,58,138,0.88)"} stroke={p.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}
             strokeDasharray={p.removed ? "3 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: selected ? "pointer" : "move" }} />
         ))
         : metas[b.templateId] && libraryModules(b, metas[b.templateId]).map((m, i) => (

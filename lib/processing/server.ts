@@ -11,6 +11,7 @@ import { PIPELINE_VERSION } from "./version";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
+import { savedEngineering } from "@/lib/engineering/store";
 
 /** A version left "processing" this long (closed browser, crashed worker) can be claimed again. */
 export const STALE_MS = 4 * 60_000;
@@ -99,6 +100,9 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
   const pdf = await buildReportPdf({
     project, version: { ...version, processedAt }, images, summary: r.summary,
     liveUrl: `${appUrl}/p/${project.shareToken}`, detectedPanelCount: r.panelCount, energy: r.energy, layout: r.layout,
+    engineering: version.engineering
+      ? savedEngineering(project, { engineering: version.engineering, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount })
+      : null,
   });
   const panelsKey = keys.panels(project.id, version.number);
   await s.put(panelsKey, Buffer.from(JSON.stringify(r.panelsFile)), { contentType: "application/json" });
@@ -126,4 +130,27 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
     });
   }
   await logEvent(project.id, "version.ready", "system", { version: version.number, panels: r.panelCount, annualShadingPct: r.summary.annualPct });
+}
+
+/** Rebuilds the PDF of a processed version from its stored snapshots (e.g. after the electrical design is saved). */
+export async function rebuildReport(versionId: string) {
+  const v = await db.designVersion.findUnique({ where: { id: versionId }, include: { project: true } });
+  if (!v || v.status !== "READY" || !v.energyEstimate || !v.shadingSummary || !v.layout) throw new Error("Version is not processed");
+  const s = storage();
+  const images: ReportImage[] = [];
+  for (const meta of (v.snapshots as unknown as (SnapshotMeta & { key?: string })[] | null) ?? []) {
+    if (!meta.key) continue;
+    const jpeg = await s.get(meta.key).catch(() => null);
+    if (jpeg) images.push({ label: meta.label, kind: meta.kind, jpeg, shadedPct: meta.shadedPct, shadedPanels: meta.shadedPanels });
+  }
+  const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const pdf = await buildReportPdf({
+    project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
+    liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,
+    energy: v.energyEstimate as unknown as EnergyEstimate, layout: v.layout as unknown as Layout,
+    engineering: savedEngineering(v.project, v),
+  });
+  const reportKey = v.reportKey ?? keys.report(v.project.id, v.number);
+  await s.put(reportKey, pdf, { contentType: "application/pdf" });
+  if (!v.reportKey) await db.designVersion.update({ where: { id: versionId }, data: { reportKey } });
 }

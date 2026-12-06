@@ -4,6 +4,8 @@ import { requireTeamUser } from "@/lib/auth/session";
 import { storage } from "@/lib/storage";
 import type { PanelTag } from "@/lib/scene/panels";
 import { PanelEditor } from "@/components/PanelEditor";
+import { listEquipment } from "@/lib/engineering/store";
+import type { ModuleSpec } from "@/lib/engineering/types";
 
 export const metadata = { title: "Tag panels" };
 
@@ -18,6 +20,8 @@ export default async function PanelsPage({ params, searchParams }: { params: Pro
     orderBy: { number: "desc" },
   });
   if (!version) notFound();
+  const modules = (await listEquipment<ModuleSpec>("module")).map((m) => ({ id: m.id, make: m.make, model: m.model, wp: m.spec.wp, tech: m.spec.tech, dcr: m.spec.dcr }));
+  const current = modules.find((m) => m.make === project.panelMake && m.model === project.panelModel) ?? null;
   const tags = (version.panelTags as { panels?: PanelTag[] } | null)?.panels ?? null;
   return (
     <PanelEditor
@@ -30,6 +34,8 @@ export default async function PanelsPage({ params, searchParams }: { params: Pro
       format={version.originalFormat}
       defaultWp={project.panelWattage ?? 550}
       initialTags={tags}
+      modules={modules}
+      initialModuleId={current?.id ?? null}
     />
   );
 }

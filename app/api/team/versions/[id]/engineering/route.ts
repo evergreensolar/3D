@@ -1,0 +1,29 @@
+import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { getTeamUser } from "@/lib/auth/session";
+import { engineeringSchema } from "@/lib/engineering/schema";
+import { logEvent } from "@/lib/projects";
+import { rebuildReport } from "@/lib/processing/server";
+
+export const runtime = "nodejs";
+
+/** Saves the electrical design of a version (module, inverter, strings, cable runs) and rebuilds its PDF. */
+export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const user = await getTeamUser();
+  if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  if (user.role === "SALES") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const { id } = await params;
+  const p = engineeringSchema.safeParse(await req.json().catch(() => ({})));
+  if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid design" }, { status: 400 });
+  const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true } });
+  if (!v) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (v.lockedAt) return NextResponse.json({ error: "This version is approved and locked. Upload or design a new version to change it." }, { status: 409 });
+  const design = { ...p.data, savedAt: new Date().toISOString(), savedBy: user.name };
+  await db.designVersion.update({ where: { id }, data: { engineering: design as unknown as Prisma.InputJsonValue } });
+  await db.project.update({ where: { id: v.projectId }, data: { panelMake: design.module.make, panelModel: design.module.model } });
+  await logEvent(v.projectId, "engineering.saved", `user:${user.id}`, { version: v.number, inverter: `${design.inverter.make} ${design.inverter.model}` });
+  let report = false;
+  if (v.status === "READY") report = await rebuildReport(id).then(() => true).catch(() => false);
+  return NextResponse.json({ ok: true, report });
+}

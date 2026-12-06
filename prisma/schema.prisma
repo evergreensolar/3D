@@ -172,6 +172,9 @@ model DesignVersion {
 
   // [P3] approval lock
   lockedAt           DateTime?
+  // Electrical design saved by the team: module + inverter (snapshots), strings per MPPT, cable runs
+  // (see lib/engineering/types.ts). Drives the checks, SLD, earthing plan and BOM in the report.
+  engineering        Json?
 
   uploadedById       String
   uploadedBy         User          @relation(fields: [uploadedById], references: [id])
@@ -404,4 +407,21 @@ model StructureTemplate {
   active      Boolean  @default(true)
   createdById String
   createdAt   DateTime @default(now())
+}
+
+// Equipment catalogue (modules and inverters) used by the electrical design. Seeded with typical
+// models on first use; admins add/edit exact datasheet values.
+model Equipment {
+  id        String   @id @default(cuid())
+  kind      String   // "module" | "inverter"
+  make      String
+  model     String
+  rating    Float    // module: Wp · inverter: rated AC W
+  spec      Json     // ModuleSpec | InverterSpec (lib/engineering/types.ts)
+  seeded    Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([kind, active])
 }

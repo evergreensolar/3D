@@ -35,9 +35,13 @@ async function libraryFor(d: Design, metas: Record<string, TemplateMeta>): Promi
   return out;
 }
 
+export interface StudioModule { id: string; make: string; model: string; wp: number; tech: string; lengthMm: number; widthMm: number; dcr: boolean }
+export interface StudioInverter { id: string; make: string; model: string; acKw: number; phase: number; mpptCount: number }
+
 export function DesignStudio(p: {
   projectId: string; projectCode: string; customerName: string; lat: number; lng: number; defaultWp: number;
   initial: unknown | null; templates: TemplateMeta[]; tileUrl: string; attribution: string; isAdmin: boolean;
+  modules?: StudioModule[]; inverters?: StudioInverter[];
 }) {
   const router = useRouter();
   const [d, setD] = useState<Design>(() => (p.initial ? migrateDesign(p.initial) : newDesign(p.lat, p.lng, p.defaultWp)));
@@ -178,10 +182,10 @@ export function DesignStudio(p: {
           {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} snap={snap} setSnap={setSnap} />}
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
-              tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} isAdmin={p.isAdmin} />
+              tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} isAdmin={p.isAdmin} modules={p.modules ?? []} />
           )}
           {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} />}
-          {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} />}
+          {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
         <div className="border-t border-slate-100 p-3">
           {error && <p className="mb-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{error}</p>}
@@ -370,10 +374,28 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
 
 // ---------------------------------------------------------------- Structures
 
-function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock, tool, setTool, isAdmin }: {
+function ModuleSelect({ modules, wp, onPick }: { modules: StudioModule[]; wp: number; onPick: (m: StudioModule) => void }) {
+  if (!modules.length) return null;
+  const makes = [...new Set(modules.map((m) => m.make))];
+  return (
+    <div>
+      <label className="mb-1 block text-[11px] font-medium text-slate-600">Module (sets Wp and panel size)</label>
+      <select className="input py-1.5 text-xs" value="" onChange={(e) => { const m = modules.find((x) => x.id === e.target.value); if (m) onPick(m); }}>
+        <option value="">Choose make &amp; model… (now {wp} Wp)</option>
+        {makes.map((mk) => (
+          <optgroup key={mk} label={mk}>
+            {modules.filter((m) => m.make === mk).map((m) => <option key={m.id} value={m.id}>{m.wp} Wp · {m.model} · {m.tech}{m.dcr ? " · DCR" : ""}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock, tool, setTool, isAdmin, modules }: {
   d: Design; metas: Record<string, TemplateMeta>; templates: TemplateMeta[]; update: (fn: (x: Design) => Design) => void;
   selBlock: Block | null; setSel: (s: Selection) => void; setBlock: (id: string, patch: Record<string, unknown>) => void;
-  tool: Tool; setTool: (t: Tool) => void; isAdmin: boolean;
+  tool: Tool; setTool: (t: Tool) => void; isAdmin: boolean; modules: StudioModule[];
 }) {
   const u = d.units;
   const a = d.array;
@@ -425,6 +447,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
                 <Stepper label="Rows" value={selBlock.rows} min={1} max={12} onChange={(v) => setBlock(selBlock.id, { rows: v })} />
                 <Stepper label="Panels per row" value={selBlock.cols} min={1} max={40} onChange={(v) => setBlock(selBlock.id, { cols: v })} />
               </div>
+              <ModuleSelect modules={modules} wp={selBlock.wp} onPick={(m) => setBlock(selBlock.id, { wp: m.wp, panelL: m.lengthMm / 1000, panelW: m.widthMm / 1000 })} />
               <div className="grid grid-cols-3 gap-2">
                 <Num label="Panel Wp" value={selBlock.wp} step={5} min={100} max={1000} onChange={(v) => setBlock(selBlock.id, { wp: v })} />
                 <Num label="Tilt (°)" value={selBlock.tilt} step={1} min={0} max={45} onChange={(v) => setBlock(selBlock.id, { tilt: v })} />
@@ -434,7 +457,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
                 <Len label="Gap between rows" value={Math.max(0.01, selBlock.rowGap)} units={u} onChange={(m) => setBlock(selBlock.id, { rowGap: m })} />
               </div>
               <div>
-                <span className="mb-1 block text-[11px] font-medium text-slate-600">Panels face: {bearingLong(selBlock.facing)} ({Math.round(selBlock.facing)}°)</span>
+                <span className="mb-1 block text-[11px] font-medium text-slate-600">Panels face: {bearingLong(selBlock.facing)} ({Math.round(selBlock.facing)}°){selBlock.eastWest ? ` and ${bearingLong((selBlock.facing + 180) % 360)} (alternate rows)` : ""}</span>
                 <div className="flex flex-wrap gap-1">
                   {([["S", 180], ["E", 90], ["W", 270], ["N", 0]] as const).map(([n, b]) => <button key={n} className="btn-secondary h-8 px-2.5 text-xs" onClick={() => setBlock(selBlock.id, { facing: b })}>{n}</button>)}
                   <button className="btn-secondary h-8 px-2 text-xs" onClick={() => setBlock(selBlock.id, { facing: (selBlock.facing + 355) % 360 })}>⟲ 5°</button>
@@ -442,6 +465,11 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
                   <button className="btn-secondary h-8 px-2 text-xs" onClick={() => setBlock(selBlock.id, { orientation: selBlock.orientation === "portrait" ? "landscape" : "portrait" })}>{selBlock.orientation === "portrait" ? "Portrait" : "Landscape"} ⇄</button>
                 </div>
               </div>
+              <label className="flex items-start gap-2 rounded-lg bg-slate-50 p-2 text-xs">
+                <input type="checkbox" className="mt-0.5" checked={!!selBlock.eastWest}
+                  onChange={(e) => setBlock(selBlock.id, e.target.checked ? { eastWest: true, facing: [0, 180].includes(Math.round(selBlock.facing)) ? 90 : selBlock.facing, tilt: Math.min(selBlock.tilt, 12), rows: Math.max(2, selBlock.rows + (selBlock.rows % 2)) } : { eastWest: false })} />
+                <span><b>East–West structure (tent)</b> — rows back to back, one row faces east and the next west. Low wind load, more panels on the roof; the two sides need separate MPPTs (see Electrical design).</span>
+              </label>
               {d.building.roof.type === "mono" && (
                 <button className="btn-secondary w-full text-xs" onClick={() => d.building.roof.type === "mono" && setBlock(selBlock.id, { tilt: d.building.roof.slopeDeg, facing: d.building.roof.downBearing, height: 0.12, rowGap: 0.02 })}>Flush on the sloped roof</button>
               )}
@@ -545,10 +573,25 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool }: {
   );
 }
 
-function InverterTab({ d, update, kwp }: { d: Design; update: (fn: (x: Design) => Design) => void; kwp: number }) {
+function InverterTab({ d, update, kwp, inverters }: { d: Design; update: (fn: (x: Design) => Design) => void; kwp: number; inverters: StudioInverter[] }) {
   const ratio = d.inverter?.kw ? kwp / d.inverter.kw : null;
+  const makes = [...new Set(inverters.map((m) => m.make))];
   return (
     <>
+      {inverters.length > 0 && (
+        <div>
+          <label className="label" htmlFor="invpick">Choose from the equipment list</label>
+          <select id="invpick" className="input" value="" onChange={(e) => { const i = inverters.find((x) => x.id === e.target.value); if (i) update((x) => { x.inverter = { name: `${i.make} ${i.model}`, kw: i.acKw }; return x; }); }}>
+            <option value="">Select make &amp; model…</option>
+            {makes.map((mk) => (
+              <optgroup key={mk} label={mk}>
+                {inverters.filter((m) => m.make === mk).map((m) => <option key={m.id} value={m.id}>{m.acKw} kW · {m.model} · {m.phase === 1 ? "1-ph" : "3-ph"} · {m.mpptCount === 1 ? "single MPPT" : `${m.mpptCount} MPPT`}</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <p className="mt-1 text-[11px] text-slate-500">After saving, open <b>Electrical design</b> on the project page for strings per MPPT, SLD, earthing and BOM.</p>
+        </div>
+      )}
       <div>
         <label className="label" htmlFor="inv">Inverter make & model</label>
         <input id="inv" className="input" placeholder="e.g. Growatt MIN 6000TL-X" value={d.inverter?.name ?? ""}

@@ -1,0 +1,30 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { getTeamUser } from "@/lib/auth/session";
+import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
+import { listEquipment } from "@/lib/engineering/store";
+
+export const runtime = "nodejs";
+
+export async function GET(req: Request) {
+  if (!(await getTeamUser())) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  const kind = new URL(req.url).searchParams.get("kind") === "inverter" ? "inverter" : "module";
+  return NextResponse.json({ items: await listEquipment(kind) });
+}
+
+const body = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("module"), spec: moduleSpecSchema }),
+  z.object({ kind: z.literal("inverter"), spec: inverterSpecSchema }),
+]);
+
+/** Admin: add a module or inverter with its datasheet values. */
+export async function POST(req: Request) {
+  const user = await getTeamUser();
+  if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can edit the equipment list" }, { status: 403 });
+  const p = body.safeParse(await req.json().catch(() => ({})));
+  if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid data" }, { status: 400 });
+  const { kind, spec } = p.data;
+  const row = await db.equipment.create({ data: { kind, make: spec.make, model: spec.model, rating: kind === "module" ? spec.wp : (spec as { acKw: number }).acKw * 1000, spec } });
+  return NextResponse.json({ ok: true, id: row.id });
+}

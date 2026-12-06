@@ -1,24 +1,39 @@
+import Link from "next/link";
 import { requireTeamUser } from "@/lib/auth/session";
 import { listTemplates } from "@/lib/library";
+import { listEquipment } from "@/lib/engineering/store";
+import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { LibraryAdmin } from "./LibraryAdmin";
-import { PageHeader, StatStrip, rv } from "@/components/ui/kit";
+import { EquipmentAdmin } from "./EquipmentAdmin";
+import { PageHeader, StatStrip } from "@/components/ui/kit";
 
-export const metadata = { title: "Structure library" };
+export const metadata = { title: "Library" };
+export const dynamic = "force-dynamic";
 
-export default async function LibraryPage() {
+const TABS = [["structures", "Structures"], ["modules", "Modules"], ["inverters", "Inverters"]] as const;
+
+export default async function LibraryPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   await requireTeamUser(["ADMIN"]);
-  const items = await listTemplates(true);
+  const { tab: t } = await searchParams;
+  const tab = TABS.some(([k]) => k === t) ? t! : "structures";
+  const [items, modules, inverters] = await Promise.all([listTemplates(true), listEquipment<ModuleSpec>("module", true), listEquipment<InverterSpec>("inverter", true)]);
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
-      <PageHeader eyebrow={["Library", "Admin", "Structures with modules"]} title="Structure library"
-        sentence="Upload ready-made structures from SketchUp. Designers drag them onto the roof in the Design Studio."
+      <PageHeader eyebrow={["Library", "Admin"]} title="Library"
+        sentence="Structures for the Design Studio, and the modules and inverters designers choose from in the electrical design."
         right={<StatStrip stats={[
           { label: "Structures", value: items.filter((i) => i.active).length, context: "in use" },
-          { label: "Modules", value: items.filter((i) => i.active).reduce((n, i) => n + i.panelCount, 0), context: "across all" },
-          { label: "Largest", value: Math.max(0, ...items.map((i) => (i.panelCount * i.wp) / 1000)), decimals: 2, unit: "kWp", context: "one structure" },
+          { label: "Modules", value: modules.filter((i) => i.active).length, context: `${new Set(modules.map((m) => m.make)).size} makes` },
+          { label: "Inverters", value: inverters.filter((i) => i.active).length, context: `${new Set(inverters.map((m) => m.make)).size} makes` },
         ]} />} />
-      <div className="mt-8" />
-      <LibraryAdmin items={items.map(({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }) => ({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }))} />
+      <nav className="mt-6 mb-5 inline-flex rounded-full bg-slate-100 p-1 text-sm">
+        {TABS.map(([k, label]) => (
+          <Link key={k} href={`/team/library?tab=${k}`} className={`rounded-full px-4 py-1.5 font-semibold ${tab === k ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"}`}>{label}</Link>
+        ))}
+      </nav>
+      {tab === "structures" && <LibraryAdmin items={items.map(({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }) => ({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }))} />}
+      {tab === "modules" && <EquipmentAdmin kind="module" items={modules} />}
+      {tab === "inverters" && <EquipmentAdmin kind="inverter" items={inverters} />}
     </main>
   );
 }

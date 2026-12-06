@@ -118,14 +118,16 @@ function addParamBlock(parent: THREE.Group, d: Design, b: ParamBlock, M: Record<
     glass.position.y = 0.0175;
     panel.add(frameMesh, glass);
     panel.rotation.order = "YXZ";
-    panel.rotation.y = Math.PI - b.facing * D2R;
+    panel.rotation.y = Math.PI - (b.facing + (p.flip ? 180 : 0)) * D2R;
     panel.rotation.x = tilt;
     panel.position.set(p.center[0], base + b.height + rise / 2 + 0.05, p.center[1]);
     block.add(panel);
     if (b.height > 0.25) {
       const half = g.depth / 2 - 0.1;
       for (const s of [-1, 1]) {
-        for (const [dv, h] of [[half, b.height], [-half, b.height + rise]] as const) {
+        // low edge on the side the panel faces; an east–west odd row faces the other way
+        const lo = p.flip ? -half : half;
+        for (const [dv, h] of [[lo, b.height], [-lo, b.height + rise]] as const) {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.06), M.steel);
           leg.position.set(p.center[0] + r[0] * s * (g.across / 2 - 0.08) + f[0] * dv, base + h / 2, p.center[1] + r[1] * s * (g.across / 2 - 0.08) + f[1] * dv);
           leg.name = "Leg";

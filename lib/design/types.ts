@@ -53,6 +53,8 @@ export interface ParamBlock {
   rowGap: number;
   colGap: number;
   removed: string[]; // "r:c"
+  /** East–west "tent": rows pair up back to back; odd rows face the opposite way (facing + 180°). */
+  eastWest?: boolean;
 }
 
 /** A structure-with-modules model from the admin library, optionally repeated side by side. */

@@ -18,6 +18,8 @@ import type { EnergyEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import { panelLabel } from "@/lib/details";
 import { compassPoint } from "@/lib/scene/sun";
+import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
+import { engineeringPages, pdfText } from "./engineering";
 
 export interface ReportImage {
   label: string;
@@ -27,7 +29,8 @@ export interface ReportImage {
   shadedPanels?: number;
 }
 
-const GREEN = "#15803d";
+const GREEN = "#0f1e45"; // brand navy (name kept for the existing call sites)
+const AMBER = "#f59e0b";
 const INK = "#111827";
 const MUTED = "#6b7280";
 const RULE = "#e5e7eb";
@@ -45,6 +48,7 @@ export async function buildReportPdf(o: {
   detectedPanelCount: number;
   energy: EnergyEstimate;
   layout: Layout;
+  engineering?: { design: EngineeringDesign; result: EngineeringResult } | null;
 }): Promise<Buffer> {
   const { project: p, version: v, summary } = o;
   const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: `Solar design report ${p.code} v${v.number}`, Author: "Evergreen Solar" } });
@@ -58,10 +62,13 @@ export async function buildReportPdf(o: {
   const shades = o.images.filter((i) => i.kind === "shading");
 
   const header = (title: string) => {
+    const w = doc.page.width - 80;
     doc.rect(0, 0, doc.page.width, 64).fill(GREEN);
-    doc.fill("#ffffff").font("Helvetica-Bold").fontSize(16).text("Evergreen Solar", 40, 18);
-    doc.font("Helvetica").fontSize(9).text("Rooftop Solar EPC  ·  West Bengal", 40, 40);
-    doc.font("Helvetica-Bold").fontSize(11).text(title, 40, 26, { width: pageW, align: "right" });
+    doc.rect(0, 64, doc.page.width, 3).fill(AMBER);
+    doc.circle(49, 32, 9).fill(AMBER);
+    doc.fill("#ffffff").font("Helvetica-Bold").fontSize(16).text("Evergreen Solar", 66, 18);
+    doc.font("Helvetica").fontSize(9).fill("#c7d0e6").text("Rooftop Solar EPC  ·  West Bengal", 66, 40);
+    doc.fill("#ffffff").font("Helvetica-Bold").fontSize(11).text(pdfText(title), 40, 26, { width: w, align: "right" });
     doc.fill(INK);
     doc.y = 84;
   };
@@ -89,6 +96,7 @@ export async function buildReportPdf(o: {
     ["Site coordinates", `${p.latitude.toFixed(5)}° N, ${p.longitude.toFixed(5)}° E`],
     ["System size", p.systemSizeKw ? `${p.systemSizeKw} kWp (${o.detectedPanelCount} panels in the design)` : `${o.detectedPanelCount} panels in the design`],
     ["Panels", panelLabel(p)],
+    ...(o.engineering ? [["Inverter", pdfText(`${o.engineering.design.inverterCount > 1 ? `${o.engineering.design.inverterCount} × ` : ""}${o.engineering.design.inverter.make} ${o.engineering.design.inverter.model} · ${o.engineering.design.inverter.acKw} kW · ${o.engineering.design.inverter.mpptCount} MPPT`)] as [string, string]] : []),
     ["Tilt & direction", o.detectedPanelCount ? `${o.layout.tiltDeg}° facing ${compassPoint(o.layout.azimuthDeg)} (${o.layout.azimuthDeg}°)` : "No panels found in the model"],
     ["Mounting structure", o.layout.structureHeightM !== null ? `${o.layout.structureType}, about ${o.layout.structureHeightM} m clear height` : o.layout.structureType],
     ["Expected generation", !o.detectedPanelCount ? "Not available (no panels found)" : p.systemSizeKw ? `about ${n0(o.energy.annual.clean * p.systemSizeKw)} units (kWh) per year` : `about ${n0(o.energy.annual.clean)} units per kWp per year`],
@@ -232,7 +240,7 @@ export async function buildReportPdf(o: {
     const tw = (pageW - 3 * 10) / 4, ty0 = doc.y;
     tiles.forEach(([label, val, u], i) => {
       const x = 40 + i * (tw + 10);
-      doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#f0fdf4" : "#f9fafb");
+      doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#fff7e6" : "#f5f7fb");
       doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty0 + 8, { width: tw - 16 });
       doc.fill(INK).font("Helvetica-Bold").fontSize(16).text(val, x + 8, ty0 + 21, { width: tw - 16 });
       doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty0 + 41, { width: tw - 16 });
@@ -299,15 +307,24 @@ export async function buildReportPdf(o: {
     }
   }
 
+  // ---------------- Electrical design: strings, SLD, earthing, BOM
+  if (o.engineering) {
+    engineeringPages({
+      doc, header, code: p.code, customer: addressCustomer(p), date: formatIST(v.processedAt ?? new Date(), { dateStyle: "medium" }),
+      energy: o.detectedPanelCount ? o.energy : null, colors: { INK, MUTED, RULE, BRAND: GREEN, ACCENT: AMBER },
+    }, o.engineering.design, o.engineering.result);
+  }
+
   // Footer on every page
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
     const bottom = doc.page.margins.bottom;
     doc.page.margins.bottom = 0;
+    const fw = doc.page.width - 80;
     doc.font("Helvetica").fontSize(7.5).fill(MUTED)
-      .text(`${p.code} · Version ${v.number} · Generated ${formatIST(new Date())}`, 40, doc.page.height - 28, { width: pageW / 2 })
-      .text(`Page ${i + 1} of ${range.count}`, 40 + pageW / 2, doc.page.height - 28, { width: pageW / 2, align: "right" });
+      .text(`${p.code} · Version ${v.number} · Generated ${formatIST(new Date())}`, 40, doc.page.height - 28, { width: fw / 2, lineBreak: false })
+      .text(`Page ${i + 1} of ${range.count}`, 40 + fw / 2, doc.page.height - 28, { width: fw / 2, align: "right", lineBreak: false });
     doc.page.margins.bottom = bottom;
   }
   doc.end();

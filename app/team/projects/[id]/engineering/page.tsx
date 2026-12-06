@@ -1,0 +1,79 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db";
+import { requireTeamUser } from "@/lib/auth/session";
+import { listEquipment, versionGroups } from "@/lib/engineering/store";
+import { rankInverters, suggestDesign } from "@/lib/engineering/calc";
+import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+import type { EnergyEstimate } from "@/lib/energy/model";
+import type { ShadingSummary } from "@/lib/scene/shading";
+import { addressCustomer } from "@/lib/notify/address";
+import { formatIST } from "@/lib/time";
+import { PageHeader } from "@/components/ui/kit";
+import { Icon } from "@/components/ui/Icon";
+import { EngineeringEditor } from "@/components/engineering/EngineeringEditor";
+
+export const metadata = { title: "Electrical design" };
+export const dynamic = "force-dynamic";
+
+export default async function EngineeringPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ v?: string }> }) {
+  const user = await requireTeamUser();
+  const { id } = await params;
+  const { v } = await searchParams;
+  const project = await db.project.findUnique({ where: { id } });
+  if (!project) notFound();
+  const version = await db.designVersion.findFirst({
+    where: { projectId: id, status: "READY", ...(v ? { number: Number(v) } : {}) },
+    orderBy: { number: "desc" },
+  });
+
+  const header = (sentence: React.ReactNode) => (
+    <PageHeader eyebrow={[project.code, version ? `Version ${version.number}` : "No processed version", "Electrical design"]} title="Electrical design" sentence={sentence}
+      right={<Link href={`/team/projects/${project.id}`} className="btn-ghost"><Icon name="arrow" className="h-4 w-4 rotate-180" />Back to project</Link>} />
+  );
+  if (!version) {
+    return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("Upload or design the system first. Once the 3D model is processed, the panel directions are found and you can choose the inverter and strings here.")}</main>;
+  }
+
+  const [{ groups, panelCount, wp }, modules, inverters] = await Promise.all([
+    versionGroups(project, version),
+    listEquipment<ModuleSpec>("module"),
+    listEquipment<InverterSpec>("inverter"),
+  ]);
+  if (!groups.length || !modules.length || !inverters.length) {
+    return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header(!groups.length ? "No panels were found in this version's 3D model. Tag the panels first, then come back." : "The equipment list is empty. An admin can add modules and inverters in the Library.")}</main>;
+  }
+
+  const saved = version.engineering as unknown as EngineeringDesign | null;
+  let initial: EngineeringDesign;
+  let same = false;
+  if (saved?.module && saved.inverter) {
+    // keep the saved strings, but use the panel directions of the current model
+    same = saved.groups.length === groups.length && saved.groups.every((g, i) => g.id === groups[i].id && g.count === groups[i].count);
+    initial = same ? saved : { ...suggestDesign(groups, { ...saved.module, id: saved.moduleId ?? undefined }, { ...saved.inverter, id: saved.inverterId ?? undefined }, saved.inverterCount), dcRunM: saved.dcRunM, acRunM: saved.acRunM, site: saved.site, earthing: saved.earthing };
+  } else {
+    const targetWp = project.panelWattage ?? wp ?? 550;
+    const mod = modules.find((m) => m.make === project.panelMake && m.model === project.panelModel)
+      ?? [...modules].sort((a, b) => Math.abs(a.spec.wp - targetWp) - Math.abs(b.spec.wp - targetWp) || Number(b.spec.dcr) - Number(a.spec.dcr))[0];
+    const kwp = (panelCount * mod.spec.wp) / 1000;
+    const inv = rankInverters(inverters, kwp, groups.length)[0];
+    initial = suggestDesign(groups, { ...mod.spec, id: mod.id }, { ...inv.spec, id: inv.id }, inv.count);
+  }
+
+  const shading = version.shadingSummary as unknown as ShadingSummary | null;
+  const canEdit = user.role !== "SALES";
+  return (
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      {header(saved ? <>Saved {saved.savedAt ? formatIST(new Date(saved.savedAt)) : ""}{saved.savedBy ? ` by ${saved.savedBy}` : ""}. Change the module, inverter or strings and save again — the PDF report updates.</> : "Suggested from the 3D model: the best-fit inverter with one MPPT per panel direction. Check it, adjust it and save to add it to the report.")}
+      <EngineeringEditor
+        versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
+        lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
+        energy={version.energyEstimate as unknown as EnergyEstimate | null} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
+        groups={groups} initial={initial} saved={!!saved && same}
+        modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
+        inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
+        title={{ code: project.code, customer: addressCustomer(project), date: formatIST(new Date(), { dateStyle: "medium" }) }}
+      />
+    </main>
+  );
+}

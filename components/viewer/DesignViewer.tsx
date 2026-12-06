@@ -1,5 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
+import type { ElectricalView } from "@/lib/engineering/store";
+import { ElectricalPanel } from "@/components/engineering/ElectricalPanel";
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useProgress } from "@react-three/drei";
 import type { SunResult } from "@/lib/scene/stage";
@@ -43,9 +45,11 @@ export interface DesignViewerProps {
   topBar?: React.ReactNode;
   /** Shown over the 3D view (e.g. the video call). */
   overlay?: React.ReactNode;
+  /** Saved electrical design: equipment, SLD and earthing. */
+  electrical?: ElectricalView | null;
 }
 
-type Tab = "sun" | "energy" | "comments" | "summary" | "details";
+type Tab = "sun" | "energy" | "comments" | "summary" | "details" | "electrical";
 const PLAY_SECONDS = 14;
 
 export function DesignViewer(p: DesignViewerProps) {
@@ -295,7 +299,7 @@ export function DesignViewer(p: DesignViewerProps) {
       <div className="flex max-h-[54vh] flex-col border-t border-slate-100 bg-white lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
         {p.topBar}
         <div className="mx-3 mt-3 flex gap-0.5 overflow-x-auto rounded-full bg-slate-100 p-1 [scrollbar-width:none]" role="tablist">
-          {([["sun", "Sun"], ["energy", "Generation"], ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
+          {([["sun", "Sun"], ["energy", "Generation"], ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
               className={`flex-1 whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold transition-all duration-300 ${tab === t ? "bg-brand-600 text-white shadow-[0_4px_12px_rgba(15,30,69,0.25)]" : "text-slate-500 hover:text-ink"}`}
@@ -379,6 +383,8 @@ export function DesignViewer(p: DesignViewerProps) {
             p.summary ? <ShadingChart summary={p.summary} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} />
               : <p className="text-sm text-slate-500">The yearly summary is not available yet.</p>
           )}
+
+          {tab === "electrical" && p.electrical && <ElectricalPanel e={p.electrical} />}
 
           {tab === "details" && (
             <div className="space-y-4">
