@@ -72,7 +72,7 @@ export function EngineeringEditor(p: {
   const update = (fn: (x: EngineeringDesign) => EngineeringDesign) => { setD((x) => fn(structuredClone(x))); setDirty(true); setMsg(null); };
   const restring = (x: EngineeringDesign) => ({ ...x, mppts: autoStrings(x.groups, x.module, x.inverter, x.inverterCount, x.site) });
   const pickModule = (id: string) => { const m = p.modules.find((x) => x.id === id); if (m) update((x) => restring({ ...x, moduleId: m.id, module: { ...m.spec } })); };
-  const pickInverter = (id: string) => { const i = p.inverters.find((x) => x.id === id); if (i) update((x) => restring({ ...x, inverterId: i.id, inverter: { ...i.spec }, inverterCount: invertersNeeded(i.spec, (x.groups.reduce((a, g) => a + g.count, 0) * x.module.wp) / 1000) })); };
+  const pickInverter = (id: string) => { const i = p.inverters.find((x) => x.id === id); if (i) update((x) => restring({ ...x, inverterId: i.id, inverter: { ...i.spec }, acCores: i.spec.phase === x.inverter.phase ? x.acCores : null, inverterCount: invertersNeeded(i.spec, (x.groups.reduce((a, g) => a + g.count, 0) * x.module.wp) / 1000) })); };
 
   const wps = [...new Set(p.modules.map((m) => m.spec.wp))].sort((a, b) => a - b);
   const modList = p.modules.filter((m) => !wpFilter || String(m.spec.wp) === wpFilter || m.id === d.moduleId);
@@ -294,7 +294,7 @@ export function EngineeringEditor(p: {
                 </select>
               </div>
               <div>
-                <label className="label" htmlFor="accores">Cores</label>
+                <label className="label" htmlFor="accores">Cores · {d.inverter.phase === 1 ? "1-phase inverter" : "3-phase inverter"}</label>
                 <select id="accores" className="input" value={d.acCores && r.cableOptions.acCores.includes(d.acCores) ? d.acCores : ""} disabled={ro} onChange={(e) => update((x) => ({ ...x, acCores: e.target.value || null }))}>
                   <option value="">Auto · {r.cableOptions.acCoresAuto}</option>
                   {r.cableOptions.acCores.map((c) => <option key={c} value={c}>{c}{c === "3C" || c === "5C" ? " (with earth core)" : c === "3.5C" ? " (reduced neutral)" : ""}</option>)}

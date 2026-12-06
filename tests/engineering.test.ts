@@ -274,3 +274,16 @@ test("panel size: module must match the panels drawn in the model", async () => 
   assert.deepEqual([one.longMm, one.shortMm, one.varies], [2382, 1134, false]);
   assert.equal(modelPanelSize([rect(2.382, 1.134), rect(2.382, 1.134), rect(1.722, 1.134)])!.varies, true);
 });
+
+test("AC cable cores follow the inverter phase", async () => {
+  const { acCoreChoices } = await import("@/lib/engineering/calc");
+  assert.deepEqual(acCoreChoices(1), ["2C", "3C"]);
+  assert.deepEqual(acCoreChoices(3), ["3.5C", "4C", "5C"]);
+  const { groups } = orientationGroups([...Array(12)].map(() => facing(180, 15)), 0);
+  const d = suggestDesign(groups, mod, dual);
+  const phase = d.inverter.phase;
+  const wrong = phase === 1 ? "4C" : "2C";
+  const r = evaluate({ ...d, acCores: wrong }, ctx(12));
+  assert.ok(r.cables[1].spec.startsWith(phase === 1 ? "2C" : "4C"), r.cables[1].spec);
+  assert.deepEqual(r.cableOptions.acCores, acCoreChoices(phase));
+});
