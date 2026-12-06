@@ -2,10 +2,13 @@
 // Top-down plan on satellite imagery: roof outline with side lengths, obstructions, structure blocks
 // (drag to move, drop from the palette, click panels to remove), roof tracing and a measure tool.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OBSTACLE_PRESETS, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
+import { OBSTACLE_PRESETS, ROUND_KINDS, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
 import { blockCorners, blockIssues, libraryModules, obstacleCorners, paramPanels } from "@/lib/design/layout";
-import { edgesOf, snapOrtho } from "@/lib/design/outline";
-import { bearingName, fmtLen } from "@/lib/design/units";
+import { edgesOf } from "@/lib/design/outline";
+import { bearingName, fmtLen, parseLen } from "@/lib/design/units";
+import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
+
+const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" } as const;
 
 export type Tool = "select" | "outline" | "measure" | `place:obstacle:${ObstacleKind}` | `place:block:${string}`;
 export type Selection = { kind: "block" | "obstacle"; id: string } | null;
@@ -31,6 +34,45 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const [measure, setMeasure] = useState<{ a: Pt; b: Pt | null } | null>(null);
   const [hover, setHover] = useState<Pt | null>(null);
   const drag = useRef<{ kind: "pan" | "vertex" | "block" | "obstacle"; id?: string | number; sx: number; sz: number; ox: number; oz: number; moved: boolean; panel?: string } | null>(null);
+  const [snapInfo, setSnapInfo] = useState<SnapResult | null>(null);
+  const [typed, setTyped] = useState(""); // length typed while drawing (like SketchUp's measurements box)
+  const [selV, setSelV] = useState<number | null>(null); // selected roof corner
+  const others = () => d.obstacles.flatMap((o) => obstacleCorners(o));
+  useEffect(() => { setTyped(""); setSnapInfo(null); if (tool !== "select") setSelV(null); }, [tool]);
+  const finishOutline = () => { setTyped(""); setSnapInfo(null); setTool("select"); };
+
+  // drawing keys: type a length + Enter, Backspace = undo last corner, Enter / Esc = finish; Delete removes a selected corner
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("input,textarea,select") || e.ctrlKey || e.metaKey) return;
+      const o = d.building.outline;
+      if (tool === "outline") {
+        if (/^[0-9.'"\s]$/.test(e.key) || (typed && /^[mft]$/i.test(e.key))) { e.preventDefault(); setTyped((t) => (t + e.key).slice(0, 14)); return; }
+        if (e.key === "Backspace") {
+          e.preventDefault();
+          if (typed) setTyped((t) => t.slice(0, -1));
+          else if (o.length) update((q) => { q.building.outline.pop(); return q; });
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const len = typed ? parseLen(typed, d.units) : null;
+          if (len && o.length && hover) { const q2 = atLength(o[o.length - 1], hover, len); update((q) => { q.building.outline.push(q2); return q; }); setTyped(""); }
+          else if (o.length >= 3) finishOutline();
+          return;
+        }
+        if (e.key === "Escape") { if (o.length < 3) update((q) => { q.building.outline = []; return q; }); finishOutline(); }
+        return;
+      }
+      if (tool === "select" && selV !== null && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        if (o.length > 3) update((q) => { q.building.outline.splice(selV, 1); return q; });
+        setSelV(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   useEffect(() => {
     const el = box.current;
@@ -83,10 +125,16 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const t = (e.target as Element).closest("[data-h]") as HTMLElement | null;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     if (tool === "outline") {
+      if (e.button === 2) return;
       const o = d.building.outline;
-      if (o.length >= 3 && Math.hypot(o[0][0] - p[0], o[0][1] - p[1]) * cam.scale < 12) { setTool("select"); return; }
-      if (snap && o.length) p = snapOrtho(o[o.length - 1], p);
-      update((q) => { q.building.outline.push([r2(p[0]), r2(p[1])]); return q; });
+      const s = inferPoint(o, p, cam.scale, snap, others());
+      if (s.close) { finishOutline(); return; }
+      const len = typed ? parseLen(typed, d.units) : null;
+      p = len && o.length ? atLength(o[o.length - 1], s.p, len) : s.p;
+      const last = o[o.length - 1];
+      if (last && Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.02) return; // double click
+      update((q) => { q.building.outline.push([p[0], p[1]]); return q; });
+      setTyped("");
       return;
     }
     if (tool === "measure") { setMeasure((m) => (!m || m.b ? { a: p, b: null } : { a: m.a, b: p })); return; }
@@ -101,7 +149,15 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       return;
     }
     const kind = t?.dataset.h;
-    if (kind === "vertex") drag.current = { kind: "vertex", id: Number(t!.dataset.i), sx: p[0], sz: p[1], ox: 0, oz: 0, moved: false };
+    if (kind !== "vertex" && kind !== "mid") setSelV(null);
+    if (kind === "vertex") { const i = Number(t!.dataset.i); setSelV(i); setSel(null); drag.current = { kind: "vertex", id: i, sx: p[0], sz: p[1], ox: 0, oz: 0, moved: false }; }
+    else if (kind === "mid") {
+      // insert a corner in the middle of a side and drag it
+      const i = Number(t!.dataset.i), o = d.building.outline, a = o[i], b = o[(i + 1) % o.length];
+      update((q) => { q.building.outline.splice(i + 1, 0, [r2((a[0] + b[0]) / 2), r2((a[1] + b[1]) / 2)]); return q; });
+      setSelV(i + 1); setSel(null);
+      drag.current = { kind: "vertex", id: i + 1, sx: p[0], sz: p[1], ox: 0, oz: 0, moved: true };
+    }
     else if (kind === "obstacle") {
       const o = d.obstacles.find((q) => q.id === t!.dataset.id)!;
       setSel({ kind: "obstacle", id: o.id });
@@ -116,7 +172,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
 
   function onMove(e: React.PointerEvent) {
     const p = toM(e.clientX, e.clientY);
-    if (tool === "outline" || tool === "measure") setHover(tool === "outline" && snap && d.building.outline.length ? snapOrtho(d.building.outline[d.building.outline.length - 1], p) : p);
+    if (tool === "outline") { const s = inferPoint(d.building.outline, p, cam.scale, snap, others()); setSnapInfo(s); setHover(s.p); }
+    else if (tool === "measure") setHover(p);
     const g = drag.current;
     if (!g) return;
     if (g.kind === "pan") {
@@ -127,7 +184,17 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     }
     if (Math.hypot(p[0] - g.sx, p[1] - g.sz) * cam.scale > 3) g.moved = true;
     if (!g.moved) return;
-    if (g.kind === "vertex") update((q) => { q.building.outline[g.id as number] = [r2(p[0]), r2(p[1])]; return q; });
+    if (g.kind === "vertex") {
+      // keep sides straight: line the corner up with its neighbours when close
+      const i = g.id as number, o = d.building.outline, tol = 10 / cam.scale;
+      let x = p[0], z = p[1];
+      if (snap) for (const nb of [o[(i + o.length - 1) % o.length], o[(i + 1) % o.length]]) {
+        if (!nb) continue;
+        if (Math.abs(nb[0] - x) < tol) x = nb[0];
+        if (Math.abs(nb[1] - z) < tol) z = nb[1];
+      }
+      update((q) => { q.building.outline[i] = [r2(x), r2(z)]; return q; });
+    }
     else if (g.kind === "obstacle") update((q) => { q.obstacles = q.obstacles.map((o) => (o.id === g.id ? { ...o, x: r2(g.ox + p[0] - g.sx), z: r2(g.oz + p[1] - g.sz) } : o)); return q; });
     else update((q) => { q.blocks = q.blocks.map((b) => (b.id === g.id ? { ...b, x: r2(g.ox + p[0] - g.sx), z: r2(g.oz + p[1] - g.sz) } : b)); return q; });
   }
@@ -182,6 +249,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   return (
     <div ref={box} className={`absolute inset-0 select-none overflow-hidden bg-slate-300 ${cursor}`} style={{ touchAction: "none" }}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel}
+      onContextMenu={(e) => { if (tool === "outline") { e.preventDefault(); if (d.building.outline.length >= 3) finishOutline(); } }}
+      onDoubleClick={() => { if (tool === "outline" && d.building.outline.length >= 3) finishOutline(); }}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       {tiles.map((t) => (
         // eslint-disable-next-line @next/next/no-img-element
@@ -192,21 +261,43 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           {ol.length >= 2 && (
             <polygon points={poly(ol)} fill={ol.length >= 3 ? "rgba(255,255,255,0.22)" : "none"} stroke="#facc15" strokeWidth={2.5} vectorEffect="non-scaling-stroke" strokeDasharray={tool === "outline" ? "6 4" : undefined} />
           )}
-          {tool === "outline" && hover && ol.length > 0 && (
-            <line x1={ol[ol.length - 1][0]} y1={ol[ol.length - 1][1]} x2={hover[0]} y2={hover[1]} stroke="#facc15" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
-          )}
+          {tool === "outline" && hover && ol.length > 0 && (() => {
+            const len = typed ? parseLen(typed, d.units) : null;
+            const end = len ? atLength(ol[ol.length - 1], hover, len) : hover;
+            return (
+              <>
+                {snapInfo?.guides.map((g, k) => (
+                  <line key={k} x1={g.from[0]} y1={g.from[1]} x2={g.to[0]} y2={g.to[1]} stroke={GUIDE[g.kind]} strokeWidth={g.kind === "align" ? 1.2 : 2.5}
+                    strokeDasharray={g.kind === "align" ? "2 4" : undefined} vectorEffect="non-scaling-stroke" opacity={0.95} />
+                ))}
+                <line x1={ol[ol.length - 1][0]} y1={ol[ol.length - 1][1]} x2={end[0]} y2={end[1]} stroke="#facc15" strokeWidth={2} strokeDasharray={snapInfo?.guides.length ? undefined : "4 3"} vectorEffect="non-scaling-stroke" />
+                <circle cx={end[0]} cy={end[1]} r={4 / cam.scale} fill={snapInfo?.close ? "#22c55e" : "#facc15"} stroke="#111827" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+              </>
+            );
+          })()}
           {d.obstacles.map((o) => (
-            o.kind === "tank" || o.kind === "tree" ? (
-              <circle key={o.id} data-h="obstacle" data-id={o.id} cx={o.x} cy={o.z} r={o.w / 2} fill={o.kind === "tree" ? "rgba(34,197,94,0.45)" : "rgba(17,24,39,0.7)"}
-                stroke={sel?.id === o.id ? "#f97316" : "#fff"} strokeWidth={2} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
-            ) : (
-              <polygon key={o.id} data-h="obstacle" data-id={o.id} points={poly(obstacleCorners(o))} fill={o.onRoof ? "rgba(234,179,8,0.45)" : "rgba(168,85,247,0.35)"}
-                stroke={sel?.id === o.id ? "#f97316" : "#fff"} strokeWidth={2} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
-            )
+            <g key={o.id}>
+              {/* keep-clear band used by the auto-fill */}
+              {!o.ignore && o.onRoof && (o.clearance ?? 0.3) > 0.02 && !ROUND_KINDS.includes(o.kind) && (
+                <polygon points={poly(obstacleCorners(o, o.clearance ?? 0.3))} fill="none" stroke="#38bdf8" strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+              )}
+              {ROUND_KINDS.includes(o.kind) ? (
+                <circle data-h="obstacle" data-id={o.id} cx={o.x} cy={o.z} r={o.w / 2} fill={o.kind === "tree" ? "rgba(34,197,94,0.45)" : "rgba(17,24,39,0.7)"}
+                  stroke={sel?.id === o.id ? "#f97316" : "#fff"} strokeWidth={2} strokeDasharray={o.ignore ? "4 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
+              ) : (
+                <polygon data-h="obstacle" data-id={o.id} points={poly(obstacleCorners(o))}
+                  fill={o.kind === "walkway" ? "rgba(148,163,184,0.55)" : o.kind === "skylight" ? "rgba(56,189,248,0.45)" : o.ignore ? "rgba(234,179,8,0.2)" : o.onRoof ? "rgba(234,179,8,0.45)" : "rgba(168,85,247,0.35)"}
+                  stroke={sel?.id === o.id ? "#f97316" : "#fff"} strokeWidth={2} strokeDasharray={o.ignore ? "4 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
+              )}
+            </g>
           ))}
           {d.blocks.map((b) => <BlockShape key={b.id} b={b} d={d} metas={metas} selected={sel?.kind === "block" && sel.id === b.id} />)}
+          {tool === "select" && ol.length >= 3 && edges.map((e) => (
+            <rect key={`m${e.i}`} data-h="mid" data-i={e.i} x={(e.a[0] + e.b[0]) / 2 - 4 / cam.scale} y={(e.a[1] + e.b[1]) / 2 - 4 / cam.scale} width={8 / cam.scale} height={8 / cam.scale}
+              fill="#fde68a" stroke="#111827" strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ cursor: "copy" }}><title>Drag to add a corner here</title></rect>
+          ))}
           {ol.map((q, i) => (
-            <circle key={i} data-h="vertex" data-i={i} cx={q[0]} cy={q[1]} r={6 / cam.scale} fill={i === 0 && tool === "outline" ? "#facc15" : "#fff"} stroke="#111827" strokeWidth={1.5} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
+            <circle key={i} data-h="vertex" data-i={i} cx={q[0]} cy={q[1]} r={(selV === i ? 8 : 6) / cam.scale} fill={selV === i ? "#f97316" : i === 0 && tool === "outline" ? "#facc15" : "#fff"} stroke="#111827" strokeWidth={1.5} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
           ))}
           {measure && (measure.b || hover) && (
             <line x1={measure.a[0]} y1={measure.a[1]} x2={(measure.b ?? hover!)[0]} y2={(measure.b ?? hover!)[1]} stroke="#ec4899" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
@@ -220,11 +311,29 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           const issues = blockIssues(d, b, metas);
           return issues.length ? label([b.x, b.z], "⚠ " + issues[0], `w${b.id}`, "#b91c1c") : null;
         })}
+        {tool === "outline" && hover && ol.length > 0 && (() => {
+          const a = ol[ol.length - 1], len = typed ? parseLen(typed, d.units) : null, end = len ? atLength(a, hover, len) : hover;
+          const l = Math.hypot(end[0] - a[0], end[1] - a[1]);
+          return label([(a[0] + end[0]) / 2, (a[1] + end[1]) / 2], `${fmtLen(l, d.units)}${snapInfo?.angleTo != null ? `  ∠${snapInfo.angleTo}°` : ""}`, "rb", "#854d0e");
+        })()}
         {measure && (measure.b || hover) && (() => {
           const b = measure.b ?? hover!;
           return label([(measure.a[0] + b[0]) / 2, (measure.a[1] + b[1]) / 2], fmtLen(Math.hypot(b[0] - measure.a[0], b[1] - measure.a[1]), d.units), "m", "#be185d");
         })()}
       </svg>
+      {tool === "outline" && (
+        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
+          <span className="text-white/60">Length:</span> <b className="font-mono">{typed || "type a number"}</b> {typed && <span className="text-white/60">↵ Enter</span>}
+          <span className="ml-3 text-white/60">Backspace = remove last corner · Enter / right-click = finish · Esc = stop</span>
+        </div>
+      )}
+      {tool === "select" && selV !== null && (
+        <div className="absolute bottom-14 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()}>
+          Corner {selV + 1} selected · drag to move ·{" "}
+          <button className="font-semibold text-red-600" disabled={ol.length <= 3} onClick={() => { update((q) => { q.building.outline.splice(selV, 1); return q; }); setSelV(null); }}>Delete corner</button>
+          <span className="ml-2 text-slate-500">(or press Delete)</span>
+        </div>
+      )}
       <div className="pointer-events-none absolute right-3 top-3 flex h-11 w-11 flex-col items-center justify-center rounded-full bg-white/95 text-[10px] font-bold text-red-600 shadow">▲<span className="-mt-0.5">N</span></div>
       <ScaleBar scale={cam.scale} units={d.units} />
       <div className="absolute bottom-3 right-3 flex flex-col gap-1" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>

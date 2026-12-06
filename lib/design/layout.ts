@@ -85,7 +85,7 @@ export function layoutPanels(d: { building: { outline: Pt[] }; obstacles: Obstac
   const us = poly.map(([x, z]) => x * r[0] + z * r[1]);
   const vs = poly.map(([x, z]) => x * f[0] + z * f[1]);
   const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
-  const blockers = d.obstacles.filter((o) => o.onRoof).map((o) => obstacleCorners(o, 0.3));
+  const blockers = d.obstacles.filter((o) => o.onRoof && !o.ignore).map((o) => obstacleCorners(o, o.clearance ?? 0.3));
   const removed = new Set(a.removed);
   const out: PlacedPanel[] = [];
   const toXZ = (u: number, v: number): Pt => [u * r[0] + v * f[0], u * r[1] + v * f[1]];
@@ -190,7 +190,7 @@ export function blockIssues(d: Design, b: Block, metas: Record<string, TemplateM
   const c = blockCorners(b, metas);
   const out: string[] = [];
   if (d.building.outline.length >= 3 && !c.every((p) => pointInPolygon(p, d.building.outline))) out.push("Goes outside the roof");
-  if (d.obstacles.some((o) => o.onRoof && rectsOverlap(c, obstacleCorners(o, 0.1)))) out.push("Overlaps an obstruction");
+  if (d.obstacles.some((o) => o.onRoof && !o.ignore && rectsOverlap(c, obstacleCorners(o, Math.min(0.1, o.clearance ?? 0.1))))) out.push(d.obstacles.some((o) => o.kind === "walkway" && rectsOverlap(c, obstacleCorners(o))) ? "Blocks a walkway or overlaps an obstruction" : "Overlaps an obstruction");
   return out;
 }
 

@@ -190,3 +190,38 @@ test("string layout numbers every connected panel once, in rows, string by strin
   const first = plan.panels.find((p) => p.string === 1 && p.pos === 1)!;
   assert.ok(first.cy < plan.h / 2 && first.cx < 1);
 });
+
+test("studio tools: repeat, mirror, walkway and 'panels can go over it' obstructions", async () => {
+  const { newDesign, newParamBlock, OBSTACLE_PRESETS } = await import("@/lib/design/types");
+  const { repeated, mirrored } = await import("@/lib/design/edit");
+  const { layoutPanels } = await import("@/lib/design/layout");
+  const d = newDesign(22.5, 88.3, 550);
+  d.building.outline = [[-10, -6], [10, -6], [10, 6], [-10, 6]];
+  const b = { ...newParamBlock(d.array, 0, 0), id: "b1", facing: 90 };
+  const reps = repeated({ kind: "block", b }, 3, "S", 4);
+  assert.equal(reps.length, 3);
+  assert.deepEqual(reps.map((r) => (r.kind === "block" ? r.b.z : 0)), [4, 8, 12]);
+  const m = mirrored({ kind: "block", b }, "E", {});
+  assert.ok(m.kind === "block" && m.b.kind === "param" && m.b.facing === 270 && m.b.x > b.x);
+  const base = layoutPanels(d).length;
+  d.obstacles.push({ ...OBSTACLE_PRESETS.pillar, id: "p", x: 0, z: 0 });
+  assert.equal(layoutPanels(d).length, base, "pillars marked 'panels go over' do not block the fill");
+  d.obstacles.push({ ...OBSTACLE_PRESETS.walkway, id: "w", x: 0, z: 0, w: 0.8, d: 12 });
+  assert.ok(layoutPanels(d).length < base, "a walkway keeps panels out");
+});
+
+test("drawing inference: snaps to 90°, lines up with corners, closes on the first corner, typed lengths", async () => {
+  const { inferPoint, atLength } = await import("@/lib/design/snap");
+  const pts: [number, number][] = [[0, 0], [10, 0], [10, 6]];
+  // nearly straight west from (10,6) → snapped to the E–W axis
+  const a = inferPoint(pts, [3, 6.2], 20);
+  assert.equal(a.p[1], 6);
+  assert.ok(a.guides.some((g) => g.kind === "ew"));
+  // ends level with x = 0 → lines up with the first corner
+  const b = inferPoint(pts, [0.2, 6.1], 20);
+  assert.deepEqual(b.p, [0, 6]);
+  assert.equal(b.angleTo, 90);
+  // near the first corner → close
+  assert.ok(inferPoint([...pts, [0, 6]], [0.1, 0.1], 20).close);
+  assert.deepEqual(atLength([10, 6], [4, 6], 7.5), [2.5, 6]);
+});

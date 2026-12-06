@@ -170,7 +170,7 @@ function buildObstacle(o: Obstacle, base: number, M: Record<string, THREE.Materi
   g.name = o.name.replace(/\s+/g, "_");
   g.position.set(o.x, base, o.z);
   g.rotation.y = -o.rot * D2R;
-  if (o.kind === "tank") {
+  if (o.kind === "tank" || o.kind === "vent") {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(o.w / 2, o.w / 2, o.h, 32), M.tank);
     m.position.y = o.h / 2;
     g.add(m);
@@ -183,7 +183,7 @@ function buildObstacle(o: Obstacle, base: number, M: Record<string, THREE.Materi
     crown.position.y = trunkH + (o.w / 2) * crown.scale.y * 0.6;
     g.add(trunk, crown);
   } else {
-    const material = o.kind === "neighbour" ? M.neighbour : o.kind === "stair" ? M.stair : M.wall;
+    const material = o.kind === "neighbour" ? M.neighbour : o.kind === "stair" ? M.stair : o.kind === "walkway" ? M.stair : M.wall;
     const m = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), material);
     m.position.y = o.h / 2;
     g.add(m);

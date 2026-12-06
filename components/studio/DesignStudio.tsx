@@ -3,15 +3,16 @@
 // ft-in or m, flat or sloped roof), obstructions, structures (adjustable rows × columns, or ready-made
 // structures from the admin library — drag & drop, move, rotate, duplicate, ± panels), inverter,
 // live 3D, then save as a design version processed like an uploaded SketchUp model.
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import * as THREE from "three";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
-import { newDesign, newParamBlock, OBSTACLE_PRESETS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockIssues, blockStats, designStats, migrateDesign, polygonArea } from "@/lib/design/layout";
+import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
+import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, migrateDesign, polygonArea } from "@/lib/design/layout";
+import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen } from "@/lib/design/units";
@@ -55,7 +56,25 @@ export function DesignStudio(p: {
   const [error, setError] = useState<string | null>(null);
   const metas = useMemo(() => Object.fromEntries(p.templates.map((t) => [t.id, t])), [p.templates]);
 
-  const update = (fn: (x: Design) => Design) => setD((cur) => fn(structuredClone(cur)));
+  // undo / redo: every change pushes the previous design (rapid changes such as a drag count as one step)
+  const hist = useRef<{ past: Design[]; future: Design[]; at: number }>({ past: [], future: [], at: 0 });
+  const update = (fn: (x: Design) => Design) => setD((cur) => {
+    const h = hist.current, now = Date.now();
+    if (now - h.at > 400) { h.past.push(cur); if (h.past.length > 80) h.past.shift(); }
+    h.at = now; h.future = [];
+    return fn(structuredClone(cur));
+  });
+  const undo = () => setD((cur) => { const h = hist.current, prev = h.past.pop(); if (!prev) return cur; h.future.push(cur); h.at = 0; return prev; });
+  const redo = () => setD((cur) => { const h = hist.current, next = h.future.pop(); if (!next) return cur; h.past.push(cur); h.at = 0; return next; });
+  const clip = useRef<Item | null>(null);
+  const [repeatOpen, setRepeatOpen] = useState(false);
+  const [help, setHelp] = useState(false);
+  const addAndSelect = (items: Item[]) => {
+    if (!items.length) return;
+    update((x) => addItems(x, items));
+    const last = items[items.length - 1];
+    setSel({ kind: last.kind, id: last.kind === "block" ? last.b.id : last.o.id });
+  };
   const stats = designStats(d, metas);
   const warnings = d.blocks.filter((b) => blockIssues(d, b, metas).length).length;
   const selBlock = sel?.kind === "block" ? d.blocks.find((b) => b.id === sel.id) ?? null : null;
@@ -75,10 +94,23 @@ export function DesignStudio(p: {
     setTab("structures");
   }
 
-  // keyboard: delete / nudge the selected item
+  // keyboard: Arka-style shortcuts, delete / nudge the selected item
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!sel || (e.target as HTMLElement).closest("input,textarea,select")) return;
+      if ((e.target as HTMLElement).closest("input,textarea,select")) return;
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (tool === "outline" && !mod) return; // the plan handles typed lengths while drawing
+      if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (mod && k === "y") { e.preventDefault(); redo(); return; }
+      if (!mod && (k === "2" || k === "3")) { setView(k === "2" ? "2d" : "3d"); return; }
+      if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
+      const it = getItem(d, sel);
+      if (mod && k === "c" && it) { clip.current = it; return; }
+      if (mod && k === "v" && clip.current) { e.preventDefault(); const c = copyOf(clip.current); clip.current = c; addAndSelect([c]); return; }
+      if (mod && k === "d" && it) { e.preventDefault(); addAndSelect([copyOf(it)]); return; }
+      if (!mod && k === "r" && it) { setRepeatOpen(true); setTab(it.kind === "block" ? "structures" : "obstacles"); return; }
+      if (!mod && k === "m" && it) { addAndSelect([mirrored(it, e.shiftKey ? "W" : "E", metas)]); return; }
+      if (!sel) return;
       const step = e.shiftKey ? 0.5 : 0.1;
       const mv: Record<string, Pt> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -130,7 +162,7 @@ export function DesignStudio(p: {
   }
 
   const toolHint: Partial<Record<string, string>> = {
-    outline: "Click each roof corner in order (Snap 90° keeps sides N/S/E/W). Click the first corner to close.",
+    outline: "Click each corner. Lines snap straight, 90° and 45° (red = east–west, green = north–south, pink = along the first side) and line up with other corners. Type a length and press Enter for an exact side. Click the first corner to close.",
     measure: "Click two points to measure. Click again to start a new measurement.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
@@ -145,6 +177,10 @@ export function DesignStudio(p: {
           {(["2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "2d" ? "Plan" : "3D view"}</button>
           ))}
+          <span className="mx-1 w-px bg-slate-200" />
+          <button onClick={undo} title="Undo (Ctrl+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↶</button>
+          <button onClick={redo} title="Redo (Ctrl+Shift+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↷</button>
+          <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
           {view === "2d" && (
             <>
               <span className="mx-1 w-px bg-slate-200" />
@@ -160,6 +196,7 @@ export function DesignStudio(p: {
             {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
           </div>
         )}
+        {help && <ShortcutHelp onClose={() => setHelp(false)} />}
         {view === "2d" && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
       </div>
 
@@ -182,9 +219,11 @@ export function DesignStudio(p: {
           {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} snap={snap} setSnap={setSnap} />}
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
-              tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} isAdmin={p.isAdmin} modules={p.modules ?? []} />
+              tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
+              tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
-          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} />}
+          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }}
+            tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
         <div className="border-t border-slate-100 p-3">
@@ -313,7 +352,8 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
 
       <details className="rounded-xl p-3 ring-1 ring-slate-200">
         <summary className="cursor-pointer font-semibold">✎ Trace on the satellite map</summary>
-        <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap sides to N/S/E/W</label>
+        <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Smart snapping: straight, 90°, 45°, line up with corners</label>
+        <p className="mt-1 text-[11px] text-slate-500">Click corners; type a length + Enter for an exact side; Backspace removes the last corner; click the first corner, press Enter or right-click to finish. Afterwards drag corners, drag the small squares to add a corner, select a corner and press Delete to remove it. Ctrl+Z undoes.</p>
         <button className="btn-secondary mt-2 w-full" onClick={() => { update((x) => { x.building.outline = []; return x; }); setTool("outline"); }}>{tool === "outline" ? "Tracing… (click corners)" : "Start tracing"}</button>
       </details>
 
@@ -392,10 +432,10 @@ function ModuleSelect({ modules, wp, onPick }: { modules: StudioModule[]; wp: nu
   );
 }
 
-function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock, tool, setTool, isAdmin, modules }: {
+function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock, tool, setTool, isAdmin, modules, tools }: {
   d: Design; metas: Record<string, TemplateMeta>; templates: TemplateMeta[]; update: (fn: (x: Design) => Design) => void;
   selBlock: Block | null; setSel: (s: Selection) => void; setBlock: (id: string, patch: Record<string, unknown>) => void;
-  tool: Tool; setTool: (t: Tool) => void; isAdmin: boolean; modules: StudioModule[];
+  tool: Tool; setTool: (t: Tool) => void; isAdmin: boolean; modules: StudioModule[]; tools: React.ReactNode;
 }) {
   const u = d.units;
   const a = d.array;
@@ -487,7 +527,8 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               </div>
             </>
           )}
-          <p className="text-[11px] text-slate-500">Drag to move · arrow keys nudge (Shift = bigger steps) · Delete removes.</p>
+          {tools}
+          <p className="text-[11px] text-slate-500">Drag to move · arrows nudge (Shift = bigger) · Ctrl+C / Ctrl+V copy · R repeat · M mirror · Ctrl+Z undo · Delete removes.</p>
           <div className="flex gap-2">
             <button className="btn-secondary flex-1" onClick={() => dup(selBlock)}>⧉ Duplicate</button>
             <button className="btn-ghost flex-1 text-red-700" onClick={() => del(selBlock)}>Delete</button>
@@ -505,9 +546,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
           <Len label="Row gap" value={Math.max(0.01, a.rowGap)} units={u} onChange={(m) => setA("rowGap", m)} />
           <Len label="Edge setback" value={Math.max(0.01, a.setback)} units={u} onChange={(m) => setA("setback", m)} />
         </div>
-        <button className="btn-secondary mt-2 w-full" disabled={d.building.outline.length < 3} onClick={() => { update((x) => { x.blocks = autoFillBlocks(x); return x; }); setSel(null); }}>
-          Fill roof (replaces current structures)
-        </button>
+        <FillCompare d={d} onFill={(o) => { update((x) => { x.array.orientation = o; x.blocks = autoFillBlocks(x); return x; }); setSel(null); }} />
       </details>
 
       {d.blocks.length > 0 && (
@@ -535,9 +574,9 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
 
 // ---------------------------------------------------------------- Obstructions & inverter
 
-function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool }: {
+function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tools }: {
   d: Design; update: (fn: (x: Design) => Design) => void; sel: Obstacle | null; setSel: (s: Selection) => void;
-  setObstacle: (id: string, patch: Partial<Obstacle>) => void; tool: Tool; setTool: (t: Tool) => void;
+  setObstacle: (id: string, patch: Partial<Obstacle>) => void; tool: Tool; setTool: (t: Tool) => void; tools: React.ReactNode;
 }) {
   const u = d.units;
   return (
@@ -552,11 +591,18 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool }: {
         <div className="space-y-3 rounded-xl p-3 ring-2 ring-orange-300">
           <input className="input" value={sel.name} onChange={(e) => setObstacle(sel.id, { name: e.target.value })} />
           <div className="grid grid-cols-2 gap-2">
-            <Len label={sel.kind === "tank" || sel.kind === "tree" ? "Diameter" : "East–west size"} value={sel.w} units={u} onChange={(m) => setObstacle(sel.id, sel.kind === "tank" || sel.kind === "tree" ? { w: m, d: m } : { w: m })} />
-            {sel.kind !== "tank" && sel.kind !== "tree" && <Len label="North–south size" value={sel.d} units={u} onChange={(m) => setObstacle(sel.id, { d: m })} />}
-            <Len label="Height" value={sel.h} units={u} onChange={(m) => setObstacle(sel.id, { h: m })} />
+            <Len label={ROUND_KINDS.includes(sel.kind) ? "Diameter" : sel.kind === "walkway" ? "Width" : "East–west size"} value={sel.w} units={u} onChange={(m) => setObstacle(sel.id, ROUND_KINDS.includes(sel.kind) ? { w: m, d: m } : { w: m })} />
+            {!ROUND_KINDS.includes(sel.kind) && <Len label={sel.kind === "walkway" ? "Length" : "North–south size"} value={sel.d} units={u} onChange={(m) => setObstacle(sel.id, { d: m })} />}
+            {sel.kind !== "walkway" && <Len label="Height" value={sel.h} units={u} onChange={(m) => setObstacle(sel.id, { h: m })} />}
             <Num label="Rotate (°)" value={sel.rot} step={5} min={-180} max={180} onChange={(v) => setObstacle(sel.id, { rot: v })} />
+            {!sel.ignore && <Len label="Keep panels away by" value={Math.max(0.001, sel.clearance ?? 0.3)} units={u} onChange={(m) => setObstacle(sel.id, { clearance: m })} />}
           </div>
+          <label className="flex items-start gap-2 text-xs text-slate-700">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!sel.ignore} onChange={(e) => setObstacle(sel.id, { ignore: e.target.checked })} />
+            <span><b>Panels can go over it</b> (pillar, tank or skylight under a raised structure). It still casts shade.</span>
+          </label>
+          {sel.kind === "skylight" && <button className="btn-secondary w-full text-xs" onClick={() => setObstacle(sel.id, { h: 0.1, clearance: 0.05 })}>Flush skylight (10 cm high, 5 cm clearance)</button>}
+          {tools}
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={sel.onRoof} onChange={(e) => setObstacle(sel.id, { onRoof: e.target.checked })} />
             Stands on the roof (untick if it stands on the ground)
@@ -631,5 +677,83 @@ function Preview3D({ d, metas }: { d: Design; metas: Record<string, TemplateMeta
       </Suspense>
       <OrbitControls makeDefault target={[c.x, c.y * 0.6, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} />
     </Canvas>
+  );
+}
+
+// ---------------------------------------------------------------- speed tools (Arka-style)
+
+function ItemTools({ it, metas, add, open, setOpen }: { it: Item; metas: Record<string, TemplateMeta>; add: (items: Item[]) => void; open: boolean; setOpen: (v: boolean) => void }) {
+  const [dir, setDir] = useState<Dir>("E");
+  const [n, setN] = useState(3);
+  const [spacing, setSpacing] = useState<number | null>(null);
+  const id = it.kind === "block" ? it.b.id : it.o.id;
+  useEffect(() => setSpacing(null), [id, dir]);
+  const sp = spacing ?? defaultSpacing(it, dir, metas);
+  return (
+    <div className="rounded-lg bg-slate-50 p-2">
+      <div className="flex flex-wrap gap-1">
+        <button className={`btn-secondary h-8 px-2 text-xs ${open ? "ring-2 ring-brand-500" : ""}`} onClick={() => setOpen(!open)} title="R">⟹ Repeat…</button>
+        {(["W", "E", "N", "S"] as Dir[]).map((x) => (
+          <button key={x} className="btn-secondary h-8 px-2 text-xs" title={x === "E" ? "M" : x === "W" ? "Shift+M" : undefined} onClick={() => add([mirrored(it, x, metas)])}>
+            ⇋ Mirror {x === "E" ? "→ east" : x === "W" ? "← west" : x === "N" ? "↑ north" : "↓ south"}
+          </button>
+        ))}
+      </div>
+      {open && (
+        <div className="mt-2 grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-1.5">
+          <label className="block"><span className="mb-1 block text-[11px] text-slate-600">Copies</span>
+            <input autoFocus className="input px-2 py-1.5 text-sm" type="number" min={1} max={50} value={n} onChange={(e) => setN(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+              onKeyDown={(e) => { if (e.key === "Enter") { add(repeated(it, n, dir, sp)); setOpen(false); } }} />
+          </label>
+          <label className="block"><span className="mb-1 block text-[11px] text-slate-600">Towards</span>
+            <select className="input px-1.5 py-1.5 text-sm" value={dir} onChange={(e) => setDir(e.target.value as Dir)}>
+              <option value="E">East →</option><option value="W">← West</option><option value="S">South ↓</option><option value="N">North ↑</option>
+            </select>
+          </label>
+          <label className="block"><span className="mb-1 block text-[11px] text-slate-600">Every (m)</span>
+            <input className="input px-2 py-1.5 text-sm" type="number" step={0.05} min={0.1} value={sp} onChange={(e) => setSpacing(Math.max(0.1, Number(e.target.value) || 0.1))} />
+          </label>
+          <button className="btn-primary h-9 px-3 text-xs" onClick={() => { add(repeated(it, n, dir, sp)); setOpen(false); }}>Add</button>
+          <p className="col-span-4 text-[11px] text-slate-500">Centre to centre. Default = its own size plus a gap, so copies sit side by side.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FillCompare({ d, onFill }: { d: Design; onFill: (o: "portrait" | "landscape") => void }) {
+  const counts = useMemo(() => {
+    if (d.building.outline.length < 3) return null;
+    const c = (o: "portrait" | "landscape") => layoutPanels({ building: d.building, obstacles: d.obstacles, array: { ...d.array, orientation: o, removed: [] } }).length;
+    return { portrait: c("portrait"), landscape: c("landscape") };
+  }, [d.building, d.obstacles, d.array]);
+  if (!counts) return <p className="mt-2 text-xs text-slate-500">Draw the roof first.</p>;
+  const best = counts.portrait >= counts.landscape ? "portrait" : "landscape";
+  const kw = (n: number) => ((n * d.array.wp) / 1000).toFixed(2);
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      {(["portrait", "landscape"] as const).map((o) => (
+        <button key={o} className={`rounded-xl p-2 text-left text-xs ring-1 ${o === best ? "bg-green-50 ring-green-400" : "bg-white ring-slate-200"} hover:ring-brand-400`} onClick={() => onFill(o)}>
+          <div className="font-semibold capitalize">{o}{o === best ? " · most panels" : ""}</div>
+          <div className="mt-0.5 tabular-nums text-slate-700">{counts[o]} panels · {kw(counts[o])} kWp</div>
+          <div className="mt-1 font-semibold text-brand-700">Fill roof →</div>
+        </button>
+      ))}
+      <p className="col-span-2 text-[11px] text-slate-500">Replaces the current structures. Ctrl+Z brings them back.</p>
+    </div>
+  );
+}
+
+function ShortcutHelp({ onClose }: { onClose: () => void }) {
+  const rows = [
+    ["Ctrl + Z / Ctrl + Shift + Z", "Undo / redo"], ["Ctrl + C, Ctrl + V", "Copy and paste the selected item"], ["Ctrl + D", "Duplicate"],
+    ["R", "Repeat: several copies at equal spacing"], ["M / Shift + M", "Mirror copy to the east / west (other slope of a shed)"],
+    ["Arrows (Shift = bigger)", "Nudge the selected item"], ["Delete", "Remove the selected item"], ["2 / 3", "Plan / 3D view"], ["Esc", "Deselect"], ["?", "Show / hide this list"],
+  ];
+  return (
+    <div className="absolute right-3 top-3 z-20 w-80 rounded-2xl bg-white/97 p-4 text-xs shadow-lg ring-1 ring-black/10">
+      <div className="mb-2 flex items-center justify-between"><b className="text-sm">Keyboard shortcuts</b><button onClick={onClose} className="text-slate-500">✕</button></div>
+      <dl className="space-y-1.5">{rows.map(([k, v]) => <div key={k} className="grid grid-cols-[120px_1fr] gap-2"><dt className="font-mono text-[11px] text-slate-800">{k}</dt><dd className="text-slate-600">{v}</dd></div>)}</dl>
+    </div>
   );
 }

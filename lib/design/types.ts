@@ -2,7 +2,9 @@
 // used everywhere else: x = east, z = south (north = −z), y = up; origin = the site lat/lng.
 export type Pt = [number, number]; // [x, z]
 
-export type ObstacleKind = "stair" | "tank" | "neighbour" | "tree" | "box";
+export type ObstacleKind = "stair" | "tank" | "neighbour" | "tree" | "box" | "vent" | "skylight" | "pillar" | "walkway";
+/** Obstructions drawn as circles / cylinders. */
+export const ROUND_KINDS: ObstacleKind[] = ["tank", "tree", "vent"];
 
 export interface Obstacle {
   id: string;
@@ -15,6 +17,10 @@ export interface Obstacle {
   h: number; // height above its base
   rot: number; // degrees, clockwise seen from above
   onRoof: boolean; // base on the roof (true) or on the ground
+  /** Space kept free of panels around it (m). Default 0.3 m for the auto-fill. */
+  clearance?: number;
+  /** Panels may go over it (pillars, a tank under a raised structure). It still casts shade. */
+  ignore?: boolean;
 }
 
 /** Defaults for new adjustable structure blocks (and the auto-fill). */
@@ -109,6 +115,10 @@ export const OBSTACLE_PRESETS: Record<ObstacleKind, Omit<Obstacle, "id" | "x" | 
   neighbour: { kind: "neighbour", name: "Neighbouring building", w: 8, d: 12, h: 12, rot: 0, onRoof: false },
   tree: { kind: "tree", name: "Tree", w: 4, d: 4, h: 10, rot: 0, onRoof: false },
   box: { kind: "box", name: "Obstruction", w: 1, d: 1, h: 1, rot: 0, onRoof: true },
+  vent: { kind: "vent", name: "Vent / exhaust (round)", w: 0.6, d: 0.6, h: 0.6, rot: 0, onRoof: true, clearance: 0.1 },
+  skylight: { kind: "skylight", name: "Skylight (flush)", w: 1.2, d: 2.4, h: 0.1, rot: 0, onRoof: true, clearance: 0.05 },
+  pillar: { kind: "pillar", name: "Pillar (panels go over)", w: 0.45, d: 0.45, h: 0.7, rot: 0, onRoof: true, ignore: true },
+  walkway: { kind: "walkway", name: "Walkway (keep clear)", w: 0.6, d: 6, h: 0.01, rot: 0, onRoof: true, clearance: 0 },
 };
 
 const DEFAULT_ARRAY = (wp: number): ArraySpec => ({
