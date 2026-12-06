@@ -49,6 +49,8 @@ export interface DesignViewerProps {
   overlay?: React.ReactNode;
   /** Saved electrical design: equipment, SLD and earthing. */
   electrical?: ElectricalView | null;
+  /** Structure front/back height lines measured from the model. */
+  heightMarks?: { a: Vec3; b: Vec3; label: string }[] | null;
   /** Bill savings from the saved tariff and consumption. */
   savings?: { inputs: FinanceInputs; result: FinanceResult } | null;
 }
@@ -215,7 +217,7 @@ export function DesignViewer(p: DesignViewerProps) {
               onPick={measuring ? onPick : commentPicking ? onCommentPick : null}
               pins={pins}
               onPinClick={(id) => { if (id === "new") return; setActiveComment(id); setTab("comments"); setTimeout(() => document.getElementById(`c-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50); }}
-              measures={[...savedMeasures, ...sessionMeasures]}
+              measures={[...(p.heightMarks ?? []).map((m) => ({ ...m, auto: true })), ...savedMeasures, ...sessionMeasures]}
               pending={pending}
             />}
           </Suspense>

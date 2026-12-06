@@ -11,6 +11,7 @@ import { projectDetails, kwLabel } from "@/lib/details";
 import { addressCustomer } from "@/lib/notify/address";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import type { EnergyEstimate } from "@/lib/energy/model";
+import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { CopyLink, SendToCustomer, Reprocess } from "./ProjectActions";
@@ -143,6 +144,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               details={projectDetails(p, ready)}
               electrical={electricalView(p, ready, addressCustomer(p))}
               savings={savings}
+              heightMarks={(ready.layout as unknown as Layout | null)?.heightMarks ?? null}
               reportUrl={`/api/team/versions/${ready.id}/report`}
             />
           ) : (

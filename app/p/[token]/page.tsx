@@ -14,6 +14,7 @@ import { videoProvider } from "@/lib/video";
 import { joinableNow } from "@/lib/meetings";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import type { EnergyEstimate } from "@/lib/energy/model";
+import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { OtpGate } from "./OtpGate";
 import { projectDetails } from "@/lib/details";
@@ -89,6 +90,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             kwp: project.systemSizeKw,
             details: projectDetails(project, version),
             electrical: electricalView(project, version, addressCustomer(project)),
+            heightMarks: (version.layout as unknown as Layout | null)?.heightMarks ?? null,
             savings: projectFinance(project, version.energyEstimate as unknown as EnergyEstimate | null),
             reportUrl: version.reportKey ? `/api/p/${token}/report` : undefined,
             comments: { endpoint: `/api/p/${token}/comments`, team: false, locked: !!version.lockedAt },

@@ -17,8 +17,27 @@ export function layoutLines(l: Layout | null | undefined) {
   if (!l || !l.panelCount) return [];
   return [
     { label: "Panel tilt & direction", value: `${l.tiltDeg}° facing ${compassPoint(l.azimuthDeg)} (${l.azimuthDeg}°)` },
-    { label: "Structure", value: l.structureHeightM !== null ? `${l.structureType}, ≈${l.structureHeightM} m clear height` : l.structureType },
+    ...structureLines(l),
   ];
+}
+
+const m2 = (x: number) => `${x.toFixed(2)} m`;
+const withRange = (x: number, r?: [number, number] | null) => (r ? `${m2(x)} (${r[0].toFixed(2)}–${r[1].toFixed(2)})` : m2(x));
+
+/** Structure lines: a raised structure shows its front and back heights; flush / tin shed needs none. */
+export function structureLines(l: Layout) {
+  if (l.mount === "structure" && l.frontClearM != null && l.backClearM != null) {
+    const same = Math.abs(l.backClearM - l.frontClearM) < 0.05;
+    return [
+      { label: "Structure", value: l.structureType },
+      ...(same ? [{ label: "Height above roof", value: withRange(l.frontClearM, l.frontRangeM) }] : [
+        { label: "Front height (lower edge)", value: withRange(l.frontClearM, l.frontRangeM) },
+        { label: "Back height (upper edge)", value: withRange(l.backClearM, l.backRangeM) },
+      ]),
+    ];
+  }
+  if (l.mount === "flush") return [{ label: "Structure", value: l.structureType }];
+  return [{ label: "Structure", value: l.structureHeightM !== null ? `${l.structureType}, ≈${l.structureHeightM} m clear height` : l.structureType }];
 }
 
 export function projectDetails(p: Project, v?: DesignVersion | null) {

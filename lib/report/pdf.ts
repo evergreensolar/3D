@@ -16,7 +16,7 @@ import { addressCustomer } from "@/lib/notify/address";
 import { formatIST, MONTHS } from "@/lib/time";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
-import { panelLabel } from "@/lib/details";
+import { structureLines, panelLabel } from "@/lib/details";
 import { compassPoint } from "@/lib/scene/sun";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { engineeringPages, pdfText } from "./engineering";
@@ -104,7 +104,7 @@ export async function buildReportPdf(o: {
     ["Panels", panelLabel(p)],
     ...(o.engineering ? [["Inverter", pdfText(`${o.engineering.design.inverterCount > 1 ? `${o.engineering.design.inverterCount} × ` : ""}${o.engineering.design.inverter.make} ${o.engineering.design.inverter.model} · ${o.engineering.design.inverter.acKw} kW · ${o.engineering.design.inverter.mpptCount} MPPT`)] as [string, string]] : []),
     ["Tilt & direction", o.detectedPanelCount ? `${o.layout.tiltDeg}° facing ${compassPoint(o.layout.azimuthDeg)} (${o.layout.azimuthDeg}°)` : "No panels found in the model"],
-    ["Mounting structure", o.layout.structureHeightM !== null ? `${o.layout.structureType}, about ${o.layout.structureHeightM} m clear height` : o.layout.structureType],
+    ...(o.detectedPanelCount ? structureLines(o.layout).map((x) => [x.label === "Structure" ? "Mounting structure" : x.label, pdfText(x.value)] as [string, string]) : [["Mounting structure", o.layout.structureType] as [string, string]]),
     ["Expected generation", !o.detectedPanelCount ? "Not available (no panels found)" : p.systemSizeKw ? `about ${n0(o.energy.annual.clean * p.systemSizeKw)} units (kWh) per year` : `about ${n0(o.energy.annual.clean)} units per kWp per year`],
     ["Annual shading (9 AM–4 PM)", `${summary.annualPct}% of panel area on average`],
   ];

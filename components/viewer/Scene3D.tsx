@@ -23,6 +23,8 @@ export interface Measure {
   label?: string;
   /** Saved by the team (shown to the customer) vs. a measurement made in this session. */
   saved?: boolean;
+  /** Measured automatically from the model (structure front/back height). */
+  auto?: boolean;
 }
 
 /** Camera actions for the on-screen control pad. */
@@ -192,7 +194,7 @@ function Measures({ measures, pending }: { measures: Measure[]; pending?: Vec3 |
         const a = new THREE.Vector3(...m.a), b = new THREE.Vector3(...m.b);
         const dist = a.distanceTo(b), dh = Math.abs(b.y - a.y);
         const mid = a.clone().add(b).multiplyScalar(0.5);
-        const color = m.saved ? "#f59e0b" : "#ec4899";
+        const color = m.auto ? "#16a34a" : m.saved ? "#f59e0b" : "#ec4899";
         return (
           <group key={i}>
             <Line points={[a, b]} color={color} lineWidth={3} depthTest={false} renderOrder={10} />
