@@ -1,7 +1,8 @@
 "use client";
 // Isometric rooftop scene on a sky gradient: house with solar rows, inverter, grid pole, tree,
-// animated energy flow lines, breathing sun, drifting clouds and frosted value chips with design totals.
-import { useState } from "react";
+// animated energy flow lines, breathing sun, drifting clouds and frosted chips with the work pipeline:
+// to design, in progress, waiting for approval, approved.
+import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
 import { CountUp } from "@/components/ui/CountUp";
 
@@ -51,34 +52,30 @@ function Flow({ d, color, delay = 0 }: { d: string; color: string; delay?: numbe
   );
 }
 
-export interface HeroTotals { homes: number; kwp: number; panels: number; units: number }
-export interface HeroValues { all: HeroTotals; approved: HeroTotals }
+/** One step of the work pipeline: how many projects are there, and the one to pick up next. */
+export interface HeroStage { key: string; label: string; count: number; sub: string; next?: { id: string; name: string } | null; href: string }
 
-export function HeroScene({ v }: { v: HeroValues }) {
-  const [mode, setMode] = useState<"all" | "approved">("all");
-  const t = mode === "all" ? v.all : v.approved;
+const LOOK: Record<string, { icon: string; tone: string; bar: string }> = {
+  todo: { icon: "ruler", tone: "text-alert-600 bg-alert-50", bar: "bg-alert-500" },
+  ongoing: { icon: "bolt", tone: "text-sun-600 bg-sun-50", bar: "bg-sun-500" },
+  approval: { icon: "arrow", tone: "text-energy-600 bg-energy-50", bar: "bg-energy-500" },
+  approved: { icon: "shield", tone: "text-money-600 bg-money-50", bar: "bg-money-500" },
+};
+
+export function HeroScene({ stages, total }: { stages: HeroStage[]; total: number }) {
   const day = true;
-  const chips = [
-    { at: pct(6.5, -1.5, HZ + 1.5), icon: "panel", tone: "text-sun-600 bg-sun-50", label: "Panels", value: t.panels, unit: "modules", dec: 0 },
-    { at: pct(-6, 3, 1), icon: "sun", tone: "text-brand-600 bg-brand-50", label: "Capacity", value: t.kwp, unit: "kWp", dec: 1 },
-    { at: pct(12, 1, 2.5), icon: "bolt", tone: "text-energy-600 bg-energy-50", label: "Units a year", value: t.units, unit: "kWh", dec: 0 },
-    { at: pct(6.8, 8.2, 0.2), icon: "home", tone: "text-money-600 bg-money-50", label: mode === "all" ? "Rooftops" : "Approved", value: t.homes, unit: mode === "all" ? "designed" : `of ${v.all.homes}`, dec: 0 },
-  ];
+  const at = [pct(-6, 3, 1), pct(6.5, -1.5, HZ + 1.5), pct(12, 1, 2.5), pct(0.5, 7.5, 1.6)];
+  const open = stages.filter((s) => s.key !== "approved").reduce((a, s) => a + s.count, 0);
 
   return (
     <div className={`relative h-full overflow-hidden rounded-[28px] bg-gradient-to-b transition-colors duration-700 ${day ? "from-[#d9e8ff] via-[#eef5ff] to-[#fff4dc]" : "from-[#c8d3ec] via-[#e4e9f5] to-[#f3f0ea]"} ring-1 ring-black/5 shadow-[var(--shadow-card)]`}>
       <div className="relative z-10 flex flex-wrap items-start justify-between gap-3 p-5 sm:p-7">
         <div className="max-w-md">
-          <p className="eyebrow text-brand-500">Design portfolio · West Bengal</p>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight text-ink sm:text-[28px]">{mode === "all" ? `${v.all.homes} rooftops designed` : `${v.approved.homes} designs approved`}</h2>
-          <p className="mt-1 text-sm text-muted">{mode === "all" ? "Every system the team has designed, and what it is expected to generate in a year." : "Designs customers have approved on video, ready for installation."}</p>
+          <p className="eyebrow text-brand-500">Work pipeline · {total} projects</p>
+          <h2 className="mt-1 text-2xl font-bold tracking-tight text-ink sm:text-[28px]">{open ? `${open} rooftop${open > 1 ? "s" : ""} in progress` : "Nothing waiting"}</h2>
+          <p className="mt-1 text-sm text-muted">From the first design to the customer&apos;s approval: how many are at each step, and which one to pick up next.</p>
         </div>
-        <div role="tablist" aria-label="Show" className="relative inline-flex rounded-full bg-white/70 p-1 ring-1 ring-black/5 backdrop-blur">
-          <span aria-hidden className="absolute top-1 bottom-1 left-1 w-20 rounded-full bg-brand-600 shadow-[0_4px_12px_rgba(15,30,69,0.25)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" style={{ transform: mode === "approved" ? "translateX(100%)" : "none" }} />
-          {(["all", "approved"] as const).map((m) => (
-            <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={`relative z-10 w-20 rounded-full py-1.5 text-xs font-semibold transition-colors ${mode === m ? "text-white" : "text-slate-500 hover:text-ink"}`}>{m === "all" ? "All" : "Approved"}</button>
-          ))}
-        </div>
+        <Link href="/team/projects" className="rounded-full bg-white/70 px-3.5 py-1.5 text-xs font-semibold text-ink ring-1 ring-black/5 backdrop-blur hover:bg-white">All projects →</Link>
       </div>
 
       <div className="relative -mt-10 sm:-mt-20">
@@ -133,26 +130,36 @@ export function HeroScene({ v }: { v: HeroValues }) {
           </>}
         </svg>
 
-        {chips.map((c, i) => (
-          <div key={i} className="glass pop-in absolute hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2.5 rounded-2xl px-3 py-2 md:flex" style={{ ...c.at, ["--i" as string]: 16 + i * 2 }}>
-            <span className={`flex h-8 w-8 items-center justify-center rounded-xl ${c.tone}`}><Icon name={c.icon} className="h-4 w-4" /></span>
-            <span>
+        {stages.map((c, i) => (
+          <Link key={c.key} href={c.href} className="glass pop-in absolute hidden w-[190px] -translate-x-1/2 -translate-y-1/2 items-center gap-2.5 rounded-2xl px-3 py-2 transition hover:scale-[1.03] md:flex" style={{ ...at[i % at.length], ["--i" as string]: 16 + i * 2 }}>
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${LOOK[c.key]?.tone}`}><Icon name={LOOK[c.key]?.icon ?? "sun"} className="h-4 w-4" /></span>
+            <span className="min-w-0">
               <span className="block text-[10px] font-semibold tracking-wide text-muted uppercase">{c.label}</span>
-              <span className="num block text-lg leading-tight font-bold whitespace-nowrap text-ink"><CountUp value={c.value} decimals={c.dec} /> <span className="text-[11px] font-semibold text-muted">{c.unit}</span></span>
+              <span className="num block text-xl leading-tight font-bold text-ink"><CountUp value={c.count} decimals={0} /> <span className="text-[11px] font-semibold text-muted">{c.sub}</span></span>
+              {c.next && <span className="block truncate text-[10.5px] text-slate-500">Next: {c.next.name}</span>}
             </span>
-          </div>
+          </Link>
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-2 p-4 pt-0 md:hidden">
-        {chips.map((c, i) => (
-          <div key={i} className="glass flex items-center gap-2 rounded-2xl px-3 py-2">
-            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${c.tone}`}><Icon name={c.icon} className="h-3.5 w-3.5" /></span>
-            <span className="min-w-0">
-              <span className="block truncate text-[10px] font-semibold text-muted uppercase">{c.label}</span>
-              <span className="num block text-base leading-tight font-bold text-ink"><CountUp value={c.value} decimals={c.dec} /> <span className="text-[10px] text-muted">{c.unit}</span></span>
-            </span>
-          </div>
-        ))}
+      {/* pipeline bar */}
+      <div className="relative z-10 px-5 pb-5 sm:px-7">
+        <div className="flex h-2.5 overflow-hidden rounded-full bg-white/70 ring-1 ring-black/5">
+          {stages.map((c) => c.count > 0 && <span key={c.key} className={`${LOOK[c.key]?.bar} transition-all`} style={{ width: `${(c.count / Math.max(1, total)) * 100}%` }} title={`${c.label}: ${c.count}`} />)}
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2 md:hidden">
+          {stages.map((c) => (
+            <Link key={c.key} href={c.href} className="glass flex items-center gap-2 rounded-2xl px-3 py-2">
+              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${LOOK[c.key]?.tone}`}><Icon name={LOOK[c.key]?.icon ?? "sun"} className="h-3.5 w-3.5" /></span>
+              <span className="min-w-0">
+                <span className="block truncate text-[10px] font-semibold text-muted uppercase">{c.label}</span>
+                <span className="num block text-base leading-tight font-bold text-ink">{c.count} <span className="text-[10px] text-muted">{c.sub}</span></span>
+              </span>
+            </Link>
+          ))}
+        </div>
+        <div className="mt-2 hidden flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted md:flex">
+          {stages.map((c) => <span key={c.key} className="flex items-center gap-1.5"><i className={`h-2 w-2 rounded-full ${LOOK[c.key]?.bar}`} />{c.label} {c.count}</span>)}
+        </div>
       </div>
     </div>
   );

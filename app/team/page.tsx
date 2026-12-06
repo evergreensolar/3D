@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ProjectStatus } from "@prisma/client";
+import { Prisma, type ProjectStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { projectScope } from "@/lib/scope";
@@ -39,7 +39,7 @@ export default async function HomePage() {
   const mine = { project: scope };
   const [projects, upcoming, meetingsWeek, events, openComments, failed] = await Promise.all([
     db.project.findMany({ where: scope, select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, panelCount: true, createdAt: true, updatedAt: true, sentToCustomerAt: true,
-      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { energyEstimate: true } } } }),
+      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { number: true, energyEstimate: true } } } }),
     db.meeting.findMany({
       where: { status: "BOOKED", endsAt: { gt: now }, ...mine }, orderBy: { startsAt: "asc" }, take: 4,
       include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
@@ -49,6 +49,7 @@ export default async function HomePage() {
     db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER", project: scope }, _count: { _all: true } }),
     db.designVersion.findMany({ where: { status: "FAILED", project: scope }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
+  const withEng = new Set((await db.designVersion.findMany({ where: { status: "READY", project: scope, engineering: { not: Prisma.DbNull } }, select: { projectId: true, number: true } })).map((v) => `${v.projectId}|${v.number}`));
 
   const byId = new Map(projects.map((p) => [p.id, p]));
   const count = (s: ProjectStatus) => projects.filter((p) => p.status === s).length;
@@ -56,18 +57,10 @@ export default async function HomePage() {
   const kwp = projects.reduce((s, p) => s + (p.systemSizeKw ?? 0), 0);
   // Expected generation from each design's own estimate (per kWp × kWp, cleaned regularly).
   const monthly = Array(12).fill(0) as number[];
-  const unitsOf = (p: (typeof projects)[number]) => {
-    const e = p.versions[0]?.energyEstimate as unknown as EnergyEstimate | null;
-    return e && p.systemSizeKw ? e.annual.clean * p.systemSizeKw : 0;
-  };
   for (const p of projects) {
     const e = p.versions[0]?.energyEstimate as unknown as EnergyEstimate | null;
     if (e && p.systemSizeKw) e.months.forEach((m, i) => { monthly[i] += m.clean * p.systemSizeKw!; });
   }
-  const totals = (list: typeof projects) => ({
-    homes: list.length, kwp: list.reduce((s, p) => s + (p.systemSizeKw ?? 0), 0),
-    panels: list.reduce((s, p) => s + (p.panelCount ?? 0), 0), units: list.reduce((s, p) => s + unitsOf(p), 0),
-  });
   const unitsYear = monthly.reduce((a, b) => a + b, 0);
   const bestM = monthly.indexOf(Math.max(...monthly)), worstM = monthly.indexOf(Math.min(...monthly));
   const approved = count("APPROVED");
@@ -88,6 +81,27 @@ export default async function HomePage() {
     ...projects.filter((p) => p.status === "UPLOADED" && nowMs - p.createdAt.getTime() > 2 * 86400000).map((p) => ({ id: "u" + p.id, p, text: "Ready, but not sent to the customer", tone: "sun" as const, icon: "arrow" })),
   ].filter((a) => a.p).slice(0, 4);
 
+  // work pipeline: every project sits at one step
+  const WITH_CUSTOMER: ProjectStatus[] = ["SENT_TO_CUSTOMER", "COMMENTS_PENDING", "MEETING_BOOKED", "REVISED"];
+  const stageOf = (p: (typeof projects)[number]) => {
+    if (p.status === "APPROVED") return "approved";
+    if (WITH_CUSTOMER.includes(p.status)) return "approval";
+    const v = p.versions[0];
+    if (!v) return "todo";
+    return "ongoing";
+  };
+  const oldest = (list: typeof projects) => { const p = [...list].sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime())[0]; return p ? { id: p.id, name: p.customerName } : null; };
+  const inStage = (k: string) => projects.filter((p) => stageOf(p) === k);
+  const ongoing = inStage("ongoing");
+  const elecDue = ongoing.filter((p) => !withEng.has(`${p.id}|${p.versions[0]!.number}`));
+  const withComments = inStage("approval").filter((p) => p.status === "COMMENTS_PENDING").length;
+  const stages = [
+    { key: "todo", label: "To design", count: inStage("todo").length, sub: "no design yet", next: oldest(inStage("todo")), href: "/team/projects?status=UPLOADED" },
+    { key: "ongoing", label: "In progress", count: ongoing.length, sub: elecDue.length ? `${elecDue.length} need electrical` : "ready to send", next: oldest(elecDue.length ? elecDue : ongoing), href: "/team/projects?status=UPLOADED" },
+    { key: "approval", label: "Approval pending", count: inStage("approval").length, sub: withComments ? `${withComments} with comments` : "with customers", next: oldest(inStage("approval")), href: "/team/projects?status=SENT_TO_CUSTOMER" },
+    { key: "approved", label: "Approved", count: approved, sub: `${approvedThisMonth} this month`, next: null, href: "/team/projects?status=APPROVED" },
+  ].map((x) => ({ ...x, href: x.next ? `/team/projects/${x.next.id}` : x.href }));
+
   const firstName = user.name.split(/\s+/)[0];
 
   return (
@@ -107,7 +121,7 @@ export default async function HomePage() {
       <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
         {/* hero */}
         <section {...rv(4)} className="reveal lg:col-span-8 lg:row-span-2">
-          <HeroScene v={{ all: totals(projects), approved: totals(projects.filter((p) => p.status === "APPROVED")) }} />
+          <HeroScene stages={stages} total={total} />
         </section>
 
         {/* approval ring */}
