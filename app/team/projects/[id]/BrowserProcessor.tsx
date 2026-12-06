@@ -1,7 +1,24 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { ProcessingInput } from "@/lib/processing/types";
+import type { ProcessingInput, ProcessingOutput } from "@/lib/processing/types";
+import type { WorkerMsg } from "@/lib/processing/browser.worker";
+import { startProcessingWorker } from "@/lib/processing/start-worker";
+
+/** Runs the processor in a background thread; null = not possible here (use the page instead). */
+function inWorker(input: ProcessingInput, onStep: (m: string) => void): Promise<ProcessingOutput | null> {
+  const w = startProcessingWorker();
+  if (!w) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    w.onmessage = (e: MessageEvent<WorkerMsg>) => {
+      const m = e.data;
+      if (m.type === "step") onStep(m.text);
+      else { w.terminate(); if (m.type === "done") resolve(m.out); else if (m.type === "unsupported") resolve(null); else reject(new Error(m.error)); }
+    };
+    w.onerror = (e) => { w.terminate(); e.preventDefault(); resolve(null); };
+    w.postMessage({ input });
+  });
+}
 
 /**
  * Processes a queued version right here in the designer's browser (no server-side Chromium needed).
@@ -33,8 +50,14 @@ export function BrowserProcessor({ versionId }: { versionId: string }) {
       }
       setMine(true);
       try {
-        const { runProcessing } = await import("@/lib/processing/run");
-        const out = await runProcessing(c.input as ProcessingInput, (m) => { log.push(m); if (!cancelled) setStep(m); });
+        const onStep = (m: string) => { log.push(m); if (!cancelled) setStep(m); };
+        // background thread first, so the page stays responsive; the page itself only on old browsers
+        let out = await inWorker(c.input as ProcessingInput, onStep);
+        if (!out) {
+          log.push("background thread not available — processing on the page");
+          const { runProcessing } = await import("@/lib/processing/run");
+          out = await runProcessing(c.input as ProcessingInput, onStep);
+        }
         setStep("Building the PDF report…");
         const fd = new FormData();
         fd.append("meta", JSON.stringify({
@@ -64,7 +87,7 @@ export function BrowserProcessor({ versionId }: { versionId: string }) {
       <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-blue-300 border-t-blue-700" />
       <div>
         <b>Processing the design{mine ? " in this browser" : ""}</b> — {step}
-        {mine && <div className="text-xs text-blue-700">Please keep this page open (usually under a minute).</div>}
+        {mine && <div className="text-xs text-blue-700">Runs in the background — you can keep working on this page, just don&apos;t close it (usually under a minute).</div>}
       </div>
     </div>
   );

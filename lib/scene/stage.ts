@@ -68,9 +68,9 @@ export function prepareModel(root: THREE.Object3D) {
 }
 
 function compassTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
+  // OffscreenCanvas when running in a Web Worker (background processing), else a normal canvas
+  const c = typeof document === "undefined" ? new OffscreenCanvas(256, 256) : Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
+  const g = c.getContext("2d") as CanvasRenderingContext2D;
   g.translate(128, 128);
   g.fillStyle = "rgba(255,255,255,0.85)";
   g.beginPath(); g.arc(0, 0, 120, 0, Math.PI * 2); g.fill();
@@ -81,7 +81,7 @@ function compassTexture() {
   g.beginPath(); g.moveTo(0, 90); g.lineTo(28, 10); g.lineTo(-28, 10); g.closePath(); g.fill();
   g.font = "bold 64px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
   g.fillStyle = "#ffffff"; g.fillText("N", 0, -40);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(c as HTMLCanvasElement);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }

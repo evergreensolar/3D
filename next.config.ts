@@ -4,6 +4,11 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   // Server-only packages that must not be bundled by webpack.
   serverExternalPackages: ["pdfkit", "playwright-core", "@prisma/client", "@aws-sdk/client-s3"],
+  webpack(config) {
+    // linkedom (XML parsing for COLLADA in the processing worker) optionally loads the native "canvas" package
+    config.resolve.alias = { ...config.resolve.alias, canvas: false };
+    return config;
+  },
   experimental: {
     serverActions: { bodySizeLimit: "5mb" },
   },
