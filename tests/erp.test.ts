@@ -1,0 +1,109 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { crossCheck, expectedSlots, surveyHash, surveySchema, zodErrors } from "@/lib/erp/schema";
+import { routeSurvey } from "@/lib/erp/routing";
+import { checkSignature, signBody, signatureHeaders } from "@/lib/erp/sign";
+import { currentOwner, customerStatus, nextRetry, statusFromProject } from "@/lib/erp/status";
+import { isPrivateIp } from "@/lib/erp/fetch";
+
+const SLOTS = ["ROOF_CORNER_1", "ROOF_CORNER_2", "ROOF_CORNER_3", "ROOF_CORNER_4", "HORIZON_NORTH", "HORIZON_EAST", "HORIZON_SOUTH", "HORIZON_WEST", "COMPASS", "DB_METER", "OBSTACLE_1"];
+const file = (slot: string, type = "PHOTO", url = `https://erp.example/f/${slot}?sig=1`) => ({ slot, type, url, mimeType: "image/jpeg", sizeBytes: 1000, sha256: "a".repeat(64) });
+
+export function sample(): Record<string, unknown> {
+  return {
+    erpSurveyId: "81246CDC", erpProjectId: "PRJ-2026-0412",
+    customer: { name: "Customer Name", mobile: "9830012345", email: null, address: "Full site address, 700001", lat: 22.5958, lng: 88.2636 },
+    system: { type: "ON_GRID", capacityKw: 3.1, structureRequired: "STANDARD" },
+    roof: { type: "RCC", floors: 2, floorHeightM: 2.44, parapetHeightM: 0.9, slopeDeg: 0, northBearingDeg: 12, edges: [{ label: "A", lengthM: 10.2 }, { label: "B", lengthM: 4.7 }], diagonals: [] },
+    obstacles: [{ kind: "STAIR", name: "Staircase room", widthM: 3.7, depthM: 2.6, heightM: 2.4, heightSource: "MEASURED", distanceFromCornerM: { corner: "A", alongEdgeM: 0, inwardM: 0 } }],
+    survey: { scheduledAt: "2026-09-12T05:30:00+05:30", completedAt: "2026-09-15T22:12:00+05:30", engineer: { erpUserId: "E-117", name: "Engineer Name", mobile: "9700012345" } },
+    electrical: { earthingSurface: "SOIL", lightningArrester: "STANDARD", dbToRoofDistanceM: 14 },
+    files: [...SLOTS.map((s) => file(s)), file("SKETCH", "SKETCH"), { ...file("ELECTRICITY_BILL", "DOCUMENT") }, { ...file("WALKAROUND", "VIDEO"), mimeType: "video/mp4" }],
+  };
+}
+
+test("a complete survey passes; zeros and missing values are rejected with field paths", () => {
+  const ok = surveySchema.safeParse(sample());
+  assert.ok(ok.success, JSON.stringify(ok.error?.issues));
+  assert.equal(ok.data!.customer.mobile, "+919830012345");
+  assert.deepEqual(crossCheck(ok.data!).errors, []);
+
+  const bad = sample() as { roof: Record<string, unknown>; system: Record<string, unknown>; customer: Record<string, unknown> };
+  bad.roof.parapetHeightM = 0; // "0 ft" defaults are what the old report sends
+  bad.system.capacityKw = 0;
+  bad.customer.lat = 0;
+  const r = surveySchema.safeParse(bad);
+  assert.ok(!r.success);
+  const fields = zodErrors(r.error!).map((e) => e.field);
+  for (const f of ["roof.parapetHeightM", "system.capacityKw", "customer.lat"]) assert.ok(fields.includes(f), `${f} in ${fields}`);
+
+  const noPar = sample() as { roof: Record<string, unknown> };
+  noPar.roof.parapetHeightM = null; // not applicable is allowed
+  assert.ok(surveySchema.safeParse(noPar).success);
+});
+
+test("required photo slots: corners, horizons, one per obstacle; sketch unless 3+ edges", () => {
+  const p = surveySchema.parse(sample());
+  const missing = { ...p, files: p.files.filter((f) => f.slot !== "HORIZON_SOUTH" && f.slot !== "OBSTACLE_1" && f.slot !== "SKETCH") };
+  const msgs = crossCheck(missing).errors.map((e) => e.message).join(" | ");
+  assert.match(msgs, /HORIZON_SOUTH/);
+  assert.match(msgs, /OBSTACLE_1/);
+  assert.match(msgs, /SKETCH/); // only 2 edges in the form
+  const withEdges = { ...missing, roof: { ...p.roof, edges: [...p.roof.edges, { label: "C", lengthM: 10.2 }, { label: "D", lengthM: 4.7 }] } };
+  assert.doesNotMatch(crossCheck(withEdges).errors.map((e) => e.message).join(" "), /SKETCH/);
+  const big = { ...p, files: p.files.map((f) => (f.slot === "WALKAROUND" ? { ...f, sizeBytes: 400 * 1024 * 1024 } : f)) };
+  assert.equal(crossCheck(big).tooLarge?.slot, "WALKAROUND");
+  assert.equal(expectedSlots(p).filter((s) => s.required).length, 11 + 1 + 1); // fixed + sketch + obstacle
+});
+
+test("idempotency hash ignores the short-lived file URLs but not the content", () => {
+  const a = surveySchema.parse(sample());
+  const b = surveySchema.parse({ ...sample(), files: (sample().files as ReturnType<typeof file>[]).map((f) => ({ ...f, url: f.url + "&new=2" })).reverse() });
+  assert.equal(surveyHash(a), surveyHash(b));
+  const c = surveySchema.parse({ ...sample(), system: { type: "ON_GRID", capacityKw: 3.2, structureRequired: "STANDARD" } });
+  assert.notEqual(surveyHash(a), surveyHash(c));
+});
+
+test("routing by roof type", () => {
+  const p = surveySchema.parse(sample());
+  assert.deepEqual([routeSurvey({ ...p, roof: { ...p.roof, type: "TIN_SHED" } }).route, routeSurvey({ ...p, roof: { ...p.roof, type: "TIN_SHED" } }).reason], ["HUMAN", "TIN_SHED"]);
+  assert.equal(routeSurvey({ ...p, roof: { ...p.roof, type: "ASBESTOS" } }).reason, "ROOF_NOT_SUPPORTED");
+  const simple = routeSurvey(p, true);
+  assert.deepEqual([simple.route, simple.reason, simple.mandatoryReview], ["AI", "RCC_SIMPLE", false]);
+  const tree = routeSurvey({ ...p, obstacles: [...p.obstacles, { ...p.obstacles[0], kind: "TREE" }] }, true);
+  assert.deepEqual([tree.route, tree.reason, tree.mandatoryReview], ["AI", "RCC_COMPLEX", true]);
+  // until AI drafting is built, AI-eligible surveys go to the designer queue
+  const off = routeSurvey(p, false);
+  assert.deepEqual([off.route, off.aiEligible], ["HUMAN", true]);
+});
+
+test("HMAC signature: valid, tampered, old timestamp", () => {
+  const secret = "s3cret", body = '{"a":1}', now = Date.UTC(2026, 8, 15, 12);
+  const h = signatureHeaders(secret, body, now);
+  assert.equal(checkSignature(secret, h["X-Timestamp"], h["X-Signature"], Buffer.from(body), now), null);
+  assert.match(checkSignature(secret, h["X-Timestamp"], h["X-Signature"], Buffer.from('{"a":2}'), now)!, /does not match/);
+  assert.match(checkSignature(secret, h["X-Timestamp"], h["X-Signature"], Buffer.from(body), now + 6 * 60_000)!, /5 minutes/);
+  // documented example: HMAC-SHA256("secret", "1700000000.{}")
+  assert.equal(signBody("secret", 1700000000, "{}"), "sha256=b8569b78799ff9e3cbff0fc2d63a33a2b57f3282abd07c37ae5e8e7d79a5f163");
+});
+
+test("status follows the project; owner and customer status", () => {
+  assert.equal(statusFromProject("UPLOADED"), "DESIGN_IN_PROGRESS");
+  assert.equal(statusFromProject("REVISED"), "SENT_TO_CUSTOMER");
+  assert.equal(statusFromProject("COMMENTS_PENDING"), "REVISION");
+  assert.equal(statusFromProject("APPROVED"), "APPROVED");
+  assert.equal(customerStatus(null), "NOT_SENT");
+  assert.equal(customerStatus({ status: "MEETING_BOOKED", sentToCustomerAt: new Date() }), "MEETING_BOOKED");
+  assert.deepEqual(currentOwner("WAITING_ENGINEER", { engineer: { name: "E", erpUserId: "E-1" } }), { role: "SITE_ENGINEER", name: "E", erpUserId: "E-1" });
+  assert.equal(currentOwner("DESIGN_IN_PROGRESS", { designer: { name: "Ananya" } })?.name, "Ananya");
+  assert.equal(currentOwner("APPROVED", {}), null);
+});
+
+test("webhook retries 1 min → 24 h, then stop; private addresses blocked", () => {
+  const t = 0;
+  assert.equal(nextRetry(1, t)!.getTime(), 60_000);
+  assert.equal(nextRetry(6, t)!.getTime(), 1440 * 60_000);
+  assert.equal(nextRetry(7, t), null);
+  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1"]) assert.ok(isPrivateIp(ip), ip);
+  for (const ip of ["8.8.8.8", "103.21.244.1", "2606:4700::1111"]) assert.ok(!isPrivateIp(ip), ip);
+});

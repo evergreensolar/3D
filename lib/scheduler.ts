@@ -1,26 +1,49 @@
-// In-process scheduler for time-based jobs (meeting reminders). Runs inside the web server, so it
+// In-process scheduler for time-based jobs (meeting reminders) and the ERP link (survey file downloads,
+// final files, webhook deliveries, survey status following its project). Runs inside the web server, so it
 // works on hosts without a separate worker process (e.g. Hostinger). Model processing jobs are left
 // to the designer's browser or the optional worker.
 import { db } from "@/lib/db";
 import { runMeetingReminder } from "@/lib/meetings";
+import { buildFinal, downloadSurveyFiles, runDeliveries, syncSurveys } from "@/lib/erp/service";
 
-const TYPES = ["meeting_reminder"];
+const TYPES = ["meeting_reminder", "survey_files", "erp_final"];
+let running = false;
+
+/** Runs one job of the types this scheduler owns (also used by the worker). */
+export async function runScheduledJob(type: string, payload: unknown) {
+  if (type === "meeting_reminder") return runMeetingReminder(payload as never);
+  if (type === "survey_files") return downloadSurveyFiles((payload as { surveyId: string }).surveyId);
+  if (type === "erp_final") return buildFinal((payload as { surveyId: string }).surveyId);
+  throw new Error(`Unknown job type ${type}`);
+}
 const g = globalThis as unknown as { __evgScheduler?: ReturnType<typeof setInterval> };
 
 export async function runDueJobs() {
+  if (running) return;
+  running = true;
+  try {
+    await runJobs();
+    await syncSurveys().catch((e) => console.error("[scheduler] survey sync", e));
+    await runDeliveries().catch((e) => console.error("[scheduler] erp deliveries", e));
+  } finally {
+    running = false;
+  }
+}
+
+async function runJobs() {
   const due = await db.job.findMany({ where: { type: { in: TYPES }, status: "PENDING", runAfter: { lte: new Date() } }, orderBy: { runAfter: "asc" }, take: 20 });
   for (const job of due) {
     // claim atomically so two server instances never send the same reminder twice
     const claimed = await db.job.updateMany({ where: { id: job.id, status: "PENDING" }, data: { status: "RUNNING", lockedAt: new Date(), attempts: { increment: 1 } } });
     if (!claimed.count) continue;
     try {
-      if (job.type === "meeting_reminder") await runMeetingReminder(job.payload as never);
+      await runScheduledJob(job.type, job.payload);
       await db.job.update({ where: { id: job.id }, data: { status: "DONE", lockedAt: null } });
     } catch (e) {
       const final = job.attempts + 1 >= job.maxAttempts;
       await db.job.update({
         where: { id: job.id },
-        data: { status: final ? "FAILED" : "PENDING", lockedAt: null, lastError: String(e).slice(0, 2000), runAfter: new Date(Date.now() + 60_000) },
+        data: { status: final ? "FAILED" : "PENDING", lockedAt: null, lastError: String(e).slice(0, 2000), runAfter: new Date(Date.now() + 60_000 * (job.attempts + 1)) },
       });
     }
   }

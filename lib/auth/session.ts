@@ -37,7 +37,8 @@ export async function getTeamUser() {
   const claims = await verifyJwt<TeamClaims>((await cookies()).get(TEAM_COOKIE)?.value);
   if (!claims || claims.typ !== "team") return null;
   const user = await db.user.findUnique({ where: { id: claims.sub } });
-  return user && user.active ? user : null;
+  // site engineers have their own session (/field) and never reach team pages or APIs
+  return user && user.active && user.role !== "SITE_ENGINEER" ? user : null;
 }
 
 export async function requireTeamUser(roles?: Role[]) {

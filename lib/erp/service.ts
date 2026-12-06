@@ -1,0 +1,366 @@
+// Server side of the ERP link: authenticating calls, storing surveys, downloading their files, following
+// the linked project's status, building the final files and delivering webhooks (API 3).
+import { createHash, randomUUID } from "node:crypto";
+import type { ErpClient, Prisma, SurveyRequest, SurveyStatus } from "@prisma/client";
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { env } from "@/lib/env";
+import { storage } from "@/lib/storage";
+import { checkSignature, hashKey, signatureHeaders } from "./sign";
+import { expectedSlots, MAX_FILE_BYTES, surveyHash, type SurveyPayload } from "./schema";
+import { routeSurvey } from "./routing";
+import { currentOwner, customerStatus, nextRetry, statusFromProject, TERMINAL } from "./status";
+import { safeDownload } from "./fetch";
+
+// ------------------------------------------------------------------ auth
+
+const RATE_PER_MIN = 120;
+const g = globalThis as unknown as { __erpRate?: Map<string, number[]> };
+const rate = (): Map<string, number[]> => (g.__erpRate ??= new Map<string, number[]>());
+
+export const erpError = (status: number, error: string, extra: Record<string, unknown> = {}, headers?: Record<string, string>) =>
+  NextResponse.json({ error, ...extra }, { status, headers });
+
+/** Checks the API key, timestamp and signature of an ERP call. Returns the client, or the error response. */
+export async function authenticateErp(req: Request, raw: Buffer): Promise<{ client: ErpClient } | { res: NextResponse }> {
+  const auth = req.headers.get("authorization") ?? "";
+  const key = auth.match(/^Bearer\s+(\S+)$/i)?.[1];
+  if (!key) return { res: erpError(401, "Missing Authorization: Bearer <API key>") };
+  const client = await db.erpClient.findUnique({ where: { apiKeyHash: hashKey(key) } });
+  if (!client || !client.active) return { res: erpError(401, "Unknown or disabled API key") };
+  const bad = checkSignature(client.signingSecret, req.headers.get("x-timestamp"), req.headers.get("x-signature"), raw);
+  if (bad) return { res: erpError(401, bad) };
+  const now = Date.now();
+  const hits = (rate().get(client.id) ?? []).filter((t) => now - t < 60_000);
+  if (hits.length >= RATE_PER_MIN) {
+    const retry = Math.max(1, Math.ceil((hits[0] + 60_000 - now) / 1000));
+    return { res: erpError(429, "Too many requests", {}, { "Retry-After": String(retry) }) };
+  }
+  hits.push(now);
+  rate().set(client.id, hits);
+  if (!client.lastUsedAt || now - client.lastUsedAt.getTime() > 60_000) await db.erpClient.update({ where: { id: client.id }, data: { lastUsedAt: new Date() } });
+  return { client };
+}
+
+/** Reads the raw body (needed for the signature) with a size cap. */
+export async function rawBody(req: Request, max: number): Promise<Buffer | null> {
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > max) return null;
+  const buf = Buffer.from(await req.arrayBuffer());
+  return buf.length > max ? null : buf;
+}
+
+// ------------------------------------------------------------------ surveys
+
+async function nextSurveyCode() {
+  const prefix = `SV-${new Date().getFullYear()}-`;
+  const last = await db.surveyRequest.findFirst({ where: { code: { startsWith: prefix } }, orderBy: { code: "desc" }, select: { code: true } });
+  return prefix + String((last ? parseInt(last.code.slice(prefix.length), 10) : 0) + 1).padStart(6, "0");
+}
+
+/** The site engineer named in the survey: matched by ERP user id, then mobile; created when new. */
+async function engineerFor(e: SurveyPayload["survey"]["engineer"]) {
+  const found = (await db.user.findUnique({ where: { erpUserId: e.erpUserId } })) ??
+    (await db.user.findFirst({ where: { role: "SITE_ENGINEER", phone: e.mobile } }));
+  if (found) {
+    if (found.role !== "SITE_ENGINEER") return null; // an id clash with a team member: don't hand them field access
+    if (found.erpUserId !== e.erpUserId || found.phone !== e.mobile || found.name !== e.name)
+      await db.user.update({ where: { id: found.id }, data: { erpUserId: e.erpUserId, phone: e.mobile, name: e.name } }).catch(() => {});
+    return found;
+  }
+  const slug = e.erpUserId.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+  return db.user.create({
+    data: { name: e.name, email: `engineer.${slug}.${randomUUID().slice(0, 6)}@field.invalid`, phone: e.mobile, erpUserId: e.erpUserId, role: "SITE_ENGINEER", passwordHash: "!otp-only" },
+  });
+}
+
+export type AcceptResult = { status: 202 | 200 | 409; body: Record<string, unknown> };
+
+/** API 1: stores a survey (idempotent on erpSurveyId), routes it, and queues its file downloads. */
+export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise<AcceptResult> {
+  const hash = surveyHash(p);
+  const existing = await db.surveyRequest.findUnique({ where: { erpSurveyId: p.erpSurveyId } });
+  if (existing) {
+    if (existing.payloadHash !== hash || existing.erpClientId !== client.id)
+      return { status: 409, body: { error: "This erpSurveyId was already received with different content", portalSurveyId: existing.code } };
+    return { status: 200, body: acceptBody(existing) };
+  }
+  const r = routeSurvey(p);
+  const engineer = await engineerFor(p.survey.engineer);
+  const status: SurveyStatus = r.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const s = await db.surveyRequest.create({
+        data: {
+          code: await nextSurveyCode(), erpClientId: client.id, erpSurveyId: p.erpSurveyId, erpProjectId: p.erpProjectId ?? null,
+          payload: p as unknown as Prisma.InputJsonValue, payloadHash: hash, status, route: r.route, routeReason: r.reason, routeNote: r.note,
+          aiEligible: r.aiEligible, mandatoryReview: r.mandatoryReview,
+          customerName: p.customer.name, customerMobile: p.customer.mobile, address: p.customer.address,
+          latitude: p.customer.lat, longitude: p.customer.lng, roofType: p.roof.type, capacityKw: p.system.capacityKw,
+          engineerId: engineer?.id ?? null, completedAt: new Date(p.survey.completedAt),
+          files: { create: p.files.map((f) => ({ slot: f.slot, type: f.type, sourceUrl: f.url ?? null, mimeType: f.mimeType, sizeBytes: f.sizeBytes, sha256: f.sha256?.toLowerCase() ?? null, status: f.url ? "PENDING" : "AWAITING" })) },
+          events: { create: [{ status: "RECEIVED", by: "erp" }, { status, by: "system", note: r.note }] },
+        },
+      });
+      if (p.files.some((f) => f.url)) await db.job.create({ data: { type: "survey_files", payload: { surveyId: s.id }, maxAttempts: 6 } });
+      await statusChanged(s.id);
+      kick();
+      return { status: 202, body: acceptBody(s) };
+    } catch (e) {
+      const code = (e as { code?: string; meta?: { target?: unknown } }).code;
+      if (code === "P2002") {
+        const again = await db.surveyRequest.findUnique({ where: { erpSurveyId: p.erpSurveyId } });
+        if (again) return again.payloadHash === hash ? { status: 200, body: acceptBody(again) } : { status: 409, body: { error: "This erpSurveyId was already received with different content", portalSurveyId: again.code } };
+        if (attempt < 3) continue; // survey code race
+      }
+      throw e;
+    }
+  }
+}
+
+const acceptBody = (s: SurveyRequest) => ({ portalSurveyId: s.code, erpSurveyId: s.erpSurveyId, status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status, route: s.route, routeReason: s.routeReason, routeNote: s.routeNote });
+
+const withLinks = {
+  engineer: { select: { name: true, erpUserId: true } },
+  project: { select: { status: true, sentToCustomerAt: true, code: true, designer: { select: { name: true } }, versions: { where: { status: "READY" as const }, orderBy: { number: "desc" as const }, take: 1, select: { number: true } } } },
+} satisfies Prisma.SurveyRequestInclude;
+type SurveyWithLinks = Prisma.SurveyRequestGetPayload<{ include: typeof withLinks }>;
+
+/** API 2 body. */
+export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; status: SurveyStatus; by: string }[]) {
+  return {
+    erpSurveyId: s.erpSurveyId,
+    portalSurveyId: s.code,
+    status: s.status,
+    route: s.route,
+    currentOwner: currentOwner(s.status, { engineer: s.engineer, designer: s.project?.designer ?? null }),
+    openQuestions: 0,
+    customerStatus: customerStatus(s.project),
+    designVersion: s.project?.versions[0]?.number ?? null,
+    portalProjectCode: s.project?.code ?? null,
+    updatedAt: iso(s.updatedAt),
+    ...(history ? { history: history.map((h) => ({ at: iso(h.createdAt), status: h.status, by: h.by })) } : {}),
+  };
+}
+
+export async function surveyForClient(clientId: string, erpSurveyId: string) {
+  return db.surveyRequest.findFirst({ where: { erpSurveyId, erpClientId: clientId }, include: withLinks });
+}
+export async function listForClient(clientId: string, where: Prisma.SurveyRequestWhereInput, take: number) {
+  return db.surveyRequest.findMany({ where: { ...where, erpClientId: clientId }, include: withLinks, orderBy: { updatedAt: "asc" }, take });
+}
+
+/** IST time with offset, as the ERP expects (2026-09-15T22:12:00+05:30). */
+export function iso(d: Date) {
+  const t = new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 19);
+  return `${t}+05:30`;
+}
+
+/** Moves a survey to a new status, records it, and tells the ERP when it wants status events. */
+export async function setSurveyStatus(id: string, status: SurveyStatus, by: string, note?: string, data: Prisma.SurveyRequestUpdateInput = {}) {
+  const s = await db.surveyRequest.findUnique({ where: { id }, select: { status: true } });
+  if (!s) return;
+  if (s.status === status && !Object.keys(data).length) return;
+  await db.surveyRequest.update({ where: { id }, data: { ...data, status, events: s.status === status ? undefined : { create: { status, by, note } } } });
+  if (s.status !== status) {
+    await statusChanged(id);
+    if (status === "APPROVED") await db.job.create({ data: { type: "erp_final", payload: { surveyId: id }, maxAttempts: 5 } });
+  }
+}
+
+/** Brings surveys in line with their projects' status (called after project events and every minute). */
+export async function syncSurveys(projectId?: string) {
+  const list = await db.surveyRequest.findMany({
+    where: { projectId: projectId ?? { not: null }, status: { notIn: TERMINAL } },
+    select: { id: true, status: true, project: { select: { status: true } } },
+    take: 500,
+  });
+  for (const s of list) {
+    if (!s.project) continue;
+    const want = statusFromProject(s.project.status);
+    if (want !== s.status) await setSurveyStatus(s.id, want, want === "APPROVED" ? "customer" : "system");
+  }
+}
+
+// ------------------------------------------------------------------ webhooks (API 3)
+
+async function statusChanged(surveyId: string) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { ...withLinks, erpClient: true } });
+  if (!s?.erpClient?.webhookUrl || !s.erpClient.statusEvents || !s.erpClient.active) return;
+  await db.erpDelivery.create({
+    data: { eventId: `evt_${randomUUID()}`, event: "survey.status_changed", erpClientId: s.erpClient.id, surveyId: s.id, payload: statusView(s) as unknown as Prisma.InputJsonValue },
+  });
+}
+
+export interface Deliverable { kind: string; fileName: string; mimeType: string; sizeBytes: number; sha256: string; key: string }
+export interface Deliverables {
+  version: number; approvedAt: string | null; recordHash: string | null;
+  summary: { capacityKwp: number | null; panelCount: number | null; annualGenerationKwh: number | null; structure: string | null };
+  files: Deliverable[];
+}
+
+/** Fresh 24-hour download links for the final files. */
+export async function deliverableLinks(d: Deliverables) {
+  const s = storage();
+  return Promise.all(d.files.map(async ({ key, ...f }) => {
+    const url = await s.getUrl(key, { expiresInSec: 24 * 3600, downloadName: f.fileName });
+    return { ...f, downloadUrl: /^https?:\/\//.test(url) ? url : env.appUrl + url };
+  }));
+}
+
+/** Job erp_final: once the customer approves, store the final files and queue design.final_ready. */
+export async function buildFinal(surveyId: string) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { erpClient: true, project: true } });
+  if (!s?.project || s.status === "CANCELLED") return;
+  const p = s.project;
+  const approval = await db.approval.findFirst({ where: { projectId: p.id }, orderBy: { approvedAt: "desc" } });
+  const v = approval
+    ? await db.designVersion.findUnique({ where: { id: approval.versionId } })
+    : await db.designVersion.findFirst({ where: { projectId: p.id, status: "READY" }, orderBy: { number: "desc" } });
+  if (!v) throw new Error("No processed design version to deliver");
+  const st = storage();
+  const files: Deliverable[] = [];
+  const put = async (kind: string, fileName: string, mimeType: string, buf: Buffer) => {
+    const key = `surveys/${s.id}/final/v${v.number}/${fileName}`;
+    await st.put(key, buf, { contentType: mimeType, downloadName: fileName });
+    files.push({ kind, fileName, mimeType, sizeBytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex"), key });
+  };
+  if (v.reportKey) await put("CUSTOMER_REPORT_PDF", `${p.code}-design-v${v.number}.pdf`, "application/pdf", await st.get(v.reportKey));
+
+  const { savedEngineering } = await import("@/lib/engineering/store");
+  const { buildSld, sldSvgString } = await import("@/lib/engineering/sld");
+  const { adjustedYield } = await import("@/lib/engineering/calc");
+  const eng = savedEngineering(p, v);
+  let annual: number | null = null;
+  if (eng) {
+    const { design: d, result: r } = eng;
+    await put("SLD", `${p.code}-sld-v${v.number}.svg`, "image/svg+xml", Buffer.from(sldSvgString(buildSld(d, r, { code: p.code, customer: p.customerName, date: d.savedAt?.slice(0, 10) }))));
+    const csv = ["Item,Specification,Quantity,Unit", ...r.bom.map((b) => [b.item, b.spec, b.qty, b.unit].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(","))].join("\r\n");
+    await put("BOM", `${p.code}-bom-v${v.number}.csv`, "text/csv", Buffer.from(csv, "utf8"));
+    const y = adjustedYield(v.energyEstimate as never, r, d.inverter);
+    annual = y ? Math.round(y.adjusted) : null;
+    const json = { project: p.code, version: v.number, module: d.module, inverter: d.inverter, inverterCount: d.inverterCount, mppts: d.mppts, dcKwp: r.dcKwp, acKw: r.acKw, panels: r.panelsUsed, bom: r.bom };
+    await put("ENGINEERING_JSON", `${p.code}-engineering-v${v.number}.json`, "application/json", Buffer.from(JSON.stringify(json, null, 2)));
+  }
+  const layout = v.layout as { structureType?: string } | null;
+  const d: Deliverables = {
+    version: v.number, approvedAt: approval ? iso(approval.approvedAt) : null, recordHash: approval ? `sha256:${approval.recordHash}` : null,
+    summary: { capacityKwp: p.systemSizeKw, panelCount: p.panelCount ?? v.detectedPanelCount, annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null },
+    files,
+  };
+  await db.surveyRequest.update({ where: { id: s.id }, data: { deliverables: d as unknown as Prisma.InputJsonValue } });
+  if (s.erpClient?.webhookUrl && s.erpClient.active)
+    await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: "design.final_ready", erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
+  await setSurveyStatus(s.id, "FINAL_READY", "system", `${files.length} final files ready`);
+}
+
+async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId } });
+  const d = s?.deliverables as unknown as Deliverables | null;
+  if (!s || !d) throw new Error("Final files are missing");
+  return {
+    event: "design.final_ready", eventId, sentAt: iso(sentAt), erpSurveyId: s.erpSurveyId, portalSurveyId: s.code, designVersion: d.version,
+    approval: { approvedAt: d.approvedAt, recordHash: d.recordHash }, summary: d.summary, files: await deliverableLinks(d),
+  };
+}
+
+/** Sends due webhook calls. Each body is built at send time, so download links are always fresh. */
+export async function runDeliveries() {
+  const due = await db.erpDelivery.findMany({ where: { status: "PENDING", nextRetryAt: { lte: new Date() } }, include: { erpClient: true }, orderBy: { createdAt: "asc" }, take: 20 });
+  for (const d of due) {
+    const claimed = await db.erpDelivery.updateMany({ where: { id: d.id, status: "PENDING", attempts: d.attempts }, data: { attempts: { increment: 1 }, nextRetryAt: new Date(Date.now() + 10 * 60_000) } });
+    if (!claimed.count) continue;
+    const attempts = d.attempts + 1;
+    let code: number | null = null, text = "";
+    try {
+      if (!d.erpClient.webhookUrl) throw new Error("No webhook URL set for this ERP");
+      const body = JSON.stringify(d.event === "design.final_ready"
+        ? await finalPayload(d.surveyId, d.eventId, new Date())
+        : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object) });
+      const res = await fetch(d.erpClient.webhookUrl, {
+        method: "POST", body, signal: AbortSignal.timeout(10_000),
+        headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...signatureHeaders(d.erpClient.signingSecret, body) },
+      });
+      code = res.status;
+      text = (await res.text().catch(() => "")).slice(0, 1000);
+    } catch (e) {
+      text = e instanceof Error ? e.message : String(e);
+    }
+    const ok = code !== null && code >= 200 && code < 300;
+    const retry = ok ? null : nextRetry(attempts);
+    await db.erpDelivery.update({
+      where: { id: d.id },
+      data: ok
+        ? { status: "DELIVERED", deliveredAt: new Date(), lastStatus: code, lastResponse: text, nextRetryAt: null }
+        : { status: retry ? "PENDING" : "FAILED", lastStatus: code, lastResponse: text, nextRetryAt: retry },
+    });
+  }
+}
+
+// ------------------------------------------------------------------ file downloads
+
+const MAX_FILE_ATTEMPTS = 4;
+
+/** Job survey_files: downloads every pending file of a survey into the portal's storage. */
+export async function downloadSurveyFiles(surveyId: string) {
+  const files = await db.surveyFile.findMany({ where: { surveyId, status: "PENDING" } });
+  let left = 0;
+  for (const f of files) {
+    try {
+      const { buf, contentType } = await safeDownload(f.sourceUrl!, MAX_FILE_BYTES[f.type as keyof typeof MAX_FILE_BYTES] ?? MAX_FILE_BYTES.PHOTO);
+      await storeSurveyFile(f.id, buf, f.mimeType || contentType || "application/octet-stream", "erp");
+    } catch (e) {
+      const attempts = f.attempts + 1;
+      const final = attempts >= MAX_FILE_ATTEMPTS || /sha256|private network|must be https/i.test(String(e));
+      if (!final) left++;
+      await db.surveyFile.update({ where: { id: f.id }, data: { attempts, error: (e instanceof Error ? e.message : String(e)).slice(0, 500), status: final ? "FAILED" : "PENDING" } });
+    }
+  }
+  if (left) throw new Error(`${left} file(s) could not be downloaded yet — will retry`);
+  if (await db.surveyFile.count({ where: { surveyId, status: "FAILED" } })) await notifyEngineer(surveyId).catch(() => {});
+}
+
+/** Required slots with no stored (or downloading) file. */
+export async function missingSlots(surveyId: string) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { files: true } });
+  if (!s) return [];
+  return expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot))
+    .filter((e) => e.required && !s.files.some((f) => f.slot === e.slot && (f.status === "STORED" || f.status === "PENDING")))
+    .map((e) => e.slot);
+}
+
+/** SMS to the survey's engineer with a link to the slots still needed. */
+export async function notifyEngineer(surveyId: string): Promise<{ ok: boolean; error?: string }> {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { engineer: true } });
+  if (!s?.engineer?.phone || !s.engineer.active) return { ok: false, error: "No active engineer with a mobile number on this survey" };
+  const missing = (await missingSlots(surveyId)).length;
+  if (!missing) return { ok: false, error: "Nothing is missing" };
+  const { dispatch } = await import("@/lib/notify");
+  const { staffTemplates } = await import("@/lib/notify/templates");
+  const [r] = await dispatch({
+    template: "survey_files_needed", channels: ["SMS"], to: { mobile: s.engineer.phone },
+    rendered: staffTemplates.surveyAssigned({ name: s.engineer.name, code: s.code, customer: s.customerName, missing, link: `${env.appUrl}/field/surveys/${s.id}` }),
+  });
+  if (r && !r.ok) return { ok: false, error: r.error };
+  await db.surveyEvent.create({ data: { surveyId, status: s.status, by: "system", note: `Engineer asked for ${missing} missing file(s)` } });
+  return { ok: true };
+}
+
+const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "video/mp4": "mp4", "video/quicktime": "mov", "application/pdf": "pdf" };
+
+/** Saves the bytes of one survey file (download, ERP multipart upload or the engineer's phone). */
+export async function storeSurveyFile(fileId: string, buf: Buffer, mimeType: string, by: string) {
+  const f = await db.surveyFile.findUniqueOrThrow({ where: { id: fileId } });
+  const sha = createHash("sha256").update(buf).digest("hex");
+  if (f.sha256 && by === "erp" && f.sha256 !== sha) throw new Error("sha256 of the downloaded file does not match the one sent");
+  const key = `surveys/${f.surveyId}/files/${f.slot}-${sha.slice(0, 10)}.${EXT[mimeType] ?? "bin"}`;
+  await storage().put(key, buf, { contentType: mimeType });
+  if (f.storageKey && f.storageKey !== key) await storage().delete(f.storageKey).catch(() => {});
+  await db.surveyFile.update({ where: { id: f.id }, data: { status: "STORED", storageKey: key, storedSha256: sha, storedBytes: buf.length, mimeType, error: null, uploadedBy: by } });
+  await db.surveyRequest.update({ where: { id: f.surveyId }, data: { updatedAt: new Date() } });
+}
+
+/** Runs the scheduler's ERP work now instead of waiting for its next minute. */
+export function kick() {
+  setTimeout(() => { import("@/lib/scheduler").then((m) => m.runDueJobs()).catch(() => {}); }, 200);
+}

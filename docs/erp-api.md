@@ -1,0 +1,261 @@
+# Evergreen Design Portal: ERP API (v1)
+
+This document is for the ERP vendor. It covers how the ERP sends a completed site survey to the design portal, how it follows the design, and how it receives the final files once the customer approves.
+
+**Base URL:** `https://<portal domain>/api/erp/v1`. The admin sees the exact URL under **Surveys → ERP connection**.
+
+| # | Direction | Purpose | Call |
+| --- | --- | --- | --- |
+| 1 | ERP → portal | Push a completed survey | `POST /surveys` |
+| 2 | ERP → portal | Status and current owner | `GET /surveys/{erpSurveyId}/status` · `GET /surveys?updatedSince=…` |
+| 3 | portal → ERP | Final files after approval | `POST <your webhook URL>`, event `design.final_ready` |
+| — | ERP → portal | Fresh download links for the final files | `GET /surveys/{erpSurveyId}/deliverables` |
+| — | ERP → portal | Upload a file when you cannot give URLs | `POST /surveys/{erpSurveyId}/files` (multipart) |
+| — | ERP → portal | Stop a survey | `POST /surveys/{erpSurveyId}/cancel` |
+
+## 1. Authentication and signing (every call)
+
+The portal admin creates the connection and gives you two values. Keep both secret. Either can be rotated at any time.
+
+- **API key**, sent as `Authorization: Bearer evg_live_…`
+- **Signing secret**, used for the HMAC below
+
+Every request also carries:
+
+```
+X-Timestamp: 1765031400                 (Unix seconds, now)
+X-Signature: sha256=<hex>               HMAC-SHA256(secret, X-Timestamp + "." + raw body)
+```
+
+- For `GET` requests the body is empty, so you sign `"1765031400."`.
+- For multipart uploads you sign the exact raw bytes you send.
+- The portal rejects a timestamp more than 5 minutes from its clock, and returns `401`.
+- Test vector: secret `secret`, timestamp `1700000000`, body `{}` →
+  `sha256=b8569b78799ff9e3cbff0fc2d63a33a2b57f3282abd07c37ae5e8e7d79a5f163`
+
+The webhook calls the portal sends you (API 3) carry the same two headers, signed with the same secret. Check them on every call.
+
+**Rate limit:** 120 requests a minute per connection. Above that the portal answers `429` with a `Retry-After` header.
+
+## 2. Common rules
+
+- **Units:** lengths in **metres** and angles in degrees. Convert feet before sending (1 ft = 0.3048 m).
+- **Times:** ISO 8601 with offset, for example `2026-09-15T22:12:00+05:30`. The portal answers in IST (`+05:30`).
+- **Enums:** UPPER_SNAKE_CASE. The full lists are in section 3.
+- **No zero placeholders.** A required number must be the measured value.
+  - Where a thing does not exist, send `null` where the field allows it. For example, `parapetHeightM: null` means "no parapet".
+  - `0` is rejected for a required number. The old survey report wrote "0 ft" for things nobody measured, and that is exactly what this rule stops.
+- **Mobile numbers:** 10-digit Indian numbers. `98XXXXXXXX`, `+9198XXXXXXXX` and `098…` are all accepted.
+- **Idempotency:** `erpSurveyId` is unique.
+  - Sending the same survey again returns the original answer and creates nothing new.
+  - The same id with **different content** returns `409`.
+  - File URLs are not compared, because signed links change on every resend. Files are compared by slot, type, size and `sha256`.
+- **Retries:** on `5xx` or a network error, send the same body again. Idempotency makes this safe.
+
+## 3. API 1: push a survey
+
+`POST /surveys`, with a JSON body of at most 1 MB. Files go as URLs, not inline.
+
+```json
+{
+  "erpSurveyId": "81246CDC",
+  "erpProjectId": "PRJ-2026-0412",
+  "customer": { "name": "Customer Name", "mobile": "98XXXXXXXX", "email": null, "address": "Full site address, PIN", "lat": 22.5958, "lng": 88.2636 },
+  "system": { "type": "ON_GRID", "capacityKw": 3.1, "structureRequired": "STANDARD" },
+  "roof": {
+    "type": "RCC", "floors": 2, "floorHeightM": 3.05, "parapetHeightM": 0.9, "slopeDeg": 0, "northBearingDeg": 12, "multiLevel": false,
+    "edges": [{ "label": "A", "lengthM": 10.2 }, { "label": "B", "lengthM": 4.7 }],
+    "diagonals": [{ "from": "A-B", "to": "C-D", "lengthM": 11.2 }]
+  },
+  "obstacles": [
+    { "kind": "STAIR", "name": "Staircase room", "widthM": 3.7, "depthM": 2.6, "heightM": 2.4, "heightSource": "MEASURED",
+      "distanceFromCornerM": { "corner": "A", "alongEdgeM": 0.0, "inwardM": 0.0 }, "onRoof": true }
+  ],
+  "survey": {
+    "scheduledAt": "2026-09-12T05:30:00+05:30", "completedAt": "2026-09-15T22:12:00+05:30",
+    "engineer": { "erpUserId": "E-117", "name": "Engineer Name", "mobile": "97XXXXXXXX" }
+  },
+  "electrical": { "earthingSurface": "SOIL", "lightningArrester": "STANDARD", "dbToRoofDistanceM": 14 },
+  "files": [
+    { "slot": "ROOF_CORNER_1", "type": "PHOTO", "url": "https://erp.example/f/abc?sig=…", "mimeType": "image/jpeg", "sizeBytes": 842113, "sha256": "…64 hex…" },
+    { "slot": "WALKAROUND", "type": "VIDEO", "url": "https://…", "mimeType": "video/mp4", "sizeBytes": 52428800, "sha256": "…" }
+  ]
+}
+```
+
+### Fields
+
+| Field | Rule |
+| --- | --- |
+| `erpSurveyId` | Required. 1–64 characters: letters, digits, `. - _ :` |
+| `customer.lat`, `lng` | Required, not 0 |
+| `system.type` | `ON_GRID`, `OFF_GRID`, `HYBRID` |
+| `system.capacityKw` | Greater than 0 |
+| `system.structureRequired` | `STANDARD`, `ELEVATED`, `FLUSH`, `CUSTOM` |
+| `roof.type` | `RCC`, `TIN_SHED`, `ASBESTOS`, `TILED`, `OTHER` |
+| `roof.floors` | 1 or more |
+| `roof.floorHeightM` | Greater than 0 |
+| `roof.parapetHeightM` | Greater than 0, or `null` when there is no parapet |
+| `roof.slopeDeg` | 0–60 |
+| `roof.northBearingDeg` | 0–359.9. The clockwise angle from the sketch's "up" to true north, from the compass photo |
+| `roof.multiLevel` | Optional. `true` when the roof has more than one level |
+| `roof.edges[]` | `{ label, lengthM > 0 }`. With 3 or more edges the sketch becomes optional |
+| `obstacles[].kind` | `STAIR`, `TANK`, `NEIGHBOUR`, `TREE`, `BOX`, `VENT`, `SKYLIGHT`, `PILLAR`, `WALKWAY`, `OTHER` |
+| `obstacles[].widthM`, `depthM`, `heightM` | Each greater than 0 |
+| `obstacles[].heightSource` | `MEASURED`, `MARKER_PHOTO` (taken from a photo with the 1 m marker), `ESTIMATED`, `UNKNOWN` |
+| `obstacles[].distanceFromCornerM` | Optional. `corner` is one of A–H; `alongEdgeM` and `inwardM` are 0 or more |
+| `survey.completedAt` | Required |
+| `survey.engineer` | Required. The portal gives this engineer mobile access to the survey |
+| `electrical.earthingSurface` | `SOIL`, `ROCK`, `CONCRETE`, `OTHER` |
+| `electrical.lightningArrester` | `STANDARD`, `ESE`, `NONE` |
+| `electrical.dbToRoofDistanceM` | Greater than 0 |
+| `files[].type` | `PHOTO`, `SKETCH`, `VIDEO`, `DOCUMENT` |
+| `files[].url` | A short-lived signed **https** link. The portal downloads the file and keeps its own copy. `null` means you will upload the file with the multipart call |
+| `files[].sha256` | Recommended. The portal checks the downloaded bytes against it |
+
+### File slots
+
+| Slot | Type | Required |
+| --- | --- | --- |
+| `ROOF_CORNER_1` … `ROOF_CORNER_4` | PHOTO | Yes |
+| `HORIZON_NORTH`, `HORIZON_EAST`, `HORIZON_SOUTH`, `HORIZON_WEST` | PHOTO | Yes |
+| `COMPASS` | PHOTO | Yes |
+| `DB_METER` | PHOTO | Yes |
+| `ELECTRICITY_BILL` | DOCUMENT | Yes |
+| `SKETCH` | SKETCH | Yes, unless `roof.edges` has 3 or more edges |
+| `OBSTACLE_<n>` (n = position in `obstacles`, from 1); extra photos `OBSTACLE_<n>_B`, `_C` … | PHOTO | Yes, one per obstacle |
+| `WALKAROUND` | VIDEO | Recommended |
+| `EXTRA_<NAME>` | any | No |
+
+**Size limits:** 25 MB for a photo, sketch or document; 300 MB for a video. Photos of about 1600 px on the long side are enough.
+
+### Answers
+
+`202 Accepted`. A resend of the same survey also returns 202, with the original values.
+
+```json
+{ "portalSurveyId": "SV-2026-000123", "erpSurveyId": "81246CDC", "status": "RECEIVED", "route": "HUMAN", "routeReason": "RCC_SIMPLE",
+  "routeNote": "RCC roof, simple shape. AI drafting is not switched on yet, so it goes to the designer queue." }
+```
+
+**Routing:**
+
+| `routeReason` | Meaning |
+| --- | --- |
+| `TIN_SHED` | Tin shed. Always goes to a designer |
+| `ROOF_NOT_SUPPORTED` | Asbestos, tiled or other roof. Goes to a designer |
+| `RCC_SIMPLE` | Plain RCC roof. Can go to AI drafting |
+| `RCC_COMPLEX` | RCC roof with a neighbour or tree, or more than one level. AI draft plus a mandatory designer review |
+
+`route` becomes `AI` for RCC roofs once AI drafting is switched on. Until then every survey goes to the designer queue (`route: "HUMAN"`).
+
+| Code | Body |
+| --- | --- |
+| 400 | `{ error, errors: [{ field, message }] }`. `field` is a path such as `roof.edges[1].lengthM` or `files` |
+| 401 | `{ error }`: bad key, signature or timestamp |
+| 409 | `{ error, portalSurveyId }`: same id, different content |
+| 413 | `{ error, slot, maxBytes }` |
+| 429 | `Retry-After` header |
+| 5xx | Retry with the same body |
+
+The portal downloads the files in the background, retrying a few times.
+
+- If a link has expired or a file cannot be read, the slot is marked failed and the site engineer gets an SMS asking for that photo.
+- The engineer can then add the photo from the phone. **Make signed links valid for at least 1 hour.**
+
+### Upload instead of a URL
+
+`POST /surveys/{erpSurveyId}/files` as `multipart/form-data`, with fields `slot` and `file`. Sign the raw multipart body.
+
+The answer is `{ slot, status: "STORED", sizeBytes, sha256 }`.
+
+## 4. API 2: status and current owner
+
+`GET /surveys/{erpSurveyId}/status`. Add `?include=history` to get the status history.
+
+```json
+{
+  "erpSurveyId": "81246CDC", "portalSurveyId": "SV-2026-000123", "status": "DESIGN_IN_PROGRESS", "route": "HUMAN",
+  "currentOwner": { "role": "DESIGNER", "name": "Designer Name" },
+  "openQuestions": 0, "customerStatus": "NOT_SENT", "designVersion": 1, "portalProjectCode": "EGS-2026-0042",
+  "updatedAt": "2026-09-16T10:40:00+05:30",
+  "history": [{ "at": "2026-09-16T09:00:00+05:30", "status": "RECEIVED", "by": "erp" }]
+}
+```
+
+**Many surveys at once:** `GET /surveys?updatedSince=<ISO time>&status=<status>&limit=100`.
+
+- The answer is `{ items: [ …same objects… ], hasMore, nextUpdatedSince }`.
+- To keep a list in sync, poll this with `updatedSince = nextUpdatedSince`.
+- Poll a single survey at most once a minute.
+
+| `status` | Meaning | `currentOwner.role` |
+| --- | --- | --- |
+| `RECEIVED` | Stored | SYSTEM |
+| `ROUTED_TO_HUMAN` | In the designer queue | DESIGN_HEAD |
+| `AI_DRAFTING` | AI is building a draft (later) | AI |
+| `WAITING_ENGINEER` | Waiting for the site engineer's answers (later) | SITE_ENGINEER |
+| `AI_DRAFT_READY` | Draft ready for review (later) | DESIGNER |
+| `DESIGN_IN_PROGRESS` | A designer is working on it | DESIGNER |
+| `DESIGN_HEAD_REVIEW` | Final check (later) | DESIGN_HEAD |
+| `SENT_TO_CUSTOMER` | With the customer | CUSTOMER |
+| `REVISION` | Customer comments being worked in | DESIGNER |
+| `APPROVED` | Approved on video call and OTP | — |
+| `FINAL_READY` | Final files ready (API 3 sent, or fetch them from `/deliverables`) | SYSTEM |
+| `CANCELLED` | Stopped | — |
+
+`customerStatus` is one of `NOT_SENT`, `SENT`, `COMMENTS_PENDING`, `MEETING_BOOKED`, `APPROVED`. An unknown survey returns `404`.
+
+## 5. API 3: final files (webhook to the ERP)
+
+The admin enters your webhook URL in the portal. When the customer approves, the portal sends:
+
+```json
+{
+  "event": "design.final_ready", "eventId": "evt_…", "sentAt": "2026-09-20T18:05:00+05:30",
+  "erpSurveyId": "81246CDC", "portalSurveyId": "SV-2026-000123", "designVersion": 3,
+  "approval": { "approvedAt": "2026-09-20T17:40:00+05:30", "recordHash": "sha256:…" },
+  "summary": { "capacityKwp": 3.24, "panelCount": 6, "annualGenerationKwh": 4210, "structure": "…" },
+  "files": [
+    { "kind": "CUSTOMER_REPORT_PDF", "fileName": "EGS-2026-0042-design-v3.pdf", "mimeType": "application/pdf", "sizeBytes": 1234567, "sha256": "…", "downloadUrl": "https://…" },
+    { "kind": "SLD", "fileName": "…-sld-v3.svg", "mimeType": "image/svg+xml", "…": "…" },
+    { "kind": "BOM", "fileName": "…-bom-v3.csv", "mimeType": "text/csv", "…": "…" },
+    { "kind": "ENGINEERING_JSON", "fileName": "…-engineering-v3.json", "mimeType": "application/json", "…": "…" }
+  ]
+}
+```
+
+**The files:**
+- `CUSTOMER_REPORT_PDF`: the full design report, including the electrical pages (string plan, SLD, earthing and BOM).
+- `SLD`: the single-line diagram on its own, as SVG.
+- `BOM`: the indicative bill of materials, as CSV.
+- `ENGINEERING_JSON`: the module, inverter, strings, kWp and BOM as data.
+
+**What your webhook must do:**
+- Check `X-Timestamp` and `X-Signature`.
+- Answer `2xx` within **10 seconds**, then download the files.
+- Check each file's `sha256`.
+- **Ignore a repeated `eventId`.** The same event can arrive twice.
+
+**Links and retries:**
+- Download links work for **24 hours**. Get fresh ones with `GET /surveys/{erpSurveyId}/deliverables`, which returns the same body without `event`.
+- If you do not answer `2xx`, the portal retries after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h.
+- After the last retry the delivery is marked failed and shown to the admin, who can resend it.
+
+**Optional status events:** the admin can switch on `survey.status_changed`. It is sent on every status change, with the API 2 body plus `event`, `eventId` and `sentAt`. With it switched on, you do not need to poll.
+
+## 6. Cancel
+
+`POST /surveys/{erpSurveyId}/cancel` with an optional body `{ "reason": "Customer dropped" }`.
+
+- The answer is the API 2 body with `status: "CANCELLED"`.
+- An approved survey cannot be cancelled. It returns `409`.
+
+## 7. Checklist for the ERP vendor
+
+- [ ] Convert feet to metres. Send `null`, never `0`, for things that do not exist.
+- [ ] Sign every request. Keep the server clock in sync (NTP).
+- [ ] Give https download links that stay valid for at least 1 hour, with `sha256`.
+- [ ] Store `portalSurveyId` against each survey.
+- [ ] Show status and owner using API 2 (or status events).
+- [ ] Webhook: check the signature, ignore repeated `eventId`s, answer 2xx within 10 s, download the files and verify each `sha256`.

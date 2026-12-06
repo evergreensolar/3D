@@ -1,0 +1,131 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db";
+import { requireTeamUser } from "@/lib/auth/session";
+import { assignableDesigners } from "@/lib/scope";
+import { Chip, rv } from "@/components/ui/kit";
+import type { SurveyPayload } from "@/lib/erp/schema";
+import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
+import { slotViews } from "@/lib/erp/view";
+import { formatIST } from "@/lib/time";
+import { SurveyActions } from "./SurveyActions";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Survey" };
+
+const fmt = (d: Date) => formatIST(d, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const m = (v: number | null | undefined) => (v == null ? "—" : `${v} m`);
+
+export default async function SurveyPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireTeamUser();
+  const s = await db.surveyRequest.findUnique({
+    where: { id: (await params).id },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, erpClient: { select: { name: true } } },
+  });
+  if (!s) notFound();
+  const p = s.payload as unknown as SurveyPayload;
+  const [slots, designers] = await Promise.all([slotViews(p, s.files), user.role === "SALES" ? Promise.resolve([]) : assignableDesigners(user)]);
+  const missing = slots.filter((x) => x.required && x.state !== "stored" && x.state !== "downloading").length;
+  const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
+  const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
+  return (
+    <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Surveys</Link>
+      <div {...rv(0)} className="reveal mt-2 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="eyebrow">{s.code} · ERP {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : ""}</p>
+          <h1 className="mt-1 flex flex-wrap items-center gap-2 text-3xl font-bold tracking-tight text-ink">{s.customerName} <Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip></h1>
+          <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
+          <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
+        </div>
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!!s.engineer?.phone} />
+      </div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_340px]">
+        <div className="space-y-4">
+          <section {...rv(1)} className="reveal card p-5">
+            <h2 className="font-bold text-ink">Roof and system</h2>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+              {[
+                ["Roof", p.roof.type.replace(/_/g, " ")], ["Floors", `${p.roof.floors} × ${m(p.roof.floorHeightM)}`], ["Parapet", p.roof.parapetHeightM == null ? "None" : m(p.roof.parapetHeightM)],
+                ["Slope", `${p.roof.slopeDeg}°`], ["North bearing", `${p.roof.northBearingDeg}°`], ["System", `${p.system.capacityKw} kW ${p.system.type.replace(/_/g, "-").toLowerCase()}`],
+                ["Structure", p.system.structureRequired.toLowerCase()], ["Levels", p.roof.multiLevel ? "More than one" : "One"],
+                ["Earthing", p.electrical.earthingSurface.toLowerCase()], ["Lightning arrester", p.electrical.lightningArrester.toLowerCase()], ["DB to roof", m(p.electrical.dbToRoofDistanceM)],
+                ["Surveyed", s.completedAt ? fmt(s.completedAt) : "—"],
+              ].map(([k, v]) => <div key={k}><dt className="text-[11px] text-muted">{k}</dt><dd className="font-semibold text-ink">{v}</dd></div>)}
+            </dl>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <h3 className="text-xs font-semibold text-muted uppercase">Edges</h3>
+                {p.roof.edges.length ? <p className="mt-1 text-sm">{p.roof.edges.map((e) => `${e.label} ${e.lengthM} m`).join(" · ")}</p> : <p className="mt-1 text-sm text-muted">Not in the form — see the sketch.</p>}
+                {p.roof.diagonals.length > 0 && <p className="text-xs text-muted">Diagonals: {p.roof.diagonals.map((d) => `${d.from}→${d.to} ${d.lengthM} m`).join(" · ")}</p>}
+              </div>
+              <div>
+                <h3 className="text-xs font-semibold text-muted uppercase">Obstacles ({p.obstacles.length})</h3>
+                <ul className="mt-1 space-y-0.5 text-sm">
+                  {p.obstacles.map((o, i) => (
+                    <li key={i}>{i + 1}. {o.name} <span className="text-muted">({o.kind.toLowerCase()})</span> {o.widthM}×{o.depthM} m, h {o.heightM} m{" "}
+                      <span className={o.heightSource === "MEASURED" || o.heightSource === "MARKER_PHOTO" ? "text-money-600" : "text-alert-600"}>· {o.heightSource.replace(/_/g, " ").toLowerCase()}</span>
+                      {o.distanceFromCornerM && <span className="text-xs text-muted"> · from {o.distanceFromCornerM.corner}: {o.distanceFromCornerM.alongEdgeM} m along, {o.distanceFromCornerM.inwardM} m in</span>}
+                    </li>
+                  ))}
+                  {!p.obstacles.length && <li className="text-muted">None</li>}
+                </ul>
+              </div>
+            </div>
+          </section>
+
+          <section {...rv(2)} className="reveal card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-ink">Photos and files</h2>
+              <Chip tone={missing ? "alert" : "money"}>{missing ? `${missing} required missing` : "All required files in"}</Chip>
+            </div>
+            <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {slots.map((f) => (
+                <li key={f.slot} className="overflow-hidden rounded-xl ring-1 ring-black/5">
+                  {f.url && f.mimeType?.startsWith("image/") ? <a href={f.url} target="_blank" rel="noreferrer"><img src={f.url} alt={f.label} className="aspect-[4/3] w-full bg-canvas object-cover" /></a>
+                    : f.url && f.mimeType?.startsWith("video/") ? <video src={f.url} controls preload="metadata" className="aspect-[4/3] w-full bg-black" />
+                    : f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="grid aspect-[4/3] place-items-center bg-canvas text-xs font-semibold text-brand-600">Open file</a>
+                    : <div className="grid aspect-[4/3] place-items-center bg-canvas text-[11px] text-muted">{f.state === "downloading" ? "Downloading…" : f.state === "awaiting" ? "Waiting for upload" : f.state === "failed" ? "Download failed" : "Not sent"}</div>}
+                  <div className="p-2">
+                    <div className="text-xs font-semibold text-ink">{f.label}{!f.required && <span className="font-normal text-muted"> · optional</span>}</div>
+                    {f.error && <div className="text-[11px] text-alert-600">{f.error}</div>}
+                    {f.by?.startsWith("engineer") && <div className="text-[11px] text-muted">From the engineer&apos;s phone</div>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+
+        <aside className="space-y-4">
+          <section {...rv(3)} className="reveal card p-5 text-sm">
+            <h2 className="font-bold text-ink">People</h2>
+            <p className="mt-2"><span className="text-muted">Site engineer:</span> {s.engineer ? `${s.engineer.name} (${s.engineer.phone ?? "no mobile"})` : "—"}</p>
+            <p><span className="text-muted">Project:</span> {s.project ? <Link className="font-semibold text-brand-600" href={`/team/projects/${s.project.id}`}>{s.project.code}</Link> : "Not started"}{s.project?.designer ? ` · ${s.project.designer.name}` : ""}</p>
+            {s.cancelledReason && <p className="mt-1 text-alert-600">Cancelled: {s.cancelledReason}</p>}
+            {deliverables?.files && <p className="mt-2"><span className="text-muted">Final files:</span> {deliverables.files.map((f) => f.kind).join(", ")}</p>}
+          </section>
+          <section {...rv(4)} className="reveal card p-5">
+            <h2 className="font-bold text-ink">History</h2>
+            <ol className="mt-2 space-y-1.5 text-xs">
+              {s.events.map((e) => (
+                <li key={e.id}><span className="text-muted">{fmt(e.createdAt)}</span> · <b>{SURVEY_STATUS_LABEL[e.status]}</b>{e.note ? ` — ${e.note}` : ""} <span className="text-muted">({e.by.startsWith("user:") ? "team" : e.by})</span></li>
+              ))}
+            </ol>
+          </section>
+          {s.deliveries.length > 0 && (
+            <section {...rv(5)} className="reveal card p-5">
+              <h2 className="font-bold text-ink">Sent to the ERP</h2>
+              <ul className="mt-2 space-y-1.5 text-xs">
+                {s.deliveries.map((d) => (
+                  <li key={d.id}><b>{d.event}</b> · <Chip tone={d.status === "DELIVERED" ? "money" : d.status === "FAILED" ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip> · {d.attempts} tries{d.lastStatus ? ` · HTTP ${d.lastStatus}` : ""}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </div>
+    </main>
+  );
+}

@@ -60,6 +60,9 @@ export async function customerVersion(projectId: string) {
 
 export async function logEvent(projectId: string, type: string, actor: string, data?: object) {
   await db.projectEvent.create({ data: { projectId, type, actor, data: data as never } });
+  // A survey from the ERP follows its project's status. The project row may be updated just after the
+  // event, so check a moment later (the scheduler also re-checks every minute).
+  setTimeout(() => { import("@/lib/erp/service").then((m) => m.syncSurveys(projectId)).catch(() => {}); }, 1500);
 }
 
 /** Human sentence + tone for an activity-feed event. */

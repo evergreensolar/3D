@@ -46,6 +46,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       versions: { orderBy: { number: "desc" }, include: { uploadedBy: { select: { name: true } } } },
       events: { orderBy: { createdAt: "desc" }, take: 12 },
       notifications: { orderBy: { createdAt: "desc" }, take: 10 },
+      surveys: { select: { id: true, code: true } },
     },
   });
   if (!p) notFound();
@@ -108,6 +109,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       />
       <div {...rv(4)} className="reveal mt-5 flex flex-wrap items-center gap-2">
         <span className={`chip ${STATUS_STYLE[p.status]}`}><i className="h-1.5 w-1.5 rounded-full bg-current" />{STATUS_LABEL[p.status]}</span>
+        {p.surveys[0] && <Link href={`/team/surveys/${p.surveys[0].id}`} className="chip bg-white text-brand-600 ring-slate-200"><Icon name="clipboard" className="h-3.5 w-3.5" />Survey {p.surveys[0].code} — photos &amp; sketch</Link>}
         <span className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
         {canEdit && <Link href={`/team/projects/${p.id}/design`} className="btn-secondary"><Icon name="ruler" className="h-4 w-4" />Design Studio</Link>}
         {canEdit && latest && <Link href={`/team/projects/${p.id}/panels`} className="btn-secondary"><Icon name="panel" className="h-4 w-4" />Tag panels</Link>}

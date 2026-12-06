@@ -13,6 +13,24 @@ export interface Rendered {
   params: string[];
 }
 
+/** Staff messages (site engineers). Not customer-facing, so they address the person by name. */
+export const staffTemplates = {
+  engineerOtp(v: { name: string; code: string; minutes: number }): Rendered {
+    return {
+      subject: "Evergreen Solar sign-in code",
+      text: `Dear ${v.name}, ${v.code} is your Evergreen Solar field sign-in code. It is valid for ${v.minutes} minutes. Do not share it. ${SIGN}`,
+      params: [v.name, v.code, String(v.minutes)],
+    };
+  },
+  surveyAssigned(v: { name: string; code: string; customer: string; missing: number; link: string }): Rendered {
+    return {
+      subject: `Survey ${v.code}: ${v.missing} photo${v.missing === 1 ? "" : "s"} still needed`,
+      text: `Dear ${v.name}, survey ${v.code} (${v.customer}) still needs ${v.missing} photo${v.missing === 1 ? "" : "s"} or file${v.missing === 1 ? "" : "s"}. Open: ${v.link} ${SIGN}`,
+      params: [v.name, v.code, v.customer, String(v.missing), v.link],
+    };
+  },
+};
+
 export const templates = {
   otp(c: Customer, v: { code: string; minutes: number }): Rendered {
     const who = addressCustomer(c);

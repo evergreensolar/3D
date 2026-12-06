@@ -3,15 +3,27 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
+import { normaliseMobile } from "@/lib/validation";
+import { randomUUID } from "node:crypto";
 
 /** Admin: add a team member (designers get the default Mon–Sat 11:00–19:00 hours). */
 export async function POST(req: Request) {
   const user = await getTeamUser();
   if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can add team members" }, { status: 403 });
+  const raw = await req.json().catch(() => ({}));
+  if (raw?.role === "SITE_ENGINEER") {
+    // site engineers sign in with mobile + OTP: no email or password
+    const e = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().max(20) }).safeParse(raw);
+    const mobile = e.success ? normaliseMobile(e.data.phone) : null;
+    if (!e.success || !mobile) return NextResponse.json({ error: "Enter the name and a valid 10-digit mobile number" }, { status: 400 });
+    if (await db.user.count({ where: { phone: mobile, role: "SITE_ENGINEER" } })) return NextResponse.json({ error: "A site engineer with this mobile already exists" }, { status: 409 });
+    const u = await db.user.create({ data: { name: e.data.name, phone: mobile, role: "SITE_ENGINEER", email: `engineer.${mobile.replace(/\D/g, "")}.${randomUUID().slice(0, 6)}@field.invalid`, passwordHash: "!otp-only" } });
+    return NextResponse.json({ ok: true, id: u.id });
+  }
   const p = z.object({
     name: z.string().trim().min(2).max(100), email: z.string().trim().toLowerCase().email(), phone: z.string().max(20).optional(),
     role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES"]), password: z.string().min(8).max(100), headId: z.string().max(40).nullish(),
-  }).safeParse(await req.json().catch(() => ({})));
+  }).safeParse(raw);
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid details" }, { status: 400 });
   if (await db.user.findUnique({ where: { email: p.data.email } })) return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });
   const headId = p.data.role === "DESIGNER" && p.data.headId ? p.data.headId : null;

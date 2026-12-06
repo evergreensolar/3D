@@ -8,6 +8,7 @@ export async function login(_: unknown, form: FormData) {
   const email = String(form.get("email") || "").trim().toLowerCase();
   const password = String(form.get("password") || "");
   const user = await db.user.findUnique({ where: { email } });
+  if (user?.role === "SITE_ENGINEER") return { error: "Site engineers sign in with their mobile number at /field" };
   if (!user || !user.active || !(await verifyPassword(password, user.passwordHash))) {
     return { error: "Wrong email or password" };
   }

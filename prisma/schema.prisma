@@ -19,6 +19,7 @@ enum Role {
   DESIGNER
   SALES
   DESIGN_HEAD // CTO / design head: designer + manages the equipment list and structure library
+  SITE_ENGINEER // does site surveys; signs in with mobile + OTP and sees only the surveys assigned to them (/field)
 }
 
 model User {
@@ -32,6 +33,8 @@ model User {
   // [P2] booking settings
   slotMinutes  Int      @default(30)
   // Designers belong to a design head's team (null = no team / not a designer)
+  // Site engineers: the ERP's user id (matched when the ERP pushes a survey)
+  erpUserId    String?  @unique
   headId       String?
   head         User?    @relation("TeamHead", fields: [headId], references: [id], onDelete: SetNull)
   members      User[]   @relation("TeamHead")
@@ -46,6 +49,7 @@ model User {
   meetings         Meeting[]
   comments         Comment[]
   resolvedComments Comment[]        @relation("CommentResolvedBy")
+  surveys          SurveyRequest[]  @relation("SurveyEngineer")
 
   @@index([headId])
 }
@@ -116,6 +120,7 @@ model Project {
   meetings      Meeting[]
   notifications Notification[]
   approvals     Approval[]
+  surveys       SurveyRequest[]
 
   @@index([status])
   @@index([designerId])
@@ -434,4 +439,183 @@ model Equipment {
   updatedAt DateTime @updatedAt
 
   @@index([kind, active])
+}
+
+// ---------------------------------------------------------------- site surveys from the ERP (docs/erp-api.md)
+
+/** An ERP system allowed to call /api/erp/v1. One API key + one shared signing secret each. */
+model ErpClient {
+  id            String   @id @default(cuid())
+  name          String
+  // SHA-256 of the API key (the key itself is shown once when created / rotated)
+  apiKeyHash    String   @unique
+  apiKeyPrefix  String   // first characters, to recognise the key in the admin list
+  // HMAC secret for X-Signature, both directions. Must be stored readable: the portal signs with it.
+  signingSecret String
+  // API 3: where design.final_ready (and optionally survey.status_changed) is POSTed
+  webhookUrl    String?  @db.Text
+  statusEvents  Boolean  @default(false)
+  active        Boolean  @default(true)
+  lastUsedAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  surveys    SurveyRequest[]
+  deliveries ErpDelivery[]
+}
+
+enum SurveyStatus {
+  RECEIVED
+  ROUTED_TO_HUMAN
+  AI_DRAFTING
+  WAITING_ENGINEER
+  AI_DRAFT_READY
+  DESIGN_IN_PROGRESS
+  DESIGN_HEAD_REVIEW
+  SENT_TO_CUSTOMER
+  REVISION
+  APPROVED
+  FINAL_READY
+  CANCELLED
+}
+
+enum SurveyRoute {
+  AI
+  HUMAN
+}
+
+model SurveyRequest {
+  id            String        @id @default(cuid())
+  code          String        @unique // SV-2026-000123 (portalSurveyId)
+  erpClientId   String?
+  erpClient     ErpClient?    @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
+  erpSurveyId   String        @unique
+  erpProjectId  String?
+  // The API 1 body as received (metres), and its hash for idempotency
+  payload       Json
+  payloadHash   String
+  status        SurveyStatus  @default(RECEIVED)
+  route         SurveyRoute
+  routeReason   String        // TIN_SHED, ROOF_NOT_SUPPORTED, RCC_SIMPLE, RCC_COMPLEX …
+  routeNote     String        @db.Text
+  // The rules allow the AI path (RCC). Until AI drafting is switched on these go to the designer queue.
+  aiEligible    Boolean       @default(false)
+  mandatoryReview Boolean     @default(false)
+
+  customerName  String
+  customerMobile String
+  address       String        @db.Text
+  latitude      Float
+  longitude     Float
+  roofType      String
+  capacityKw    Float
+
+  engineerId    String?
+  engineer      User?         @relation("SurveyEngineer", fields: [engineerId], references: [id], onDelete: SetNull)
+  // The project made from this survey when a designer picks it up
+  projectId     String?       @unique
+  project       Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  completedAt   DateTime?
+  cancelledReason String?     @db.Text
+  // Final files for the ERP once the customer approves: { version, approvedAt, recordHash, summary, files: [{ kind, fileName, mimeType, sizeBytes, sha256, key }] }
+  deliverables  Json?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  files      SurveyFile[]
+  events     SurveyEvent[]
+  deliveries ErpDelivery[]
+
+  @@index([status, updatedAt])
+  @@index([updatedAt])
+  @@index([engineerId])
+}
+
+enum SurveyFileStatus {
+  PENDING   // waiting to be downloaded from the ERP's URL
+  AWAITING  // no URL given: waiting for a multipart upload (or the engineer's phone)
+  STORED
+  FAILED
+}
+
+model SurveyFile {
+  id         String           @id @default(cuid())
+  surveyId   String
+  survey     SurveyRequest    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  slot       String           // ROOF_CORNER_1, HORIZON_SOUTH, SKETCH, OBSTACLE_1 …
+  type       String           // PHOTO | SKETCH | VIDEO | DOCUMENT
+  sourceUrl  String?          @db.Text
+  mimeType   String
+  sizeBytes  Int              @default(0)
+  sha256     String?          // as declared by the sender (checked after download)
+  status     SurveyFileStatus @default(PENDING)
+  storageKey String?
+  storedSha256 String?
+  storedBytes Int?
+  attempts   Int              @default(0)
+  error      String?          @db.Text
+  // "erp" | "engineer:<userId>"
+  uploadedBy String           @default("erp")
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([surveyId, slot])
+  @@index([status])
+}
+
+model SurveyEvent {
+  id        String        @id @default(cuid())
+  surveyId  String
+  survey    SurveyRequest @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  status    SurveyStatus
+  by        String        // "erp", "system", "user:<id>", "customer"
+  note      String?       @db.Text
+  createdAt DateTime      @default(now())
+
+  @@index([surveyId, createdAt])
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+/** API 3 webhook calls to the ERP, retried 1 min → 24 h. */
+model ErpDelivery {
+  id           String         @id @default(cuid())
+  eventId      String         @unique
+  event        String         // design.final_ready | survey.status_changed
+  erpClientId  String
+  erpClient    ErpClient      @relation(fields: [erpClientId], references: [id], onDelete: Cascade)
+  surveyId     String
+  survey       SurveyRequest  @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  payload      Json
+  status       DeliveryStatus @default(PENDING)
+  attempts     Int            @default(0)
+  lastStatus   Int?
+  lastResponse String?        @db.Text
+  nextRetryAt  DateTime?      @default(now())
+  deliveredAt  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([status, nextRetryAt])
+  @@index([surveyId])
+}
+
+/** One-time codes for site engineers' mobile sign-in (customers use OtpChallenge). */
+model StaffOtp {
+  id         String    @id @default(cuid())
+  userId     String
+  mobile     String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }

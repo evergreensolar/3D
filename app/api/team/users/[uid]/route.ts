@@ -16,6 +16,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ uid: s
   if (uid === user.id && (p.data.active === false || (p.data.role && p.data.role !== "ADMIN" && user.role === "ADMIN"))) {
     return NextResponse.json({ error: "You cannot deactivate or demote yourself" }, { status: 400 });
   }
+  if (p.data.role || p.data.password) {
+    const target = await db.user.findUnique({ where: { id: uid }, select: { role: true } });
+    if (target?.role === "SITE_ENGINEER") return NextResponse.json({ error: "Site engineers sign in with mobile + OTP; their role and password cannot be changed" }, { status: 400 });
+  }
   if (user.role === "ADMIN" && p.data.headId && !(await db.user.count({ where: { id: p.data.headId, role: "DESIGN_HEAD" } }))) {
     return NextResponse.json({ error: "Not a design head" }, { status: 400 });
   }

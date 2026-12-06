@@ -1,0 +1,56 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+export function SurveyActions(p: {
+  id: string; role: string; closed: boolean; projectId: string | null; projectCode: string | null; designers: { id: string; name: string }[]; meId: string;
+  missing: number; hasFailed: boolean; hasEngineer: boolean;
+}) {
+  const router = useRouter();
+  const [designer, setDesigner] = useState(p.designers.some((d) => d.id === p.meId) ? p.meId : (p.designers[0]?.id ?? ""));
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function act(body: Record<string, unknown>, done?: (j: Record<string, unknown>) => void) {
+    setBusy(true); setMsg(null);
+    const r = await fetch(`/api/team/surveys/${p.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) { setMsg({ ok: false, text: j.error ?? "Could not do that" }); return; }
+    if (done) done(j); else router.refresh();
+  }
+
+  const canDesign = p.role !== "SALES" && !p.closed && !p.projectId;
+  return (
+    <div className="card w-full max-w-sm space-y-3 p-4 text-sm">
+      {p.projectId ? (
+        <a className="btn-primary w-full" href={`/team/projects/${p.projectId}`}>Open project {p.projectCode}</a>
+      ) : canDesign ? (
+        <>
+          <div className="flex gap-2">
+            {p.designers.length > 1 && (
+              <select className="input" value={designer} onChange={(e) => setDesigner(e.target.value)} aria-label="Designer">
+                {p.designers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            )}
+            <button className="btn-primary shrink-0" disabled={busy} onClick={() => act({ action: "start", designerId: designer || undefined }, (j) => router.push(`/team/projects/${j.projectId}`))}>Start design</button>
+          </div>
+          <p className="text-[11px] text-muted">Creates the project with the customer&apos;s name, mobile, address and location. Then upload the model or design it in the Studio.</p>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act({ action: "link", projectCode: code }); }}>
+            <input className="input" placeholder="or link project EGS-2026-…" value={code} onChange={(e) => setCode(e.target.value)} />
+            <button className="btn-secondary shrink-0" disabled={busy || code.length < 3}>Link</button>
+          </form>
+        </>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {p.hasFailed && !p.closed && <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "retry" })}>Retry failed downloads</button>}
+        {p.missing > 0 && p.hasEngineer && !p.closed && <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "notify" }, () => { setMsg({ ok: true, text: "SMS sent to the engineer" }); router.refresh(); })}>Ask engineer for {p.missing} missing</button>}
+        {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && !p.closed && (
+          <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this survey being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel survey</button>
+        )}
+      </div>
+      {msg && <p className={`text-xs font-semibold ${msg.ok ? "text-money-600" : "text-alert-600"}`}>{msg.text}</p>}
+    </div>
+  );
+}

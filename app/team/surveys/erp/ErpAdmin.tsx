@@ -1,0 +1,109 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Chip } from "@/components/ui/kit";
+
+interface Client { id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number }
+interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
+
+function Secret({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <div className="text-[11px] font-semibold text-muted uppercase">{label}</div>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-lg bg-white px-2 py-1.5 text-xs ring-1 ring-black/10">{value}</code>
+        <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => navigator.clipboard?.writeText(value)}>Copy</button>
+      </div>
+    </div>
+  );
+}
+
+export function ErpAdmin({ baseUrl, clients, deliveries }: { baseUrl: string; clients: Client[]; deliveries: Delivery[] }) {
+  const router = useRouter();
+  const [shown, setShown] = useState<{ title: string; apiKey?: string; signingSecret?: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function call(url: string, method: string, body: unknown) {
+    setBusy(true); setErr(null);
+    const r = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) { setErr(j.error ?? "Could not save"); return null; }
+    router.refresh();
+    return j;
+  }
+
+  return (
+    <div className="space-y-4">
+      {shown && (
+        <div className="rounded-2xl bg-sun-50 p-4 ring-1 ring-sun-100">
+          <p className="text-sm font-semibold text-sun-600">{shown.title} — copy now. It is not shown again.</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {shown.apiKey && <Secret label="API key (Authorization: Bearer …)" value={shown.apiKey} />}
+            {shown.signingSecret && <Secret label="Signing secret (X-Signature HMAC)" value={shown.signingSecret} />}
+          </div>
+          <button className="btn-ghost mt-2 px-2 py-1 text-xs" onClick={() => setShown(null)}>I have saved them</button>
+        </div>
+      )}
+      {err && <p className="rounded-lg bg-alert-50 p-2 text-sm text-alert-600">{err}</p>}
+
+      {clients.map((c) => (
+        <form key={c.id} className="card space-y-3 p-5" onSubmit={async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on" });
+        }}>
+          <div className="flex flex-wrap items-center gap-2">
+            <input name="name" defaultValue={c.name} className="input w-auto font-semibold" />
+            <Chip tone={c.active ? "money" : "neutral"}>{c.active ? "Active" : "Disabled"}</Chip>
+            <span className="text-xs text-muted">Key {c.prefix}… · {c.surveys} surveys · last call {c.lastUsed}</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+            <label><span className="label">Webhook URL (API 3 — final files)</span><input name="webhookUrl" defaultValue={c.webhookUrl} placeholder="https://erp.example.com/hooks/evergreen" className="input" /></label>
+            <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="statusEvents" defaultChecked={c.statusEvents} className="h-4 w-4 accent-brand-600" />Also send status changes</label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary" disabled={busy}>Save</button>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={async () => { if (confirm("Issue a new API key? The old key stops working at once.")) { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { rotate: "key" }); if (j) setShown({ title: `New API key for ${c.name}`, apiKey: j.apiKey }); } }}>New API key</button>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={async () => { if (confirm("Issue a new signing secret? Both sides must switch to it together.")) { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { rotate: "secret" }); if (j) setShown({ title: `New signing secret for ${c.name}`, signingSecret: j.signingSecret }); } }}>New signing secret</button>
+            <button type="button" className="btn-ghost text-alert-600" disabled={busy} onClick={() => call(`/api/team/erp-clients/${c.id}`, "PATCH", { active: !c.active })}>{c.active ? "Disable" : "Enable"}</button>
+          </div>
+        </form>
+      ))}
+
+      <form className="card flex flex-wrap items-end gap-2 p-5" onSubmit={async (e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        const j = await call("/api/team/erp-clients", "POST", { name: f.get("name"), webhookUrl: f.get("webhookUrl") });
+        if (j) { setShown({ title: "New ERP connection", apiKey: j.apiKey, signingSecret: j.signingSecret }); e.currentTarget?.reset(); }
+      }}>
+        <label className="min-w-48 flex-1"><span className="label">{clients.length ? "Add another ERP" : "Connect the ERP"}</span><input name="name" required minLength={2} placeholder="ERP name" className="input" /></label>
+        <label className="min-w-64 flex-[2]"><span className="label">Webhook URL (can be added later)</span><input name="webhookUrl" placeholder="https://…" className="input" /></label>
+        <button className="btn-primary" disabled={busy}>Create key</button>
+      </form>
+      <p className="text-xs text-muted">API base: <code>{baseUrl}</code></p>
+
+      <section className="card overflow-x-auto p-5">
+        <h2 className="font-bold text-ink">Webhook calls to the ERP</h2>
+        <table className="mt-2 w-full min-w-[640px] text-xs">
+          <thead><tr className="text-left text-muted"><th className="py-1">When</th><th>Survey</th><th>Event</th><th>Status</th><th>Tries</th><th>Last answer</th><th /></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {deliveries.length === 0 && <tr><td colSpan={7} className="py-4 text-center text-muted">Nothing sent yet.</td></tr>}
+            {deliveries.map((d) => (
+              <tr key={d.id}>
+                <td className="py-1.5">{d.at}</td>
+                <td><a className="text-brand-600" href={`/team/surveys/${d.surveyId}`}>{d.surveyCode}</a></td>
+                <td>{d.event}</td>
+                <td><Chip tone={d.status === "DELIVERED" ? "money" : d.status === "FAILED" ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip>{d.next && <div className="text-muted">next {d.next}</div>}</td>
+                <td>{d.attempts}</td>
+                <td className="max-w-[260px] truncate" title={d.lastResponse ?? ""}>{d.lastStatus ? `HTTP ${d.lastStatus} ` : ""}{d.lastResponse}</td>
+                <td>{d.status !== "DELIVERED" && <button className="btn-ghost px-2 py-0.5 text-xs" disabled={busy} onClick={() => call(`/api/team/erp-deliveries/${d.id}`, "POST", {})}>Send now</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}

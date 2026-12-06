@@ -19,6 +19,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   const items: NavItem[] = [
     { href: "/team", label: "Home", icon: "home" },
     { href: "/team/projects", label: "Projects", icon: "folder" },
+    { href: "/team/surveys", label: "Surveys", icon: "clipboard" },
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),

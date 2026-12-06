@@ -1,0 +1,34 @@
+// Admin: ERP connections (API key, signing secret, webhook) and the webhook calls sent to the ERP.
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { requireTeamUser } from "@/lib/auth/session";
+import { env } from "@/lib/env";
+import { PageHeader, rv } from "@/components/ui/kit";
+import { formatIST } from "@/lib/time";
+import { ErpAdmin } from "./ErpAdmin";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "ERP connection" };
+
+export default async function ErpPage() {
+  await requireTeamUser(["ADMIN"]);
+  const [clients, deliveries] = await Promise.all([
+    db.erpClient.findMany({ orderBy: { createdAt: "asc" }, include: { _count: { select: { surveys: true } } } }),
+    db.erpDelivery.findMany({ orderBy: { createdAt: "desc" }, take: 50, include: { survey: { select: { id: true, code: true } } } }),
+  ]);
+  const fmt = (d: Date | null) => (d ? formatIST(d, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—");
+  return (
+    <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Surveys</Link>
+      <PageHeader eyebrow={["Surveys", "Admin", "ERP link"]} title="ERP connection"
+        sentence={<>The ERP pushes surveys to <code className="rounded bg-canvas px-1">{env.appUrl}/api/erp/v1/surveys</code>, asks for status, and gets the final files on its webhook when the customer approves. Give the vendor the API key, the signing secret and <b>docs/erp-api.md</b>.</>} />
+      <div {...rv(4)} className="reveal mt-8">
+        <ErpAdmin
+          baseUrl={`${env.appUrl}/api/erp/v1`}
+          clients={clients.map((c) => ({ id: c.id, name: c.name, prefix: c.apiKeyPrefix, webhookUrl: c.webhookUrl ?? "", statusEvents: c.statusEvents, active: c.active, lastUsed: fmt(c.lastUsedAt), surveys: c._count.surveys }))}
+          deliveries={deliveries.map((d) => ({ id: d.id, event: d.event, status: d.status, attempts: d.attempts, lastStatus: d.lastStatus, lastResponse: d.lastResponse?.slice(0, 200) ?? null, next: d.status === "PENDING" ? fmt(d.nextRetryAt) : null, at: fmt(d.createdAt), surveyId: d.survey.id, surveyCode: d.survey.code }))}
+        />
+      </div>
+    </main>
+  );
+}
