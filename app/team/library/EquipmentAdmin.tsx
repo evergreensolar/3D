@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { Chip } from "@/components/ui/kit";
-import { parsePvsyst } from "@/lib/engineering/pvsyst";
+import { BulkImport, type KindItem } from "./BulkImport";
 
 type Kind = "module" | "inverter";
 type Spec = ModuleSpec | InverterSpec;
@@ -34,7 +34,7 @@ const BLANK: Record<Kind, Record<string, unknown>> = {
   inverter: { make: "", model: "", phase: 1, acKw: 5, maxAcA: 22.7, maxDcV: 550, mpptMinV: 80, mpptMaxV: 550, startV: 100, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 97.6, maxDcKw: 7 },
 };
 
-export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] }) {
+export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem[]; all: KindItem[] }) {
   const router = useRouter();
   const [edit, setEdit] = useState<{ id: string | null; v: Record<string, unknown> } | null>(null);
   const [q, setQ] = useState("");
@@ -42,21 +42,6 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [check, setCheck] = useState<{ missing: string[]; guessed: string[] } | null>(null);
 
-  async function importFile(f: File | null) {
-    if (!f) return;
-    setMsg(null); setCheck(null);
-    try {
-      const buf = await f.arrayBuffer();
-      const text = new TextDecoder("windows-1252").decode(buf);
-      const p = parsePvsyst(text, f.name);
-      if (p.kind !== kind) { setMsg({ ok: false, text: `This is ${p.kind === "module" ? "a module (.PAN)" : "an inverter (.OND)"} file — open the ${p.kind === "module" ? "Modules" : "Inverters"} tab to import it.` }); return; }
-      const clean = Object.fromEntries(Object.entries(p.spec).filter(([, v]) => v !== undefined));
-      const existing = items.find((i) => i.make.toLowerCase() === String(clean.make ?? "").toLowerCase() && i.model.toLowerCase() === String(clean.model ?? "").toLowerCase());
-      setEdit({ id: existing?.id ?? null, v: { ...BLANK[kind], ...(existing ? (existing.spec as unknown as Record<string, unknown>) : {}), ...clean } });
-      setCheck({ missing: p.missing, guessed: p.guessed });
-      setMsg({ ok: true, text: `Read ${f.name}${existing ? " — updates the existing entry" : ""}. Check the values, then Save.` });
-    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
-  }
   const list = items.filter((i) => !q || `${i.make} ${i.model}`.toLowerCase().includes(q.toLowerCase()));
 
   async function save() {
@@ -95,10 +80,12 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
         <div className="flex flex-wrap items-center gap-2">
           <input className="input max-w-xs" placeholder={`Search ${kind}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
           <span className="text-xs text-muted">{items.filter((i) => i.active).length} in use · {items.length} total</span>
-          <label className="btn-secondary ml-auto cursor-pointer">
-            Import {kind === "module" ? ".PAN" : ".OND"} file
-            <input type="file" className="hidden" accept={kind === "module" ? ".pan,.PAN" : ".ond,.OND"} onChange={(e) => { importFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
-          </label>
+          <span className="ml-auto" />
+          <BulkImport all={all} onEdit={(k, spec, chk) => {
+            if (k !== kind) { setMsg({ ok: false, text: `That is ${k === "module" ? "a module" : "an inverter"} — open the ${k === "module" ? "Modules" : "Inverters"} tab to edit it there, or import it from this list.` }); return; }
+            const ex = items.find((i) => i.make.toLowerCase() === String(spec.make ?? "").toLowerCase() && i.model.toLowerCase() === String(spec.model ?? "").toLowerCase());
+            setEdit({ id: ex?.id ?? null, v: { ...BLANK[kind], ...spec } }); setCheck(chk); setMsg(null);
+          }} />
           <button className="btn-primary" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); setCheck(null); }}>Add {kind}</button>
         </div>
         <ul className="mt-4 divide-y divide-slate-100">
@@ -123,7 +110,7 @@ export function EquipmentAdmin({ kind, items }: { kind: Kind; items: EqItem[] })
         {edit ? (
           <>
             <h2 className="text-[15px] font-semibold text-ink">{edit.id ? "Edit" : "Add"} {kind}</h2>
-            <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC), or import the PVsyst {kind === "module" ? ".PAN" : ".OND"} file from the manufacturer.</p>
+            <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC), or import the manufacturer's PVsyst {kind === "module" ? ".PAN" : ".OND"} files (many at once, or their .zip).</p>
             {check && (check.missing.length > 0 || check.guessed.length > 0) && (
               <div className="mt-2 space-y-1 rounded-lg bg-sun-50 p-2 text-[11px] text-sun-600">
                 {check.missing.length > 0 && <p><b>Not in the file — enter from the datasheet:</b> {check.missing.join(", ")}</p>}

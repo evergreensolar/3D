@@ -32,8 +32,10 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
         ))}
       </nav>
       {tab === "structures" && <LibraryAdmin items={items.map(({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }) => ({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }))} />}
-      {tab === "modules" && <EquipmentAdmin kind="module" items={modules} />}
-      {tab === "inverters" && <EquipmentAdmin kind="inverter" items={inverters} />}
+      {tab !== "structures" && (() => {
+        const all = [...modules.map((m) => ({ ...m, kind: "module" as const })), ...inverters.map((m) => ({ ...m, kind: "inverter" as const }))];
+        return tab === "modules" ? <EquipmentAdmin kind="module" items={modules} all={all} /> : <EquipmentAdmin kind="inverter" items={inverters} all={all} />;
+      })()}
     </main>
   );
 }
