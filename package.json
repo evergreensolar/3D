@@ -32,7 +32,7 @@
     "fflate": "^0.8.3",
     "jose": "^6.2.18",
     "next": "^15.5.29",
-    "nodemailer": "^10.6.1",
+    "nodemailer": "^10.6.3",
     "pdfkit": "^0.21.0",
     "playwright-core": "^1.63.0",
     "qrcode": "^1.5.4",
@@ -58,5 +58,11 @@
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "5.9"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "postcss": "^8.5.34",
+    "deepmerge-ts": "^8.0.2",
+    "effect": "^3.22.5"
   }
 }
