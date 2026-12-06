@@ -237,3 +237,40 @@ test("AC cable: aluminium armoured is sized up for the same current and drop", (
   assert.ok(al.cables[1].dropPct <= 1.5 && cu.cables[1].dropPct <= 1.5);
   assert.match(al.losses.find((l) => l.label.startsWith("AC cable"))!.note!, /Al$/);
 });
+
+test("cable choices: flexible copper, chosen sizes and cores; too-thin choice fails", async () => {
+  const { groups } = orientationGroups([...Array(12)].map(() => facing(180, 15)), 0);
+  const base = { ...suggestDesign(groups, mod, dual), acRunM: 20 };
+  const auto = evaluate(base, ctx(12));
+  assert.ok(auto.cableOptions.ac.some((o) => o.mm2 === auto.cableOptions.acAuto));
+  const flex = evaluate({ ...base, acCable: "cu-flex" }, ctx(12));
+  assert.match(flex.cables[1].spec, /flexible/);
+  const big = evaluate({ ...base, acMm2: 16, acCores: "3C", dcMm2: 6 }, ctx(12));
+  assert.equal(big.cables[1].mm2, 16);
+  assert.match(big.cables[1].spec, /^3C × 16 mm²/);
+  assert.equal(big.cables[0].mm2, 6);
+  assert.ok(big.cables[1].dropPct < auto.cables[1].dropPct);
+  const thin = evaluate({ ...base, acCable: "cu-flex", acMm2: 1.5 }, ctx(12));
+  assert.ok(thin.checks.some((c) => c.level === "fail" && c.title === "AC cable too thin"));
+  const { siteExtremes } = await import("@/lib/engineering/climate");
+  const kol = siteExtremes(22.58, 88.4);
+  assert.ok(kol.minC >= 6 && kol.minC <= 10 && kol.maxAmbC >= 39 && kol.maxAmbC <= 43, JSON.stringify(kol));
+  assert.ok(siteExtremes(27.04, 88.27).minC < 0, "Darjeeling is a hill station");
+  assert.ok(siteExtremes(23.3, 86.4).maxAmbC >= 45, "Purulia is hot");
+});
+
+test("panel size: module must match the panels drawn in the model", async () => {
+  const { panelSizeMatch } = await import("@/lib/engineering/calc");
+  const model = { longMm: 2382, shortMm: 1134, varies: false, sizes: [] };
+  assert.ok(panelSizeMatch({ lengthMm: 2382, widthMm: 1134 }, model).ok);
+  assert.ok(panelSizeMatch({ lengthMm: 1134, widthMm: 2380 }, model).ok, "orientation does not matter");
+  const r = panelSizeMatch({ lengthMm: 2278, widthMm: 1134 }, model);
+  assert.equal(r.ok, false);
+  assert.equal(r.dLong, 104);
+  assert.ok(panelSizeMatch({ lengthMm: 2000, widthMm: 1000 }, null).ok, "no model size → no check");
+  const { modelPanelSize } = await import("@/lib/engineering/store");
+  const rect = (l: number, w: number) => ({ tris: [0, 0, 0, l, 0, 0, l, 0, w, 0, 0, 0, l, 0, w, 0, 0, w] });
+  const one = modelPanelSize([rect(2.382, 1.134), rect(2.382, 1.134), rect(2.382, 1.134)])!;
+  assert.deepEqual([one.longMm, one.shortMm, one.varies], [2382, 1134, false]);
+  assert.equal(modelPanelSize([rect(2.382, 1.134), rect(2.382, 1.134), rect(1.722, 1.134)])!.varies, true);
+});

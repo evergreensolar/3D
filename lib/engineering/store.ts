@@ -9,6 +9,61 @@ import { defaultInverters, defaultModules } from "./catalog";
 import { evaluate, orientationGroups } from "./calc";
 import { buildSld } from "./sld";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
+import type { ModelPanelSize } from "./calc";
+
+/** Long and short side (m) of a panel's top surface: smallest rectangle around its corners in the panel plane. */
+function panelSides(tris: ArrayLike<number>): { long: number; short: number } | null {
+  const P: number[][] = [];
+  for (let i = 0; i + 2 < tris.length; i += 3) P.push([tris[i], tris[i + 1], tris[i + 2]]);
+  if (P.length < 3) return null;
+  // plane normal from the largest triangle
+  let n = [0, 0, 0], best = 0;
+  for (let i = 0; i + 2 < P.length; i += 3) {
+    const [a, b, c] = [P[i], P[i + 1], P[i + 2]];
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const x = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const m = Math.hypot(x[0], x[1], x[2]);
+    if (m > best) { best = m; n = x.map((q) => q / m); }
+  }
+  if (!best) return null;
+  const e1 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
+  const d = e1[0] * n[0] + e1[1] * n[1] + e1[2] * n[2];
+  let u = [e1[0] - d * n[0], e1[1] - d * n[1], e1[2] - d * n[2]];
+  const um = Math.hypot(u[0], u[1], u[2]); u = u.map((q) => q / um);
+  const w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const pts = P.map((q) => [q[0] * u[0] + q[1] * u[1] + q[2] * u[2], q[0] * w[0] + q[1] * w[1] + q[2] * w[2]]);
+  // convex hull, then the smallest-area rectangle aligned with one hull edge
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: number[][] = [], up: number[][] = [];
+  for (const q of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 1e-12) lo.pop(); lo.push(q); }
+  for (const q of [...pts].reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 1e-12) up.pop(); up.push(q); }
+  const h = lo.slice(0, -1).concat(up.slice(0, -1));
+  let res: { long: number; short: number; area: number } | null = null;
+  for (let i = 0; i < h.length; i++) {
+    const a = h[i], b = h[(i + 1) % h.length];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1e-6) continue;
+    const c = (b[0] - a[0]) / L, s2 = (b[1] - a[1]) / L;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const q of h) { const x = q[0] * c + q[1] * s2, y = -q[0] * s2 + q[1] * c; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const A = (x1 - x0) * (y1 - y0);
+    if (!res || A < res.area) res = { long: Math.max(x1 - x0, y1 - y0), short: Math.min(x1 - x0, y1 - y0), area: A };
+  }
+  return res;
+}
+
+/** Median panel size in the model and whether it mixes sizes. */
+export function modelPanelSize(panels: { tris: ArrayLike<number> }[]): ModelPanelSize | null {
+  const dims = panels.map((p) => panelSides(p.tris)).filter((x): x is NonNullable<typeof x> => !!x && x.long > 0.3).map((x) => [Math.round(x.long * 1000), Math.round(x.short * 1000)] as const);
+  if (!dims.length) return null;
+  const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  const longMm = med(dims.map((d) => d[0])), shortMm = med(dims.map((d) => d[1]));
+  // distinct sizes, rounded to 10 mm, ignoring tiny drawing differences
+  const sizes = [...new Set(dims.map(([l, w]) => `${Math.round(l / 10) * 10} × ${Math.round(w / 10) * 10}`))];
+  const varies = dims.some(([l, w]) => Math.abs(l - longMm) > 30 || Math.abs(w - shortMm) > 30);
+  return { longMm, shortMm, varies, sizes: varies ? sizes.slice(0, 4) : [] };
+}
 
 export interface EquipmentRow<T> { id: string; make: string; model: string; rating: number; spec: T; seeded: boolean; active: boolean }
 
@@ -49,8 +104,8 @@ function panelShape(p: PanelsFile["panels"][number]): PanelShape {
 }
 
 /** Panel directions of a processed version (from its panels.json). */
-export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null }> {
-  const none = { groups: [], of: [], shapes: [], panelCount: 0, wp: null };
+export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null; panelSize: ModelPanelSize | null }> {
+  const none = { groups: [], of: [], shapes: [], panelCount: 0, wp: null, panelSize: null };
   if (!v.panelsKey) return none;
   const buf = await storage().get(v.panelsKey).catch(() => null);
   if (!buf) return none;
@@ -58,7 +113,7 @@ export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<
   const normals = f.panels.map((x) => x.normal as [number, number, number]);
   const wps = f.panels.map((x) => x.wp).filter((x): x is number => !!x);
   const wp = wps.length ? Math.round(wps.reduce((a, b) => a + b, 0) / wps.length) : null;
-  return { ...orientationGroups(normals, p.northOffsetDeg), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp };
+  return { ...orientationGroups(normals, p.northOffsetDeg), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels) };
 }
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */

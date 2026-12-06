@@ -45,7 +45,13 @@ export function DesignStudio(p: {
   modules?: StudioModule[]; inverters?: StudioInverter[];
 }) {
   const router = useRouter();
-  const [d, setD] = useState<Design>(() => (p.initial ? migrateDesign(p.initial) : newDesign(p.lat, p.lng, p.defaultWp)));
+  const [d, setD] = useState<Design>(() => {
+    if (p.initial) return migrateDesign(p.initial);
+    const fresh = newDesign(p.lat, p.lng, p.defaultWp);
+    // start with the real size of a module of the project's rating
+    const m = (p.modules ?? []).find((x) => x.wp === p.defaultWp);
+    return m ? applyPanel(fresh, m) : fresh;
+  });
   const [tool, setTool] = useState<Tool>("select");
   const [tab, setTab] = useState<Tab>(() => ((p.initial as Design | null)?.building?.outline?.length ? "structures" : "roof"));
   const [view, setView] = useState<"2d" | "3d">("2d");
@@ -414,12 +420,20 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
 
 // ---------------------------------------------------------------- Structures
 
+/** A project uses one panel: picking a module sets Wp and size for the auto-fill and every structure. */
+function applyPanel(x: Design, m: StudioModule): Design {
+  const L = Math.max(m.lengthMm, m.widthMm) / 1000, W = Math.min(m.lengthMm, m.widthMm) / 1000;
+  x.array = { ...x.array, wp: m.wp, panelL: L, panelW: W };
+  x.blocks = x.blocks.map((b) => ("panelL" in b ? { ...b, wp: m.wp, panelL: L, panelW: W } : b));
+  return x;
+}
+
 function ModuleSelect({ modules, wp, onPick }: { modules: StudioModule[]; wp: number; onPick: (m: StudioModule) => void }) {
   if (!modules.length) return null;
   const makes = [...new Set(modules.map((m) => m.make))];
   return (
     <div>
-      <label className="mb-1 block text-[11px] font-medium text-slate-600">Module (sets Wp and panel size)</label>
+      <label className="mb-1 block text-[11px] font-medium text-slate-600">Module (sets Wp and panel size of every structure)</label>
       <select className="input py-1.5 text-xs" value="" onChange={(e) => { const m = modules.find((x) => x.id === e.target.value); if (m) onPick(m); }}>
         <option value="">Choose make &amp; model… (now {wp} Wp)</option>
         {makes.map((mk) => (
@@ -487,7 +501,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
                 <Stepper label="Rows" value={selBlock.rows} min={1} max={12} onChange={(v) => setBlock(selBlock.id, { rows: v })} />
                 <Stepper label="Panels per row" value={selBlock.cols} min={1} max={40} onChange={(v) => setBlock(selBlock.id, { cols: v })} />
               </div>
-              <ModuleSelect modules={modules} wp={selBlock.wp} onPick={(m) => setBlock(selBlock.id, { wp: m.wp, panelL: m.lengthMm / 1000, panelW: m.widthMm / 1000 })} />
+              <ModuleSelect modules={modules} wp={selBlock.wp} onPick={(m) => update((x) => applyPanel(x, m))} />
               <div className="grid grid-cols-3 gap-2">
                 <Num label="Panel Wp" value={selBlock.wp} step={5} min={100} max={1000} onChange={(v) => setBlock(selBlock.id, { wp: v })} />
                 <Num label="Tilt (°)" value={selBlock.tilt} step={1} min={0} max={45} onChange={(v) => setBlock(selBlock.id, { tilt: v })} />
@@ -538,6 +552,8 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
 
       <details className="rounded-xl p-3 ring-1 ring-slate-200">
         <summary className="cursor-pointer font-semibold">⚡ Fill the roof automatically</summary>
+        <div className="mt-2"><ModuleSelect modules={modules} wp={a.wp} onPick={(m) => update((x) => applyPanel(x, m))} /></div>
+        <p className="mt-1 text-[11px] text-slate-500">Panel {Math.round(Math.max(a.panelL, a.panelW) * 1000)} × {Math.round(Math.min(a.panelL, a.panelW) * 1000)} mm · {a.wp} Wp — the Electrical design must use a module of this size.</p>
         <div className="mt-2 grid grid-cols-3 gap-2">
           <Num label="Panel Wp" value={a.wp} step={5} min={100} max={1000} onChange={(v) => setA("wp", v)} />
           <Num label="Tilt (°)" value={a.tilt} step={1} min={0} max={45} onChange={(v) => setA("tilt", v)} />

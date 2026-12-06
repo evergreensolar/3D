@@ -6,6 +6,8 @@ import { canAccessVersion } from "@/lib/scope";
 import { engineeringSchema } from "@/lib/engineering/schema";
 import { logEvent } from "@/lib/projects";
 import { rebuildReport } from "@/lib/processing/server";
+import { versionGroups } from "@/lib/engineering/store";
+import { panelSizeMatch } from "@/lib/engineering/calc";
 
 export const runtime = "nodejs";
 
@@ -18,8 +20,13 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const p = engineeringSchema.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid design" }, { status: 400 });
-  const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true } });
+  const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true, panelsKey: true, project: { select: { northOffsetDeg: true } } } });
   if (!v) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const { panelSize } = await versionGroups(v.project, v);
+  const fit = panelSizeMatch(p.data.module, panelSize);
+  if (!fit.ok && panelSize) {
+    return NextResponse.json({ error: `The panels in the 3D model are ${panelSize.longMm} × ${panelSize.shortMm} mm but ${p.data.module.make} ${p.data.module.model} is ${Math.max(p.data.module.lengthMm, p.data.module.widthMm)} × ${Math.min(p.data.module.lengthMm, p.data.module.widthMm)} mm. Pick a module of the model's size, or resize the panels and upload / design again.` }, { status: 409 });
+  }
   if (v.lockedAt) return NextResponse.json({ error: "This version is approved and locked. Upload or design a new version to change it." }, { status: 409 });
   const design = { ...p.data, savedAt: new Date().toISOString(), savedBy: user.name };
   await db.designVersion.update({ where: { id }, data: { engineering: design as unknown as Prisma.InputJsonValue } });

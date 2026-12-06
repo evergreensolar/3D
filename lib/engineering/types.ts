@@ -76,8 +76,12 @@ export interface EngineeringDesign {
   groups: OrientationGroup[];
   dcRunM: number; // one-way string cable run, array → inverter
   acRunM: number; // inverter → ACDB → meter
-  /** AC cable conductor: "al" = aluminium XLPE armoured (company standard), "cu" = copper armoured. Missing = copper (older designs). */
-  acCable?: "cu" | "al";
+  /** AC cable: "al" = aluminium XLPE armoured (company standard), "cu" = copper armoured, "cu-flex" = copper flexible. Missing = copper armoured (older designs). */
+  acCable?: "cu" | "al" | "cu-flex";
+  /** Chosen sizes (mm²) and AC cores; missing/null = the suggested size. */
+  acMm2?: number | null;
+  acCores?: string | null;
+  dcMm2?: number | null;
   site: { minC: number; maxAmbC: number };
   earthing: { pits: number; laType: "conventional" | "ese"; material?: EarthMaterial };
   mounting?: "elevated" | "flush"; // flush on the roof runs hotter
@@ -125,6 +129,13 @@ export interface EngineeringResult {
   thermal: import("./sim").ThermalResult;
   inverters: { no: number; kwp: number; ratio: number }[];
   cables: CableSize[];
+  /** Sizes the designer can pick, with current rating and voltage drop at this run length. */
+  cableOptions: {
+    dcAuto: number; acAuto: number;
+    dc: { mm2: number; amp: number; dropPct: number; ok: boolean }[];
+    ac: { mm2: number; amp: number; dropPct: number; ok: boolean }[];
+    acCores: string[]; acCoresAuto: string;
+  };
   protection: { dcSpd: string; acSpd: string; acMcb: string; dcIsolator: string; rccb: string; fuses: string | null };
   earthing: { pit: string; purpose: string; connects: string[]; conductor: string }[];
   bom: BomLine[];

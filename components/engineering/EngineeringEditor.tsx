@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { EnergyEstimate } from "@/lib/energy/model";
-import { adjustedYield, autoStrings, evaluate, invertersNeeded, poaTable, rankInverters, stringLimits } from "@/lib/engineering/calc";
+import { adjustedYield, autoStrings, evaluate, invertersNeeded, panelSizeMatch, poaTable, rankInverters, stringLimits, type ModelPanelSize } from "@/lib/engineering/calc";
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
 import type { EngineeringDesign, InverterSpec, ModuleSpec, OrientationGroup, PvString } from "@/lib/engineering/types";
 import { SldView } from "./Sld";
@@ -44,6 +44,10 @@ export function EngineeringEditor(p: {
   groups: OrientationGroup[]; modules: Row<ModuleSpec>[]; inverters: Row<InverterSpec>[];
   initial: EngineeringDesign; saved: boolean; title: { code: string; customer: string; date: string };
   shapes?: { center: number[]; tris: number[] }[]; of?: string[];
+  /** Design temperatures from the site location. */
+  climate?: { minC: number; maxAmbC: number; from: string };
+  /** Panel size drawn in the 3D model. */
+  modelPanel?: ModelPanelSize | null;
 }) {
   const router = useRouter();
   const [d, setD] = useState<EngineeringDesign>(p.initial);
@@ -52,6 +56,7 @@ export function EngineeringEditor(p: {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [wpFilter, setWpFilter] = useState<string>("");
   const ro = p.locked || !p.canEdit;
+  const sizeFit = useMemo(() => panelSizeMatch(d.module, p.modelPanel), [d.module, p.modelPanel]);
 
   const ctx = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
@@ -130,7 +135,10 @@ export function EngineeringEditor(p: {
             <div>
               <label className="label" htmlFor="mod">Module</label>
               <SearchSelect id="mod" value={d.moduleId ?? ""} disabled={ro} onChange={pickModule} placeholder="Search make, model, Wp…" emptyLabel={`${d.module.make} ${d.module.model} (saved)`}
-                options={mods.flatMap((mk) => modList.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.wp} Wp · ${m.model}`, hint: `${m.spec.tech}${m.spec.dcr ? " · DCR" : " · non-DCR"}` })))} />
+                options={[...mods.flatMap((mk) => modList.filter((m) => m.make === mk).map((m) => {
+                  const fit = panelSizeMatch(m.spec, p.modelPanel).ok;
+                  return { fit, value: m.id, group: p.modelPanel ? (fit ? `${mk} · same size as the design` : `${mk} · different size`) : mk, label: `${m.spec.wp} Wp · ${m.model}`, hint: `${Math.max(m.spec.lengthMm, m.spec.widthMm)}×${Math.min(m.spec.lengthMm, m.spec.widthMm)} · ${m.spec.tech}${m.spec.dcr ? " · DCR" : " · non-DCR"}` };
+                }))].sort((a, b) => Number(b.fit) - Number(a.fit)).map(({ fit: _f, ...o }) => o)} />
             </div>
           </div>
           <dl className="mt-3 grid grid-cols-3 gap-2 text-xs sm:grid-cols-6">
@@ -138,6 +146,16 @@ export function EngineeringEditor(p: {
               <div key={k} className="rounded-lg bg-slate-50 px-2.5 py-2"><dt className="text-[10.5px] text-muted">{k}</dt><dd className="font-semibold tabular-nums text-ink">{v}</dd></div>
             ))}
           </dl>
+          {p.modelPanel && (sizeFit.ok ? (
+            <p className="mt-3 rounded-xl bg-money-50 p-2.5 text-xs text-money-600">✓ Same size as the panels in the 3D design ({p.modelPanel.longMm} × {p.modelPanel.shortMm} mm).</p>
+          ) : (
+            <div className="mt-3 rounded-xl bg-alert-50 p-3 text-xs text-alert-600">
+              <b>Panel size does not match the design.</b> The panels drawn in the 3D model are <b>{p.modelPanel.longMm} × {p.modelPanel.shortMm} mm</b>, but {d.module.make} {d.module.wp} Wp is <b>{Math.max(d.module.lengthMm, d.module.widthMm)} × {Math.min(d.module.lengthMm, d.module.widthMm)} mm</b> ({sizeFit.dLong > 0 ? "+" : ""}{sizeFit.dLong} / {sizeFit.dShort > 0 ? "+" : ""}{sizeFit.dShort} mm). Pick a module of the design&apos;s size, or resize the panels to this module in SketchUp and upload again / redesign in Design Studio. The design can&apos;t be saved until they match.
+            </div>
+          ))}
+          {p.modelPanel?.varies && (
+            <p className="mt-2 rounded-xl bg-sun-50 p-2.5 text-xs text-sun-600">The 3D model has panels of different sizes ({p.modelPanel.sizes.join(", ")} mm). A project uses one panel — draw all panels the same size.</p>
+          )}
         </section>
 
         <section className="card p-5">
@@ -240,19 +258,65 @@ export function EngineeringEditor(p: {
 
         <section className="card p-5">
           <CardHead icon="ruler" tone="neutral" title="Cable runs, site & lightning protection" subtitle="Used for cable size, voltage drop and the earthing plan" />
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            <div><label className="label">DC run (one way)</label><Num value={d.dcRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, dcRunM: n }))} /></div>
-            <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
-            <div>
-              <label className="label" htmlFor="accable">AC cable</label>
-              <select id="accable" className="input" value={d.acCable ?? "cu"} disabled={ro} onChange={(e) => update((x) => ({ ...x, acCable: e.target.value as "cu" | "al" }))}>
-                <option value="al">Aluminium armoured (XLPE)</option>
-                <option value="cu">Copper armoured (XLPE)</option>
-              </select>
-              <p className="mt-1 text-[11px] text-muted">{r.cables[1].mm2} mm² · drop {r.cables[1].dropPct.toFixed(2)} %</p>
+          {/* DC cable */}
+          <div className="mt-4 rounded-2xl bg-slate-50 p-3">
+            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-ink">DC cable · array → inverter</span><span className="text-muted">Cu solar cable, 1.5 kV · drop {r.cables[0].dropPct.toFixed(2)} %</span></div>
+            <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div><label className="label">DC run (one way)</label><Num value={d.dcRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, dcRunM: n }))} /></div>
+              <div>
+                <label className="label" htmlFor="dcmm">Size</label>
+                <select id="dcmm" className="input" value={d.dcMm2 ?? ""} disabled={ro} onChange={(e) => update((x) => ({ ...x, dcMm2: e.target.value ? Number(e.target.value) : null }))}>
+                  <option value="">Auto · {r.cableOptions.dcAuto} mm²</option>
+                  {r.cableOptions.dc.map((o) => <option key={o.mm2} value={o.mm2}>{o.mm2} mm² · {o.dropPct.toFixed(2)} %{o.ok ? "" : " · too thin"}</option>)}
+                </select>
+              </div>
             </div>
+          </div>
+
+          {/* AC cable */}
+          <div className="mt-3 rounded-2xl bg-slate-50 p-3">
+            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-ink">AC cable · inverter → ACDB → meter</span><span className="text-muted">{d.inverter.phase === 1 ? "Single phase" : "Three phase"} · drop {r.cables[1].dropPct.toFixed(2)} %</span></div>
+            <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="label" htmlFor="accable">Cable type</label>
+                <select id="accable" className="input" value={d.acCable ?? "cu"} disabled={ro} onChange={(e) => update((x) => ({ ...x, acCable: e.target.value as "cu" | "al" | "cu-flex", acMm2: null }))}>
+                  <option value="al">Aluminium armoured</option>
+                  <option value="cu">Copper armoured</option>
+                  <option value="cu-flex">Copper flexible</option>
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="acmm">Size</label>
+                <select id="acmm" className="input" value={d.acMm2 ?? ""} disabled={ro} onChange={(e) => update((x) => ({ ...x, acMm2: e.target.value ? Number(e.target.value) : null }))}>
+                  <option value="">Auto · {r.cableOptions.acAuto} mm²</option>
+                  {r.cableOptions.ac.map((o) => <option key={o.mm2} value={o.mm2}>{o.mm2} mm² · {o.dropPct.toFixed(2)} %{o.ok ? "" : " · too thin"}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="accores">Cores</label>
+                <select id="accores" className="input" value={d.acCores && r.cableOptions.acCores.includes(d.acCores) ? d.acCores : ""} disabled={ro} onChange={(e) => update((x) => ({ ...x, acCores: e.target.value || null }))}>
+                  <option value="">Auto · {r.cableOptions.acCoresAuto}</option>
+                  {r.cableOptions.acCores.map((c) => <option key={c} value={c}>{c}{c === "3C" || c === "5C" ? " (with earth core)" : c === "3.5C" ? " (reduced neutral)" : ""}</option>)}
+                </select>
+              </div>
+            </div>
+            <p className="mt-2 text-[11px] text-muted">{r.cables[1].spec}. Auto = the thinnest size that carries the MCB current with ≤ 1.5 % drop over this run.</p>
+          </div>
+
+          {/* site temperatures */}
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             <div><label className="label">Coldest morning</label><Num value={d.site.minC} min={-30} max={30} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, minC: n } }))} /></div>
             <div><label className="label">Hottest day</label><Num value={d.site.maxAmbC} min={20} max={55} suffix="°C" disabled={ro} onChange={(n) => update((x) => ({ ...x, site: { ...x.site, maxAmbC: n } }))} /></div>
+            {p.climate && (
+              <div className="col-span-2 flex flex-col justify-end text-[11px] text-muted">
+                {d.site.minC === p.climate.minC && d.site.maxAmbC === p.climate.maxAmbC
+                  ? <span>From the site location ({p.climate.from}).</span>
+                  : <span>Location suggests {p.climate.minC} °C / {p.climate.maxAmbC} °C ({p.climate.from}).{!ro && <> <button type="button" className="font-semibold text-energy-600 underline" onClick={() => update((x) => restring({ ...x, site: { minC: p.climate!.minC, maxAmbC: p.climate!.maxAmbC } }))}>Use these</button></>}</span>}
+              </div>
+            )}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <label className="label" htmlFor="mnt">Panels mounted</label>
               <select id="mnt" className="input" value={d.mounting ?? "elevated"} disabled={ro} onChange={(e) => update((x) => ({ ...x, mounting: e.target.value as "elevated" | "flush" }))}>
@@ -338,7 +402,7 @@ export function EngineeringEditor(p: {
           </div>
           {!ro && (
             <div className="border-t border-slate-100 px-5 py-4">
-              <button type="button" className="btn-primary w-full py-3" disabled={busy || !dirty} onClick={save}>{busy ? "Saving…" : dirty ? "Save electrical design" : "Saved"}</button>
+              <button type="button" className="btn-primary w-full py-3" disabled={busy || !dirty || !sizeFit.ok} onClick={save}>{busy ? "Saving…" : !sizeFit.ok ? "Panel size doesn't match the design" : dirty ? "Save electrical design" : "Saved"}</button>
               {r.score === "fail" && <p className="mt-2 text-center text-[11px] text-alert-600">You can save, but fix the failed checks before installation.</p>}
               {msg && <p className={`mt-2 rounded-lg p-2 text-xs ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
             </div>
