@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import type { ElectricalView } from "@/lib/engineering/store";
 import { SldView } from "./Sld";
+import { ConnectionView } from "./Connection";
 
 export function ElectricalPanel({ e }: { e: ElectricalView }) {
-  const [full, setFull] = useState(false);
+  const [full, setFull] = useState<false | "sld" | "conn">(false);
   useEffect(() => {
     if (!full) return;
     const k = (ev: KeyboardEvent) => ev.key === "Escape" && setFull(false);
@@ -23,12 +24,25 @@ export function ElectricalPanel({ e }: { e: ElectricalView }) {
         ))}
       </dl>
 
+      {e.connection && (
+        <div>
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-sm font-semibold text-ink">Connection diagram</h3>
+            <button type="button" className="text-xs font-semibold text-brand-600 hover:underline" onClick={() => setFull("conn")}>Full screen</button>
+          </div>
+          <button type="button" onClick={() => setFull("conn")} className="mt-2 block w-full overflow-hidden rounded-2xl bg-white ring-1 ring-black/5 transition hover:ring-brand-200" aria-label="Open the connection diagram full screen">
+            <ConnectionView dia={e.connection} className="block w-full" />
+          </button>
+          <p className="mt-1.5 text-[11px] text-slate-500">Panels → DCDB → inverter → ACDB → generation meter → MCB → busbar → main switch → net meter → grid.</p>
+        </div>
+      )}
+
       <div>
         <div className="flex items-baseline justify-between">
           <h3 className="text-sm font-semibold text-ink">Single line diagram</h3>
-          <button type="button" className="text-xs font-semibold text-brand-600 hover:underline" onClick={() => setFull(true)}>Full screen</button>
+          <button type="button" className="text-xs font-semibold text-brand-600 hover:underline" onClick={() => setFull("sld")}>Full screen</button>
         </div>
-        <button type="button" onClick={() => setFull(true)} className="mt-2 block w-full overflow-hidden rounded-2xl bg-white ring-1 ring-black/5 transition hover:ring-brand-200" aria-label="Open the single line diagram full screen">
+        <button type="button" onClick={() => setFull("sld")} className="mt-2 block w-full overflow-hidden rounded-2xl bg-white ring-1 ring-black/5 transition hover:ring-brand-200" aria-label="Open the single line diagram full screen">
           <SldView sld={e.sld} className="block w-full" />
         </button>
         <p className="mt-1.5 text-[11px] text-slate-500">How the panels connect to the inverter, the safety switches and the grid.</p>
@@ -52,11 +66,11 @@ export function ElectricalPanel({ e }: { e: ElectricalView }) {
       {full && (
         <div className="fixed inset-0 z-[80] flex flex-col bg-slate-900/70 p-3 backdrop-blur-sm sm:p-6" role="dialog" aria-modal="true" onClick={() => setFull(false)}>
           <div className="mx-auto flex w-full max-w-7xl items-center justify-between pb-2 text-white">
-            <span className="text-sm font-semibold">Single line diagram</span>
+            <span className="text-sm font-semibold">{full === "conn" ? "Connection diagram" : "Single line diagram"}</span>
             <button type="button" className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25" onClick={() => setFull(false)}>Close</button>
           </div>
           <div className="mx-auto min-h-0 w-full max-w-7xl flex-1 overflow-auto rounded-2xl bg-white p-2" onClick={(ev) => ev.stopPropagation()}>
-            <SldView sld={e.sld} className="block h-auto w-full min-w-[980px]" />
+            {full === "conn" && e.connection ? <ConnectionView dia={e.connection} className="block h-auto w-full min-w-[980px]" /> : <SldView sld={e.sld} className="block h-auto w-full min-w-[980px]" />}
           </div>
         </div>
       )}

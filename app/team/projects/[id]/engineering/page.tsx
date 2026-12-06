@@ -6,6 +6,7 @@ import { canAccessProject } from "@/lib/scope";
 import { listEquipment, versionGroups } from "@/lib/engineering/store";
 import { panelSizeMatch, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { siteExtremes } from "@/lib/engineering/climate";
+import { discomFor } from "@/lib/engineering/connection";
 import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
@@ -76,7 +77,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={version.energyEstimate as unknown as EnergyEstimate | null} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
-        climate={climate} modelPanel={panelSize}
+        climate={climate} modelPanel={panelSize} discom={discomFor(project.latitude, project.longitude)}
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}

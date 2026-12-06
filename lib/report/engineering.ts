@@ -3,6 +3,7 @@
 import type PDFKit from "pdfkit";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { buildSld, SLD_COLORS, type Sld, type SldItem } from "@/lib/engineering/sld";
+import { buildConnection, type Diagram } from "@/lib/engineering/connection";
 import { adjustedYield, stringLimits } from "@/lib/engineering/calc";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
@@ -22,6 +23,9 @@ export interface EngPdfCtx {
   colors: { INK: string; MUTED: string; RULE: string; BRAND: string; ACCENT: string };
   /** Panels coloured by string (needs the panel geometry). */
   plan?: StringPlan | null;
+  /** Grid operator for the connection diagram and expected units a year. */
+  discom?: string;
+  unitsYear?: number | null;
 }
 
 const MONTHS3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -172,6 +176,20 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   drawSld(doc, sld);
   doc.restore();
 
+  // ---------------------------------------------------------------- Page B2: connection diagram (landscape)
+  doc.addPage({ size: "A4", layout: "landscape", margin: 40 });
+  c.header("Connection diagram");
+  const dia = buildConnection(d, r, { code: c.code, customer: c.customer, discom: c.discom, unitsYear: c.unitsYear });
+  {
+    const availH2 = doc.page.height - doc.y - 30;
+    const sc = Math.min(W() / dia.w, availH2 / dia.h);
+    doc.save();
+    doc.translate(40 + (W() - dia.w * sc) / 2, doc.y);
+    doc.scale(sc);
+    drawDiagram(doc, dia);
+    doc.restore();
+  }
+
   // ---------------------------------------------------------------- Page C: earthing, protection, cables
   const tC = "Earthing, protection & cables";
   doc.addPage({ size: "A4", layout: "portrait", margin: 40 });
@@ -276,6 +294,36 @@ function drawPlanPage(c: EngPdfCtx, plan: StringPlan) {
 }
 
 // ---------------------------------------------------------------- SLD drawing
+function drawDiagram(doc: PDFKit.PDFDocument, dia: Diagram) {
+  for (const s of dia.shapes) {
+    doc.save();
+    switch (s.t) {
+      case "rect":
+        if (s.r) doc.roundedRect(s.x, s.y, s.w, s.h, s.r); else doc.rect(s.x, s.y, s.w, s.h);
+        paint(doc, s.fill, s.stroke, s.sw);
+        break;
+      case "circle":
+        doc.circle(s.cx, s.cy, s.r);
+        paint(doc, s.fill, s.stroke, s.sw);
+        break;
+      case "path":
+        doc.path(s.d).lineJoin("round").lineCap("round");
+        paint(doc, s.fill, s.stroke, s.sw);
+        break;
+      case "text":
+        txt(doc, s.text, s.x, s.y, s.size, { bold: s.bold, color: s.fill, anchor: s.anchor });
+        break;
+    }
+    doc.restore();
+  }
+}
+function paint(doc: PDFKit.PDFDocument, fill?: string, stroke?: string, sw = 1) {
+  if (stroke && sw > 0) doc.lineWidth(sw);
+  if (fill && stroke && sw > 0) doc.fillAndStroke(fill, stroke);
+  else if (fill) doc.fill(fill);
+  else if (stroke && sw > 0) doc.stroke(stroke);
+}
+
 function drawSld(doc: PDFKit.PDFDocument, s: Sld) {
   doc.font("Helvetica");
   for (const it of s.items) drawItem(doc, it);

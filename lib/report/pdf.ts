@@ -21,6 +21,8 @@ import { compassPoint } from "@/lib/scene/sun";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { engineeringPages, pdfText } from "./engineering";
 import { planFromPanels } from "@/lib/engineering/stringplan";
+import { discomFor } from "@/lib/engineering/connection";
+import { adjustedYield } from "@/lib/engineering/calc";
 import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
 
 export interface ReportImage {
@@ -400,6 +402,8 @@ export async function buildReportPdf(o: {
       doc, header, code: p.code, customer: addressCustomer(p), date: formatIST(v.processedAt ?? new Date(), { dateStyle: "medium" }),
       energy: o.detectedPanelCount ? o.energy : null, colors: { INK, MUTED, RULE, BRAND: GREEN, ACCENT: AMBER },
       plan: o.panels?.length ? planFromPanels(o.panels, o.engineering.design, p.northOffsetDeg) : null,
+      discom: discomFor(p.latitude, p.longitude),
+      unitsYear: o.detectedPanelCount ? Math.round(adjustedYield(o.energy, o.engineering.result, o.engineering.design.inverter)?.adjusted ?? 0) || null : null,
     }, o.engineering.design, o.engineering.result);
   }
 

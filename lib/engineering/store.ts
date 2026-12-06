@@ -6,8 +6,9 @@ import type { PanelsFile } from "@/lib/scene/panels";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { defaultInverters, defaultModules } from "./catalog";
-import { evaluate, orientationGroups } from "./calc";
+import { adjustedYield, evaluate, orientationGroups } from "./calc";
 import { buildSld } from "./sld";
+import { buildConnection, discomFor } from "./connection";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
 import type { ModelPanelSize } from "./calc";
 
@@ -130,6 +131,7 @@ export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "no
 
 export interface ElectricalView {
   sld: import("./sld").Sld;
+  connection: import("./connection").Diagram;
   rows: { label: string; value: string }[];
   earthing: { pit: string; purpose: string; connects: string[] }[];
   score: EngineeringResult["score"];
@@ -143,6 +145,10 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
   const used = r.mppts.filter((m) => m.strings > 0);
   return {
     sld: buildSld(d, r, { code: p.code, customer: customer ?? p.customerName, date: d.savedAt?.slice(0, 10) }),
+    connection: buildConnection(d, r, {
+      code: p.code, customer: customer ?? p.customerName, discom: discomFor(p.latitude, p.longitude),
+      unitsYear: (() => { const y = adjustedYield(v.energyEstimate as unknown as EnergyEstimate | null, r, d.inverter); return y ? Math.round(y.adjusted) : null; })(),
+    }),
     rows: [
       { label: "Solar modules", value: `${r.panelsUsed} × ${d.module.make} ${d.module.wp} Wp${d.module.dcr ? " (DCR)" : ""}` },
       { label: "Inverter", value: `${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${d.inverter.make} ${d.inverter.model}` },

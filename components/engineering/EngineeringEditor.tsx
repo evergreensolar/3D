@@ -8,6 +8,8 @@ import { adjustedYield, autoStrings, evaluate, invertersNeeded, panelSizeMatch, 
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
 import type { EngineeringDesign, InverterSpec, ModuleSpec, OrientationGroup, PvString } from "@/lib/engineering/types";
 import { SldView } from "./Sld";
+import { ConnectionView } from "./Connection";
+import { buildConnection } from "@/lib/engineering/connection";
 import { SearchSelect } from "@/components/ui/SearchSelect";
 import { StringLegend, StringPlanView } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
@@ -46,6 +48,8 @@ export function EngineeringEditor(p: {
   shapes?: { center: number[]; tris: number[] }[]; of?: string[];
   /** Design temperatures from the site location. */
   climate?: { minC: number; maxAmbC: number; from: string };
+  /** Grid operator name for the connection diagram. */
+  discom?: string;
   /** Panel size drawn in the 3D model. */
   modelPanel?: ModelPanelSize | null;
 }) {
@@ -62,6 +66,7 @@ export function EngineeringEditor(p: {
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
+  const conn = useMemo(() => buildConnection(d, r, { code: p.title.code, customer: p.title.customer, discom: p.discom, unitsYear: adjustedYield(p.energy, r, d.inverter)?.adjusted ? Math.round(adjustedYield(p.energy, r, d.inverter)!.adjusted) : null }), [d, r, p.title, p.discom, p.energy]);
   const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
   const yld = adjustedYield(p.energy, r, d.inverter);
@@ -435,6 +440,12 @@ export function EngineeringEditor(p: {
           <div className="mt-3"><StringLegend plan={plan} /></div>
         </section>
       )}
+      <section className="card min-w-0 p-5">
+        <CardHead icon="bolt" tone="money" title="Connection diagram" subtitle="How everything is wired, with this design's equipment and ratings. Also in the PDF report and the customer link." />
+        <div className="mt-4 overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-100">
+          <ConnectionView dia={conn} className="block w-full min-w-[860px]" />
+        </div>
+      </section>
       <section className="card min-w-0 p-5">
         <CardHead icon="bolt" tone="sun" title="Single line diagram" subtitle="Updates as you change the inverter and strings. Also in the PDF report." chip={<button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={downloadSvg}>Download SVG</button>} />
         <div className="mt-4 overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-100">

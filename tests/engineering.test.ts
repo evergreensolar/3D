@@ -78,8 +78,10 @@ test("SLD has one PV block per used MPPT, the DCDB/ACDB chain and three earth pi
   assert.ok(titles.filter((t) => t.startsWith("PV array")).length === 2, titles.join(", "));
   for (const t of ["DCDB", "Inverter", "ACDB", "Grid"]) assert.ok(titles.some((x) => x.startsWith(t)), t);
   const syms = sld.items.filter((x) => x.type === "sym").map((x) => (x as { kind: string; label?: string }));
-  assert.ok(syms.some((s) => s.kind === "meter" && s.label === "Net meter"));
-  assert.equal(syms.filter((s) => s.kind === "switch").length, 2); // one DC isolator per MPPT
+  assert.ok(syms.some((s) => s.kind === "meter" && s.label === "Generation meter"));
+  assert.ok(syms.some((s) => s.kind === "meter" && s.label?.startsWith("Net meter")));
+  assert.ok(titles.includes("Home load"));
+  assert.equal(syms.filter((s) => s.kind === "switch").length, 3); // one DC isolator per MPPT + main switch
   assert.equal(sld.items.filter((x) => x.type === "earth").length, 3);
   assert.ok(autoStrings(groups, mod, dual).length === 2);
 });
@@ -286,4 +288,17 @@ test("AC cable cores follow the inverter phase", async () => {
   const r = evaluate({ ...d, acCores: wrong }, ctx(12));
   assert.ok(r.cables[1].spec.startsWith(phase === 1 ? "2C" : "4C"), r.cables[1].spec);
   assert.deepEqual(r.cableOptions.acCores, acCoreChoices(phase));
+});
+
+test("connection diagram: company layout with this design's ratings", async () => {
+  const { buildConnection, discomFor } = await import("@/lib/engineering/connection");
+  const { groups } = orientationGroups([...Array(12)].map(() => facing(180, 15)), 0);
+  const d = suggestDesign(groups, mod, dual);
+  const r = evaluate(d, ctx(12));
+  const dia = buildConnection(d, r, { code: "EGS-1", discom: discomFor(22.57, 88.36) });
+  const texts = dia.shapes.filter((s) => s.t === "text").map((s) => (s as { text: string }).text);
+  for (const t of ["SOLAR PANELS", "DCDB BOX", "INVERTER", "ACDB BOX", "CONSUMPTION METER", "MAIN SWITCH", "AC BUSBAR BOX", "MCB", "GENERATION METER", "HOME LOAD", "WBSEDCL"]) assert.ok(texts.includes(t), t);
+  const mcbA = r.protection.acMcb.match(/MCB (\d+) A/)![1];
+  assert.ok(texts.some((t) => t.startsWith(`MCB ${mcbA} A`)));
+  assert.equal(discomFor(19.07, 72.88), "DISCOM");
 });

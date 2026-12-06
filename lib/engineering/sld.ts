@@ -24,7 +24,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   const used = r.mppts.filter((x) => x.strings > 0);
   const ROW = 112, TOP = 70;
   const rows = Math.max(1, used.length);
-  const W = 1240;
+  const W = 1500;
   const busY = TOP + rows * ROW + 40; // earth bus level
   const H = busY + 210;
   const yOf = (k: number) => TOP + k * ROW + 44;
@@ -95,16 +95,33 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   });
   items.push({ type: "wire", pts: [[AC.x + 90, outY], [AC.x + 110, outY]], kind: "ac" });
   items.push({ type: "sym", kind: "rccb", x: AC.x + 125, y: outY, label: "RCCB" });
-  items.push({ type: "wire", pts: [[AC.x + 140, outY], [AC.x + AC.w + 30, outY]], kind: "ac" });
+  items.push({ type: "wire", pts: [[AC.x + 140, outY], [AC.x + AC.w + 55, outY]], kind: "ac" });
   const ax = AC.x + 162;
   items.push({ type: "wire", pts: [[ax, outY], [ax, outY + 18]], kind: "ac" });
   items.push({ type: "sym", kind: "spd", x: ax, y: outY + 30, label: "SPD II", vertical: true });
   items.push({ type: "wire", pts: [[ax, outY + 42], [ax, busY + 70]], kind: "earth" });
-  items.push({ type: "sym", kind: "meter", x: AC.x + AC.w + 50, y: outY, label: "Solar meter" });
-  items.push({ type: "wire", pts: [[AC.x + AC.w + 70, outY], [AC.x + AC.w + 100, outY]], kind: "ac" });
-  items.push({ type: "sym", kind: "meter", x: AC.x + AC.w + 120, y: outY, label: "Net meter" });
-  items.push({ type: "wire", pts: [[AC.x + AC.w + 140, outY], [AC.x + AC.w + 160, outY]], kind: "ac" });
-  items.push({ type: "box", x: AC.x + AC.w + 160, y: outY - 40, w: 80, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", inv.phase === 1 ? "230 V" : "415 V", "50 Hz"] });
+  // ACDB → generation meter → MCB → AC busbar (home load) ← main switch ← consumption (net) meter ← DISCOM
+  const gx = AC.x + AC.w + 75;
+  items.push({ type: "sym", kind: "meter", x: gx, y: outY, label: "Generation meter" });
+  items.push({ type: "wire", pts: [[gx + 20, outY], [gx + 50, outY]], kind: "ac" });
+  const mx = gx + 65;
+  items.push({ type: "sym", kind: "mcb", x: mx, y: outY, label: `${r.protection.acMcb.split(" MCB ")[1]?.split(",")[0] ?? "MCB"}` });
+  const bx = mx + 60;
+  items.push({ type: "wire", pts: [[mx + 15, outY], [bx, outY]], kind: "ac" });
+  // busbar: heavy vertical bar
+  items.push({ type: "wire", pts: [[bx, outY - 34], [bx, outY + 34]], kind: "ac" });
+  items.push({ type: "wire", pts: [[bx + 2, outY - 34], [bx + 2, outY + 34]], kind: "ac" });
+  items.push({ type: "text", x: bx, y: outY - 42, text: "AC busbar", size: 9.5, anchor: "middle", color: "#334155" });
+  items.push({ type: "wire", pts: [[bx, outY + 34], [bx, outY + 62]], kind: "ac" });
+  items.push({ type: "box", x: bx - 48, y: outY + 62, w: 96, h: 44, tone: "ac", title: "Home load", lines: ["House DB"] });
+  const sx2 = bx + 55;
+  items.push({ type: "wire", pts: [[bx + 2, outY], [sx2 - 15, outY]], kind: "ac" });
+  items.push({ type: "sym", kind: "switch", x: sx2, y: outY, label: "Main switch" });
+  const nx = sx2 + 60;
+  items.push({ type: "wire", pts: [[sx2 + 15, outY], [nx - 20, outY]], kind: "ac" });
+  items.push({ type: "sym", kind: "meter", x: nx, y: outY, label: "Net meter (bi-dir.)" });
+  items.push({ type: "wire", pts: [[nx + 20, outY], [nx + 45, outY]], kind: "ac" });
+  items.push({ type: "box", x: nx + 45, y: outY - 40, w: 86, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", inv.phase === 1 ? "230 V" : "415 V", "50 Hz"] });
 
   // ---- earth buses and pits
   items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: `DC earth bus · ${earthTxt(r.cables[2])}`, labelAt: [DCDB.x - 140, busY - 6] });
