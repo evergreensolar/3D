@@ -88,7 +88,7 @@ function diffuseFraction(kt: number) {
 }
 
 const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const STEP_H = 0.5;
+export const STEP_H = 0.5;
 export const PROFILE_HOURS = Array.from({ length: 29 }, (_, i) => 5 + i * STEP_H); // 5:00 … 19:00
 
 export interface IrradianceAt {

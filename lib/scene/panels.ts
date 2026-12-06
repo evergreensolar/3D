@@ -7,6 +7,7 @@
 //   • the panel glass uses a material whose name contains "Solar Panel" / "PV Glass" / "Solar Cell".
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
+import { minAreaRect } from "./rect";
 
 export const PANEL_NODE_RE = /(solar[\s_-]*(pv[\s_-]*)?(panel|module)|pv[\s_-]*(panel|module)|(^|[\s_#.-])(panel|module)s?($|[\s_#.\d-]))/i;
 export const PANEL_MATERIAL_RE = /(solar[\s_-]*(panel|cell|glass|module)|pv[\s_-]*(cell|glass|module|panel))/i;
@@ -31,6 +32,13 @@ export interface Panel {
   center: THREE.Vector3;
   samples: Float32Array;
   sampleNormals: Float32Array;
+  /** Outer size (frame included), mm: long × short. */
+  sizeMm?: [number, number];
+  /**
+   * Bypass-diode section of each sample: strip (0..2, across the width — one diode each) × 2 + half
+   * (0/1 along the length — the two halves of a half-cut module, wired in parallel).
+   */
+  sampleGroups?: Uint8Array;
 }
 
 export const isHelper = (o: THREE.Object3D) => !!o.userData.evgHelper;
@@ -171,7 +179,50 @@ function buildPanel(name: string, all: number[]): Omit<Panel, "index"> | null {
       }
     }
   });
-  return { name, tris: new Float32Array(keptTris), triNormals: new Float32Array(keptNormals), area: total, normal, center, samples, sampleNormals };
+  const geom = panelGeometry(all, keptTris, normal, center, samples);
+  return { name, tris: new Float32Array(keptTris), triNormals: new Float32Array(keptNormals), area: total, normal, center, samples, sampleNormals, ...geom };
+}
+
+/**
+ * True outer size of a panel and the bypass section of each sample. The size is read from every vertex of
+ * the panel near its top plane (so the aluminium frame counts, not only the glass), in the directions of the
+ * smallest rectangle around the top surface.
+ */
+function panelGeometry(all: number[], top: number[], normal: THREE.Vector3, center: THREE.Vector3, samples: Float32Array): { sizeMm?: [number, number]; sampleGroups?: Uint8Array } {
+  const n = normal;
+  const e1 = Math.abs(n.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+  const u = e1.addScaledVector(n, -e1.dot(n)).normalize();
+  const w = new THREE.Vector3().crossVectors(n, u);
+  const p = new THREE.Vector3();
+  const to2 = (x: number, y: number, z: number): [number, number] => { p.set(x - center.x, y - center.y, z - center.z); return [p.dot(u), p.dot(w)]; };
+  const pts: [number, number][] = [];
+  for (let i = 0; i + 2 < top.length; i += 3) pts.push(to2(top[i], top[i + 1], top[i + 2]));
+  const r = minAreaRect(pts);
+  if (!r) return {};
+  const [ax, ay] = r.ax;
+  const along = (q: [number, number]) => (q[0] - r.c[0]) * ax + (q[1] - r.c[1]) * ay;
+  const across = (q: [number, number]) => -(q[0] - r.c[0]) * ay + (q[1] - r.c[1]) * ax;
+  // frame: vertices within 2 cm of the top plane (rails, legs and the junction box sit lower)
+  let a0 = -r.long / 2, a1 = r.long / 2, b0 = -r.short / 2, b1 = r.short / 2;
+  for (let i = 0; i + 2 < all.length; i += 3) {
+    p.set(all[i] - center.x, all[i + 1] - center.y, all[i + 2] - center.z);
+    if (Math.abs(p.dot(n)) > 0.02) continue;
+    const q: [number, number] = [p.dot(u), p.dot(w)];
+    const a = along(q), b = across(q);
+    a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b);
+  }
+  let L = a1 - a0, S = b1 - b0;
+  // something large in the same group (a clamp bar, a neighbour) → keep the top-surface size
+  if (L > r.long + 0.15 || S > r.short + 0.15) { L = r.long; S = r.short; }
+  const groups = new Uint8Array(samples.length / 3);
+  for (let s = 0; s < groups.length; s++) {
+    const q = to2(samples[s * 3], samples[s * 3 + 1], samples[s * 3 + 2]);
+    const half = along(q) < 0 ? 0 : 1;
+    const strip = Math.max(0, Math.min(2, Math.floor((across(q) / r.short + 0.5) * 3)));
+    groups[s] = strip * 2 + half;
+  }
+  const mm = (x: number) => Math.round(x * 1000);
+  return { sizeMm: L >= S ? [mm(L), mm(S)] : [mm(S), mm(L)], sampleGroups: groups };
 }
 
 /** Splits loose triangles into connected pieces (shared vertices, 5 mm tolerance). */
@@ -419,7 +470,18 @@ const r4 = (a: ArrayLike<number>) => Array.from(a, (x) => Math.round(x * 1e4) / 
 
 export interface PanelsFile {
   version: 1;
-  panels: { name: string; wp?: number; path?: string; area: number; normal: number[]; center: number[]; tris: number[]; triNormals: number[]; samples: number[]; sampleNormals: number[] }[];
+  panels: {
+    name: string; wp?: number; path?: string; area: number; normal: number[]; center: number[]; tris: number[]; triNormals: number[]; samples: number[]; sampleNormals: number[];
+    /** Outer size with the frame, mm (long, short). */
+    sizeMm?: number[];
+    /** Sample → bypass section (see Panel.sampleGroups). */
+    sampleGroups?: number[];
+    /**
+     * Shade on the three bypass sections through the year: for each month and each PROFILE_HOURS step,
+     * three digits 0–4 = how much of that section's current is lost to direct shade (4 = all of it).
+     */
+    bypass?: string;
+  }[];
 }
 
 export function serializePanels(panels: Panel[]): PanelsFile {
@@ -429,6 +491,7 @@ export function serializePanels(panels: Panel[]): PanelsFile {
       name: p.name, wp: p.wp, path: p.path, area: Math.round(p.area * 1e4) / 1e4,
       normal: r4(p.normal.toArray()), center: r4(p.center.toArray()),
       tris: r4(p.tris), triNormals: r4(p.triNormals), samples: r4(p.samples), sampleNormals: r4(p.sampleNormals),
+      sizeMm: p.sizeMm, sampleGroups: p.sampleGroups ? Array.from(p.sampleGroups) : undefined,
     })),
   };
 }
@@ -439,6 +502,8 @@ export function deserializePanels(f: PanelsFile): Panel[] {
     normal: new THREE.Vector3().fromArray(p.normal), center: new THREE.Vector3().fromArray(p.center),
     tris: new Float32Array(p.tris), triNormals: new Float32Array(p.triNormals),
     samples: new Float32Array(p.samples), sampleNormals: new Float32Array(p.sampleNormals),
+    sizeMm: p.sizeMm?.length === 2 ? [p.sizeMm[0], p.sizeMm[1]] : undefined,
+    sampleGroups: p.sampleGroups ? Uint8Array.from(p.sampleGroups) : undefined,
   }));
 }
 

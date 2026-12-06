@@ -11,8 +11,9 @@ import { SldView } from "./Sld";
 import { ConnectionView } from "./Connection";
 import { buildConnection } from "@/lib/engineering/connection";
 import { SearchSelect } from "@/components/ui/SearchSelect";
-import { StringLegend, StringPlanView } from "./StringPlan";
+import { StringLegend, StringPlanView, StringShadeTable } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
+import { stringShading } from "@/lib/engineering/stringshade";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
 
@@ -45,7 +46,7 @@ export function EngineeringEditor(p: {
   lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; shadingPct: number | null; panelsAvailable: number;
   groups: OrientationGroup[]; modules: Row<ModuleSpec>[]; inverters: Row<InverterSpec>[];
   initial: EngineeringDesign; saved: boolean; title: { code: string; customer: string; date: string };
-  shapes?: { center: number[]; tris: number[] }[]; of?: string[];
+  shapes?: { center: number[]; tris: number[]; normal: number[]; bypass?: string }[]; of?: string[];
   /** Design temperatures from the site location. */
   climate?: { minC: number; maxAmbC: number; from: string };
   /** Grid operator name for the connection diagram. */
@@ -64,10 +65,11 @@ export function EngineeringEditor(p: {
 
   const ctx = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
-  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa]);
+  const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
+  const ss = useMemo(() => (plan && p.shapes ? stringShading(plan, p.shapes, ctx) : null), [plan, p.shapes, ctx]);
+  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   const conn = useMemo(() => buildConnection(d, r, { code: p.title.code, customer: p.title.customer, discom: p.discom, unitsYear: adjustedYield(p.energy, r, d.inverter)?.adjusted ? Math.round(adjustedYield(p.energy, r, d.inverter)!.adjusted) : null }), [d, r, p.title, p.discom, p.energy]);
-  const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
   const yld = adjustedYield(p.energy, r, d.inverter);
   const totalPanels = d.groups.reduce((a, g) => a + g.count, 0);
@@ -152,7 +154,9 @@ export function EngineeringEditor(p: {
             ))}
           </dl>
           {p.modelPanel && (sizeFit.ok ? (
-            <p className="mt-3 rounded-xl bg-money-50 p-2.5 text-xs text-money-600">✓ Same size as the panels in the 3D design ({p.modelPanel.longMm} × {p.modelPanel.shortMm} mm).</p>
+            sizeFit.glass
+              ? <p className="mt-3 rounded-xl bg-money-50 p-2.5 text-xs text-money-600">✓ Matches the design: the 3D model&apos;s panels measure {p.modelPanel.longMm} × {p.modelPanel.shortMm} mm on the glass ({-sizeFit.dLong} / {-sizeFit.dShort} mm less, the frame) — the module is {Math.max(d.module.lengthMm, d.module.widthMm)} × {Math.min(d.module.lengthMm, d.module.widthMm)} mm with its frame.</p>
+              : <p className="mt-3 rounded-xl bg-money-50 p-2.5 text-xs text-money-600">✓ Same size as the panels in the 3D design ({p.modelPanel.longMm} × {p.modelPanel.shortMm} mm).</p>
           ) : (
             <div className="mt-3 rounded-xl bg-alert-50 p-3 text-xs text-alert-600">
               <b>Panel size does not match the design.</b> The panels drawn in the 3D model are <b>{p.modelPanel.longMm} × {p.modelPanel.shortMm} mm</b>, but {d.module.make} {d.module.wp} Wp is <b>{Math.max(d.module.lengthMm, d.module.widthMm)} × {Math.min(d.module.lengthMm, d.module.widthMm)} mm</b> ({sizeFit.dLong > 0 ? "+" : ""}{sizeFit.dLong} / {sizeFit.dShort > 0 ? "+" : ""}{sizeFit.dShort} mm). Pick a module of the design&apos;s size, or resize the panels to this module in SketchUp and upload again / redesign in Design Studio. The design can&apos;t be saved until they match.
@@ -435,9 +439,16 @@ export function EngineeringEditor(p: {
         <section className="card min-w-0 p-5">
           <CardHead icon="grid" tone="navy" title="String layout" subtitle="Top view, north up. Each panel shows string · position in the wiring order — the installer follows these numbers. Also in the PDF." chip={plan.unassigned ? <Chip tone="sun">{plan.unassigned} panels not connected</Chip> : <Chip tone="money">All panels connected</Chip>} />
           <div className="mt-4 rounded-2xl bg-white p-2 ring-1 ring-slate-100">
-            <StringPlanView plan={plan} className="mx-auto block max-h-[560px] w-full" />
+            <StringPlanView plan={plan} shade={ss?.panelPct} className="mx-auto block max-h-[560px] w-full" />
           </div>
           <div className="mt-3"><StringLegend plan={plan} /></div>
+        </section>
+      )}
+      {ss && (
+        <section className="card min-w-0 p-5">
+          <CardHead icon="sun" tone="sun" title="Shading by string" subtitle="Panels in a string are in series: one shaded panel holds back the whole string, or its bypass diodes switch it out. So the loss is counted string by string, not panel by panel." chip={ss.extraPct >= 1 ? <Chip tone="sun">+{ss.extraPct.toFixed(1)} % from strings</Chip> : <Chip tone="money">Strings not held back</Chip>} />
+          <div className="mt-4"><StringShadeTable ss={ss} plan={plan} /></div>
+          <p className="mt-3 text-[11px] text-muted">Year average with long-term weather, from the 3D model&apos;s shade on each panel&apos;s three bypass-diode sections every half hour. &quot;Extra&quot; is what series wiring adds to the panel-by-panel loss; the expected generation includes it. To cut it, put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.</p>
         </section>
       )}
       <section className="card min-w-0 p-5">

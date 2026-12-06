@@ -11,7 +11,8 @@ import { PIPELINE_VERSION } from "./version";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { savedEngineering } from "@/lib/engineering/store";
+import { designStringShade, savedEngineering } from "@/lib/engineering/store";
+import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
 
 /** A version left "processing" this long (closed browser, crashed worker) can be claimed again. */
@@ -96,13 +97,17 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
     snapMeta.push({ ...meta, key });
   }
 
+  // the saved electrical design's string-wise shading follows the newly processed model
+  const saved = version.engineering as unknown as EngineeringDesign | null;
+  const engineering = saved?.module && saved.inverter ? { ...saved, stringShade: designStringShade(project, r.panelsFile.panels, saved) } : null;
+
   const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
   const processedAt = new Date();
   const pdf = await buildReportPdf({
     project, version: { ...version, processedAt }, images, summary: r.summary,
     liveUrl: `${appUrl}/p/${project.shareToken}`, detectedPanelCount: r.panelCount, energy: r.energy, layout: r.layout,
-    engineering: version.engineering
-      ? savedEngineering(project, { engineering: version.engineering, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount })
+    engineering: engineering
+      ? savedEngineering(project, { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount })
       : null,
     panels: r.panelsFile.panels,
     finance: projectFinance(project, r.energy),
@@ -119,19 +124,11 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
       status: "READY", modelKey, panelsKey, pipelineVersion: PIPELINE_VERSION, modelBytes: glb.byteLength, reportKey, snapshots: snapMeta,
       shadingSummary: r.summary as unknown as Prisma.InputJsonValue, detectedPanelCount: r.panelCount,
       energyEstimate: r.energy as unknown as Prisma.InputJsonValue, layout: r.layout as unknown as Prisma.InputJsonValue,
+      ...(engineering ? { engineering: engineering as unknown as Prisma.InputJsonValue } : {}),
       bbox: r.bbox, processedAt, processingError: null, processingLog: r.log.join("\n").slice(0, 20000),
     },
   });
-  // A revised version for a customer who already has the link → let them know.
-  if (version.number > 1 && project.sentToCustomerAt && version.pipelineVersion === 0) {
-    const { dispatch } = await import("@/lib/notify");
-    const { templates } = await import("@/lib/notify/templates");
-    await dispatch({
-      projectId: project.id, template: "new_version", channels: ["WHATSAPP", "SMS", ...(project.customerEmail ? (["EMAIL"] as const) : [])],
-      rendered: templates.newVersion(project, { projectCode: project.code, version: version.number, link: `${appUrl}/p/${project.shareToken}` }),
-      to: { mobile: project.customerMobile, email: project.customerEmail },
-    });
-  }
+  // The customer hears about a revised version once its electrical design is saved (engineering route).
   await logEvent(project.id, "version.ready", "system", { version: version.number, panels: r.panelCount, annualShadingPct: r.summary.annualPct });
 }
 

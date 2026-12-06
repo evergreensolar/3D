@@ -8,6 +8,7 @@ import { storage, absoluteUrl } from "@/lib/storage";
 import { dispatch } from "@/lib/notify";
 import { templates } from "@/lib/notify/templates";
 import { env } from "@/lib/env";
+import { savedEngineering } from "@/lib/engineering/store";
 
 /** Sends the live 3D link (and the PDF where the channel allows) to the customer. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -23,7 +24,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!project) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const version = await latestReadyVersion(id);
   if (!version?.reportKey) return NextResponse.json({ error: "The design is still processing" }, { status: 409 });
-  if (chosen.includes("EMAIL") && !project.customerEmail) return NextResponse.json({ error: "No customer email on this project" }, { status: 400 });
+  if (!savedEngineering(project, version)) return NextResponse.json({ error: "Do the electrical design of this version first — it has to be saved before the design goes to the customer." }, { status: 409 });
+    if (chosen.includes("EMAIL") && !project.customerEmail) return NextResponse.json({ error: "No customer email on this project" }, { status: 400 });
 
   const link = `${env.appUrl}/p/${project.shareToken}`;
   const filename = `${project.code}-design-v${version.number}.pdf`;

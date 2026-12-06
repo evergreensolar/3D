@@ -106,3 +106,57 @@ test("panels named 'Module' are recognised", async () => {
   assert.equal(panels.length, 12);
   assert.ok(panels[0].name.includes("Module"));
 });
+
+test("panel size includes the frame, not only the glass", async () => {
+  const THREE = await import("three");
+  const root = new THREE.Group();
+  const panel = new THREE.Group();
+  panel.name = "Solar Panel 615Wp";
+  const mat = new THREE.MeshBasicMaterial();
+  // glass 2319 × 1047 inset in a 2382 × 1134 aluminium frame whose top lip is 1 mm above the glass
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(2.319, 0.004, 1.047), mat);
+  glass.position.y = -0.003;
+  panel.add(glass);
+  const bar = (w: number, d: number, x: number, z: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, d), mat); m.position.set(x, -0.0175, z); panel.add(m); };
+  bar(2.382, 0.0435, 0, 0.5453); bar(2.382, 0.0435, 0, -0.5453); bar(0.0315, 1.134, 1.17525, 0); bar(0.0315, 1.134, -1.17525, 0);
+  panel.position.y = 3; panel.rotation.x = 0.26;
+  root.add(panel);
+  root.updateMatrixWorld(true);
+  const [p] = detectPanels(root);
+  assert.ok(p, "panel found");
+  assert.ok(p.sizeMm && Math.abs(p.sizeMm[0] - 2382) <= 3 && Math.abs(p.sizeMm[1] - 1134) <= 3, `size ${p.sizeMm}`);
+  const groups = new Set(Array.from(p.sampleGroups ?? []));
+  assert.equal(groups.size, 6, "samples spread over 3 bypass sections × 2 halves");
+});
+
+test("sample model: shade counted string by string", async () => {
+  const { PROFILE_HOURS } = await import("@/lib/energy/model");
+  const { serializePanels } = await import("@/lib/scene/panels");
+  const { planFromPanels } = await import("@/lib/engineering/stringplan");
+  const { stringShading } = await import("@/lib/engineering/stringshade");
+  const root = await loadSample();
+  root.updateMatrixWorld(true);
+  const panels = detectPanels(root);
+  const engine = new ShadingEngine(root, panels);
+  const file = serializePanels(panels);
+  const codes = panels.map(() => [] as string[]);
+  for (let m = 1; m <= 12; m++) for (const h of PROFILE_HOURS) {
+    const r = engine.panelShadingDetail(sunState(istDate(SIM_YEAR, m, 21, h), LAT, LNG).direction);
+    r.codes.forEach((c, i) => codes[i].push(c));
+  }
+  file.panels.forEach((x, i) => { x.bypass = codes[i].join(""); });
+  const groups = [{ id: "A", label: "South", tilt: 15, azimuth: 180, count: 12, normal: [0, 1, 0] as [number, number, number] }];
+  const one = { groups, inverter: { mpptCount: 1 } as never, mppts: [{ strings: [{ segments: [{ group: "A", count: 12 }] }] }] };
+  const ss = stringShading(planFromPanels(file.panels, one, 0), file.panels, { lat: LAT, lng: LNG, northOffsetDeg: 0 })!;
+  assert.ok(ss, "string shading worked out");
+  assert.equal(ss.rows.length, 1);
+  assert.ok(ss.panelLossPct > 0, `panel-by-panel ${ss.panelLossPct}`);
+  assert.ok(ss.stringLossPct > ss.panelLossPct, `string ${ss.stringLossPct} > panel ${ss.panelLossPct}`);
+  assert.ok(ss.extraPct > 0);
+  assert.equal(ss.panelPct.length, 12);
+  // the same panels on two strings: the shaded end is on its own string
+  const two = { ...one, inverter: { mpptCount: 2 } as never, mppts: [{ strings: [{ segments: [{ group: "A", count: 6 }] }] }, { strings: [{ segments: [{ group: "A", count: 6 }] }] }] };
+  const ss2 = stringShading(planFromPanels(file.panels, two, 0), file.panels, { lat: LAT, lng: LNG, northOffsetDeg: 0 })!;
+  assert.equal(ss2.rows.length, 2);
+  console.log("one string", ss.panelLossPct, ss.stringLossPct, "two strings", ss2.rows.map((r) => [r.panelLossPct, r.stringLossPct]), "sample size", panels[0].sizeMm);
+});

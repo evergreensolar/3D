@@ -79,6 +79,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const link = `${env.appUrl}/p/${p.shareToken}`;
   const canEdit = user.role !== "SALES";
   const noPanels = ready?.detectedPanelCount === 0;
+  // the customer gets the design only with its electrical design (string-wise shading, SLD)
+  const readyEng = ready ? savedEngineering(p, ready) : null;
   const est = ready?.energyEstimate as unknown as EnergyEstimate | null;
   const shading = ready?.shadingSummary as unknown as ShadingSummary | null;
   const unitsYear = est && p.systemSizeKw ? Math.round(est.annual.clean * p.systemSizeKw) : 0;
@@ -87,7 +89,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     : p.status === "COMMENTS_PENDING" ? "The customer left comments that need a reply."
     : p.status === "MEETING_BOOKED" ? "A video meeting with the customer is booked."
     : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."
-    : busy ? "The 3D view and report are being prepared." : ready ? "The design is ready to send to the customer." : "Start by designing the system or uploading a model.";
+    : busy ? "The 3D view and report are being prepared." : ready ? (readyEng ? "The design is ready to send to the customer." : "Processed. Do the electrical design, then send it to the customer.") : "Start by designing the system or uploading a model.";
   const genMonths = monthlyKwh(est, p.systemSizeKw);
   const savings = projectFinance(p, est);
   const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
@@ -183,8 +185,17 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 No SMS service is connected yet, so the customer&apos;s code is always <b>{fixedOtpCode("SMS")}</b>. Tell the customer when you share the link.
               </p>
             )}
-            <div className="mt-3"><CopyLink url={link} /></div>
-            <div className="mt-4"><SendToCustomer projectId={p.id} hasEmail={!!p.customerEmail} disabled={!ready} /></div>
+            {ready && !readyEng ? (
+              <div className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600">
+                <b>Electrical design first.</b> The design can&apos;t go to the customer until its electrical design is saved — the strings decide how much a shaded panel costs, so the generation shown to the customer depends on it.
+                <Link href={`/team/projects/${p.id}/engineering`} className="btn-primary mt-2 w-full">{canEdit ? "Do the electrical design" : "Open electrical design"}</Link>
+              </div>
+            ) : (
+              <>
+                <div className="mt-3"><CopyLink url={link} /></div>
+                <div className="mt-4"><SendToCustomer projectId={p.id} hasEmail={!!p.customerEmail} disabled={!ready} /></div>
+              </>
+            )}
             {p.sentToCustomerAt && <p className="mt-2 text-xs text-slate-500">Last sent {formatIST(p.sentToCustomerAt)}</p>}
           </section>
 

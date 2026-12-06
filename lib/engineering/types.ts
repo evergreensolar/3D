@@ -87,6 +87,8 @@ export interface EngineeringDesign {
   mounting?: "elevated" | "flush"; // flush on the roof runs hotter
   savedAt?: string;
   savedBy?: string;
+  /** String-wise shading worked out from the 3D model when saved (refreshed when the model is processed again). */
+  stringShade?: import("./stringshade").StringShade | null;
 }
 
 export type CheckLevel = "ok" | "warn" | "fail";
@@ -140,4 +142,6 @@ export interface EngineeringResult {
   earthing: { pit: string; purpose: string; connects: string[]; conductor: string }[];
   bom: BomLine[];
   score: CheckLevel;
+  /** Shading loss string by string (null when the model has no per-section shade data). */
+  stringShade: import("./stringshade").StringShade | null;
 }

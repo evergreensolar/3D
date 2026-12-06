@@ -52,21 +52,44 @@ export class ShadingEngine {
 
   /** Fraction (0..1) of each panel's sample points that do not receive direct sun. */
   panelShading(sunDir: ArrayLike<number>): Float32Array {
+    return this.panelShadingDetail(sunDir).fractions;
+  }
+
+  /**
+   * Same, plus each panel's shade on its three bypass-diode sections (3 digits 0–4 per panel, see
+   * PanelsFile.bypass). A half of a section loses its current when a cell in it is shaded, so one shaded
+   * sample counts half, two or more count fully; the two halves of a half-cut module are in parallel.
+   */
+  panelShadingDetail(sunDir: ArrayLike<number>): { fractions: Float32Array; codes: string[] } {
     const out = new Float32Array(this.panels.length);
+    const codes: string[] = new Array(this.panels.length).fill("000");
     const d = new THREE.Vector3(sunDir[0], sunDir[1], sunDir[2]).normalize();
-    if (d.y <= 0) return out.fill(1);
+    if (d.y <= 0) return { fractions: out.fill(1), codes };
     const ray = new THREE.Ray(new THREE.Vector3(), d);
+    const per = new Uint8Array(6);
     for (const p of this.panels) {
       let shaded = 0;
+      per.fill(0);
       for (let s = 0; s < SAMPLES_PER_PANEL; s++) {
         const nx = p.sampleNormals[s * 3], ny = p.sampleNormals[s * 3 + 1], nz = p.sampleNormals[s * 3 + 2];
-        if (nx * d.x + ny * d.y + nz * d.z <= 0.01) { shaded++; continue; } // sun behind the panel plane
-        ray.origin.set(p.samples[s * 3] + nx * 0.02, p.samples[s * 3 + 1] + ny * 0.02, p.samples[s * 3 + 2] + nz * 0.02);
-        if (this.bvh && this.bvh.raycastFirst(ray, THREE.DoubleSide, 0, 2000)) shaded++;
+        let dark = false;
+        if (nx * d.x + ny * d.y + nz * d.z <= 0.01) dark = true; // sun behind the panel plane
+        else {
+          ray.origin.set(p.samples[s * 3] + nx * 0.02, p.samples[s * 3 + 1] + ny * 0.02, p.samples[s * 3 + 2] + nz * 0.02);
+          dark = !!(this.bvh && this.bvh.raycastFirst(ray, THREE.DoubleSide, 0, 2000));
+        }
+        if (dark) { shaded++; if (p.sampleGroups) per[p.sampleGroups[s]]++; }
       }
       out[p.index] = shaded / SAMPLES_PER_PANEL;
+      if (p.sampleGroups) {
+        const h = (k: number) => Math.min(2, per[k]); // 0, 1 (half) or 2 (full) per half-section
+        codes[p.index] = [0, 1, 2].map((st) => String(h(st * 2) + h(st * 2 + 1))).join("");
+      } else {
+        // no section data: spread the panel's shade evenly
+        codes[p.index] = String(Math.round(out[p.index] * 4)).repeat(3);
+      }
     }
-    return out;
+    return { fractions: out, codes };
   }
 
   /**

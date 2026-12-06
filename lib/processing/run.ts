@@ -7,7 +7,7 @@ import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { loadModel } from "@/lib/scene/load";
 import { DesignStage, VIEWS, type ViewName } from "@/lib/scene/stage";
 import { bearingVector, sunState, SIM_YEAR } from "@/lib/scene/sun";
-import { estimateEnergy } from "@/lib/energy/model";
+import { estimateEnergy, PROFILE_HOURS } from "@/lib/energy/model";
 import { measureLayout } from "@/lib/scene/layout";
 import { serializePanels, wpFromName } from "@/lib/scene/panels";
 import { istDate } from "@/lib/time";
@@ -83,13 +83,22 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
     note("Measuring tilt, direction and structure height");
     const layout = measureLayout(stage.panels, stage.engine, p.northOffsetDeg);
     note("Estimating generation for every month");
+    // shade on each panel's bypass sections at every step, for the string-wise shading loss
+    const bypass = stage.panels.map(() => new Array<string>(12 * PROFILE_HOURS.length).fill("000"));
     const energy = estimateEnergy({
       lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg,
       panels: stage.panels.map((x) => ({ normal: [x.normal.x, x.normal.y, x.normal.z] as [number, number, number], weight: x.wp ?? 1 })),
-      shadeAt: (month, hour) => stage.engine.panelShading(sunState(istDate(SIM_YEAR, month, 21, hour), p.lat, p.lng, p.northOffsetDeg).direction),
+      shadeAt: (month, hour) => {
+        const r = stage.engine.panelShadingDetail(sunState(istDate(SIM_YEAR, month, 21, hour), p.lat, p.lng, p.northOffsetDeg).direction);
+        const k = (month - 1) * PROFILE_HOURS.length + PROFILE_HOURS.indexOf(hour);
+        r.codes.forEach((c, i) => { bypass[i][k] = c; });
+        return r.fractions;
+      },
     });
+    const panelsFile = serializePanels(stage.panels);
+    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); });
     note(`About ${Math.round(energy.annual.clean)} kWh per kWp per year`);
-    return { glb, snapshots, summary, energy, layout, totalWp, panelsFile: serializePanels(stage.panels), panelCount: stage.panels.length, bbox: { min: stage.bbox.min.toArray(), max: stage.bbox.max.toArray() }, log };
+    return { glb, snapshots, summary, energy, layout, totalWp, panelsFile, panelCount: stage.panels.length, bbox: { min: stage.bbox.min.toArray(), max: stage.bbox.max.toArray() }, log };
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();

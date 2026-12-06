@@ -6,8 +6,9 @@ import { canAccessVersion } from "@/lib/scope";
 import { engineeringSchema } from "@/lib/engineering/schema";
 import { logEvent } from "@/lib/projects";
 import { rebuildReport } from "@/lib/processing/server";
-import { versionGroups } from "@/lib/engineering/store";
+import { versionGroups, versionStringShade } from "@/lib/engineering/store";
 import { panelSizeMatch } from "@/lib/engineering/calc";
+import { env } from "@/lib/env";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const p = engineeringSchema.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid design" }, { status: 400 });
-  const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true, panelsKey: true, project: { select: { northOffsetDeg: true } } } });
+  const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true, panelsKey: true, engineering: true, project: { select: { northOffsetDeg: true, latitude: true, longitude: true } } } });
   if (!v) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const { panelSize } = await versionGroups(v.project, v);
   const fit = panelSizeMatch(p.data.module, panelSize);
@@ -28,11 +29,25 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json({ error: `The panels in the 3D model are ${panelSize.longMm} × ${panelSize.shortMm} mm but ${p.data.module.make} ${p.data.module.model} is ${Math.max(p.data.module.lengthMm, p.data.module.widthMm)} × ${Math.min(p.data.module.lengthMm, p.data.module.widthMm)} mm. Pick a module of the model's size, or resize the panels and upload / design again.` }, { status: 409 });
   }
   if (v.lockedAt) return NextResponse.json({ error: "This version is approved and locked. Upload or design a new version to change it." }, { status: 409 });
-  const design = { ...p.data, savedAt: new Date().toISOString(), savedBy: user.name };
+  const stringShade = await versionStringShade(v.project, v, p.data).catch(() => null);
+  const design = { ...p.data, stringShade, savedAt: new Date().toISOString(), savedBy: user.name };
   await db.designVersion.update({ where: { id }, data: { engineering: design as unknown as Prisma.InputJsonValue } });
   await db.project.update({ where: { id: v.projectId }, data: { panelMake: design.module.make, panelModel: design.module.model } });
   await logEvent(v.projectId, "engineering.saved", `user:${user.id}`, { version: v.number, inverter: `${design.inverter.make} ${design.inverter.model}` });
   let report = false;
   if (v.status === "READY") report = await rebuildReport(id).then(() => true).catch(() => false);
+  // A revised version for a customer who already has the link: it reaches them now that it is complete.
+  if (!v.engineering && v.number > 1 && v.status === "READY") {
+    const project = await db.project.findUnique({ where: { id: v.projectId } });
+    if (project?.sentToCustomerAt) {
+      const { dispatch } = await import("@/lib/notify");
+      const { templates } = await import("@/lib/notify/templates");
+      await dispatch({
+        projectId: project.id, template: "new_version", channels: ["WHATSAPP", "SMS", ...(project.customerEmail ? (["EMAIL"] as const) : [])],
+        rendered: templates.newVersion(project, { projectCode: project.code, version: v.number, link: `${env.appUrl}/p/${project.shareToken}` }),
+        to: { mobile: project.customerMobile, email: project.customerEmail },
+      }).catch(() => null);
+    }
+  }
   return NextResponse.json({ ok: true, report });
 }

@@ -11,6 +11,8 @@ import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
 import type { ModelPanelSize } from "./calc";
+import { stringShading, type StringShade } from "./stringshade";
+import { planFromPanels } from "./stringplan";
 
 /** Long and short side (m) of a panel's top surface: smallest rectangle around its corners in the panel plane. */
 function panelSides(tris: ArrayLike<number>): { long: number; short: number } | null {
@@ -55,8 +57,8 @@ function panelSides(tris: ArrayLike<number>): { long: number; short: number } | 
 }
 
 /** Median panel size in the model and whether it mixes sizes. */
-export function modelPanelSize(panels: { tris: ArrayLike<number> }[]): ModelPanelSize | null {
-  const dims = panels.map((p) => panelSides(p.tris)).filter((x): x is NonNullable<typeof x> => !!x && x.long > 0.3).map((x) => [Math.round(x.long * 1000), Math.round(x.short * 1000)] as const);
+export function modelPanelSize(panels: { tris: ArrayLike<number>; sizeMm?: number[] }[]): ModelPanelSize | null {
+  const dims = panels.map((p) => (p.sizeMm?.length === 2 ? { long: p.sizeMm[0] / 1000, short: p.sizeMm[1] / 1000 } : panelSides(p.tris))).filter((x): x is NonNullable<typeof x> => !!x && x.long > 0.3).map((x) => [Math.round(x.long * 1000), Math.round(x.short * 1000)] as const);
   if (!dims.length) return null;
   const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
   const longMm = med(dims.map((d) => d[0])), shortMm = med(dims.map((d) => d[1]));
@@ -91,7 +93,7 @@ export async function listEquipment<T extends ModuleSpec | InverterSpec>(kind: "
 }
 
 /** A panel's centre and plan outline (outline corners as x, y, z triplets) for the string layout drawing. */
-export interface PanelShape { center: number[]; tris: number[] }
+export interface PanelShape { center: number[]; tris: number[]; normal: number[]; bypass?: string }
 function panelShape(p: PanelsFile["panels"][number]): PanelShape {
   const pts: [number, number, number][] = [];
   for (let i = 0; i + 2 < p.tris.length; i += 3) pts.push([p.tris[i], p.tris[i + 1], p.tris[i + 2]]);
@@ -101,7 +103,7 @@ function panelShape(p: PanelsFile["panels"][number]): PanelShape {
   for (const q of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
   for (const q of [...pts].reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
   const h = pts.length < 3 ? pts : lo.slice(0, -1).concat(up.slice(0, -1));
-  return { center: p.center.map((x) => Math.round(x * 100) / 100), tris: h.flat().map((x) => Math.round(x * 100) / 100) };
+  return { center: p.center.map((x) => Math.round(x * 100) / 100), tris: h.flat().map((x) => Math.round(x * 100) / 100), normal: p.normal.map((x) => Math.round(x * 1e4) / 1e4), bypass: p.bypass };
 }
 
 /** Panel directions of a processed version (from its panels.json). */
@@ -115,6 +117,20 @@ export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<
   const wps = f.panels.map((x) => x.wp).filter((x): x is number => !!x);
   const wp = wps.length ? Math.round(wps.reduce((a, b) => a + b, 0) / wps.length) : null;
   return { ...orientationGroups(normals, p.northOffsetDeg), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels) };
+}
+
+/** String-wise shading of a design on a version's panels (null without panels or per-section shade data). */
+export function designStringShade(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, panels: PanelsFile["panels"] | null | undefined, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">): StringShade | null {
+  if (!panels?.length) return null;
+  return stringShading(planFromPanels(panels, d, p.northOffsetDeg), panels, { lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg });
+}
+
+/** Reads the version's panels.json and works out the design's string-wise shading. */
+export async function versionStringShade(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">): Promise<StringShade | null> {
+  if (!v.panelsKey) return null;
+  const buf = await storage().get(v.panelsKey).catch(() => null);
+  if (!buf) return null;
+  return designStringShade(p, (JSON.parse(buf.toString("utf8")) as PanelsFile).panels, d);
 }
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
@@ -156,6 +172,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "Strings", value: used.map((m) => `${m.strings} × ${m.seriesMax}`).join(" + ") + ` on ${used.length} MPPT${used.length > 1 ? "s" : ""}` },
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
       { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
+      ...(r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
       { label: "Heat loss", value: `${r.thermal.annualLossPct.toFixed(1)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },
       { label: "Protection", value: `DC & AC surge protection, ${r.protection.acMcb.split(",")[0]}` },
     ],

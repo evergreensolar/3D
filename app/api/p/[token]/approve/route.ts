@@ -6,7 +6,7 @@ import { customerProject } from "@/lib/customer";
 import { verifyOtp } from "@/lib/auth/otp";
 import { assembleUpload } from "@/lib/chunked-upload";
 import { consentText, recordHash, sha256, sniffVideo } from "@/lib/approval";
-import { latestReadyVersion, logEvent } from "@/lib/projects";
+import { customerVersion, logEvent } from "@/lib/projects";
 import { storage } from "@/lib/storage";
 import { clientMeta } from "@/lib/request";
 import { dispatch } from "@/lib/notify";
@@ -30,7 +30,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const parsed = body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Please record the video and enter the code" }, { status: 400 });
   const d = parsed.data;
-  const v = await latestReadyVersion(p.id);
+  const v = await customerVersion(p.id);
   if (!v || v.id !== d.versionId) return NextResponse.json({ error: "A newer design version is available — please review it first." }, { status: 409 });
   if (v.lockedAt) return NextResponse.json({ error: "This design version is already approved." }, { status: 409 });
 

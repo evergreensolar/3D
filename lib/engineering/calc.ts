@@ -245,18 +245,27 @@ function pickCable(table: [number, number][], designA: number, dropOf: (mm2: num
 /** Panel size measured in the 3D model, mm (median over panels); `varies` when the model mixes sizes. */
 export interface ModelPanelSize { longMm: number; shortMm: number; varies: boolean; sizes: string[] }
 
-/** Does the module's datasheet size match the panels drawn in the model? (± max(25 mm, 1.5 %)) */
+/**
+ * Does the module's datasheet size match the panels drawn in the model? (± max(25 mm, 1.5 %))
+ * A model panel 30–110 mm smaller on both sides is the datasheet module measured on its glass (the frame was
+ * not found in the model, e.g. panels found by their glass material) — accepted, with `glass` set.
+ */
 export function panelSizeMatch(m: Pick<ModuleSpec, "lengthMm" | "widthMm">, model: ModelPanelSize | null | undefined) {
-  if (!model) return { ok: true, dLong: 0, dShort: 0 };
+  if (!model) return { ok: true, dLong: 0, dShort: 0, glass: false };
   const L = Math.max(m.lengthMm, m.widthMm), W = Math.min(m.lengthMm, m.widthMm);
   const dLong = Math.round(model.longMm - L), dShort = Math.round(model.shortMm - W);
   const tol = (x: number) => Math.max(25, x * 0.015);
-  return { ok: Math.abs(dLong) <= tol(L) && Math.abs(dShort) <= tol(W), dLong, dShort };
+  if (Math.abs(dLong) <= tol(L) && Math.abs(dShort) <= tol(W)) return { ok: true, dLong, dShort, glass: false };
+  const inset = (d: number) => d <= -30 && d >= -110;
+  if (inset(dLong) && inset(dShort)) return { ok: true, dLong, dShort, glass: true };
+  return { ok: false, dLong, dShort, glass: false };
 }
 
 // ---------------------------------------------------------------- evaluation
 
-export interface EvalContext { lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; panelsAvailable: number; shadingPct?: number | null }
+export interface EvalContext { lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; panelsAvailable: number; shadingPct?: number | null;
+  /** String-wise shading for this design (live in the editor); otherwise the one saved with the design. */
+  stringShade?: import("./stringshade").StringShade | null }
 
 export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Record<string, number[][]>): EngineeringResult {
   const m = d.module, inv = d.inverter, nInv = Math.max(1, d.inverterCount);
@@ -427,7 +436,20 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { label: "DC cable (at full sun)", pct: dcDrop(dcMm2), note: `${d.dcRunM} m of ${dcMm2} mm²` },
     { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm² ${acMetal}` },
   ];
-  if (ctx.shadingPct != null) losses.unshift({ label: "Shading (year average)", pct: ctx.shadingPct, note: "Ray-traced from the 3D model" });
+  const ss = ctx.stringShade !== undefined ? ctx.stringShade : d.stringShade ?? null;
+  if (ss) {
+    losses.unshift(
+      { label: "Shading — panel by panel", pct: ss.panelLossPct, note: "Ray-traced from the 3D model; each panel loses only its own shaded part" },
+      { label: "Shading — string effect (panels in series)", pct: ss.extraPct, note: ss.extraPct < 0.3 ? "No string is held back by a shaded panel" : "A shaded panel holds back the current of its whole string (or is bypassed)" },
+    );
+    for (const row of ss.rows) {
+      const extra = row.stringLossPct - row.panelLossPct;
+      const tag = `String ${row.no} (${nInv > 1 ? `inverter ${row.inverter}, ` : ""}MPPT ${row.mppt})`;
+      const who = row.worst ? `${row.shadedPanels || 1} of ${row.panels} panels get shade (panel ${row.worst.pos} of the string loses ${row.worst.lossPct} % of its own sun)` : "";
+      if (row.stringLossPct >= 3 && extra >= 1) add("warn", `${tag}: shade costs the whole string ${row.stringLossPct} %`, `${who}. Panel by panel that is only ${row.panelLossPct} %, but in series the string loses ${row.stringLossPct} % a year. Put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.`);
+      else if (row.stringLossPct >= 1) add("ok", `${tag}: shading ${row.stringLossPct} %`, `${who}. In series the string loses ${row.stringLossPct} % a year (${row.panelLossPct} % panel by panel).`);
+    }
+  } else if (ctx.shadingPct != null) losses.unshift({ label: "Shading (year average)", pct: ctx.shadingPct, note: "Ray-traced from the 3D model" });
 
   const vocMax = Math.max(0, ...mppts.map((r) => r.vocCold));
   const spdV = [600, 1000, 1200].find((v) => v >= vocMax * 1.2) ?? 1500;
@@ -468,6 +490,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   return {
     panelsUsed: usedPanels, panelsAvailable: ctx.panelsAvailable, dcKwp, acKw, dcAcRatio: ratio, mppts, checks: checks.sort((a, b) => rank(a.level) - rank(b.level)),
     losses, mismatchPct: totMis, clippingPct: clip, voltageLossPct: totVolt, stringRange: { min: L.nMin, rec: nRec, max: Math.min(L.nMax, L.nMppt || L.nMax) }, thermal: th, inverters, cables, cableOptions, protection, earthing, bom, score,
+    stringShade: ss,
   };
 }
 
@@ -479,7 +502,9 @@ export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, in
   const base = e.annual.clean * r.dcKwp;
   // the estimate already holds 1 % mismatch and its own temperature model: correct both for this design
   const thermalK = r.thermal ? (1 - r.thermal.annualLossPct / 100) / (1 - r.thermal.modelLossPct / 100) : 1;
-  const k = (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK;
+  // the estimate holds shade panel by panel; series wiring adds the string effect
+  const shadeK = 1 - (r.stringShade?.extraPct ?? 0) / 100;
+  const k = (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
   return { base, adjusted: base * k };
 }
 

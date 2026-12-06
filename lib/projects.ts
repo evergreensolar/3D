@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import type { ProjectStatus, VersionStatus } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -46,6 +47,15 @@ export const VERSION_STATUS_LABEL: Record<VersionStatus, string> = {
 /** The version customers see: the newest READY version. */
 export async function latestReadyVersion(projectId: string) {
   return db.designVersion.findFirst({ where: { projectId, status: "READY" }, orderBy: { number: "desc" } });
+}
+
+/**
+ * The version the customer sees: the newest processed version whose electrical design is saved. Projects
+ * shared before the electrical design was required (no version has one) keep showing their newest version.
+ */
+export async function customerVersion(projectId: string) {
+  const withEng = await db.designVersion.findFirst({ where: { projectId, status: "READY", engineering: { not: Prisma.DbNull } }, orderBy: { number: "desc" } });
+  return withEng ?? latestReadyVersion(projectId);
 }
 
 export async function logEvent(projectId: string, type: string, actor: string, data?: object) {

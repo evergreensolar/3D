@@ -138,6 +138,21 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     doc.moveDown(0.6);
   }
 
+  if (r.stringShade) {
+    const ss = r.stringShade;
+    h2("Shading by string", tA);
+    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T("Panels in a string are in series, so they carry the same current: one shaded panel holds back the whole string, or its bypass diodes switch it out. The loss is counted string by string (year average, from the 3D model's shade on each panel's three bypass-diode sections every half hour)."), 40, doc.y, { width: W() });
+    doc.moveDown(0.4);
+    table([{ h: "String", w: 110 }, { h: "Panels", w: 45, align: "right" }, { h: "Shaded panels", w: 150 }, { h: "Panel by panel %", w: 75, align: "right" }, { h: "String (series) %", w: 75, align: "right" }, { h: "Extra %", w: 50, align: "right" }], [
+      ...ss.rows.map((x) => [
+        `String ${x.no} · ${nInv > 1 ? `Inv ${x.inverter} · ` : ""}MPPT ${x.mppt}`, String(x.panels),
+        x.shadedPanels ? `${x.shadedPanels}${x.worst ? ` (worst no. ${x.worst.pos}: ${x.worst.lossPct} %)` : ""}` : "none",
+        f1(x.panelLossPct), f1(x.stringLossPct), `+${f1(Math.max(0, x.stringLossPct - x.panelLossPct))}`,
+      ]),
+      ["All strings", "", "", f1(ss.panelLossPct), f1(ss.stringLossPct), `+${f1(ss.extraPct)}`],
+    ], { title: tA, bold: (i) => i === ss.rows.length, tint: (i) => (i < ss.rows.length && ss.rows[i].stringLossPct - ss.rows[i].panelLossPct >= 1 ? "#fef3c7" : null) });
+  }
+
   h2("Panel temperature & heat loss", tA);
   {
     const th = r.thermal;
@@ -162,7 +177,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   }
 
   // ---------------------------------------------------------------- Page A2: string layout
-  if (c.plan?.panels.length) drawPlanPage(c, c.plan);
+  if (c.plan?.panels.length) drawPlanPage(c, c.plan, r.stringShade?.panelPct);
 
   // ---------------------------------------------------------------- Page B: SLD (landscape)
   doc.addPage({ size: "A4", layout: "landscape", margin: 40 });
@@ -240,13 +255,13 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
 }
 
 // ---------------------------------------------------------------- string layout drawing
-function drawPlanPage(c: EngPdfCtx, plan: StringPlan) {
+function drawPlanPage(c: EngPdfCtx, plan: StringPlan, shade?: number[]) {
   const { doc, colors: C } = c;
   const wide = plan.w > plan.h * 1.15;
   doc.addPage({ size: "A4", layout: wide ? "landscape" : "portrait", margin: 40 });
   c.header("String layout");
   const W = doc.page.width - 80;
-  doc.font("Helvetica").fontSize(8.6).fill(C.MUTED).text(pdfText("Top view, north up. Each panel shows string . position in the wiring order (for example 2.5 = string 2, fifth panel). Strings start from the panel marked .1 and run in number order. Indicative: cable routes are decided on site."), 40, doc.y, { width: W });
+  doc.font("Helvetica").fontSize(8.6).fill(C.MUTED).text(pdfText(`Top view, north up. Each panel shows string . position in the wiring order (for example 2.5 = string 2, fifth panel). Strings start from the panel marked .1 and run in number order.${shade?.some((x) => x > 1) ? " Darkened panels get shade (their own yearly loss shown)." : ""} Indicative: cable routes are decided on site.`), 40, doc.y, { width: W });
   doc.moveDown(0.5);
   // legend height
   const multi = plan.strings.some((s) => s.inverter > 1);
@@ -268,9 +283,17 @@ function drawPlanPage(c: EngPdfCtx, plan: StringPlan) {
     for (const q of p.outline.slice(1)) doc.lineTo(...P(...q));
     doc.closePath().lineWidth(0.6).fillOpacity(p.string ? 0.22 : 1).fillAndStroke(p.string ? p.color : "#f1f5f9", p.string ? p.color : "#94a3b8");
     doc.fillOpacity(1);
+    const sh = shade?.[plan.panels.indexOf(p)] ?? 0;
+    if (sh > 1) {
+      doc.moveTo(x0, y0);
+      for (const q of p.outline.slice(1)) doc.lineTo(...P(...q));
+      doc.closePath().fillOpacity(Math.min(0.55, 0.12 + sh / 40)).fill("#0f172a");
+      doc.fillOpacity(1);
+    }
     if (p.string) {
       const [cx, cy] = P(p.cx, p.cy);
-      doc.font("Helvetica-Bold").fontSize(fs).fill(p.color).text(`${p.string}.${p.pos}`, cx - 20, cy - fs * 0.45, { width: 40, align: "center", lineBreak: false });
+      doc.font("Helvetica-Bold").fontSize(fs).fill(sh > 1 ? "#ffffff" : p.color).text(`${p.string}.${p.pos}`, cx - 20, cy - fs * 0.45, { width: 40, align: "center", lineBreak: false });
+      if (sh > 1) doc.font("Helvetica").fontSize(fs * 0.62).fill("#fde68a").text(`shade ${Math.round(sh)}%`, cx - 25, cy + fs * 0.65, { width: 50, align: "center", lineBreak: false });
     }
   }
   // north arrow
