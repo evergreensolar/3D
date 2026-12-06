@@ -37,11 +37,13 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <PageHeader eyebrow={["Surveys", "From the ERP", `${n(GROUPS.flatMap((x) => x.statuses))} received`]} title="Site surveys, ready to design"
         sentence={<>Surveys arrive from the ERP with their photos, sketch and measurements. Pick one from the queue and start the design — the project is created with the customer&apos;s details. {user.role === "ADMIN" && <Link className="font-semibold text-brand-600" href="/team/surveys/erp">ERP connection →</Link>}</>}
-        right={<StatStrip stats={[
+        right={<div className="flex flex-col items-stretch gap-3 sm:items-end">
+          {user.role === "ADMIN" && <Link href="/team/surveys/erp" className="btn-secondary self-start sm:self-end">⚙ ERP connection · API key &amp; webhook</Link>}
+          <StatStrip stats={[
           { label: "In the queue", value: n(GROUPS[0].statuses), context: "waiting for a designer" },
           { label: "In design", value: n(GROUPS[1].statuses) },
           { label: "Approved", value: n(GROUPS[3].statuses) },
-        ]} />} />
+        ]} /></div>} />
       {clients === 0 && <p {...rv(4)} className="reveal mt-6 rounded-2xl bg-sun-50 p-4 text-sm text-sun-600">No ERP is connected yet. <Link className="font-semibold underline" href="/team/surveys/erp">Add the ERP connection</Link> and hand the API key, secret and docs/erp-api.md to the ERP vendor.</p>}
       <div {...rv(4)} className="reveal mt-8 flex flex-wrap items-center gap-2">
         {GROUPS.map((x) => (
