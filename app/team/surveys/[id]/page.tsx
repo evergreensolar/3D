@@ -9,6 +9,8 @@ import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
 import { slotViews } from "@/lib/erp/view";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
+import { AiDraftPanel } from "./AiDraftPanel";
+import type { AiDraft } from "@/lib/ai/run";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Survey" };
@@ -20,7 +22,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
   const user = await requireTeamUser();
   const s = await db.surveyRequest.findUnique({
     where: { id: (await params).id },
-    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, erpClient: { select: { name: true } } },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { name: true } } },
   });
   if (!s) notFound();
   const p = s.payload as unknown as SurveyPayload;
@@ -38,7 +40,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!!s.engineer?.phone} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_340px]">
@@ -74,6 +76,11 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
               </div>
             </div>
           </section>
+
+          <div {...rv(2)} className="reveal">
+            <AiDraftPanel draft={s.aiDraft as unknown as AiDraft | null} totalInr={s.aiRuns.reduce((t, r) => t + r.costInr, 0)}
+              runs={s.aiRuns.map((r) => ({ provider: r.provider, model: r.model, status: r.status, error: r.error, costInr: r.costInr, durationMs: r.durationMs, at: fmt(r.createdAt) }))} />
+          </div>
 
           <section {...rv(2)} className="reveal card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">

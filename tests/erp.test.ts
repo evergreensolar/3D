@@ -72,7 +72,7 @@ test("routing by roof type", () => {
   assert.deepEqual([simple.route, simple.reason, simple.mandatoryReview], ["AI", "RCC_SIMPLE", false]);
   const tree = routeSurvey({ ...p, obstacles: [...p.obstacles, { ...p.obstacles[0], kind: "TREE" }] }, true);
   assert.deepEqual([tree.route, tree.reason, tree.mandatoryReview], ["AI", "RCC_COMPLEX", true]);
-  // until AI drafting is built, AI-eligible surveys go to the designer queue
+  // while AI drafting is off, AI-eligible surveys go to the designer queue
   const off = routeSurvey(p, false);
   assert.deepEqual([off.route, off.aiEligible], ["HUMAN", true]);
 });

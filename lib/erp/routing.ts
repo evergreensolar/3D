@@ -3,11 +3,9 @@
 //   Other non-RCC (asbestos, tiles…) → designer (AI not tested on these)
 //   RCC, simple                      → AI first, questions to the engineer
 //   RCC + neighbour / tree / levels  → AI draft + mandatory designer review
-// AI drafting is not built yet (build order step 4). Until it is, AI-eligible surveys go to the designer
-// queue too, and keep `aiEligible` so they can be counted and switched over later.
+// AI drafting is switched on (and providers set) on the AI settings page. While it is off, AI-eligible
+// surveys go to the designer queue too, and keep `aiEligible` so they can be counted.
 import type { SurveyPayload } from "./schema";
-
-export const AI_DRAFTING_ENABLED = false;
 
 export interface RouteDecision {
   route: "AI" | "HUMAN";
@@ -17,7 +15,7 @@ export interface RouteDecision {
   mandatoryReview: boolean;
 }
 
-export function routeSurvey(p: Pick<SurveyPayload, "roof" | "obstacles">, aiEnabled = AI_DRAFTING_ENABLED): RouteDecision {
+export function routeSurvey(p: Pick<SurveyPayload, "roof" | "obstacles">, aiEnabled = false, offReason = "AI drafting is switched off"): RouteDecision {
   const t = p.roof.type;
   if (t === "TIN_SHED") return { route: "HUMAN", reason: "TIN_SHED", note: "Tin shed roof — goes straight to a designer", aiEligible: false, mandatoryReview: true };
   if (t !== "RCC") return { route: "HUMAN", reason: "ROOF_NOT_SUPPORTED", note: `${t.replace(/_/g, " ").toLowerCase()} roof — goes straight to a designer`, aiEligible: false, mandatoryReview: true };
@@ -29,7 +27,7 @@ export function routeSurvey(p: Pick<SurveyPayload, "roof" | "obstacles">, aiEnab
   return {
     route: aiEnabled ? "AI" : "HUMAN",
     reason: complex ? "RCC_COMPLEX" : "RCC_SIMPLE",
-    note: aiEnabled ? why : `${why}. AI drafting is not switched on yet, so it goes to the designer queue.`,
+    note: aiEnabled ? why : `${why}. ${offReason}, so it goes to the designer queue.`,
     aiEligible: true,
     mandatoryReview: complex,
   };

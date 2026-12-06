@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 
 export function SurveyActions(p: {
   id: string; role: string; closed: boolean; projectId: string | null; projectCode: string | null; designers: { id: string; name: string }[]; meId: string;
-  missing: number; hasFailed: boolean; hasEngineer: boolean;
+  missing: number; hasFailed: boolean; hasEngineer: boolean; aiEligible: boolean; hasDraft: boolean;
 }) {
   const router = useRouter();
   const [designer, setDesigner] = useState(p.designers.some((d) => d.id === p.meId) ? p.meId : (p.designers[0]?.id ?? ""));
@@ -46,6 +46,12 @@ export function SurveyActions(p: {
       <div className="flex flex-wrap gap-2">
         {p.hasFailed && !p.closed && <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "retry" })}>Retry failed downloads</button>}
         {p.missing > 0 && p.hasEngineer && !p.closed && <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "notify" }, () => { setMsg({ ok: true, text: "SMS sent to the engineer" }); router.refresh(); })}>Ask engineer for {p.missing} missing</button>}
+        {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && !p.closed && (
+          <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} title={p.aiEligible ? undefined : "Not an RCC roof — the AI is not tested on these"}
+            onClick={() => act({ action: "ai_draft" }, () => { setMsg({ ok: true, text: "AI draft started — refresh in a minute or two" }); router.refresh(); })}>
+            {p.hasDraft ? "Run AI draft again" : "Run AI draft"}
+          </button>
+        )}
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && !p.closed && (
           <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this survey being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel survey</button>
         )}

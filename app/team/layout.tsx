@@ -22,6 +22,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     { href: "/team/surveys", label: "Surveys", icon: "clipboard" },
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
+    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/ai", label: "AI", icon: "spark" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
   ];

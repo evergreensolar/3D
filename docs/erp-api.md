@@ -135,7 +135,7 @@ The webhook calls the portal sends you (API 3) carry the same two headers, signe
 
 ```json
 { "portalSurveyId": "SV-2026-000123", "erpSurveyId": "81246CDC", "status": "RECEIVED", "route": "HUMAN", "routeReason": "RCC_SIMPLE",
-  "routeNote": "RCC roof, simple shape. AI drafting is not switched on yet, so it goes to the designer queue." }
+  "routeNote": "RCC roof, simple shape. AI drafting is switched off, so it goes to the designer queue." }
 ```
 
 **Routing:**

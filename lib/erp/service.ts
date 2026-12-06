@@ -9,6 +9,7 @@ import { storage } from "@/lib/storage";
 import { checkSignature, hashKey, signatureHeaders } from "./sign";
 import { expectedSlots, MAX_FILE_BYTES, surveyHash, type SurveyPayload } from "./schema";
 import { routeSurvey } from "./routing";
+import { aiAvailable } from "@/lib/ai/settings";
 import { currentOwner, customerStatus, nextRetry, statusFromProject, TERMINAL } from "./status";
 import { safeDownload } from "./fetch";
 
@@ -85,7 +86,8 @@ export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise
       return { status: 409, body: { error: "This erpSurveyId was already received with different content", portalSurveyId: existing.code } };
     return { status: 200, body: acceptBody(existing) };
   }
-  const r = routeSurvey(p);
+  const ai = await aiAvailable();
+  const r = routeSurvey(p, ai.ok, ai.why);
   const engineer = await engineerFor(p.survey.engineer);
   const status: SurveyStatus = r.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN";
   for (let attempt = 0; ; attempt++) {

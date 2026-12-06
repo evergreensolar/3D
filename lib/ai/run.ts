@@ -1,0 +1,110 @@
+// AI drafting of one survey: tries the enabled providers in priority order (1st, then 2nd, then 3rd) until
+// one returns a valid Survey JSON. Every attempt is logged in AiRun with its tokens and cost, which feeds
+// the cost page. If all fail (or the month's budget is used up) the survey goes to the designer queue.
+import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { storage } from "@/lib/storage";
+import { expectedSlots, type SurveyPayload } from "@/lib/erp/schema";
+import { setSurveyStatus } from "@/lib/erp/service";
+import { callProvider, errText, type AiImage } from "./providers";
+import { checkDraft, inputHash, PROMPT_VERSION, userPrompt, type SurveyJson } from "./survey-json";
+import { costOf, decryptKey, getAiSettings, readyProviders, spentThisMonthInr } from "./settings";
+
+/** Slots sent to the AI, in this order. The bill (personal details) and the DB photo are never sent. */
+const ORDER = ["SKETCH", "ROOF_CORNER_1", "ROOF_CORNER_2", "ROOF_CORNER_3", "ROOF_CORNER_4", "COMPASS", "HORIZON_NORTH", "HORIZON_EAST", "HORIZON_SOUTH", "HORIZON_WEST"];
+const rank = (slot: string) => { const i = ORDER.indexOf(slot); return i >= 0 ? i : slot.startsWith("OBSTACLE_") ? 5.5 : 99; };
+const MAX_IMAGES = 24;
+
+export interface AiDraft { json: SurveyJson; checks: { ok: boolean; text: string }[]; provider: string; model: string; batchId: string; at: string; promptVersion: string }
+
+async function loadImages(surveyId: string): Promise<{ images: AiImage[]; hashes: { slot: string; sha: string }[] }> {
+  const files = await db.surveyFile.findMany({ where: { surveyId, status: "STORED", type: { in: ["PHOTO", "SKETCH"] } } });
+  const picked = files.filter((f) => f.storageKey && f.mimeType.startsWith("image/") && !["DB_METER", "ELECTRICITY_BILL"].includes(f.slot))
+    .sort((a, b) => rank(a.slot) - rank(b.slot) || a.slot.localeCompare(b.slot)).slice(0, MAX_IMAGES);
+  type Sharp = (b: Buffer) => { rotate(): { resize(o: object): { jpeg(o: object): { toBuffer(): Promise<Buffer> } } } };
+  let sharp: Sharp | null = null;
+  try { sharp = (await import("sharp")).default as unknown as Sharp; } catch { sharp = null; }
+  const images: AiImage[] = [];
+  const hashes: { slot: string; sha: string }[] = [];
+  for (const f of picked) {
+    try {
+      let buf = await storage().get(f.storageKey!);
+      let mime = f.mimeType as AiImage["mimeType"];
+      if (sharp) {
+        // 1568 px is the largest size the models look at without scaling down themselves
+        buf = await sharp(buf).rotate().resize({ width: 1568, height: 1568, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+        mime = "image/jpeg";
+      } else if (!["image/jpeg", "image/png", "image/webp"].includes(mime) || buf.length > 4.5 * 1024 * 1024) continue;
+      images.push({ slot: f.slot, mimeType: mime, base64: buf.toString("base64") });
+      hashes.push({ slot: f.slot, sha: f.storedSha256 ?? "" });
+    } catch (e) {
+      console.error("[ai] image", f.slot, e);
+    }
+  }
+  return { images, hashes };
+}
+
+/** Required photos are in (or the engineer has been asked and nothing is still downloading). */
+export async function filesReady(surveyId: string, p: SurveyPayload) {
+  const files = await db.surveyFile.findMany({ where: { surveyId }, select: { slot: true, status: true } });
+  if (files.some((f) => f.status === "PENDING")) return false;
+  const stored = new Set(files.filter((f) => f.status === "STORED").map((f) => f.slot));
+  return expectedSlots(p).every((x) => !x.required || stored.has(x.slot) || x.slot === "ELECTRICITY_BILL" || x.slot === "DB_METER");
+}
+
+export async function runAiDraft(surveyId: string, by = "system"): Promise<{ ok: boolean; provider?: string; error?: string }> {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId } });
+  if (!s) return { ok: false, error: "Survey not found" };
+  if (s.status === "CANCELLED") return { ok: false, error: "Survey is cancelled" };
+  const settings = await getAiSettings();
+  const providers = readyProviders(settings);
+  const toHuman = async (note: string) => {
+    if (s.status === "AI_DRAFTING") await setSurveyStatus(s.id, "ROUTED_TO_HUMAN", "system", note);
+    else await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by: "system", note } });
+  };
+  if (!providers.length) { await toHuman("No AI provider is set up — goes to the designer queue"); return { ok: false, error: "No AI provider has a key and model" }; }
+
+  const p = s.payload as unknown as SurveyPayload;
+  const { images, hashes } = await loadImages(s.id);
+  if (!images.length) { await toHuman("No roof photos to draft from — goes to the designer queue"); return { ok: false, error: "No photos stored for this survey" }; }
+  const prompt = userPrompt(p, images.map((i) => i.slot));
+  const hash = inputHash(p, hashes);
+  const batchId = randomUUID();
+  const errors: string[] = [];
+
+  for (const [i, prov] of providers.entries()) {
+    if (settings.monthlyCapInr != null && (await spentThisMonthInr()) >= settings.monthlyCapInr) { errors.push("monthly AI budget used up"); break; }
+    const t0 = Date.now();
+    const base = { surveyId: s.id, batchId, provider: prov.id, model: prov.model, mode: i === 0 ? "PRIMARY" : "FALLBACK", promptVersion: PROMPT_VERSION, inputHash: hash, imageCount: images.length, by };
+    try {
+      const r = await callProvider(prov.id, { model: prov.model, apiKey: decryptKey(prov.keyEnc), timeoutSec: prov.timeoutSec, effort: settings.claudeEffort, prompt, images });
+      const usd = costOf(prov, r.inputTokens, r.outputTokens);
+      await db.aiRun.create({ data: { ...base, status: "OK", output: r.json as never, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: usd, costInr: usd * settings.usdToInr, durationMs: Date.now() - t0 } });
+      const draft: AiDraft = { json: r.json, checks: checkDraft(r.json, p), provider: prov.id, model: prov.model, batchId, at: new Date().toISOString(), promptVersion: PROMPT_VERSION };
+      const note = `AI draft by ${prov.id} (${prov.model})${i ? ` after ${i} provider(s) failed` : ""}${r.json.questions.length ? ` — ${r.json.questions.length} question(s) for the engineer` : ""}`;
+      if (s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" || s.status === "RECEIVED") await setSurveyStatus(s.id, "AI_DRAFT_READY", "system", note, { aiDraft: draft as never });
+      else { await db.surveyRequest.update({ where: { id: s.id }, data: { aiDraft: draft as never } }); await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by: "system", note } }); }
+      return { ok: true, provider: prov.id };
+    } catch (e) {
+      const err = errText(e);
+      errors.push(`${prov.id}: ${err}`);
+      await db.aiRun.create({ data: { ...base, status: "FAILED", error: err, durationMs: Date.now() - t0 } });
+    }
+  }
+  await toHuman(`AI draft failed (${errors.join(" | ").slice(0, 400)}) — goes to the designer queue`);
+  return { ok: false, error: errors.join(" | ") };
+}
+
+/** Scheduler: queue an ai_draft job for AI-route surveys whose photos are in. Once per survey. */
+export async function queueAiDrafts() {
+  const waiting = await db.surveyRequest.findMany({ where: { status: "AI_DRAFTING", aiDraft: { equals: Prisma.DbNull } }, select: { id: true, payload: true }, take: 50 });
+  if (!waiting.length) return;
+  const jobs = await db.job.findMany({ where: { type: "ai_draft" }, select: { payload: true }, orderBy: { createdAt: "desc" }, take: 500 });
+  const queued = new Set(jobs.map((j) => (j.payload as { surveyId?: string }).surveyId));
+  for (const s of waiting) {
+    if (queued.has(s.id)) continue;
+    if (!(await filesReady(s.id, s.payload as unknown as SurveyPayload))) continue;
+    await db.job.create({ data: { type: "ai_draft", payload: { surveyId: s.id }, maxAttempts: 2 } });
+  }
+}

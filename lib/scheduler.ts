@@ -1,12 +1,13 @@
 // In-process scheduler for time-based jobs (meeting reminders) and the ERP link (survey file downloads,
-// final files, webhook deliveries, survey status following its project). Runs inside the web server, so it
+// final files, webhook deliveries, survey status following its project, AI drafts). Runs inside the web server, so it
 // works on hosts without a separate worker process (e.g. Hostinger). Model processing jobs are left
 // to the designer's browser or the optional worker.
 import { db } from "@/lib/db";
 import { runMeetingReminder } from "@/lib/meetings";
 import { buildFinal, downloadSurveyFiles, runDeliveries, syncSurveys } from "@/lib/erp/service";
+import { queueAiDrafts, runAiDraft } from "@/lib/ai/run";
 
-const TYPES = ["meeting_reminder", "survey_files", "erp_final"];
+const TYPES = ["meeting_reminder", "survey_files", "erp_final", "ai_draft"];
 let running = false;
 
 /** Runs one job of the types this scheduler owns (also used by the worker). */
@@ -14,6 +15,7 @@ export async function runScheduledJob(type: string, payload: unknown) {
   if (type === "meeting_reminder") return runMeetingReminder(payload as never);
   if (type === "survey_files") return downloadSurveyFiles((payload as { surveyId: string }).surveyId);
   if (type === "erp_final") return buildFinal((payload as { surveyId: string }).surveyId);
+  if (type === "ai_draft") { const p = payload as { surveyId: string; by?: string }; await runAiDraft(p.surveyId, p.by); return; }
   throw new Error(`Unknown job type ${type}`);
 }
 const g = globalThis as unknown as { __evgScheduler?: ReturnType<typeof setInterval> };
@@ -22,6 +24,7 @@ export async function runDueJobs() {
   if (running) return;
   running = true;
   try {
+    await queueAiDrafts().catch((e) => console.error("[scheduler] ai drafts", e));
     await runJobs();
     await syncSurveys().catch((e) => console.error("[scheduler] survey sync", e));
     await runDeliveries().catch((e) => console.error("[scheduler] erp deliveries", e));

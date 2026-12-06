@@ -4,6 +4,7 @@
 //   cancel  → stop it (admins / design heads)
 //   retry   → download failed files again
 //   notify  → SMS the site engineer about missing photos
+//   ai_draft → run the AI draft now (admins / design heads; uses the AI settings' provider order)
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -18,6 +19,7 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cancel"), reason: z.string().trim().max(500).optional() }),
   z.object({ action: z.literal("retry") }),
   z.object({ action: z.literal("notify") }),
+  z.object({ action: z.literal("ai_draft") }),
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -68,6 +70,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { statusFromProject } = await import("@/lib/erp/status");
     await setSurveyStatus(s.id, statusFromProject(p.status), by, `Project ${p.code}`, { project: { connect: { id: projectId } } });
     return NextResponse.json({ ok: true, projectId });
+  }
+
+  if (b.action === "ai_draft") {
+    if (user.role !== "ADMIN" && user.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only admins and design heads can run the AI draft" }, { status: 403 });
+    if (closed) return NextResponse.json({ error: "This survey is closed" }, { status: 409 });
+    const { getAiSettings, readyProviders } = await import("@/lib/ai/settings");
+    if (!readyProviders(await getAiSettings()).length) return NextResponse.json({ error: "No AI provider is set up yet — add a key and model on the AI page" }, { status: 409 });
+    const open = await db.job.findMany({ where: { type: "ai_draft", status: { in: ["PENDING", "RUNNING"] } }, select: { payload: true } });
+    if (open.some((j) => (j.payload as { surveyId?: string }).surveyId === s.id)) return NextResponse.json({ error: "An AI draft is already running for this survey" }, { status: 409 });
+    await db.job.create({ data: { type: "ai_draft", payload: { surveyId: s.id, by }, maxAttempts: 1 } });
+    await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by, note: "AI draft requested" } });
+    kick();
+    return NextResponse.json({ ok: true });
   }
 
   if (b.action === "cancel") {

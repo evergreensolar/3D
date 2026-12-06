@@ -520,12 +520,15 @@ model SurveyRequest {
   cancelledReason String?     @db.Text
   // Final files for the ERP once the customer approves: { version, approvedAt, recordHash, summary, files: [{ kind, fileName, mimeType, sizeBytes, sha256, key }] }
   deliverables  Json?
+  // Latest successful AI draft (SurveyJson, lib/ai/survey-json.ts) with its checks
+  aiDraft       Json?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
   files      SurveyFile[]
   events     SurveyEvent[]
   deliveries ErpDelivery[]
+  aiRuns     AiRun[]
 
   @@index([status, updatedAt])
   @@index([updatedAt])
@@ -618,4 +621,42 @@ model StaffOtp {
   createdAt  DateTime  @default(now())
 
   @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------- AI drafting
+
+/** Small key → JSON settings store (e.g. "ai": providers, priorities, prices, encrypted API keys). */
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/** One call to an AI provider for a survey draft: what it cost and what came back. */
+model AiRun {
+  id            String        @id @default(cuid())
+  surveyId      String
+  survey        SurveyRequest @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  // groups the attempts of one draft request (primary + fallbacks)
+  batchId       String
+  provider      String        // claude | gemini | openai
+  model         String
+  mode          String        // PRIMARY | FALLBACK | SHADOW
+  promptVersion String
+  inputHash     String
+  imageCount    Int           @default(0)
+  status        String        // OK | FAILED
+  error         String?       @db.Text
+  output        Json?
+  inputTokens   Int           @default(0)
+  outputTokens  Int           @default(0)
+  costUsd       Float         @default(0)
+  costInr       Float         @default(0)
+  durationMs    Int           @default(0)
+  by            String        // system | user:<id>
+  createdAt     DateTime      @default(now())
+
+  @@index([surveyId, createdAt])
+  @@index([createdAt])
+  @@index([provider, createdAt])
 }
