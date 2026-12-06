@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { addComment, commentThreads } from "@/lib/comments";
 import { addressCustomer } from "@/lib/notify/address";
 
@@ -14,8 +15,10 @@ async function threads(projectId: string, versionId: string) {
 }
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!(await getTeamUser())) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  const user = await getTeamUser();
+  if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const versionId = new URL(req.url).searchParams.get("versionId");
   if (!versionId) return NextResponse.json({ comments: [] });
   return NextResponse.json({ comments: await threads(id, versionId) });
@@ -25,6 +28,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const user = await getTeamUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const parsed = body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Write a message" }, { status: 400 });
   const v = await db.designVersion.findFirst({ where: { id: parsed.data.versionId, projectId: id } });

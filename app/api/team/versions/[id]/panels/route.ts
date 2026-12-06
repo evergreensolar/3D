@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessVersion } from "@/lib/scope";
 import { enqueue } from "@/lib/jobs";
 import { logEvent } from "@/lib/projects";
 
@@ -23,6 +24,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   if (user.role === "SALES") return NextResponse.json({ error: "Only designers and admins can tag panels" }, { status: 403 });
   const { id } = await params;
+  if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const parsed = body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Invalid panel data" }, { status: 400 });
   const v = await db.designVersion.findUnique({ where: { id } });

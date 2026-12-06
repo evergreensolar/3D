@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { STATUS_LABEL, STATUS_STYLE, VERSION_STATUS_LABEL } from "@/lib/projects";
 import { storage } from "@/lib/storage";
 import { env } from "@/lib/env";
@@ -34,6 +35,7 @@ export const dynamic = "force-dynamic";
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireTeamUser();
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) notFound();
   const p = await db.project.findUnique({
     where: { id },
     include: {

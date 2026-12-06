@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { listEquipment, versionGroups } from "@/lib/engineering/store";
 import { rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
@@ -19,6 +20,7 @@ export const dynamic = "force-dynamic";
 export default async function EngineeringPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ v?: string }> }) {
   const user = await requireTeamUser();
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) notFound();
   const { v } = await searchParams;
   const project = await db.project.findUnique({ where: { id } });
   if (!project) notFound();

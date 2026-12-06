@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessVersion } from "@/lib/scope";
 import { engineeringSchema } from "@/lib/engineering/schema";
 import { logEvent } from "@/lib/projects";
 import { rebuildReport } from "@/lib/processing/server";
@@ -14,6 +15,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   if (user.role === "SALES") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const { id } = await params;
+  if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const p = engineeringSchema.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid design" }, { status: 400 });
   const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true } });

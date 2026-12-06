@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { listTemplates } from "@/lib/library";
 import { DesignStudio } from "@/components/studio/DesignStudio";
 import { listEquipment } from "@/lib/engineering/store";
@@ -15,6 +16,7 @@ const TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Ima
 export default async function DesignPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) notFound();
   const project = await db.project.findUnique({ where: { id } });
   if (!project) notFound();
   const last = await db.designVersion.findFirst({ where: { projectId: id, source: "studio" }, orderBy: { number: "desc" } });

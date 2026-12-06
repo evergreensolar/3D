@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { assignableDesigners, teamIds } from "@/lib/scope";
 import { formatIST, IST_OFFSET_MIN } from "@/lib/time";
 import { joinableNow } from "@/lib/meetings";
 import { videoProvider } from "@/lib/video";
@@ -20,10 +21,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const days = dayView ? 1 : 7;
   const end = new Date(startDay.getTime() + days * 86_400_000);
   const seeAll = user.role !== "DESIGNER";
-  const designers = seeAll ? await db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "DESIGN_HEAD", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [];
+  const team = await teamIds(user); // null = everyone
+  const designers = seeAll ? await assignableDesigners(user) : [];
   const designerId = seeAll ? q.designer || undefined : user.id;
+  const teamFilter = !designerId && team ? { designerId: { in: team } } : {};
   const meetings = await db.meeting.findMany({
-    where: { startsAt: { gte: startDay, lt: end }, status: { not: "CANCELLED" }, ...(designerId ? { designerId } : {}) },
+    where: { startsAt: { gte: startDay, lt: end }, status: { not: "CANCELLED" }, ...(designerId && (!team || team.includes(designerId)) ? { designerId } : designerId ? { designerId: "-" } : teamFilter) },
     orderBy: { startsAt: "asc" },
     include: { project: { select: { id: true, code: true, customerName: true, address: true } }, designer: { select: { name: true } } },
   });

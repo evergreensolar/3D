@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { storage } from "@/lib/storage";
 import type { PanelTag } from "@/lib/scene/panels";
 import { PanelEditor } from "@/components/PanelEditor";
@@ -10,8 +11,9 @@ import type { ModuleSpec } from "@/lib/engineering/types";
 export const metadata = { title: "Tag panels" };
 
 export default async function PanelsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ v?: string }> }) {
-  await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
+  const user = await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) notFound();
   const { v } = await searchParams;
   const project = await db.project.findUnique({ where: { id } });
   if (!project) notFound();

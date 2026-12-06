@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Prisma, ProjectStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { assignableDesigners, projectScope } from "@/lib/scope";
 import { STATUS_LABEL, STATUS_STYLE, STATUS_TONE, VERSION_STATUS_LABEL } from "@/lib/projects";
 import { PageHeader, StatStrip, CardHead, Chip, rv } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
@@ -17,7 +18,8 @@ const ORDER: ProjectStatus[] = ["UPLOADED", "SENT_TO_CUSTOMER", "COMMENTS_PENDIN
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; designer?: string; from?: string; to?: string }> }) {
   const user = await requireTeamUser();
   const { q, status, designer, from, to } = await searchParams;
-  const base: Prisma.ProjectWhereInput = {};
+  const scope = await projectScope(user);
+  const base: Prisma.ProjectWhereInput = { AND: [scope] };
   if (designer) base.designerId = designer === "none" ? null : designer;
   const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split("-").map(Number) : null);
   const f = ymd(from), t = ymd(to);
@@ -36,9 +38,9 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
       include: { designer: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1 }, _count: { select: { comments: { where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" } } } } },
     }),
     db.project.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
-    db.user.findMany({ where: { active: true, role: { in: ["DESIGNER", "DESIGN_HEAD", "ADMIN"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    assignableDesigners(user),
     db.meeting.findMany({
-      where: { status: "BOOKED", endsAt: { gt: new Date() }, ...(user.role === "DESIGNER" ? { designerId: user.id } : {}) },
+      where: { status: "BOOKED", endsAt: { gt: new Date() }, project: scope },
       orderBy: { startsAt: "asc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
     }),
   ]);
@@ -55,11 +57,13 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         eyebrow={["Projects", "Pipeline", `${total} rooftops`]}
         title="Every rooftop, every stage"
         sentence={<>Find a customer, see where each design stands and open it in one click. {count("COMMENTS_PENDING") ? <b className="font-semibold text-alert-600">{count("COMMENTS_PENDING")} waiting on a reply.</b> : null}</>}
-        right={<StatStrip stats={[
+        right={<div className="flex flex-col items-stretch gap-3 sm:items-end">
+          {user.role !== "SALES" && <Link href="/team/projects/new" className="btn-primary self-start sm:self-end">+ New project / design</Link>}
+          <StatStrip stats={[
           { label: "Projects", value: total, context: filtered ? `${projects.length} shown` : "all stages" },
           { label: "Capacity", value: kwpTotal, decimals: 1, unit: "kWp", context: "in this view" },
           { label: "Approved", value: count("APPROVED"), context: total ? `${Math.round((count("APPROVED") / total) * 100)}% of projects` : "—" },
-        ]} />}
+        ]} /></div>}
       />
 
       {/* filters */}

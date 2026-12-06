@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ProjectStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
+import { projectScope } from "@/lib/scope";
 import { STATUS_LABEL, STATUS_STYLE, STATUS_TONE, eventText } from "@/lib/projects";
 import { formatIST, MONTHS, IST_OFFSET_MIN } from "@/lib/time";
 import { HeroScene } from "@/components/home/HeroScene";
@@ -34,18 +35,19 @@ export default async function HomePage() {
   const now = new Date();
   const nowMs = now.getTime();
   const weekEnd = new Date(nowMs + 7 * 86400000);
-  const mine = user.role === "DESIGNER" ? { designerId: user.id } : {};
+  const scope = await projectScope(user);
+  const mine = { project: scope };
   const [projects, upcoming, meetingsWeek, events, openComments, failed] = await Promise.all([
-    db.project.findMany({ select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, panelCount: true, createdAt: true, updatedAt: true, sentToCustomerAt: true,
+    db.project.findMany({ where: scope, select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, panelCount: true, createdAt: true, updatedAt: true, sentToCustomerAt: true,
       versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { energyEstimate: true } } } }),
     db.meeting.findMany({
       where: { status: "BOOKED", endsAt: { gt: now }, ...mine }, orderBy: { startsAt: "asc" }, take: 4,
       include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
     }),
-    db.meeting.count({ where: { status: "BOOKED", startsAt: { gte: now, lt: weekEnd } } }),
-    db.projectEvent.findMany({ orderBy: { createdAt: "desc" }, take: 6, include: { project: { select: { id: true, customerName: true, code: true } } } }),
-    db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" }, _count: { _all: true } }),
-    db.designVersion.findMany({ where: { status: "FAILED" }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
+    db.meeting.count({ where: { status: "BOOKED", startsAt: { gte: now, lt: weekEnd }, project: scope } }),
+    db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 6, include: { project: { select: { id: true, customerName: true, code: true } } } }),
+    db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER", project: scope }, _count: { _all: true } }),
+    db.designVersion.findMany({ where: { status: "FAILED", project: scope }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
 
   const byId = new Map(projects.map((p) => [p.id, p]));

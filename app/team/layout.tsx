@@ -1,4 +1,5 @@
 import { requireTeamUser } from "@/lib/auth/session";
+import { projectScope } from "@/lib/scope";
 import { logout } from "@/app/login/actions";
 import { db } from "@/lib/db";
 import { TopNav, type NavItem } from "@/components/ui/TopNav";
@@ -10,9 +11,10 @@ export const dynamic = "force-dynamic";
 
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTeamUser();
+  const scope = await projectScope(user);
   const [byStatus, events] = await Promise.all([
-    db.project.groupBy({ by: ["status"], _count: { _all: true } }),
-    db.projectEvent.findMany({ orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
+    db.project.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
+    db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
   ]);
   const items: NavItem[] = [
     { href: "/team", label: "Home", icon: "home" },
@@ -20,7 +22,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
-    ...(user.role === "ADMIN" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
+    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
   ];
   return (
     <div className="min-h-full">
@@ -28,6 +30,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
         items={items}
         user={{ name: user.name, role: user.role }}
         logout={logout}
+        canCreate={user.role !== "SALES"}
         review={{
           inReview: byStatus.filter((b) => ["SENT_TO_CUSTOMER", "COMMENTS_PENDING", "MEETING_BOOKED"].includes(b.status)).reduce((n, b) => n + b._count._all, 0),
           approved: byStatus.find((b) => b.status === "APPROVED")?._count._all ?? 0,

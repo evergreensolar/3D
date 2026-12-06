@@ -31,6 +31,10 @@ model User {
   active       Boolean  @default(true)
   // [P2] booking settings
   slotMinutes  Int      @default(30)
+  // Designers belong to a design head's team (null = no team / not a designer)
+  headId       String?
+  head         User?    @relation("TeamHead", fields: [headId], references: [id], onDelete: SetNull)
+  members      User[]   @relation("TeamHead")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -42,6 +46,8 @@ model User {
   meetings         Meeting[]
   comments         Comment[]
   resolvedComments Comment[]        @relation("CommentResolvedBy")
+
+  @@index([headId])
 }
 
 // ---------------------------------------------------------------- projects

@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/ui/kit";
 import { requireTeamUser } from "@/lib/auth/session";
-import { listDesigners } from "@/lib/team";
+import { assignableDesigners } from "@/lib/scope";
 import { ProjectForm, type ProjectFormValues } from "@/components/ProjectForm";
 
 export const metadata = { title: "New project" };
@@ -15,7 +15,7 @@ const PREFILL: (keyof ProjectFormValues)[] = [
 export default async function NewProjectPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const q = await searchParams;
-  const designers = await listDesigners();
+  const designers = await assignableDesigners(user);
   const initial: Partial<ProjectFormValues> = { designerId: user.role === "DESIGNER" ? user.id : "" };
   for (const k of PREFILL) if (typeof q[k] === "string") initial[k] = q[k]!.slice(0, 500);
   return (

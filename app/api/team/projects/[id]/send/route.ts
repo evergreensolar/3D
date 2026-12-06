@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { Channel } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { latestReadyVersion, logEvent } from "@/lib/projects";
 import { storage, absoluteUrl } from "@/lib/storage";
 import { dispatch } from "@/lib/notify";
@@ -13,6 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const user = await getTeamUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const { channels } = (await req.json().catch(() => ({}))) as { channels?: Channel[] };
   const chosen = (channels ?? []).filter((c): c is Channel => ["WHATSAPP", "SMS", "EMAIL"].includes(c));
   if (!chosen.length) return NextResponse.json({ error: "Choose at least one channel" }, { status: 400 });

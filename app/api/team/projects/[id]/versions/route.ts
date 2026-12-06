@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessProject } from "@/lib/scope";
 import { assembleUpload } from "@/lib/chunked-upload";
 import { storage, keys } from "@/lib/storage";
 import { enqueue } from "@/lib/jobs";
@@ -26,6 +27,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   if (user.role === "SALES") return NextResponse.json({ error: "Only designers and admins can add designs" }, { status: 403 });
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const parsed = body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   const d = parsed.data;

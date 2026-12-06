@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessProject, teamIds } from "@/lib/scope";
 import { projectSchema } from "@/lib/validation";
 import { enqueue } from "@/lib/jobs";
 import { logEvent } from "@/lib/projects";
@@ -10,6 +11,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const user = await getTeamUser();
   if (!user || user.role === "SALES") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const { id } = await params;
+  if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const form = await req.formData();
   const fields = Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === "string"));
   const parsed = projectSchema.safeParse(fields);
@@ -17,6 +19,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: "Please fix the highlighted fields", fieldErrors: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
   const d = parsed.data;
+  const team = await teamIds(user);
+  if (d.designerId && team && !team.includes(d.designerId)) return NextResponse.json({ error: "You can only assign designers in your team" }, { status: 403 });
   const project = await db.project.update({
     where: { id },
     data: {

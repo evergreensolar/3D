@@ -10,11 +10,13 @@ export async function POST(req: Request) {
   if (user?.role !== "ADMIN") return NextResponse.json({ error: "Only admins can add team members" }, { status: 403 });
   const p = z.object({
     name: z.string().trim().min(2).max(100), email: z.string().trim().toLowerCase().email(), phone: z.string().max(20).optional(),
-    role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES"]), password: z.string().min(8).max(100),
+    role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES"]), password: z.string().min(8).max(100), headId: z.string().max(40).nullish(),
   }).safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid details" }, { status: 400 });
   if (await db.user.findUnique({ where: { email: p.data.email } })) return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });
-  const u = await db.user.create({ data: { name: p.data.name, email: p.data.email, phone: p.data.phone, role: p.data.role, passwordHash: await hashPassword(p.data.password) } });
+  const headId = p.data.role === "DESIGNER" && p.data.headId ? p.data.headId : null;
+  if (headId && !(await db.user.count({ where: { id: headId, role: "DESIGN_HEAD" } }))) return NextResponse.json({ error: "Pick a design head for this designer" }, { status: 400 });
+  const u = await db.user.create({ data: { name: p.data.name, email: p.data.email, phone: p.data.phone, role: p.data.role, headId, passwordHash: await hashPassword(p.data.password) } });
   if (u.role !== "SALES") {
     await db.weeklyAvailability.createMany({ data: [1, 2, 3, 4, 5, 6].map((weekday) => ({ userId: u.id, weekday, startMinute: 660, endMinute: 1140 })) });
   }

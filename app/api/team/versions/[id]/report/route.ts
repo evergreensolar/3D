@@ -2,11 +2,14 @@ import { NextResponse } from "next/server";
 import { publicUrl } from "@/lib/public-url";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessVersion } from "@/lib/scope";
 import { storage } from "@/lib/storage";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!(await getTeamUser())) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  const user = await getTeamUser();
+  if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await params;
+  if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const v = await db.designVersion.findUnique({ where: { id }, include: { project: { select: { code: true } } } });
   if (!v?.reportKey) return NextResponse.json({ error: "Report not ready" }, { status: 404 });
   const inline = new URL(req.url).searchParams.has("view");

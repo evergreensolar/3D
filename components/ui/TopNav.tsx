@@ -80,8 +80,8 @@ function Menu({ button, children, label }: { button: React.ReactNode; children: 
   );
 }
 
-export function TopNav({ items, review, bell, user, logout }: {
-  items: NavItem[]; review: { inReview: number; approved: number }; bell: BellItem[];
+export function TopNav({ items, review, bell, user, logout, canCreate }: {
+  items: NavItem[]; review: { inReview: number; approved: number }; bell: BellItem[]; canCreate?: boolean;
   user: { name: string; role: string }; logout: () => Promise<void>;
 }) {
   const initials = user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -95,6 +95,11 @@ export function TopNav({ items, review, bell, user, logout }: {
         <Link href="/team" className="shrink-0 rounded-2xl"><Logo subtitle="Design Portal" /></Link>
         <PillNav items={items} className="mx-auto hidden lg:block" />
         <div className="ml-auto flex items-center gap-2 lg:ml-0">
+          {canCreate && (
+            <Link href="/team/projects/new" className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px]">
+              <span className="text-base leading-none">+</span><span className="hidden sm:inline">New project</span>
+            </Link>
+          )}
           <ReviewPill {...review} />
           <div onClick={markSeen}>
             <Menu label="Notifications" button={<span className="relative"><Icon name="bell" className="h-[18px] w-[18px] text-ink" />{unread > 0 && <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-sun-500 px-1 text-[10px] font-bold text-white">{unread}</span>}</span>}>
@@ -113,7 +118,7 @@ export function TopNav({ items, review, bell, user, logout }: {
           <Menu label="Account" button={<span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-sun-300 to-sun-500 text-xs font-bold text-ink">{initials}</span>}>
             <div className="px-3 pt-2 pb-3">
               <div className="text-sm font-semibold text-ink">{user.name}</div>
-              <div className="text-xs capitalize text-muted">{user.role.toLowerCase()}</div>
+              <div className="text-xs text-muted">{({ ADMIN: "Admin", DESIGN_HEAD: "Design head", DESIGNER: "Designer", SALES: "Sales" } as Record<string, string>)[user.role] ?? user.role}</div>
             </div>
             <form action={logout}><button className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-sm font-semibold text-alert-600 hover:bg-alert-50"><Icon name="out" className="h-4 w-4" />Sign out</button></form>
           </Menu>

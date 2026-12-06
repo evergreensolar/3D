@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { canAccessVersion } from "@/lib/scope";
 import { finalizeVersion, failVersion } from "@/lib/processing/server";
 import type { SnapshotMeta } from "@/lib/processing/types";
 
@@ -9,8 +10,10 @@ export const maxDuration = 120;
 
 /** Browser processing, step 2: receive snapshots / summary / converted model, store them and build the PDF. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!(await getTeamUser())) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  const user = await getTeamUser();
+  if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { id } = await params;
+  if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const v = await db.designVersion.findUnique({ where: { id }, select: { status: true } });
   if (v?.status !== "PROCESSING") return NextResponse.json({ error: "This version is not being processed" }, { status: 409 });
   try {

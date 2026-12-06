@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { teamIds } from "@/lib/scope";
 import { projectSchema } from "@/lib/validation";
 import { newShareToken, nextProjectCode, logEvent } from "@/lib/projects";
 import { storage, keys } from "@/lib/storage";
@@ -37,6 +38,8 @@ async function createProject(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Please fix the highlighted fields", fieldErrors: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
+  const team = await teamIds(user);
+  if (parsed.data.designerId && team && !team.includes(parsed.data.designerId)) return NextResponse.json({ error: "You can only assign designers in your team" }, { status: 403 });
   // The model arrives either in chunks (uploadId, preferred) or as a plain file field.
   const file = form.get("model");
   const uploadId = form.get("uploadId");
