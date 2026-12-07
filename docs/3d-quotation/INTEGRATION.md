@@ -1,0 +1,85 @@
+# Integrating the 3D quotation module
+
+The module is self-contained under `modules/configurator-quote/` with thin route files under `app/`.
+It adds tables and code; it does not alter existing tables, routes or the classic (Mode A) quotation.
+
+## What touches existing code
+
+| File | Change | Why |
+|---|---|---|
+| `prisma/schema.prisma` | New models `Configurator*`, `Quote3D*`; back-relations on `User`, `Project`, `ErpClient` (no new columns) | Data |
+| `prisma/migrations/20261207140000_configurator_quote/` | `CREATE TABLE` × 10 + foreign keys only | Migration |
+| `app/team/layout.tsx` | "Quotes" nav item, shown only to roles in `enabledRoles` | Navigation |
+| `lib/scheduler.ts` | Calls `runQuoteDeliveries()` (dynamic import) in `runDueJobs()` | ERP webhooks retry in the existing in-process scheduler (no cron) |
+| `prisma/seed.ts` | Calls `createDemoQuotes()` | Dev seed only |
+
+Everything else is new files.
+
+## Merge steps
+
+1. Merge the branch. No existing table changes, so it is safe to deploy before switching it on.
+2. Apply the migration: `npx prisma migrate deploy` (or the portal's `/setup` runner, which applies
+   `prisma/migrations/*/migration.sql` in order). It runs after `20261207120000_ai_drafting`.
+3. `npx prisma generate` (part of `npm run build`).
+4. Deploy. The catalogue seeds itself on first use from `modules/configurator-quote/seed/catalog.ts`.
+5. As an admin, open **Quotes → Prices & rules** and review prices, Bengali texts, GST %, subsidy slabs and
+   the DC/AC band before enabling sales roles (see "Assumptions to confirm" below).
+6. Set `enabledRoles` (Settings tab). Default: `ADMIN`, `SALES`, `DESIGN_HEAD`; designers do not see it.
+
+## Feature flag and roles
+
+- `enabledRoles` (settings JSON, key `cq.settings` in `AppSetting`): who sees Mode B. Empty list = off.
+- `priceEditorRoles`: who can open Prices & rules and change prices (default `ADMIN` only).
+- `discountLimitPct`: per-role cap, % of the undiscounted total (default ADMIN 15, DESIGN_HEAD 5, SALES 2,
+  DESIGNER 0). Every discount needs a reason and is stored on the version and in the activity log.
+- `CONFIGURATOR_QUOTE=off` (env): emergency kill switch — clears `enabledRoles`, so staff pages and staff APIs
+  are hidden for everyone. Customer links that were already sent keep working until they expire or are revoked.
+
+Sales see their own quotes; ADMIN and DESIGN_HEAD see all.
+
+## PVERP side
+
+- PVERP chooses Mode A or Mode B per inquiry. For Mode B it calls `POST /api/erp/v1/quotes` with the
+  inquiry and customer, using the same API key and HMAC signing as the survey API. The response carries the
+  staff URL and, if requested, the customer link and WhatsApp text.
+- When a customer (or salesperson) confirms, PVERP receives `quote.finalized` with the full price
+  breakdown and the BOM; `quote.converted` follows when sales converts it into a project; `quote.cancelled`
+  on cancel. Webhooks go to the `webhookUrl` of the ERP client that created the quote (or the first active
+  client with a webhook for quotes created in the portal), signed with that client's signing secret, retried
+  with backoff, and visible in the `Quote3DDelivery` table.
+- The BOM is built from each option's `erpMaterials` (code, name, qty per UNIT/PANEL/KW/METRE/FLOOR).
+  **The seeded material codes are placeholders** (e.g. `PNL-MONO-550`, `INV-STD-3K-1P`) and must be
+  replaced with PVERP item codes in Prices & rules → Options (Edit all) or via CSV.
+
+See [API.md](API.md) for payloads.
+
+## Rollback
+
+1. Set `enabledRoles` to `[]` (or `CONFIGURATOR_QUOTE=off`) — the module disappears immediately.
+2. To remove it entirely: revert the branch and drop the new tables (children first):
+
+```sql
+SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE Quote3DDelivery, Quote3DOtp, Quote3DEvent, Quote3DVersion, Quote3D,
+           ConfiguratorOption, ConfiguratorSlot, ConfiguratorPackage, ConfiguratorRule, ConfiguratorBrand;
+SET FOREIGN_KEY_CHECKS = 1;
+DELETE FROM _prisma_migrations WHERE migration_name = '20261207140000_configurator_quote';
+DELETE FROM AppSetting WHERE `key` = 'cq.settings';
+```
+
+No other table holds data that depends on these (the back-relations are virtual in Prisma).
+
+## Assumptions to confirm before go-live
+
+| Item | Where | Seeded value |
+|---|---|---|
+| All prices (packages, options, rates) | `seed/catalog.ts` → then Prices & rules | Placeholders based on the spec examples |
+| DC/AC band | Settings → `engine.dcAcMin/dcAcMax` | 1.0 – 1.2. The spec's examples conflict (a 3.72 kWp on 3 kW = 1.24 was called acceptable in one place, stepped up in another); 1.2 was chosen |
+| Floors and cable | `engine.cableMetresPerFloor`, `building` slot | Each floor above the included one: ₹13,200 building work + 4 m DC + 4 m AC cable (₹15,000 total). Cable is not charged twice |
+| GST | `engine.gstPct`, `pricesIncludeGst`, `taxDisplay` | 8.9 % composite, prices include GST — verify with accounts |
+| Subsidy | `engine.subsidy` | PM Surya Ghar: ₹30,000/kW up to 2 kW, ₹18,000/kW for the 3rd kW, cap ₹78,000, DCR panels only — verify current scheme |
+| Savings | `engine.savings` | 4.0 units/kWp/day, ₹7.5/unit |
+| EMI | `engine.emi` | 9.5 %, 60 months, 10 % down |
+| ERP material codes | option `erpMaterials` | Placeholders |
+| Copper earthing, ESE LA prices | options | Placeholders |
+| Reliance kit | package `reliance-kit-3.6` | ₹1,90,000, 5 × 720 Wp, locked panels/inverter/ACDB |

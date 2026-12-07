@@ -1,0 +1,151 @@
+# 3D Configurator Quotation (Mode B)
+
+A customer-facing quotation where a **fixed base package** is shown on a 3D house and every component
+can be upgraded or downgraded with a live **± price difference**. It runs alongside the classic BOM
+quotation (Mode A), which is not changed in any way.
+
+- Staff: `/team/quotes` (dashboard) · `/team/quotes/new` · `/team/quotes/<id>` · `/team/quotes/admin` (prices & rules)
+- Customer: `/q/<token>` (mobile + OTP, then the configurator; Bengali by default)
+- ERP: `POST/GET /api/erp/v1/quotes` and the `quote.finalized` / `quote.converted` / `quote.cancelled` webhooks (see [API.md](API.md))
+
+See [PLAN.md](PLAN.md) for the original analysis and decisions, [INTEGRATION.md](INTEGRATION.md) for merging and rollout.
+
+## Architecture
+
+```
+modules/configurator-quote/
+  engine/    Pure TypeScript, no I/O. Runs in the browser (instant feedback) AND on the server (authority).
+             pricing.ts (price()), inverter.ts (auto-sizing), conditions.ts (rules), recommend.ts (guided
+             assistant), finance.ts (subsidy/savings/EMI), bom.ts (option → ERP materials), diff.ts (what changed),
+             parse.ts (EN/BN capacity input), format.ts (₹ Indian grouping, Bengali digits)
+  seed/      catalog.ts — every seeded price, rule, text and setting (single place to review)
+             demo.ts — 5 demo quotes for development
+  server/    Prisma-backed services: catalog loader, quotes (create/save/finalize/share), customer OTP,
+             ERP webhooks + convert-to-project, PDF, admin CRUD + CSV, settings, view helpers
+  scene/     layout.ts (pure geometry, unit-tested) + HouseScene.tsx (React Three Fiber, lazy-loaded)
+  ui/        Configurator, SlotSheet, Questionnaire, Coach, QuoteGate, QuotePanel, AdminConsole, NewQuoteForm
+  i18n/      EN/BN string table, t() and tx()
+app/ (thin route files only)
+  api/cq/quotes, api/cq/quotes/[id]/[action], api/cq/admin/[entity]   staff APIs (session + same-origin)
+  api/q/[token]/[action]                                               customer APIs (link + OTP cookie)
+  api/erp/v1/quotes                                                    ERP API (API key + HMAC)
+  q/[token], team/quotes/*                                             pages
+```
+
+**Price authority.** The browser runs the same engine only to show prices instantly. Every save, the
+debounced "checking price" call, finalize, the PDF and the ERP payload are priced on the server from the
+*selection* (`requestedKw`, `panelCount`, `floors`, `choices`, …). The selection schema has no price
+fields; anything else in the body is ignored. Finalize recomputes once more and stores an immutable version
+with a catalogue snapshot, so later price edits never change a finalized quote.
+
+## Run, seed, test
+
+```bash
+cp .env.example .env            # DATABASE_URL, SESSION_SECRET (≥ 32 chars), APP_URL
+npm install
+npx prisma migrate deploy       # or let the app's /setup runner apply prisma/migrations
+npm run db:seed                 # team users (password evergreen123) + demo project + 5 demo 3D quotes
+npm run dev
+```
+
+The catalogue seeds itself on first use (`loadCatalog()` → `seedCatalog()` when the slot table is empty),
+so production needs no seed script.
+
+Tests:
+
+```bash
+npm test                                                   # all unit tests; DB tests skip without DATABASE_URL
+DATABASE_URL=mysql://… npx tsx --test tests/cq-service.test.ts   # OTP limits/lockout, tampering, finalize, links, discounts
+BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: sales → share → OTP → upgrade → confirm
+```
+
+- `tests/cq-engine.test.ts` — 30 pricing/parsing/subsidy/BOM/recommendation tests (worked examples below)
+- `tests/cq-scene.test.ts` — 3D layout geometry and hotspot anchors
+- `tests/cq-service.test.ts` — needs a database; creates and deletes its own quotes
+- `tests/e2e/cq-happy-path.mjs` — needs a running, seeded app with the console OTP provider (code `000000`)
+
+### Useful env
+
+| Variable | Effect |
+|---|---|
+| `CONFIGURATOR_QUOTE=off` | Emergency switch: hides Mode B for every role (overrides `enabledRoles`). |
+| `SMS_PROVIDER` / `WHATSAPP_PROVIDER` | `console` (default, prints messages; OTP is `000000`), `msg91`, `twilio`, `meta`. Same as the rest of the portal. |
+| `OTP_FIXED_CODE` | `off` forces random codes even with the console provider; a 6-digit value fixes the code (dev only). |
+| `DEV_SHOW_OTP=true` | With the console provider, returns the code to the browser for local testing. |
+
+## Pricing model (how a number is made)
+
+```
+total = package.basePrice                       (largest configurable kW tier ≤ the system's DC kWp)
+      + Σ slot lines                            (cost of selected option − cost of the package's baseline option)
+      + (panelCount − baselinePanelCount) × extraPanelRate
+      − discount                                (staff only, within the role limit, reason required)
+rounded to whole rupees; GST shown inclusive or exclusive (settings.engine.taxDisplay / pricesIncludeGst)
+```
+
+Each option has price **terms** (`FIXED`, `PER_PANEL`, `PER_KW`, `PER_FLOOR`, `PER_METRE`,
+`DELTA_VS_BASELINE_SKU`). A line costs the selected option at the *actual* quantity minus the baseline option
+at the *included* quantity, so lighter structures give negative deltas and the customer sees "You save ₹…".
+
+Automatic rules: panels → kWp → tier; inverter = the smallest of the chosen family/phase whose AC rating
+keeps DC/AC within `[dcAcMin, dcAcMax]` (else the smallest that is not undersized); three-phase above
+`threePhaseAboveKw`; roof-area warning (`panels × panelArea × roofAreaFactor` vs the site's roof area);
+min/max kW and panel limits.
+
+### Worked examples (all in `tests/cq-engine.test.ts`, seeded prices)
+
+| Selection | Result |
+|---|---|
+| 3 kW, defaults (6 × 550 Wp, RCC low-rise, G+1) | ₹1,75,000 |
+| 3 kW, Premier 620 Wp | auto 5 panels (3.1 kWp): panels 5 × 14,300 − 6 × 10,000 = +₹11,500, structure one panel fewer −₹3,000, installation one panel fewer −₹1,500 → **+₹7,000 = ₹1,82,000** |
+| 3 kW, Premier 620 Wp × 6 | 3.72 kWp → DC/AC above 1.2 on a 3 kW inverter → auto-steps to 3.6 kW (+₹1,000) |
+| 3 kW, Waaree 620 Wp | +₹19,000 vs base |
+| 3 kW, high-rise structure (6 panels) | +6 × (5,500 − 3,000) = +₹15,000 |
+| 3 kW, tin-shed rail instead of low-rise | 6 × (2,250 − 3,000) = −₹4,500 |
+| One extra floor | +₹13,200 building work + 4 m × (₹200 DC + ₹250 AC) cable = +₹15,000 |
+| 2.5 kW request | 5 panels, 2.75 kWp → 2 kW tier + 1 extra panel, inverter steps 2 → 3 kW (+₹6,000): ₹1,45,500 |
+
+## Common changes
+
+**Change a price** — `/team/quotes/admin` → *Options & prices* (or *Packages & kW tiers*), edit the rate,
+Save. Or *Export CSV*, edit in Excel, *Import CSV*. New prices apply to new pricing immediately; quotes keep
+their stored versions and finalized quotes never change.
+
+**Add an option** — *Options & prices* → *+ Add*, e.g.
+
+```json
+{ "slotKey": "earthing", "key": "chemical", "nameEn": "Chemical earthing", "nameBn": "কেমিক্যাল আর্থিং",
+  "terms": [{ "type": "FIXED", "rate": 6000 }], "warrantyEn": "…", "warrantyBn": "…",
+  "rules": { "recommendIf": [{ "field": "roofType", "op": "eq", "value": "TIN_SHED" }] },
+  "erpMaterials": [{ "code": "EARTH-CHEM", "name": "Chemical earthing kit", "qty": 3, "per": "UNIT" }] }
+```
+
+**Add a slot** — *Component slots* → *+ Add* (`kind`: `CHOICE` or `INFO`, `modelKey` picks the 3D object
+and camera anchor: `panels`, `inverter`, `structure`, `walkway`, `building`, `dc_cable`, `ac_cable`,
+`acdb_dcdb`, `earthing`, `la`, `hardware`, `net_meter`). A new 3D object needs an anchor in `scene/layout.ts`.
+
+**Rules** — conditions are `{ field, op, value }` (`eq neq gt gte lt lte in nin`) or `{ any: [...] }`, over
+`roofType`, `floors`, `phase`, `dcKwp`, `panelCount`, `packageType`, `choices.<slot>`, `answers.<question>`.
+`showIf` passes on unknown fields; `recommendIf` / `notNeededIf` / `incompatibleIf` need the field to be known.
+Status precedence: hidden › not compatible › recommended › not needed › available.
+
+**Swap a placeholder for a real 3D model** — set the option's `modelUrl` to a `.glb` (served from `/public`
+or a CDN allowed by the CSP). `HouseScene` loads it with `useGLTF` in place of the procedural shape and
+falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compressed GLB is fine.
+
+**Plug in a real OTP provider** — the default sender uses the portal's notification providers
+(`SMS_PROVIDER`, `WHATSAPP_PROVIDER`). For anything else implement `OtpSender`
+(`server/otp-sender.ts`) and call `setOtpSender(mySender)` once at startup.
+
+## Security notes
+
+- Prices are computed on the server only (see above); tampering is covered by `tests/cq-service.test.ts`.
+- Links: 32 random bytes, stored as SHA-256 hash (lookup) + encrypted copy (so staff can re-share),
+  expire after `shareLinkDays`, can be regenerated or revoked. No customer data in the URL.
+- OTP: HMAC-hashed, 10-minute TTL, 45 s resend cooldown, 6 per hour, 5 attempts per code (counted atomically),
+  quote locked for 30 minutes after 3 failed codes; per-IP miss counter for wrong mobile numbers.
+  Customer session = signed, HttpOnly, SameSite=Lax cookie scoped to that quote.
+- Staff APIs check the session, the role (`enabledRoles`, `priceEditorRoles`), quote ownership and the
+  `Origin` header (CSRF); customer APIs check the link, the OTP cookie and the origin.
+- zod validation on every endpoint; request bodies are size-capped; CSV export neutralises formulas.
+- Finalize uses a guarded status update, so a double submit or a save racing a finalize cannot reopen the quote.
