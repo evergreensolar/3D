@@ -26,8 +26,8 @@ export function NavPad({ api, dragMode, setDragMode, measuring, setMeasuring, fu
     // z-30 keeps the pad above measurement labels drawn on the model
     <div className="absolute right-2 top-16 z-30 flex flex-col items-end gap-1" style={{ touchAction: "none" }}>
       <div className="flex gap-1">
-        <button className={`${B} w-auto px-3 text-[11px]`} title={open ? "Hide controls" : "Show controls"} onClick={() => setOpen(!open)}>{open ? "✕" : "🎮"}</button>
-        <button className={`${B} w-auto px-3 text-[11px]`} disabled={disabled} title="What one-finger drag does"
+        <button className={`${B} w-auto sm:w-auto whitespace-nowrap px-3 text-[11px]`} title={open ? "Hide controls" : "Show controls"} onClick={() => setOpen(!open)}>{open ? "✕" : "🎮"}</button>
+        <button className={`${B} w-auto sm:w-auto whitespace-nowrap px-3 text-[11px]`} disabled={disabled} title="What one-finger drag does"
           onClick={() => setDragMode(dragMode === "rotate" ? "move" : "rotate")}>
           {dragMode === "rotate" ? "↻ Rotate" : "✥ Move"}
         </button>
