@@ -1,0 +1,163 @@
+// Admin CRUD for the catalogue (packages, slots, options, rules, brands) and CSV import/export of price tables.
+// Only roles in settings.priceEditorRoles reach these functions (checked in the route).
+import "server-only";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { ADJUSTMENT_TYPES } from "../engine/types";
+import { price } from "../engine/pricing";
+import { loadCatalog } from "./catalog";
+
+const key = z.string().trim().regex(/^[A-Za-z0-9_.\-]{1,64}$/, "Use letters, digits, - _ . only");
+const text2 = z.object({ en: z.string().max(1000), bn: z.string().max(1000) });
+const condition = z.object({ field: z.string().max(80), op: z.enum(["eq", "neq", "gt", "gte", "lt", "lte", "in", "nin"]), value: z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number()]))]) });
+const conditionList = z.array(z.union([condition, z.object({ any: z.array(condition) })])).max(20);
+const rules = z.object({ showIf: conditionList.optional(), incompatibleIf: conditionList.optional(), recommendIf: conditionList.optional(), notNeededIf: conditionList.optional(), incompatibleReason: text2.optional() }).strict();
+const material = z.object({ code: z.string().min(1).max(64), name: z.string().max(200), qty: z.number().min(0), per: z.enum(["UNIT", "PANEL", "KW", "METRE", "FLOOR"]), uom: z.string().max(20).optional() });
+const coach = z.object({ points: z.array(text2).max(20).optional(), objections: z.array(z.object({ q: text2, a: text2 })).max(20).optional() });
+const money = z.coerce.number().finite().min(-10_000_000).max(100_000_000);
+
+export const packageInput = z.object({
+  key, type: z.enum(["CONFIGURABLE", "FIXED_KIT"]), nameEn: z.string().min(1).max(200), nameBn: z.string().max(200),
+  kwTier: z.coerce.number().min(0.1).max(1000), basePrice: z.coerce.number().int().min(0).max(100_000_000),
+  defaults: z.record(key, key), baselinePanelCount: z.coerce.number().int().min(1).max(500), includedFloors: z.coerce.number().int().min(0).max(20),
+  includedCableM: z.coerce.number().min(0).max(1000), extraPanelRate: z.coerce.number().int().min(0).max(1_000_000),
+  lockedSlots: z.array(key).default([]), erpMaterials: z.array(material).nullable().optional(), sort: z.coerce.number().int().default(0), active: z.boolean().default(true),
+});
+
+export const slotInput = z.object({
+  key, kind: z.enum(["PANEL", "INVERTER", "CHOICE", "INFO"]), nameEn: z.string().min(1).max(200), nameBn: z.string().max(200),
+  descEn: z.string().max(2000).nullable().optional(), descBn: z.string().max(2000).nullable().optional(), modelKey: key,
+  badges: z.array(z.string().max(40)).default([]), coach: coach.nullable().optional(), sort: z.coerce.number().int().default(0), active: z.boolean().default(true),
+});
+
+export const optionInput = z.object({
+  slotKey: key, key, nameEn: z.string().min(1).max(200), nameBn: z.string().max(200),
+  descEn: z.string().max(2000).nullable().optional(), descBn: z.string().max(2000).nullable().optional(),
+  benefitEn: z.string().max(500).nullable().optional(), benefitBn: z.string().max(500).nullable().optional(),
+  whyEn: z.string().max(500).nullable().optional(), whyBn: z.string().max(500).nullable().optional(),
+  warrantyEn: z.string().max(500).nullable().optional(), warrantyBn: z.string().max(500).nullable().optional(),
+  brandKey: key.nullable().optional(), spec: z.record(z.string(), z.unknown()).default({}),
+  terms: z.array(z.object({ type: z.enum(ADJUSTMENT_TYPES as [string, ...string[]]), rate: money, label: text2.optional() })).max(10),
+  rules: rules.nullable().optional(), erpMaterials: z.array(material).nullable().optional(), coach: coach.nullable().optional(),
+  imageUrl: z.string().url().max(1000).nullable().optional().or(z.literal("")), modelUrl: z.string().max(1000).nullable().optional().or(z.literal("")),
+  equipmentId: z.string().max(40).nullable().optional(), sort: z.coerce.number().int().default(0), active: z.boolean().default(true),
+});
+
+export const ruleInput = z.object({ type: z.enum(["RECOMMEND", "PRESET", "QUESTION"]), key, data: z.record(z.string(), z.unknown()), sort: z.coerce.number().int().default(0), active: z.boolean().default(true) });
+export const brandInput = z.object({ key, name: z.string().min(1).max(120), logoUrl: z.string().max(1000).nullable().optional(), authorisedPartner: z.boolean().default(false), active: z.boolean().default(true) });
+
+const j = (v: unknown) => (v === null || v === undefined ? undefined : (v as Prisma.InputJsonValue));
+
+/** After any catalogue change: the base package must still price without errors (catches broken defaults). */
+async function smokeTest() {
+  const { catalog } = await loadCatalog();
+  for (const p of catalog.packages) {
+    try { price(catalog, { requestedKw: p.kwTier, choices: {}, packageKey: p.type === "FIXED_KIT" ? p.key : null }); }
+    catch (e) { return `Package ${p.key} no longer prices: ${(e as Error).message}`; }
+  }
+  return null;
+}
+
+export async function upsert(entity: string, input: unknown): Promise<{ ok: true; warning?: string | null } | { ok: false; error: string }> {
+  try {
+    if (entity === "packages") {
+      const d = packageInput.parse(input);
+      const data = { ...d, defaults: d.defaults, lockedSlots: d.lockedSlots, erpMaterials: j(d.erpMaterials) };
+      await db.configuratorPackage.upsert({ where: { key: d.key }, create: data, update: data });
+    } else if (entity === "slots") {
+      const d = slotInput.parse(input);
+      const data = { ...d, badges: d.badges, coach: j(d.coach) };
+      await db.configuratorSlot.upsert({ where: { key: d.key }, create: data, update: data });
+    } else if (entity === "options") {
+      const d = optionInput.parse(input);
+      if (!(await db.configuratorSlot.count({ where: { key: d.slotKey } }))) return { ok: false, error: `Unknown slot ${d.slotKey}` };
+      const data = {
+        ...d, spec: d.spec as Prisma.InputJsonValue, terms: d.terms as Prisma.InputJsonValue, rules: j(d.rules), erpMaterials: j(d.erpMaterials), coach: j(d.coach),
+        imageUrl: d.imageUrl || null, modelUrl: d.modelUrl || null,
+      };
+      await db.configuratorOption.upsert({ where: { slotKey_key: { slotKey: d.slotKey, key: d.key } }, create: data, update: data });
+    } else if (entity === "rules") {
+      const d = ruleInput.parse(input);
+      const data = { ...d, data: d.data as Prisma.InputJsonValue };
+      await db.configuratorRule.upsert({ where: { type_key: { type: d.type, key: d.key } }, create: data, update: data });
+    } else if (entity === "brands") {
+      const d = brandInput.parse(input);
+      await db.configuratorBrand.upsert({ where: { key: d.key }, create: d, update: d });
+    } else return { ok: false, error: "Unknown entity" };
+    return { ok: true, warning: await smokeTest() };
+  } catch (e) {
+    if (e instanceof z.ZodError) return { ok: false, error: `${e.issues[0]?.path.join(".")}: ${e.issues[0]?.message}` };
+    throw e;
+  }
+}
+
+export async function list(entity: string) {
+  switch (entity) {
+    case "packages": return db.configuratorPackage.findMany({ orderBy: [{ type: "asc" }, { kwTier: "asc" }] });
+    case "slots": return db.configuratorSlot.findMany({ orderBy: { sort: "asc" } });
+    case "options": return db.configuratorOption.findMany({ orderBy: [{ slotKey: "asc" }, { sort: "asc" }] });
+    case "rules": return db.configuratorRule.findMany({ orderBy: [{ type: "asc" }, { sort: "asc" }] });
+    case "brands": return db.configuratorBrand.findMany({ orderBy: { name: "asc" } });
+    default: return null;
+  }
+}
+
+// ------------------------------------------------------------------ CSV (opens in Excel)
+
+const COLS = {
+  packages: ["key", "type", "nameEn", "nameBn", "kwTier", "basePrice", "baselinePanelCount", "includedFloors", "includedCableM", "extraPanelRate", "defaults", "lockedSlots", "erpMaterials", "sort", "active"],
+  options: ["slotKey", "key", "nameEn", "nameBn", "brandKey", "terms", "spec", "rules", "erpMaterials", "warrantyEn", "warrantyBn", "benefitEn", "benefitBn", "modelUrl", "sort", "active"],
+} as const;
+const JSON_COLS = new Set(["defaults", "lockedSlots", "erpMaterials", "terms", "spec", "rules"]);
+
+const cell = (v: unknown) => {
+  const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  // Neutralise spreadsheet formulas (CSV injection) and quote every field.
+  return `"${(/^[=+\-@]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`;
+};
+
+export async function exportCsv(entity: "packages" | "options"): Promise<string> {
+  const rows = (await list(entity)) as Record<string, unknown>[];
+  const cols = COLS[entity];
+  return "﻿" + [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\r\n");
+}
+
+export function parseCsv(text: string): string[][] {
+  const out: string[][] = [];
+  let row: string[] = [], f = "", q = false;
+  const s = text.replace(/^﻿/, "");
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === '"' && s[i + 1] === '"') { f += '"'; i++; } else if (ch === '"') q = false; else f += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(f); f = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && s[i + 1] === "\n") i++; row.push(f); out.push(row); row = []; f = ""; }
+    else f += ch;
+  }
+  if (f || row.length) { row.push(f); out.push(row); }
+  return out.filter((r) => r.some((c) => c.trim()));
+}
+
+export async function importCsv(entity: "packages" | "options", text: string) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) return { ok: false as const, error: "The file has no rows" };
+  const head = rows[0].map((h) => h.trim());
+  const errors: string[] = [];
+  let saved = 0;
+  for (const [n, r] of rows.slice(1).entries()) {
+    const o: Record<string, unknown> = {};
+    head.forEach((h, i) => {
+      let v: unknown = (r[i] ?? "").replace(/^'(?=[=+\-@])/, "");
+      if (JSON_COLS.has(h)) { try { v = v ? JSON.parse(v as string) : null; } catch { errors.push(`Row ${n + 2}: ${h} is not valid JSON`); } }
+      else if (h === "active") v = String(v).toLowerCase() !== "false";
+      else if (v === "") v = null;
+      o[h] = v;
+    });
+    if (entity === "options" && o.rules === null) delete o.rules;
+    const res = await upsert(entity, o);
+    if (res.ok) saved++; else errors.push(`Row ${n + 2}: ${res.error}`);
+  }
+  return { ok: true as const, saved, errors };
+}

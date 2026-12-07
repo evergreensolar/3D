@@ -1,0 +1,115 @@
+// Loads the admin-edited catalogue from the database into the engine's plain-data Catalog, and seeds the
+// illustrative data the first time the module is used (no script needed on Hostinger).
+import "server-only";
+import type { ConfiguratorOption, ConfiguratorPackage, ConfiguratorSlot, Prisma, PrismaClient } from "@prisma/client";
+import { db } from "@/lib/db";
+import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Preset, Text2 } from "../engine/types";
+import type { Question, RecommendRule } from "../engine/recommend";
+import {
+  SEED_BRANDS, SEED_OPTIONS, SEED_PACKAGES, SEED_PRESETS, SEED_QUESTIONS, SEED_RECOMMEND_RULES, SEED_SLOTS,
+} from "../seed/catalog";
+import { getSettings, type CqSettings } from "./settings";
+
+const t2 = (en?: string | null, bn?: string | null): Text2 | undefined => (en || bn ? { en: en ?? "", bn: bn ?? en ?? "" } : undefined);
+const json = <T>(v: unknown, fallback: T): T => (v === null || v === undefined ? fallback : (v as T));
+
+export const slotFromRow = (r: ConfiguratorSlot): CatalogSlot => ({
+  key: r.key, kind: r.kind as CatalogSlot["kind"], name: { en: r.nameEn, bn: r.nameBn }, desc: t2(r.descEn, r.descBn),
+  modelKey: r.modelKey, sort: r.sort, badges: json<string[]>(r.badges, []), coach: json<CoachText | undefined>(r.coach, undefined),
+});
+
+export const optionFromRow = (r: ConfiguratorOption): CatalogOption => ({
+  key: r.key, slotKey: r.slotKey, name: { en: r.nameEn, bn: r.nameBn }, desc: t2(r.descEn, r.descBn), benefit: t2(r.benefitEn, r.benefitBn),
+  why: t2(r.whyEn, r.whyBn), warranty: t2(r.warrantyEn, r.warrantyBn), brandKey: r.brandKey, spec: json(r.spec, {}), terms: json(r.terms, []),
+  rules: json(r.rules, undefined), erpMaterials: json(r.erpMaterials, undefined), coach: json(r.coach, undefined),
+  imageUrl: r.imageUrl, modelUrl: r.modelUrl, sort: r.sort,
+});
+
+export const packageFromRow = (r: ConfiguratorPackage): CatalogPackage => ({
+  key: r.key, type: r.type, name: { en: r.nameEn, bn: r.nameBn }, kwTier: r.kwTier, basePrice: r.basePrice, defaults: json(r.defaults, {}),
+  baselinePanelCount: r.baselinePanelCount, includedFloors: r.includedFloors, includedCableM: r.includedCableM, extraPanelRate: r.extraPanelRate,
+  lockedSlots: json<string[]>(r.lockedSlots, []), erpMaterials: json(r.erpMaterials, undefined),
+});
+
+export interface Brand { key: string; name: string; logoUrl: string | null; authorisedPartner: boolean }
+
+export interface FullCatalog {
+  catalog: Catalog;
+  questions: Question[];
+  recommendRules: RecommendRule[];
+  brands: Brand[];
+  settings: CqSettings;
+}
+
+/** The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot). */
+export async function loadCatalog(): Promise<FullCatalog> {
+  await ensureSeeded();
+  const [settings, slots, options, packages, rules, brands] = await Promise.all([
+    getSettings(),
+    db.configuratorSlot.findMany({ where: { active: true }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
+    db.configuratorOption.findMany({ where: { active: true, slot: { active: true } }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
+    db.configuratorPackage.findMany({ where: { active: true }, orderBy: [{ kwTier: "asc" }, { sort: "asc" }] }),
+    db.configuratorRule.findMany({ where: { active: true }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
+    db.configuratorBrand.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
+  ]);
+  const presets: Preset[] = rules.filter((r) => r.type === "PRESET").map((r) => ({ ...(r.data as unknown as Preset), key: r.key, sort: r.sort }));
+  return {
+    settings,
+    catalog: { settings: settings.engine, slots: slots.map(slotFromRow), options: options.map(optionFromRow), packages: packages.map(packageFromRow), presets },
+    questions: rules.filter((r) => r.type === "QUESTION").map((r) => ({ ...(r.data as unknown as Question), key: r.key, sort: r.sort })),
+    recommendRules: rules.filter((r) => r.type === "RECOMMEND").map((r) => ({ ...(r.data as unknown as RecommendRule), key: r.key })),
+    brands: brands.map((b) => ({ key: b.key, name: b.name, logoUrl: b.logoUrl, authorisedPartner: b.authorisedPartner })),
+  };
+}
+
+// ------------------------------------------------------------------ rows from engine objects (seed + CSV import)
+
+export function slotToRow(s: CatalogSlot): Prisma.ConfiguratorSlotCreateInput {
+  return {
+    key: s.key, kind: s.kind, nameEn: s.name.en, nameBn: s.name.bn, descEn: s.desc?.en ?? null, descBn: s.desc?.bn ?? null,
+    modelKey: s.modelKey, sort: s.sort, badges: (s.badges ?? []) as Prisma.InputJsonValue, coach: (s.coach ?? undefined) as Prisma.InputJsonValue | undefined,
+  };
+}
+
+export function optionToRow(o: CatalogOption): Prisma.ConfiguratorOptionUncheckedCreateInput {
+  return {
+    slotKey: o.slotKey, key: o.key, nameEn: o.name.en, nameBn: o.name.bn, descEn: o.desc?.en ?? null, descBn: o.desc?.bn ?? null,
+    benefitEn: o.benefit?.en ?? null, benefitBn: o.benefit?.bn ?? null, whyEn: o.why?.en ?? null, whyBn: o.why?.bn ?? null,
+    warrantyEn: o.warranty?.en ?? null, warrantyBn: o.warranty?.bn ?? null, brandKey: o.brandKey ?? null,
+    spec: o.spec as Prisma.InputJsonValue, terms: o.terms as unknown as Prisma.InputJsonValue,
+    rules: (o.rules ?? undefined) as Prisma.InputJsonValue | undefined, erpMaterials: (o.erpMaterials ?? undefined) as Prisma.InputJsonValue | undefined,
+    coach: (o.coach ?? undefined) as Prisma.InputJsonValue | undefined, imageUrl: o.imageUrl ?? null, modelUrl: o.modelUrl ?? null, sort: o.sort,
+  };
+}
+
+export function packageToRow(p: CatalogPackage, sort = 0): Prisma.ConfiguratorPackageCreateInput {
+  return {
+    key: p.key, type: p.type, nameEn: p.name.en, nameBn: p.name.bn, kwTier: p.kwTier, basePrice: Math.round(p.basePrice),
+    defaults: p.defaults, baselinePanelCount: p.baselinePanelCount, includedFloors: p.includedFloors, includedCableM: p.includedCableM,
+    extraPanelRate: Math.round(p.extraPanelRate), lockedSlots: (p.lockedSlots ?? []) as Prisma.InputJsonValue,
+    erpMaterials: (p.erpMaterials ?? undefined) as Prisma.InputJsonValue | undefined, sort,
+  };
+}
+
+/** Inserts the illustrative catalogue when the module has never been set up. Idempotent. */
+export async function seedCatalog(client: PrismaClient | typeof db = db): Promise<boolean> {
+  if ((await client.configuratorSlot.count()) > 0) return false;
+  for (const s of SEED_SLOTS) await client.configuratorSlot.create({ data: slotToRow(s) });
+  for (const o of SEED_OPTIONS) await client.configuratorOption.create({ data: optionToRow(o) });
+  for (const [i, p] of SEED_PACKAGES.entries()) await client.configuratorPackage.create({ data: packageToRow(p, i) });
+  for (const p of SEED_PRESETS) await client.configuratorRule.create({ data: { type: "PRESET", key: p.key, sort: p.sort, data: { name: p.name, desc: p.desc, choices: p.choices } as unknown as Prisma.InputJsonValue } });
+  for (const q of SEED_QUESTIONS) await client.configuratorRule.create({ data: { type: "QUESTION", key: q.key, sort: q.sort, data: q as unknown as Prisma.InputJsonValue } });
+  for (const r of SEED_RECOMMEND_RULES) await client.configuratorRule.create({ data: { type: "RECOMMEND", key: r.key, sort: r.priority, data: r as unknown as Prisma.InputJsonValue } });
+  for (const b of SEED_BRANDS) await client.configuratorBrand.create({ data: b });
+  return true;
+}
+
+const g = globalThis as unknown as { __cqSeeded?: boolean };
+async function ensureSeeded() {
+  if (g.__cqSeeded) return;
+  await seedCatalog().catch((e) => {
+    // A concurrent first request may have seeded already (unique keys): ignore that case.
+    if (!String(e?.code ?? "").startsWith("P2002")) throw e;
+  });
+  g.__cqSeeded = true;
+}

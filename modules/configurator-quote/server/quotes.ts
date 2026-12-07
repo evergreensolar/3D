@@ -1,0 +1,289 @@
+// Quote lifecycle: create → (share) → customer/sales edits as versions → finalize (immutable) → convert.
+// Every price stored here is computed on the server by the engine from the selection alone.
+import "server-only";
+import { createHash, randomBytes } from "node:crypto";
+import QRCode from "qrcode";
+import type { Prisma, Quote3D, Quote3DStatus, Role, User } from "@prisma/client";
+import { db } from "@/lib/db";
+import { env } from "@/lib/env";
+import { encryptKey, decryptKey } from "@/lib/ai/settings";
+import { dispatch } from "@/lib/notify";
+import { normaliseMobile } from "@/lib/validation";
+import { formatIST } from "@/lib/time";
+import { price, financeFor, findOption, recommend, applyPreset, type PriceResult, type Selection, type Catalog, type FinanceView } from "../engine";
+import { loadCatalog, type FullCatalog } from "./catalog";
+import { discountLimit, type CqSettings } from "./settings";
+import { selectionSchema } from "./schema";
+import { quoteMessages } from "./messages";
+
+export type Actor = { type: "SALES"; user: Pick<User, "id" | "role" | "name"> } | { type: "CUSTOMER" } | { type: "SYSTEM" | "ERP"; label?: string };
+const actorLabel = (a: Actor) => (a.type === "SALES" ? `user:${a.user.id}` : a.type === "CUSTOMER" ? "customer" : a.type === "ERP" ? "erp" : "system");
+
+export const LOCKED: Quote3DStatus[] = ["FINALIZED", "CONVERTED_TO_PROJECT", "CANCELLED"];
+
+// ------------------------------------------------------------------ pricing on the server
+
+export interface Priced { result: PriceResult; finance: FinanceView; selection: Selection }
+
+/** The authoritative price: validates the selection (dropping anything price-like) and runs the engine. */
+export function priceOnServer(full: Pick<FullCatalog, "catalog">, raw: unknown, discount?: { amount: number; reason: string } | null): Priced {
+  const selection = selectionSchema.parse(raw) as Selection;
+  const result = price(full.catalog, selection, { discount });
+  const panel = findOption(full.catalog, "panels", result.panelOptionKey) ?? full.catalog.options.find((o) => o.key === result.panelOptionKey);
+  const tariff = typeof selection.answers?.tariff === "number" ? selection.answers.tariff : null;
+  const finance = financeFor(result, full.catalog.settings, { panelIsDcr: !!panel?.spec?.dcr, tariff });
+  return { result, finance, selection };
+}
+
+/** Names, terms and texts of everything a version used, so later catalogue edits never change it. */
+export function catalogSnapshot(cat: Catalog, r: PriceResult) {
+  const pkg = cat.packages.find((p) => p.key === r.packageKey);
+  const used = new Set(Object.entries(r.choices).map(([s, k]) => `${s}:${k}`));
+  for (const l of r.lines) if (l.baselineOptionKey) used.add(`${l.slotKey}:${l.baselineOptionKey}`);
+  return {
+    package: pkg,
+    slots: cat.slots.map((s) => ({ key: s.key, kind: s.kind, name: s.name, modelKey: s.modelKey, sort: s.sort, badges: s.badges })),
+    options: cat.options.filter((o) => used.has(`${o.slotKey}:${o.key}`)),
+    settings: { gstPct: cat.settings.gstPct, pricesIncludeGst: cat.settings.pricesIncludeGst, taxDisplay: cat.settings.taxDisplay },
+  };
+}
+
+// ------------------------------------------------------------------ codes, tokens, events
+
+export async function nextQuoteCode() {
+  const prefix = `EQ-${new Date().getFullYear()}-`;
+  const last = await db.quote3D.findFirst({ where: { code: { startsWith: prefix } }, orderBy: { code: "desc" }, select: { code: true } });
+  return prefix + String((last ? parseInt(last.code.slice(prefix.length), 10) : 0) + 1).padStart(4, "0");
+}
+
+export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+export const quoteLink = (token: string) => `${env.appUrl}/q/${token}`;
+
+export async function logQuoteEvent(quoteId: string, type: string, actor: Actor | string, meta?: Record<string, unknown>, req?: { ip?: string; userAgent?: string }) {
+  await db.quote3DEvent.create({
+    data: {
+      quoteId, type, actor: typeof actor === "string" ? actor : actorLabel(actor), meta: (meta ?? undefined) as Prisma.InputJsonValue | undefined,
+      ip: req?.ip, userAgent: req?.userAgent?.slice(0, 400),
+    },
+  });
+}
+
+/** Expiry is evaluated lazily (no cron): an open quote past its validity becomes EXPIRED when next read. */
+export async function refreshExpiry<T extends Quote3D>(q: T): Promise<T> {
+  if (q.validUntil && q.validUntil < new Date() && ["DRAFT", "SHARED", "CUSTOMER_EDITED"].includes(q.status)) {
+    await db.quote3D.update({ where: { id: q.id }, data: { status: "EXPIRED" } });
+    await logQuoteEvent(q.id, "EXPIRED", "system");
+    return { ...q, status: "EXPIRED" };
+  }
+  return q;
+}
+
+const validUntilFrom = (s: CqSettings) => new Date(Date.now() + s.validityDays * 86400_000);
+
+// ------------------------------------------------------------------ create
+
+export interface CreateInput {
+  customerSalutation?: "MR" | "MRS" | "MS" | "DR" | "NONE";
+  customerName: string;
+  customerMobile: string;
+  customerEmail?: string;
+  address?: string;
+  erpInquiryId?: string;
+  erpCustomerId?: string;
+  erpClientId?: string;
+  language?: "bn" | "en";
+  requestedKw?: number;
+  packageKey?: string;
+  answers?: Record<string, string | number | boolean | null>;
+}
+
+export async function createQuote(input: CreateInput, actor: Actor & { type: "SALES" }) {
+  const mobile = normaliseMobile(input.customerMobile);
+  if (!mobile) throw new QuoteError(400, "Enter a valid 10-digit mobile number");
+  const full = await loadCatalog();
+  let selection: Selection = { requestedKw: input.requestedKw && input.requestedKw > 0 ? input.requestedKw : 3, choices: {}, inverterMode: "AUTO" };
+  if (input.answers && Object.keys(input.answers).length) selection = recommend(full.catalog, input.answers, full.recommendRules).selection;
+  if (input.packageKey) selection.packageKey = input.packageKey;
+  const priced = priceOnServer(full, selection);
+  const code = await nextQuoteCode();
+  const quote = await db.$transaction(async (tx) => {
+    const q = await tx.quote3D.create({
+      data: {
+        code, customerSalutation: input.customerSalutation ?? "NONE", customerName: input.customerName.trim(), customerMobile: mobile,
+        customerEmail: input.customerEmail || null, address: input.address || null, erpInquiryId: input.erpInquiryId || null,
+        erpCustomerId: input.erpCustomerId || null, erpClientId: input.erpClientId || null, language: input.language ?? full.settings.defaultLanguage,
+        answers: (input.answers ?? undefined) as Prisma.InputJsonValue | undefined, validUntil: validUntilFrom(full.settings), createdById: actor.user.id,
+      },
+    });
+    const v = await tx.quote3DVersion.create({ data: versionData(q.id, 1, priced, full.catalog, actor, "Created") });
+    return tx.quote3D.update({ where: { id: q.id }, data: { currentVersionId: v.id } });
+  });
+  await logQuoteEvent(quote.id, "CREATED", actor, { erpInquiryId: input.erpInquiryId ?? null, total: priced.result.tax.inclusive });
+  return quote;
+}
+
+function versionData(quoteId: string, versionNo: number, p: Priced, cat: Catalog, actor: Actor, note?: string | null, finalized = false): Prisma.Quote3DVersionUncheckedCreateInput {
+  return {
+    quoteId, versionNo, selection: p.selection as unknown as Prisma.InputJsonValue,
+    result: { ...p.result, finance: p.finance } as unknown as Prisma.InputJsonValue,
+    catalogSnapshot: catalogSnapshot(cat, p.result) as unknown as Prisma.InputJsonValue,
+    kw: p.result.dcKwp, panelCount: p.result.panelCount, floors: p.result.floors, totalPrice: p.result.tax.inclusive,
+    discount: p.result.discount?.amount ?? 0, discountReason: p.result.discount?.reason ?? null,
+    createdByType: actor.type === "SALES" ? "SALES" : actor.type === "CUSTOMER" ? "CUSTOMER" : "SYSTEM",
+    createdById: actor.type === "SALES" ? actor.user.id : null, note: note ?? null, finalizedAt: finalized ? new Date() : null,
+  };
+}
+
+export class QuoteError extends Error {
+  constructor(public status: number, message: string, public code?: string) { super(message); }
+}
+
+// ------------------------------------------------------------------ versions (save)
+
+const stable = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+
+/**
+ * Saves a new version from a selection. The server prices it; a discount is only accepted from staff and
+ * within their role's limit. Saving the same configuration again does not create a new version.
+ */
+export async function saveVersion(quoteId: string, rawSelection: unknown, actor: Actor, o: { discount?: { amount: number; reason: string } | null; note?: string | null; req?: { ip?: string; userAgent?: string } } = {}) {
+  let quote = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true } });
+  if (!quote) throw new QuoteError(404, "Quote not found");
+  quote = await refreshExpiry(quote);
+  if (LOCKED.includes(quote.status)) throw new QuoteError(409, "This quotation is locked", "LOCKED");
+  if (quote.status === "EXPIRED" && actor.type === "CUSTOMER") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
+  const full = await loadCatalog();
+
+  // Discount: staff only, within the role limit (% of the undiscounted total). Customers keep the current discount.
+  let discount: { amount: number; reason: string } | null = null;
+  const prev = quote.currentVersion;
+  if (actor.type === "SALES" && o.discount !== undefined) {
+    discount = o.discount && o.discount.amount > 0 ? o.discount : null;
+  } else if (prev && prev.discount > 0) {
+    discount = { amount: prev.discount, reason: prev.discountReason ?? "" };
+  }
+  const priced = priceOnServer(full, rawSelection, discount);
+  if (discount && actor.type === "SALES") checkDiscount(full.settings, actor.user.role, priced, discount.amount);
+
+  if (prev && stable(prev.selection) === stable(priced.selection) && prev.discount === (priced.result.discount?.amount ?? 0) && prev.totalPrice === priced.result.tax.inclusive) {
+    return { quote, version: prev, priced, unchanged: true as const };
+  }
+  const nextNo = ((await db.quote3DVersion.aggregate({ where: { quoteId }, _max: { versionNo: true } }))._max.versionNo ?? 0) + 1;
+  const status: Quote3DStatus = actor.type === "CUSTOMER" ? "CUSTOMER_EDITED" : quote.status === "EXPIRED" ? "DRAFT" : quote.status;
+  const version = await db.$transaction(async (tx) => {
+    const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, o.note) });
+    await tx.quote3D.update({
+      where: { id: quoteId },
+      data: { currentVersionId: v.id, status, ...(quote!.status === "EXPIRED" && actor.type === "SALES" ? { validUntil: validUntilFrom(full.settings) } : {}) },
+    });
+    return v;
+  });
+  await logQuoteEvent(quoteId, "SAVED", actor, { versionNo: nextNo, total: priced.result.tax.inclusive, discount: priced.result.discount?.amount ?? 0, reason: priced.result.discount?.reason }, o.req);
+  return { quote: { ...quote, status }, version, priced, unchanged: false as const };
+}
+
+export function checkDiscount(s: CqSettings, role: Role, p: Priced, amount: number) {
+  const gross = p.result.total + amount; // total before the discount
+  const pct = gross > 0 ? (amount / gross) * 100 : 100;
+  const limit = discountLimit(s, role);
+  if (pct > limit + 1e-9) throw new QuoteError(403, `Your role may give at most ${limit}% discount (asked ${pct.toFixed(1)}%).`, "DISCOUNT_LIMIT");
+}
+
+// ------------------------------------------------------------------ finalize
+
+/** Recomputes the price on the server from the current selection and locks it as an immutable final version. */
+export async function finalizeQuote(quoteId: string, actor: Actor, req?: { ip?: string; userAgent?: string }) {
+  let quote = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true, createdBy: true } });
+  if (!quote || !quote.currentVersion) throw new QuoteError(404, "Quote not found");
+  quote = await refreshExpiry(quote);
+  if (LOCKED.includes(quote.status)) throw new QuoteError(409, "This quotation is already finalized", "LOCKED");
+  if (quote.status === "EXPIRED") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
+  const full = await loadCatalog();
+  const cur = quote.currentVersion!;
+  const priced = priceOnServer(full, cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null);
+  if (!priced.result.valid) throw new QuoteError(422, "Please fix the highlighted problems before confirming.", "INVALID");
+  const nextNo = cur.versionNo + 1;
+  const finalized = await db.$transaction(async (tx) => {
+    // Guard against a double submit: only one finalize can move the status.
+    const moved = await tx.quote3D.updateMany({ where: { id: quoteId, status: { notIn: LOCKED } }, data: { status: "FINALIZED", finalizedAt: new Date(), finalizedBy: actorLabel(actor) } });
+    if (moved.count !== 1) throw new QuoteError(409, "This quotation is already finalized", "LOCKED");
+    const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, "Finalized", true) });
+    await tx.quote3D.update({ where: { id: quoteId }, data: { currentVersionId: v.id } });
+    return v;
+  });
+  await logQuoteEvent(quoteId, "FINALIZED", actor, { versionNo: nextNo, total: priced.result.tax.inclusive, priceChanged: priced.result.tax.inclusive !== cur.totalPrice }, req);
+
+  // Notify: salesperson (in-app event above + email), customer (WhatsApp/SMS), ERP (webhook).
+  const lang = quote.language === "en" ? "en" : "bn";
+  await dispatch({ template: "quote_finalized", rendered: quoteMessages.finalizedForCustomer(quote, { code: quote.code, total: priced.result.tax.inclusive, lang }), channels: ["WHATSAPP"], to: { mobile: quote.customerMobile } }).catch(() => {});
+  if (actor.type === "CUSTOMER" && quote.createdBy.email && !quote.createdBy.email.endsWith(".invalid")) {
+    await dispatch({
+      template: "quote_finalized_sales", channels: ["EMAIL"], to: { email: quote.createdBy.email },
+      rendered: quoteMessages.finalizedForSales({ name: quote.createdBy.name, customer: quote.customerName, code: quote.code, total: priced.result.tax.inclusive, link: `${env.appUrl}/team/quotes/${quote.id}` }),
+    }).catch(() => {});
+  }
+  const { queueQuoteWebhook } = await import("./erp");
+  await queueQuoteWebhook(quoteId, "quote.finalized").catch((e) => console.error("[cq] webhook", e));
+  return { version: finalized, priced };
+}
+
+// ------------------------------------------------------------------ share links
+
+export async function shareQuote(quoteId: string, actor: Actor & { type: "SALES" }, o: { regenerate?: boolean; send?: ("WHATSAPP" | "SMS" | "EMAIL")[] } = {}) {
+  const quote = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true } });
+  if (!quote) throw new QuoteError(404, "Quote not found");
+  if (quote.status === "CANCELLED") throw new QuoteError(409, "This quotation is cancelled");
+  const s = (await loadCatalog()).settings;
+  let token = !o.regenerate && quote.shareTokenEnc && quote.shareExpiresAt && quote.shareExpiresAt > new Date() ? safeDecrypt(quote.shareTokenEnc) : null;
+  if (!token) {
+    token = randomBytes(32).toString("base64url");
+    await db.quote3D.update({
+      where: { id: quoteId },
+      data: {
+        shareTokenHash: hashToken(token), shareTokenEnc: encryptKey(token), shareExpiresAt: new Date(Date.now() + s.shareLinkDays * 86400_000),
+        sharedAt: new Date(), ...(quote.status === "DRAFT" ? { status: "SHARED" } : {}),
+      },
+    });
+    await logQuoteEvent(quoteId, o.regenerate ? "LINK_REGENERATED" : "SHARED", actor);
+  }
+  const link = quoteLink(token);
+  const lang = quote.language === "en" ? "en" : "bn";
+  const total = quote.currentVersion?.totalPrice ?? 0;
+  const kw = quote.currentVersion?.kw ?? 0;
+  const rendered = quoteMessages.share(quote, { kw, total, link, code: quote.code, lang, validUntil: quote.validUntil ? formatIST(quote.validUntil, { dateStyle: "medium" }) : null });
+  if (o.send?.length) {
+    await dispatch({ template: "quote_share", rendered, channels: o.send, to: { mobile: quote.customerMobile, email: quote.customerEmail } });
+    await logQuoteEvent(quoteId, "SENT", actor, { channels: o.send });
+  }
+  const qr = await QRCode.toDataURL(link, { margin: 1, width: 240 });
+  return { link, qr, whatsappText: rendered.text, whatsappUrl: `https://wa.me/${quote.customerMobile.replace(/^\+/, "")}?text=${encodeURIComponent(rendered.text)}` };
+}
+
+export async function revokeLink(quoteId: string, actor: Actor) {
+  await db.quote3D.update({ where: { id: quoteId }, data: { shareTokenHash: null, shareTokenEnc: null, shareExpiresAt: null } });
+  await logQuoteEvent(quoteId, "LINK_REVOKED", actor);
+}
+
+const safeDecrypt = (s: string) => { try { return decryptKey(s); } catch { return null; } };
+
+/** The quote a customer link points to (null when unknown, revoked or expired). */
+export async function quoteByToken(token: string) {
+  if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null;
+  const q = await db.quote3D.findUnique({ where: { shareTokenHash: hashToken(token) } });
+  if (!q || !q.shareExpiresAt || q.shareExpiresAt < new Date()) return null;
+  return refreshExpiry(q);
+}
+
+export async function cancelQuote(quoteId: string, actor: Actor, reason: string) {
+  const q = await db.quote3D.updateMany({ where: { id: quoteId, status: { notIn: ["CONVERTED_TO_PROJECT", "CANCELLED"] } }, data: { status: "CANCELLED", cancelledReason: reason, shareTokenHash: null, shareTokenEnc: null } });
+  if (!q.count) throw new QuoteError(409, "This quotation cannot be cancelled");
+  await logQuoteEvent(quoteId, "CANCELLED", actor, { reason });
+}
+
+/** Saves the "site info" notes for the survey team. */
+export async function saveSiteInfo(quoteId: string, info: Record<string, unknown>, actor: Actor) {
+  await db.quote3D.update({ where: { id: quoteId }, data: { siteInfo: info as Prisma.InputJsonValue } });
+  await logQuoteEvent(quoteId, "SITE_INFO", actor);
+}
+
+export { applyPreset };
