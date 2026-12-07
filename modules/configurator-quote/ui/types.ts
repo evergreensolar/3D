@@ -1,0 +1,39 @@
+// Data handed from the server pages to the client configurator.
+import type { Catalog, FinanceView, PriceResult, Selection, Text2 } from "../engine";
+import type { Question, RecommendRule } from "../engine/recommend";
+
+export interface ClientCatalog {
+  catalog: Catalog;
+  brands: { key: string; name: string; logoUrl: string | null; authorisedPartner: boolean }[];
+  offering: Record<string, Text2>;
+  questions: Question[];
+  recommendRules: RecommendRule[];
+  /** Only in the salesperson view. */
+  coach: boolean;
+  /** modelKey → GLB URL (first option of the slot that has one). */
+  models: Record<string, string>;
+}
+
+export interface QuoteInfo {
+  id: string;
+  code: string;
+  status: string;
+  customerName: string;
+  validUntil: string | null;
+  expired: boolean;
+  locked: boolean;
+  language: "bn" | "en";
+  versionNo: number;
+}
+
+export interface ServerPriced { result: PriceResult; finance: FinanceView; selection: Selection }
+
+export interface ConfiguratorApi {
+  /** POST { selection, discount? } → ServerPriced (no save). */
+  price: string;
+  /** POST { selection, discount?, note? } → { versionNo, priced } */
+  save: string;
+  /** POST → { versionNo } */
+  finalize: string;
+  pdf: string;
+}

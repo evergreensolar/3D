@@ -1,0 +1,425 @@
+"use client";
+// The 3D configurator, used by the customer link (/q/[token]) and the salesperson page (/team/quotes/[id]).
+// Prices shown instantly come from the same pure engine the server uses; every change is re-checked by the
+// server (debounced) and only the server's figure is ever saved or finalized.
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  price, parseCapacity, inr, inrSigned, num, findOption, financeFor, diffResults, recommend, applyPreset, toBengaliDigits,
+  type PriceResult, type Selection, type FinanceView, type Text2,
+} from "../engine";
+import type { Answers } from "../engine/recommend";
+import { t, tx, type Lang } from "../i18n";
+import { layoutScene } from "../scene/layout";
+import type { SceneTag } from "../scene/HouseScene";
+import { SlotSheet } from "./SlotSheet";
+import { Questionnaire } from "./Questionnaire";
+import { Coach } from "./Coach";
+import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
+
+const HouseScene = dynamic(() => import("../scene/HouseScene"), {
+  ssr: false,
+  loading: () => <div className="flex h-full items-center justify-center text-sm text-muted">Loading 3D…</div>,
+});
+
+function webglOk() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(c.getContext("webgl2") || c.getContext("webgl"));
+  } catch { return false; }
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(j.error ?? `HTTP ${res.status}`), { code: j.code, status: res.status });
+  return j as T;
+}
+
+export interface ConfiguratorProps {
+  mode: "customer" | "sales";
+  data: ClientCatalog;
+  quote: QuoteInfo;
+  initial: ServerPriced;
+  /** Version 1 (the package as created): compared with in "What you changed". */
+  baseline: PriceResult | null;
+  api: ConfiguratorApi;
+  /** Sales only: maximum discount for the user's role, %. */
+  discountMaxPct?: number;
+  startWithCapacity?: boolean;
+}
+
+export function Configurator(p: ConfiguratorProps) {
+  const { data, mode } = p;
+  const cat = data.catalog;
+  const [lang, setLang] = useState<Lang>(p.quote.language);
+  const bd = lang === "bn";
+  const [selection, setSelection] = useState<Selection>(p.initial.selection);
+  const [server, setServer] = useState<ServerPriced>(p.initial);
+  const [checking, setChecking] = useState(false);
+  const [focus, setFocus] = useState<string | null>(null);
+  const [blink, setBlink] = useState<string[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [lite, setLite] = useState(false);
+  const [step, setStep] = useState<"capacity" | "questions" | "config" | "review" | "done">(p.startWithCapacity && !p.quote.locked ? "capacity" : "config");
+  const [capText, setCapText] = useState(String(p.initial.selection.requestedKw));
+  const [capErr, setCapErr] = useState<string | null>(null);
+  const [reasons, setReasons] = useState<Record<string, Text2>>({});
+  const [saving, setSaving] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [discount, setDiscount] = useState<{ amount: number; reason: string } | null>(p.initial.result.discount);
+  const [confirmTick, setConfirmTick] = useState(false);
+  const readOnly = p.quote.locked || (p.quote.expired && mode === "customer");
+
+  useEffect(() => {
+    try { const s = localStorage.getItem("cq-lang"); if (s === "en" || s === "bn") setLang(s); } catch {}
+    try { if (localStorage.getItem("cq-lite") === "1") setLite(true); } catch {}
+    if (!webglOk()) { setLite(true); setToast(t(lang, "err.webgl")); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const switchLang = () => { const l = lang === "bn" ? "en" : "bn"; setLang(l); try { localStorage.setItem("cq-lang", l); } catch {} };
+  const toggleLite = () => { setLite((v) => { try { localStorage.setItem("cq-lite", v ? "0" : "1"); } catch {} return !v; }); };
+
+  // ---- instant (optimistic) price from the shared engine
+  const local = useMemo<PriceResult>(() => {
+    try { return price(cat, selection, { discount }); } catch { return server.result; }
+  }, [cat, selection, discount, server.result]);
+  const finance = useMemo<FinanceView>(() => financeFor(local, cat.settings, { panelIsDcr: !!findOption(cat, "panels", local.panelOptionKey)?.spec.dcr }), [local, cat]);
+  // What is displayed: the local figure while typing; the server figure when it disagrees (authority).
+  const shown = server && JSON.stringify(server.selection) === JSON.stringify(selection) ? server.result : local;
+  const shownFinance = shown === server.result ? server.finance : finance;
+
+  // ---- blink + toast when the engine changes something on its own (inverter, tier)
+  const prev = useRef<PriceResult>(p.initial.result);
+  useEffect(() => {
+    const a = prev.current, b = local;
+    if (a.choices.inverter !== b.choices.inverter && b.inverter?.auto) {
+      setBlink(["inverter"]);
+      setToast(t(lang, "toast.inverter", { kw: b.inverter.acKw }, { bengaliDigits: bd }));
+      const id = setTimeout(() => setBlink([]), 4500);
+      prev.current = b;
+      return () => clearTimeout(id);
+    }
+    if (a.kwTier !== b.kwTier) setToast(t(lang, "toast.tier", { kw: b.kwTier }, { bengaliDigits: bd }));
+    prev.current = b;
+  }, [local, lang, bd]);
+  useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 4000); return () => clearTimeout(id); }, [toast]);
+
+  // ---- server check (debounced)
+  useEffect(() => {
+    if (readOnly) return;
+    if (JSON.stringify(server.selection) === JSON.stringify(selection) && (server.result.discount?.amount ?? 0) === (discount?.amount ?? 0)) return;
+    setChecking(true);
+    const id = setTimeout(async () => {
+      try {
+        const r = await postJson<ServerPriced>(p.api.price, { selection, discount });
+        setServer(r);
+        setError(null);
+      } catch (e) { setError((e as Error).message); }
+      finally { setChecking(false); }
+    }, 450);
+    return () => clearTimeout(id);
+  }, [selection, discount, p.api.price, readOnly, server.selection, server.result.discount]);
+
+  const change = useCallback((s: Selection) => { if (!readOnly) { setSelection(s); setSaving("idle"); } }, [readOnly]);
+
+  // ---- 3D data
+  const structure = findOption(cat, "structure", shown.choices.structure);
+  const layout = useMemo(() => layoutScene({
+    panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
+    panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number },
+  }), [shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure]);
+  const tags: SceneTag[] = useMemo(() => cat.slots.filter((s) => layout.anchors[s.key]).map((s) => {
+    const l = shown.lines.find((x) => x.slotKey === s.key);
+    const amt = l?.amount ?? 0;
+    return {
+      slotKey: s.key, label: tx(lang, s.name),
+      badge: l?.locked ? "🔒" : amt > 0 ? inrSigned(amt, { bengaliDigits: bd }) : amt < 0 ? inrSigned(amt, { bengaliDigits: bd }) : undefined,
+      tone: l?.locked ? "locked" : amt > 0 ? "upgrade" : amt < 0 ? "save" : "included",
+    };
+  }), [cat.slots, layout.anchors, shown.lines, lang, bd]);
+  const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured" };
+
+  // ---- actions
+  const submitCapacity = () => {
+    const r = parseCapacity(capText, { minKw: cat.settings.minKw, maxKw: cat.settings.maxKw });
+    if (!r.ok) { setCapErr(t(lang, `cap.err.${r.error}` as "cap.err.EMPTY", { min: r.min ?? "", max: r.max ?? "" })); return; }
+    setCapErr(null);
+    change({ ...selection, requestedKw: r.kw, panelCount: null });
+    setStep("config");
+  };
+  const onRecommend = (a: Answers) => {
+    const rec = recommend(cat, a, data.recommendRules);
+    setReasons({ ...rec.reasons, _kw: rec.kwReason });
+    change({ ...rec.selection, packageKey: selection.packageKey ?? null });
+    setCapText(String(rec.selection.requestedKw));
+    setToast(tx(lang, rec.kwReason));
+    setStep("config");
+  };
+  const save = async () => {
+    setSaving("saving");
+    try {
+      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...(mode === "sales" ? { discount } : {}) });
+      setServer(r.priced);
+      setSaving("saved");
+    } catch (e) { setSaving("error"); setError((e as Error).message); }
+  };
+  const finalize = async () => {
+    setSaving("saving");
+    try {
+      await postJson(p.api.save, { selection, ...(mode === "sales" ? { discount } : {}) });
+      await postJson(p.api.finalize, {});
+      setStep("done");
+      setSaving("saved");
+    } catch (e) { setSaving("error"); setError((e as Error).message); }
+  };
+
+  const changes = p.baseline ? diffResults(p.baseline, shown) : [];
+  const upgrades = shown.lines.reduce((n, l) => n + l.amount, 0) + shown.extraPanels.amount;
+  const showTotal = cat.settings.taxDisplay === "EXCLUSIVE" ? shown.tax.exclusive : shown.tax.inclusive;
+  const fmt = (n: number) => inr(n, { bengaliDigits: bd });
+  const N = (n: number | string) => (bd ? toBengaliDigits(String(n)) : String(n));
+
+  // ------------------------------------------------------------------ render
+  if (step === "capacity") {
+    return (
+      <Shell lang={lang} onLang={switchLang}>
+        <div className="mx-auto max-w-md px-5 py-10">
+          <p className="eyebrow">{p.quote.code}</p>
+          <h1 className="mt-2 text-3xl font-bold leading-tight text-ink">{t(lang, "cap.title")}</h1>
+          <p className="mt-2 text-sm text-muted">{t(lang, "cap.help")}</p>
+          <form className="mt-6" onSubmit={(e) => { e.preventDefault(); submitCapacity(); }}>
+            <input value={capText} onChange={(e) => setCapText(e.target.value)} placeholder={t(lang, "cap.placeholder")} inputMode="text" autoFocus
+              aria-label={t(lang, "cap.title")} aria-invalid={!!capErr} className="h-16 w-full rounded-2xl bg-white px-5 text-3xl font-bold text-ink ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />
+            {capErr && <p className="mt-2 text-sm font-semibold text-alert-600" role="alert">{capErr}</p>}
+            <button type="submit" className="btn btn-primary mt-4 h-14 w-full text-base">{t(lang, "cap.go")}</button>
+          </form>
+          <button type="button" onClick={() => setStep("questions")} className="btn mt-3 h-14 w-full bg-white text-base text-ink ring-1 ring-slate-200">🧭 {t(lang, "cap.guided")}</button>
+        </div>
+      </Shell>
+    );
+  }
+  if (step === "questions") {
+    return <Shell lang={lang} onLang={switchLang}><div className="mx-auto h-[calc(100dvh-56px)] max-w-md"><Questionnaire questions={data.questions} lang={lang} initial={selection.answers as Answers} onDone={onRecommend} onCancel={() => setStep("capacity")} /></div></Shell>;
+  }
+  if (step === "done") {
+    return (
+      <Shell lang={lang} onLang={switchLang}>
+        <div className="mx-auto max-w-md px-5 py-16 text-center">
+          <div className="text-6xl">✅</div>
+          <h1 className="mt-4 text-2xl font-bold text-ink">{t(lang, "review.done")}</h1>
+          <p className="num mt-2 text-3xl font-bold text-ink">{fmt(showTotal)}</p>
+          <a href={p.api.pdf} className="btn btn-primary mt-6">{t(lang, "review.pdf")}</a>
+        </div>
+      </Shell>
+    );
+  }
+
+  const header = (
+    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+      <div className="min-w-0">
+        <div className="text-[11px] font-semibold text-muted">{p.quote.code}{p.quote.validUntil && !p.quote.expired ? ` · ${t(lang, "price.validUntil", { date: new Date(p.quote.validUntil).toLocaleDateString(lang === "bn" ? "bn-IN" : "en-IN") })}` : ""}</div>
+        <h1 className="text-lg font-bold leading-tight text-ink">{t(lang, "pkg.your", { kw: N(shown.kwTier) })}</h1>
+        <div className="text-xs text-muted">{t(lang, "pkg.dc", { panels: N(shown.panelCount), kwp: N(num(shown.dcKwp)) })}{selection.packageKey ? ` · ${tx(lang, cat.packages.find((x) => x.key === selection.packageKey)?.name)}` : ""}</div>
+      </div>
+      {!readOnly && (
+        <form className="ml-auto flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); submitCapacity(); }}>
+          <input value={capText} onChange={(e) => setCapText(e.target.value)} aria-label={t(lang, "cap.title")} className="h-9 w-20 rounded-full bg-white px-3 text-sm font-semibold ring-1 ring-slate-200" />
+          <button type="submit" className="btn h-9 bg-slate-100 px-3 text-xs text-ink">kW</button>
+          <button type="button" onClick={() => setStep("questions")} className="btn h-9 bg-slate-100 px-3 text-xs text-ink" title={t(lang, "cap.guided")}>🧭</button>
+        </form>
+      )}
+      {capErr && <p className="w-full text-xs font-semibold text-alert-600" role="alert">{capErr}</p>}
+    </div>
+  );
+
+  const presets = !readOnly && cat.presets.length > 0 && !(selection.packageKey && cat.packages.find((x) => x.key === selection.packageKey)?.type === "FIXED_KIT") && (
+    <div className="flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none]" aria-label={t(lang, "presets.title")}>
+      {[...cat.presets].sort((a, b) => a.sort - b.sort).map((pr) => (
+        <button key={pr.key} type="button" onClick={() => change(applyPreset({ ...selection, choices: {} }, pr))} className="btn shrink-0 bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{tx(lang, pr.name)}</button>
+      ))}
+    </div>
+  );
+
+  const list = (
+    <ul className="grid gap-2 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-1" aria-label={t(lang, "comp.list")}>
+      {cat.slots.map((s) => {
+        const l = shown.lines.find((x) => x.slotKey === s.key);
+        const o = findOption(cat, s.key, shown.choices[s.key]);
+        if (!o) return null;
+        const amt = l?.amount ?? 0;
+        return (
+          <li key={s.key}>
+            <button type="button" onClick={() => setFocus(s.key)} className={`flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 transition ${focus === s.key ? "ring-2 ring-brand-500" : "ring-slate-200 hover:ring-slate-300"} ${blink.includes(s.key) ? "animate-pulse ring-2 ring-sun-500" : ""}`}>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-semibold text-muted">{tx(lang, s.name)}</div>
+                <div className="truncate text-sm font-semibold text-ink">{tx(lang, o.name)}</div>
+              </div>
+              <span className={`num shrink-0 text-xs font-bold ${l?.locked ? "text-slate-400" : amt > 0 ? "text-ink" : amt < 0 ? "text-money-600" : "text-muted"}`}>
+                {l?.locked ? "🔒" : amt === 0 ? t(lang, "comp.included") : inrSigned(amt, { bengaliDigits: bd })}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  const warnings = shown.warnings.filter((w) => w.severity !== "info" || w.code === "OPTION_RESET");
+
+  const priceBar = (
+    <div className="border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
+      {p.quote.expired && <p className="mb-2 rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600">{t(lang, "price.expired")}</p>}
+      {warnings.length > 0 && <ul className="mb-2 space-y-0.5 text-xs text-sun-600">{warnings.map((w, i) => <li key={i}>⚠ {t(lang, `warn.${w.code}` as "warn.ROOF_AREA", w.vars, { bengaliDigits: bd })}</li>)}</ul>}
+      <div className="flex items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] text-muted">{t(lang, "price.base")} {fmt(shown.basePrice)} {upgrades !== 0 && <>· {t(lang, "price.upgrades")} <span className={upgrades < 0 ? "text-money-600" : ""}>{inrSigned(upgrades, { bengaliDigits: bd })}</span></>}{shown.discount ? <> · {t(lang, "price.discount")} −{fmt(shown.discount.amount)}</> : null}</div>
+          <div className="flex items-baseline gap-2">
+            <span className="num text-2xl font-bold text-ink" aria-live="polite">{fmt(showTotal)}</span>
+            <span className="text-[11px] text-muted">{t(lang, cat.settings.taxDisplay === "EXCLUSIVE" ? "price.exclGst" : "price.inclGst")}{checking ? ` · ${t(lang, "price.checking")}` : ""}</span>
+          </div>
+          {shownFinance.subsidy > 0 && <div className="text-xs text-money-600">{t(lang, "price.subsidy")} −{fmt(shownFinance.subsidy)} → <b>{t(lang, "price.net")} {fmt(shownFinance.net)}</b></div>}
+        </div>
+        {!readOnly && <button type="button" onClick={() => setStep("review")} className="btn btn-primary h-12 px-5">{t(lang, "review.cta")} →</button>}
+        {readOnly && <a href={p.api.pdf} className="btn btn-primary h-12 px-5">{t(lang, "review.pdf")}</a>}
+      </div>
+      {p.quote.locked && <p className="mt-1 text-xs text-muted">🔒 {t(lang, "review.locked")}</p>}
+    </div>
+  );
+
+  const sheet = focus && (
+    <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly} onChange={change} onClose={() => setFocus(null)} bd={bd} />
+  );
+
+  if (step === "review") {
+    return (
+      <Shell lang={lang} onLang={switchLang}>
+        <div className="mx-auto max-w-2xl px-4 py-6">
+          <h1 className="text-2xl font-bold text-ink">{t(lang, "review.title")}</h1>
+          <div className="card mt-4 divide-y divide-slate-100">
+            {cat.slots.map((s) => {
+              const o = findOption(cat, s.key, shown.choices[s.key]);
+              const l = shown.lines.find((x) => x.slotKey === s.key);
+              return o && (
+                <div key={s.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                  <span className="w-40 shrink-0 text-muted">{tx(lang, s.name)}</span><span className="min-w-0 flex-1 font-medium text-ink">{tx(lang, o.name)}</span>
+                  <span className="num font-semibold">{l && l.amount !== 0 ? inrSigned(l.amount, { bengaliDigits: bd }) : "—"}</span>
+                </div>
+              );
+            })}
+          </div>
+          <h2 className="mt-6 text-sm font-bold text-ink">{t(lang, "review.changes")}</h2>
+          {changes.length === 0 ? <p className="text-sm text-muted">{t(lang, "review.noChanges")}</p> : (
+            <ul className="mt-2 space-y-1 text-sm">
+              {changes.map((c, i) => (
+                <li key={i} className="flex justify-between gap-3">
+                  <span>{c.kind === "option" ? `${tx(lang, cat.slots.find((s) => s.key === c.slotKey)?.name)}: ${tx(lang, findOption(cat, c.slotKey!, String(c.from))?.name) || "—"} → ${tx(lang, findOption(cat, c.slotKey!, String(c.to))?.name)}`
+                    : c.kind === "panels" ? `${t(lang, "comp.panels.count")}: ${N(c.from ?? "")} → ${N(c.to ?? "")}` : c.kind === "floors" ? `${t(lang, "comp.floors")}: ${N(c.from ?? "")} → ${N(c.to ?? "")}` : c.kind === "kw" ? `kWp: ${N(c.from ?? "")} → ${N(c.to ?? "")}` : t(lang, "price.discount")}</span>
+                  {c.delta !== 0 && <span className={`num font-semibold ${c.delta < 0 ? "text-money-600" : ""}`}>{inrSigned(c.delta, { bengaliDigits: bd })}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Savings f={shownFinance} lang={lang} bd={bd} settings={cat.settings} />
+          {mode === "sales" && p.discountMaxPct !== undefined && <DiscountBox value={discount} onChange={setDiscount} maxPct={p.discountMaxPct} total={shown.total + (shown.discount?.amount ?? 0)} />}
+          <div className="sticky bottom-0 mt-6 -mx-4">{priceBar}</div>
+          <label className="mt-4 flex items-start gap-2 text-sm text-ink">
+            <input type="checkbox" checked={confirmTick} onChange={(e) => setConfirmTick(e.target.checked)} className="mt-1 h-5 w-5" />{t(lang, "review.confirmText")}
+          </label>
+          {error && <p className="mt-2 text-sm font-semibold text-alert-600" role="alert">{error}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setStep("config")} className="btn bg-slate-100 text-ink">← {t(lang, "review.back")}</button>
+            <button type="button" onClick={save} disabled={saving === "saving"} className="btn bg-white text-ink ring-1 ring-slate-200">{saving === "saved" ? `✓ ${t(lang, "review.saved")}` : t(lang, "review.save")}</button>
+            <button type="button" onClick={finalize} disabled={!confirmTick || !shown.valid || saving === "saving"} className="btn btn-primary ml-auto">{t(lang, "review.finalize")}</button>
+          </div>
+        </div>
+      </Shell>
+    );
+  }
+
+  return (
+    <Shell lang={lang} onLang={switchLang} right={<button type="button" onClick={toggleLite} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, lite ? "lite.off" : "lite.on")}</button>}>
+      <div className="lg:grid lg:h-[calc(100dvh-56px)] lg:grid-cols-[1fr_400px]">
+        <div className="relative flex flex-col lg:h-full">
+          {header}
+          {!lite && (
+            <div className="relative h-[52dvh] min-h-[300px] lg:h-auto lg:flex-1">
+              <HouseScene layout={layout} tags={tags} look={look} focus={focus} blink={blink} onSelect={setFocus} models={data.models}
+                cableLabel={t(lang, "comp.cableM", { m: N(shown.cableM) })} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
+              {focus && <button type="button" onClick={() => setFocus(null)} className="btn absolute left-3 top-3 bg-white/90 px-3 py-1.5 text-xs text-ink shadow">← {t(lang, "comp.back")}</button>}
+            </div>
+          )}
+          {toast && <div role="status" className="tip-in pointer-events-none absolute left-1/2 top-24 z-30 max-w-[90%] -translate-x-1/2 rounded-2xl bg-ink px-4 py-2.5 text-center text-sm font-semibold text-white shadow-lg">{toast}</div>}
+          <div className="lg:hidden">{presets}{list}</div>
+          <div className="sticky bottom-0 z-20 lg:hidden">{priceBar}</div>
+        </div>
+        <aside className="hidden flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
+          <div className="flex-1 overflow-y-auto">
+            {sheet ? <div className="h-full bg-white">{sheet}</div> : <div className="pt-3">{presets}{list}</div>}
+            {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
+          </div>
+          {priceBar}
+        </aside>
+      </div>
+      {/* mobile bottom sheet */}
+      {focus && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
+          <button type="button" aria-label={t(lang, "comp.back")} className="absolute inset-0 bg-ink/20" onClick={() => setFocus(null)} />
+          <div className="tip-in absolute inset-x-0 bottom-0 max-h-[78dvh] overflow-hidden rounded-t-3xl bg-white shadow-2xl">
+            <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
+            <div className="max-h-[calc(78dvh-14px)] overflow-y-auto">{sheet}</div>
+            {mode === "sales" && <div className="border-t border-slate-100 p-3"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
+          </div>
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+function Shell({ lang, onLang, right, children }: { lang: Lang; onLang: () => void; right?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="min-h-[100dvh]">
+      <div className="flex h-14 items-center gap-2 border-b border-slate-200 bg-white/80 px-4 backdrop-blur">
+        <span className="text-sm font-bold text-ink">☀ Evergreen Solar</span>
+        <div className="ml-auto flex items-center gap-2">{right}<button type="button" onClick={onLang} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button></div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Savings({ f, lang, bd, settings }: { f: FinanceView; lang: Lang; bd: boolean; settings: ClientCatalog["catalog"]["settings"] }) {
+  if (!settings.savings.enabled && !f.emi) return null;
+  const fmt = (n: number) => inr(n, { bengaliDigits: bd });
+  const N = (n: number) => (bd ? toBengaliDigits(String(n)) : String(n));
+  return (
+    <div className="card mt-6 grid gap-1 p-4 text-sm">
+      <div className="font-bold text-ink">{t(lang, "sav.title")}</div>
+      {settings.savings.enabled && <>
+        <div>☀ {t(lang, "sav.units", { u: N(f.monthlyUnits) })}</div>
+        <div>💰 {t(lang, "sav.monthly", { amt: fmt(f.monthlySaving) })}</div>
+        {f.paybackYears && <div>⏱ {t(lang, "sav.payback", { y: N(f.paybackYears) })}</div>}
+      </>}
+      {f.emi && <div>🏦 {t(lang, "sav.emi", { amt: fmt(f.emi.monthly), months: N(f.emi.months) })}</div>}
+      {settings.subsidy.enabled && f.subsidy > 0 && <p className="mt-1 text-xs text-muted">{tx(lang, settings.subsidy.note)}</p>}
+    </div>
+  );
+}
+
+function DiscountBox({ value, onChange, maxPct, total }: { value: { amount: number; reason: string } | null; onChange: (v: { amount: number; reason: string } | null) => void; maxPct: number; total: number }) {
+  const [amount, setAmount] = useState(String(value?.amount ?? ""));
+  const [reason, setReason] = useState(value?.reason ?? "");
+  const max = Math.floor((total * maxPct) / 100);
+  const apply = () => { const a = Math.max(0, Math.round(Number(amount) || 0)); onChange(a > 0 ? { amount: a, reason } : null); };
+  if (maxPct <= 0) return null;
+  return (
+    <div className="card mt-4 grid gap-2 p-4 text-sm">
+      <div className="font-bold text-ink">Discount <span className="font-normal text-muted">(staff only · up to {maxPct}% ≈ {inr(max)} · reason is logged)</span></div>
+      <div className="flex gap-2">
+        <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="₹" className="h-10 w-28 rounded-xl px-3 ring-1 ring-slate-200" aria-label="Discount amount" />
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason" className="h-10 flex-1 rounded-xl px-3 ring-1 ring-slate-200" aria-label="Discount reason" />
+        <button type="button" onClick={apply} disabled={Number(amount) > 0 && reason.trim().length < 3} className="btn bg-slate-100 text-ink">Apply</button>
+      </div>
+    </div>
+  );
+}
