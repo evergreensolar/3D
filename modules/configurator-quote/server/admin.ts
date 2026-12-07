@@ -4,8 +4,10 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { storage } from "@/lib/storage";
 import { ADJUSTMENT_TYPES } from "../engine/types";
 import { price } from "../engine/pricing";
+import { checkDesigns } from "../engine/structure";
 import { loadCatalog } from "./catalog";
 
 const key = z.string().trim().regex(/^[A-Za-z0-9_.\-]{1,64}$/, "Use letters, digits, - _ . only");
@@ -44,7 +46,21 @@ export const optionInput = z.object({
   equipmentId: z.string().max(40).nullable().optional(), sort: z.coerce.number().int().default(0), active: z.boolean().default(true),
 });
 
-export const ruleInput = z.object({ type: z.enum(["RECOMMEND", "PRESET", "QUESTION"]), key, data: z.record(z.string(), z.unknown()), sort: z.coerce.number().int().default(0), active: z.boolean().default(true) });
+export const ruleInput = z.object({ type: z.enum(["RECOMMEND", "PRESET", "QUESTION", "STRUCTURE_DESIGN"]), key, data: z.record(z.string(), z.unknown()), sort: z.coerce.number().int().default(0), active: z.boolean().default(true) });
+
+const designFile = z.object({ name: z.string().max(200), key: z.string().max(400), size: z.number().int().min(0), uploadedAt: z.string().max(40) });
+/** The data of a STRUCTURE_DESIGN rule (the key and sort live on the rule row). */
+export const structureDesignData = z.object({
+  optionKey: key,
+  minPanels: z.coerce.number().int().min(1).max(500),
+  maxPanels: z.coerce.number().int().min(1).max(500),
+  tiers: z.coerce.number().int().min(1).max(6),
+  cost: z.coerce.number().int().min(0).max(100_000_000),
+  name: text2,
+  layout: text2.optional(),
+  steelKg: z.coerce.number().min(0).max(100000).optional(),
+  files: z.array(designFile).max(20).default([]),
+}).refine((d) => d.maxPanels >= d.minPanels, { message: "maxPanels must be at least minPanels", path: ["maxPanels"] });
 export const brandInput = z.object({ key, name: z.string().min(1).max(120), logoUrl: z.string().max(1000).nullable().optional(), authorisedPartner: z.boolean().default(false), active: z.boolean().default(true) });
 
 const j = (v: unknown) => (v === null || v === undefined ? undefined : (v as Prisma.InputJsonValue));
@@ -52,6 +68,8 @@ const j = (v: unknown) => (v === null || v === undefined ? undefined : (v as Pri
 /** After any catalogue change: the base package must still price without errors (catches broken defaults). */
 async function smokeTest() {
   const { catalog } = await loadCatalog();
+  const gaps = checkDesigns(catalog.structureDesigns ?? []);
+  if (gaps.length) return `Structure designs: ${gaps.join("; ")}`;
   for (const p of catalog.packages) {
     try { price(catalog, { requestedKw: p.kwTier, choices: {}, packageKey: p.type === "FIXED_KIT" ? p.key : null }); }
     catch (e) { return `Package ${p.key} no longer prices: ${(e as Error).message}`; }
@@ -79,6 +97,13 @@ export async function upsert(entity: string, input: unknown): Promise<{ ok: true
       await db.configuratorOption.upsert({ where: { slotKey_key: { slotKey: d.slotKey, key: d.key } }, create: data, update: data });
     } else if (entity === "rules") {
       const d = ruleInput.parse(input);
+      if (d.type === "STRUCTURE_DESIGN") {
+        const parsed = structureDesignData.parse(d.data);
+        if (!(await db.configuratorOption.count({ where: { slotKey: "structure", key: parsed.optionKey } }))) return { ok: false, error: `Unknown structure option ${parsed.optionKey}` };
+        // Files are attached through the upload endpoint only; keep the stored list.
+        const prev = await db.configuratorRule.findUnique({ where: { type_key: { type: d.type, key: d.key } } });
+        d.data = { ...parsed, files: ((prev?.data as { files?: unknown[] } | null)?.files ?? []) };
+      }
       const data = { ...d, data: d.data as Prisma.InputJsonValue };
       await db.configuratorRule.upsert({ where: { type_key: { type: d.type, key: d.key } }, create: data, update: data });
     } else if (entity === "brands") {
@@ -160,4 +185,34 @@ export async function importCsv(entity: "packages" | "options", text: string) {
     if (res.ok) saved++; else errors.push(`Row ${n + 2}: ${res.error}`);
   }
   return { ok: true as const, saved, errors };
+}
+
+// ------------------------------------------------------------------ structure design files (.BEN, drawings)
+
+export const DESIGN_FILE_MAX = 25 * 1024 * 1024;
+const safeName = (n: string) => n.normalize("NFKC").replace(/[^\w.\- ]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 120) || "file";
+
+/** Stores a file for a structure design (any engineering format: .BEN, .STD, .PDF, .DWG, images). */
+export async function attachDesignFile(designKey: string, fileName: string, body: Buffer) {
+  const rule = await db.configuratorRule.findUnique({ where: { type_key: { type: "STRUCTURE_DESIGN", key: designKey } } });
+  if (!rule) return { ok: false as const, error: "Unknown structure design" };
+  if (!body.length) return { ok: false as const, error: "The file is empty" };
+  if (body.length > DESIGN_FILE_MAX) return { ok: false as const, error: "File too large (max 25 MB)" };
+  const name = safeName(fileName);
+  const storageKey = `configurator/structure/${designKey}/${Date.now()}-${name}`;
+  await storage().put(storageKey, body, { contentType: "application/octet-stream", downloadName: name });
+  const data = rule.data as Record<string, unknown>;
+  const files = [...((data.files as unknown[]) ?? []), { name, key: storageKey, size: body.length, uploadedAt: new Date().toISOString() }];
+  await db.configuratorRule.update({ where: { id: rule.id }, data: { data: { ...data, files } as Prisma.InputJsonValue } });
+  return { ok: true as const, files };
+}
+
+export async function removeDesignFile(designKey: string, storageKey: string) {
+  const rule = await db.configuratorRule.findUnique({ where: { type_key: { type: "STRUCTURE_DESIGN", key: designKey } } });
+  if (!rule) return { ok: false as const, error: "Unknown structure design" };
+  const data = rule.data as { files?: { key: string }[] };
+  const files = (data.files ?? []).filter((f) => f.key !== storageKey);
+  await db.configuratorRule.update({ where: { id: rule.id }, data: { data: { ...data, files } as Prisma.InputJsonValue } });
+  await storage().delete(storageKey).catch(() => {});
+  return { ok: true as const, files };
 }

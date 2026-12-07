@@ -2,10 +2,10 @@
 // illustrative data the first time the module is used (no script needed on Hostinger).
 import type { ConfiguratorOption, ConfiguratorPackage, ConfiguratorSlot, Prisma, PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
-import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Preset, Text2 } from "../engine/types";
+import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Preset, StructureDesign, Text2 } from "../engine/types";
 import type { Question, RecommendRule } from "../engine/recommend";
 import {
-  SEED_BRANDS, SEED_OPTIONS, SEED_PACKAGES, SEED_PRESETS, SEED_QUESTIONS, SEED_RECOMMEND_RULES, SEED_SLOTS,
+  SEED_BRANDS, SEED_OPTIONS, SEED_PACKAGES, SEED_PRESETS, SEED_QUESTIONS, SEED_RECOMMEND_RULES, SEED_SLOTS, SEED_STRUCTURE_DESIGNS,
 } from "../seed/catalog";
 import { getSettings, type CqSettings } from "./settings";
 
@@ -51,10 +51,11 @@ export async function loadCatalog(): Promise<FullCatalog> {
     db.configuratorRule.findMany({ where: { active: true }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
     db.configuratorBrand.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
   ]);
+  const structureDesigns: StructureDesign[] = rules.filter((r) => r.type === "STRUCTURE_DESIGN").map((r) => ({ ...(r.data as unknown as StructureDesign), key: r.key, sort: r.sort }));
   const presets: Preset[] = rules.filter((r) => r.type === "PRESET").map((r) => ({ ...(r.data as unknown as Preset), key: r.key, sort: r.sort }));
   return {
     settings,
-    catalog: { settings: settings.engine, slots: slots.map(slotFromRow), options: options.map(optionFromRow), packages: packages.map(packageFromRow), presets },
+    catalog: { settings: settings.engine, slots: slots.map(slotFromRow), options: options.map(optionFromRow), packages: packages.map(packageFromRow), presets, structureDesigns },
     questions: rules.filter((r) => r.type === "QUESTION").map((r) => ({ ...(r.data as unknown as Question), key: r.key, sort: r.sort })),
     recommendRules: rules.filter((r) => r.type === "RECOMMEND").map((r) => ({ ...(r.data as unknown as RecommendRule), key: r.key })),
     brands: brands.map((b) => ({ key: b.key, name: b.name, logoUrl: b.logoUrl, authorisedPartner: b.authorisedPartner })),
@@ -100,13 +101,26 @@ export async function seedCatalog(client: PrismaClient | typeof db = db): Promis
   for (const q of SEED_QUESTIONS) await client.configuratorRule.create({ data: { type: "QUESTION", key: q.key, sort: q.sort, data: q as unknown as Prisma.InputJsonValue } });
   for (const r of SEED_RECOMMEND_RULES) await client.configuratorRule.create({ data: { type: "RECOMMEND", key: r.key, sort: r.priority, data: r as unknown as Prisma.InputJsonValue } });
   for (const b of SEED_BRANDS) await client.configuratorBrand.create({ data: b });
+  await seedStructureDesigns(client);
+  return true;
+}
+
+export const designToRule = (d: StructureDesign) => {
+  const { key, sort, ...data } = d;
+  return { type: "STRUCTURE_DESIGN", key, sort: sort ?? 0, data: data as unknown as Prisma.InputJsonValue };
+};
+
+/** Structure designs arrived after the first release: add them to catalogues that have none yet. */
+export async function seedStructureDesigns(client: PrismaClient | typeof db = db) {
+  if (await client.configuratorRule.count({ where: { type: "STRUCTURE_DESIGN" } })) return false;
+  for (const d of SEED_STRUCTURE_DESIGNS) await client.configuratorRule.create({ data: designToRule(d) });
   return true;
 }
 
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().catch((e) => {
+  await seedCatalog().then((done) => (done ? null : seedStructureDesigns())).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

@@ -22,6 +22,8 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
       slots: full.catalog.slots.map((s) => (strip ? { ...s, coach: undefined } : s)),
       options: full.catalog.options.map((o) => ({ ...o, erpMaterials: undefined, ...(strip ? { coach: undefined } : {}) })),
       packages: full.catalog.packages.map((p) => ({ ...p, erpMaterials: undefined })),
+      // Engineering files are for staff only (downloaded through an authenticated route).
+      structureDesigns: (full.catalog.structureDesigns ?? []).map((d) => (strip ? { ...d, files: undefined, steelKg: undefined } : d)),
     },
     brands: full.brands,
     offering: full.settings.offering,

@@ -17,6 +17,7 @@ export const selectionSchema = z.object({
   choices: z.record(key, key).default({}),
   inverterMode: z.enum(["AUTO", "MANUAL"]).optional(),
   packageKey: key.nullable().optional(),
+  structureTiers: z.coerce.number().int().min(1).max(6).nullable().optional(),
   answers: z.record(key, answerValue).optional(),
 });
 export type SelectionInput = z.infer<typeof selectionSchema>;

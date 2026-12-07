@@ -43,6 +43,8 @@ export function catalogSnapshot(cat: Catalog, r: PriceResult) {
     package: pkg,
     slots: cat.slots.map((s) => ({ key: s.key, kind: s.kind, name: s.name, modelKey: s.modelKey, sort: s.sort, badges: s.badges })),
     options: cat.options.filter((o) => used.has(`${o.slotKey}:${o.key}`)),
+    // The structure design this version was priced with (and its .BEN / drawing files), kept for the order.
+    structureDesign: r.structure ? (cat.structureDesigns ?? []).find((d) => d.key === r.structure!.designKey) ?? null : null,
     settings: { gstPct: cat.settings.gstPct, pricesIncludeGst: cat.settings.pricesIncludeGst, taxDisplay: cat.settings.taxDisplay },
   };
 }

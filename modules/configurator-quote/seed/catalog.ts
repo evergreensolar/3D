@@ -9,7 +9,7 @@
 //   Tin-shed rail    : (2,250 − 3,000) × 6 → −₹4,500
 //   Walkway          : 2,500 × 6 panels → ₹15,000 (≈ ₹5,000 per kW)
 //   Each floor > G+1 : 13,200 building work + 4 m × (₹200 DC + ₹250 AC) cable → ₹15,000
-import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, EngineSettings, Preset, Text2 } from "../engine/types";
+import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, EngineSettings, Preset, StructureDesign, Text2 } from "../engine/types";
 import type { Question, RecommendRule } from "../engine/recommend";
 import { toBengaliDigits } from "../engine/format";
 
@@ -355,7 +355,38 @@ export const SEED_PRESETS: Preset[] = [
     choices: { panels: "waaree620", inverter: "prem-3k", acdb_dcdb: "premium", earthing: "copper", dc_cable: "finolex6" } },
 ];
 
-export const SEED_CATALOG: Catalog = { settings: SEED_SETTINGS, packages: SEED_PACKAGES, slots: SEED_SLOTS, options: SEED_OPTIONS, presets: SEED_PRESETS };
+// ------------------------------------------------------------------ structure designs (panel-count bands)
+// PLACEHOLDER COSTS — replace with the costs of the uploaded designs (.BEN) in Prices & rules → Structure designs.
+// Up to 6 panels: one single-tier design (all panels side by side, east–west). 7–10 panels: the 10-panel design
+// (double tier by default, single tier 1 × 10 as an option for long roofs). A 7-panel system pays for the 10-panel design.
+// The costs at 6 and 10 panels match the old per-panel rates (₹3,000 low-rise, ₹5,500 high-rise) so base packages are unchanged.
+const bn = (n: number) => toBengaliDigits(String(n));
+const design = (optionKey: "lowrise" | "highrise", min: number, max: number, tiers: number, cost: number, perRow: number, sort = 0, kgPerPanel = optionKey === "lowrise" ? 7 : 14): StructureDesign => {
+  const typeEn = optionKey === "lowrise" ? "Low-rise" : "High-rise", typeBn = optionKey === "lowrise" ? "লো-রাইজ" : "হাই-রাইজ";
+  const tierEn = tiers === 1 ? "single tier" : `${tiers} tiers`, tierBn = tiers === 1 ? "সিঙ্গল টায়ার" : `${bn(tiers)} টায়ার`;
+  return {
+    key: `${optionKey}-${max}p-${tiers}t`, optionKey, minPanels: min, maxPanels: max, tiers, cost, sort,
+    name: t(`${typeEn} structure for up to ${max} panels (${tierEn})`, `${typeBn} স্ট্রাকচার, ${bn(max)}টি প্যানেল পর্যন্ত (${tierBn})`),
+    layout: t(`${tiers} row${tiers > 1 ? "s" : ""} × ${perRow} panels, east–west`, `${bn(tiers)} সারি × ${bn(perRow)}টি প্যানেল, পূর্ব–পশ্চিম`),
+    steelKg: kgPerPanel * max,
+  };
+};
+export const SEED_STRUCTURE_DESIGNS: StructureDesign[] = [
+  design("lowrise", 1, 6, 1, 18000, 6),
+  design("lowrise", 7, 10, 2, 30000, 5), design("lowrise", 7, 10, 1, 31000, 10, 1),
+  design("lowrise", 11, 14, 2, 42000, 7),
+  design("lowrise", 15, 20, 2, 60000, 10),
+  design("lowrise", 21, 30, 3, 90000, 10),
+  design("lowrise", 31, 40, 4, 120000, 10),
+  design("highrise", 1, 6, 1, 33000, 6),
+  design("highrise", 7, 10, 2, 55000, 5), design("highrise", 7, 10, 1, 57000, 10, 1),
+  design("highrise", 11, 14, 2, 77000, 7),
+  design("highrise", 15, 20, 2, 110000, 10),
+  design("highrise", 21, 30, 3, 165000, 10),
+  design("highrise", 31, 40, 4, 220000, 10),
+];
+
+export const SEED_CATALOG: Catalog = { settings: SEED_SETTINGS, packages: SEED_PACKAGES, slots: SEED_SLOTS, options: SEED_OPTIONS, presets: SEED_PRESETS, structureDesigns: SEED_STRUCTURE_DESIGNS };
 
 // ------------------------------------------------------------------ guided questionnaire
 

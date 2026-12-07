@@ -23,7 +23,7 @@ const rsSigned = (n: number) => (n === 0 ? "Included" : `${n > 0 ? "+" : "-"}Rs.
 /** Helvetica (WinAnsi) cannot draw ₹ or Bengali; keep only printable Latin-1. */
 const safe = (s: string | undefined | null) => (s ?? "").replace(/₹/g, "Rs. ").replace(/[≈]/g, "~").replace(/[−–—]/g, "-").replace(/[^\x20-\x7E\xA0-\xFF\n]/g, "").trim();
 
-interface Snapshot { slots: CatalogSlot[]; options: CatalogOption[]; package?: { name: { en: string } } }
+interface Snapshot { slots: CatalogSlot[]; options: CatalogOption[]; package?: { name: { en: string } }; structureDesign?: { name: { en: string }; layout?: { en: string } } | null }
 
 export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion; settings: CqSettings; link: string | null; brands: { key: string; name: string }[] }): Promise<Buffer> {
   const { quote: q, version: v, settings: s } = o;
@@ -88,7 +88,9 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     const line = r.lines.find((l) => l.slotKey === slot.key);
     const brand = o.brands.find((b) => b.key === opt.brandKey)?.name;
     const desc = [opt.name.en, brand && !opt.name.en.includes(brand) ? brand : null].filter(Boolean).join(" · ");
-    const extra = slot.kind === "PANEL" ? `${r.panelCount} panels` : slot.key === "dc_cable" ? `${r.cableM} m run` : "";
+    const design = r.structure && r.structure.optionKey === opt.key ? r.structure : null;
+    const extra = slot.kind === "PANEL" ? `${r.panelCount} panels` : slot.key === "dc_cable" ? `${r.cableM} m run`
+      : design ? `Design: ${snap.structureDesign?.name.en ?? `up to ${design.maxPanels} panels`}${snap.structureDesign?.layout ? ` (${snap.structureDesign.layout.en})` : ""}` : "";
     const war = opt.warranty?.en ? `Warranty: ${opt.warranty.en}` : "";
     const text = safe([desc, extra, war].filter(Boolean).join("\n"));
     const nameH = doc.font("Helvetica-Bold").fontSize(9).heightOfString(safe(slot.name.en), { width: cols[1] - cols[0] - 8 });

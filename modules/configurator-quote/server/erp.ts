@@ -33,7 +33,10 @@ export async function quotePayload(quoteId: string, event: string, eventId: stri
   if (!q?.currentVersion) throw new Error("Quote has no version");
   const v = q.currentVersion;
   const r = v.result as unknown as PriceResult & { finance?: { subsidy: number; net: number } };
-  const snap = v.catalogSnapshot as unknown as { options: { slotKey: string; key: string; name: { en: string }; erpMaterials?: unknown }[]; package?: { key: string; name: { en: string } } };
+  const snap = v.catalogSnapshot as unknown as {
+    options: { slotKey: string; key: string; name: { en: string }; erpMaterials?: unknown }[]; package?: { key: string; name: { en: string } };
+    structureDesign?: { name: { en: string }; files?: { name: string; key: string }[] } | null;
+  };
   const optionName = (slot: string, key: string) => snap.options.find((o) => o.slotKey === slot && o.key === key)?.name.en ?? key;
   // BOM from the version's own snapshot so later catalogue edits cannot change a finalized order.
   const bom = buildBom({ settings: (await loadCatalog()).catalog.settings, slots: [], presets: [], packages: snap.package ? [snap.package as never] : [], options: snap.options as never }, r);
@@ -46,6 +49,11 @@ export async function quotePayload(quoteId: string, event: string, eventId: stri
     version: {
       number: v.versionNo, finalizedAt: v.finalizedAt ? iso(v.finalizedAt) : null, packageKey: r.packageKey, packageType: r.packageType,
       dcKwp: r.dcKwp, kwTier: r.kwTier, panelCount: r.panelCount, panelWp: r.panelWp, floors: r.floors, cableM: r.cableM,
+      structure: r.structure ? {
+        designKey: r.structure.designKey, optionKey: r.structure.optionKey, name: snap.structureDesign?.name.en ?? r.structure.designKey,
+        panelsFrom: r.structure.minPanels, panelsUpTo: r.structure.maxPanels, tiers: r.structure.tiers, cost: r.structure.cost,
+        files: (snap.structureDesign?.files ?? []).map((f) => ({ name: f.name, url: `${env.appUrl}/api/cq/structure-files?design=${encodeURIComponent(r.structure!.designKey)}&key=${encodeURIComponent(f.key)}` })),
+      } : null,
       components: Object.entries(r.choices).map(([slotKey, optionKey]) => ({ slotKey, optionKey, name: optionName(slotKey, optionKey), amount: r.lines.find((l) => l.slotKey === slotKey)?.amount ?? 0 })),
       price: {
         basePrice: r.basePrice, extraPanels: r.extraPanels.amount, discount: r.discount?.amount ?? 0, discountReason: r.discount?.reason ?? null,

@@ -210,3 +210,19 @@ test("customer edit → CUSTOMER_EDITED; a cancelled quote cannot be finalized",
   assert.equal((await fresh(q.id)).status, "CANCELLED");
   await assert.rejects(mods.q.finalizeQuote(q.id, { type: "CUSTOMER" }));
 });
+
+test("structure designs: seeded into older catalogues; 7 panels are priced and stored with the 10-panel design", async (t) => {
+  if (!dbOk) return t.skip("no database");
+  const full = await mods.cat.loadCatalog();
+  assert.ok((full.catalog.structureDesigns ?? []).length >= 2, "designs loaded");
+  const q = await newQuote();
+  const six = await mods.q.saveVersion(q.id, { requestedKw: 3, panelCount: 6, choices: {} }, salesActor());
+  const seven = await mods.q.saveVersion(q.id, { requestedKw: 3, panelCount: 7, choices: {} }, salesActor());
+  const r6 = six.priced.result, r7 = seven.priced.result;
+  assert.equal(r7.structure?.maxPanels, 10);
+  assert.equal((r7.lines.find((l) => l.slotKey === "structure")!.amount) - (r6.lines.find((l) => l.slotKey === "structure")!.amount), r7.structure!.cost - r6.structure!.cost);
+  await mods.q.finalizeQuote(q.id, salesActor());
+  const f = await fresh(q.id);
+  const snap = f.currentVersion!.catalogSnapshot as { structureDesign?: { key: string; maxPanels: number } };
+  assert.equal(snap.structureDesign?.maxPanels, 10, "the order keeps the design it was priced with");
+});
