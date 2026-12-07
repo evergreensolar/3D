@@ -5,10 +5,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
 
-type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings";
+type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures";
 type Row = Record<string, unknown> & { key?: string };
 const TABS: { id: Entity; label: string }[] = [
-  { id: "packages", label: "Packages & kW tiers" }, { id: "options", label: "Options & prices" }, { id: "slots", label: "Component slots" },
+  { id: "packages", label: "Packages & kW tiers" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "slots", label: "Component slots" },
   { id: "rules", label: "Assistant rules" }, { id: "brands", label: "Brands" }, { id: "settings", label: "Settings" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
@@ -31,6 +31,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
+    if (t === "structures") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items);
@@ -72,7 +73,7 @@ export function AdminConsole() {
       </nav>
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "settings" ? (
+      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,
@@ -90,7 +91,7 @@ export function AdminConsole() {
                 <option value="">All slots</option>{slots.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             )}
-            <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setEditing({ text: JSON.stringify(TEMPLATE[tab as Exclude<Entity, "settings">], null, 2), isNew: true })}>+ Add</button>
+            <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setEditing({ text: JSON.stringify(TEMPLATE[tab as Exclude<Entity, "settings" | "structures">], null, 2), isNew: true })}>+ Add</button>
             {(tab === "packages" || tab === "options") && <>
               <a href={`/api/cq/admin/${tab}?format=csv`} className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Export CSV</a>
               <label className="btn cursor-pointer bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Import CSV<input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ""; }} /></label>
@@ -98,10 +99,10 @@ export function AdminConsole() {
             <span className="ml-auto text-xs text-muted">{shown.length} rows · changes apply to new prices immediately; finalized quotes never change.</span>
           </div>
           <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted"><tr>{COLUMNS[tab as Exclude<Entity, "settings">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
+            <thead className="text-xs text-muted"><tr>{COLUMNS[tab as Exclude<Entity, "settings" | "structures">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
             <tbody>
               {shown.map((r) => (
-                <QuickRow key={`${r.type ?? ""}${r.slotKey ?? ""}:${r.key}`} row={r} entity={tab as Exclude<Entity, "settings">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
+                <QuickRow key={`${r.type ?? ""}${r.slotKey ?? ""}:${r.key}`} row={r} entity={tab as Exclude<Entity, "settings" | "structures">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
               ))}
             </tbody>
           </table>
@@ -132,7 +133,7 @@ export function AdminConsole() {
 
 type Col = { label: string; get: (r: Row) => string; field?: string; numeric?: boolean };
 const termRate = (r: Row) => ((r.terms as { type: string; rate: number }[] | undefined) ?? []).map((t) => `${t.type} ${inr(t.rate)}`).join(" + ") || "—";
-const COLUMNS: Record<Exclude<Entity, "settings">, Col[]> = {
+const COLUMNS: Record<Exclude<Entity, "settings" | "structures">, Col[]> = {
   packages: [
     { label: "Key", get: (r) => String(r.key) }, { label: "Type", get: (r) => String(r.type) },
     { label: "Name (EN)", get: (r) => String(r.nameEn), field: "nameEn" }, { label: "নাম (BN)", get: (r) => String(r.nameBn), field: "nameBn" },
@@ -160,7 +161,7 @@ const COLUMNS: Record<Exclude<Entity, "settings">, Col[]> = {
   ],
 };
 
-function QuickRow({ row, entity, onSave, onEdit, onDeactivate }: { row: Row; entity: Exclude<Entity, "settings">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
+function QuickRow({ row, entity, onSave, onEdit, onDeactivate }: { row: Row; entity: Exclude<Entity, "settings" | "structures">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
   const [draft, setDraft] = useState<Row>(row);
   const [rates, setRates] = useState<number[]>(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate));
   useEffect(() => { setDraft(row); setRates(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate)); }, [row]);
@@ -195,10 +196,122 @@ function QuickRow({ row, entity, onSave, onEdit, onDeactivate }: { row: Row; ent
   );
 }
 
-const TEMPLATE: Record<Exclude<Entity, "settings">, Row> = {
+const TEMPLATE: Record<Exclude<Entity, "settings" | "structures">, Row> = {
   packages: { key: "pkg-9", type: "CONFIGURABLE", nameEn: "9 kW package", nameBn: "৯ কিলোওয়াট প্যাকেজ", kwTier: 9, basePrice: 450000, defaults: {}, baselinePanelCount: 17, includedFloors: 1, includedCableM: 30, extraPanelRate: 1500, lockedSlots: [], sort: 9, active: true },
   options: { slotKey: "panels", key: "new-panel", nameEn: "New panel", nameBn: "নতুন প্যানেল", spec: { wp: 550 }, terms: [{ type: "PER_PANEL", rate: 10000 }], warrantyEn: "", warrantyBn: "", sort: 10, active: true },
   slots: { key: "new_slot", kind: "CHOICE", nameEn: "New component", nameBn: "নতুন উপকরণ", modelKey: "box", badges: [], sort: 99, active: true },
   rules: { type: "RECOMMEND", key: "new-rule", sort: 10, active: true, data: { key: "new-rule", when: [{ field: "roofType", op: "eq", value: "TIN" }], slotKey: "structure", optionKey: "tin_rail", reason: { en: "Why…", bn: "কেন…" }, priority: 10 } },
   brands: { key: "brand", name: "Brand", authorisedPartner: false, active: true },
 };
+
+// ------------------------------------------------------------------ structure designs (panel-count bands + .BEN files)
+
+type DesignRow = { key: string; sort: number; active: boolean; data: { optionKey: string; minPanels: number; maxPanels: number; tiers: number; cost: number;
+  name: { en: string; bn: string }; layout?: { en: string; bn: string }; steelKg?: number; files?: { name: string; key: string; size: number; uploadedAt: string }[] } };
+
+const NEW_DESIGN = (): DesignRow => ({ key: "lowrise-12p-2t", sort: 0, active: true, data: { optionKey: "lowrise", minPanels: 11, maxPanels: 12, tiers: 2, cost: 36000,
+  name: { en: "Low-rise structure for up to 12 panels (2 tiers)", bn: "লো-রাইজ স্ট্রাকচার, ১২টি প্যানেল পর্যন্ত (২ টায়ার)" }, layout: { en: "2 rows × 6 panels, east–west", bn: "২ সারি × ৬টি প্যানেল, পূর্ব–পশ্চিম" } } });
+
+function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
+  const [rows, setRows] = useState<DesignRow[]>([]);
+  const [edit, setEdit] = useState<Record<string, Partial<DesignRow["data"]>>>({});
+  const [json, setJson] = useState<string | null>(null);
+  const load = async () => setRows(((await api("rules")).items as DesignRow[] & { type: string }[]).filter((r) => (r as unknown as { type: string }).type === "STRUCTURE_DESIGN"));
+  useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const save = async (r: DesignRow, patch: Partial<DesignRow["data"]> = {}) => {
+    const { files: _files, ...data } = { ...r.data, ...patch };
+    try {
+      const res = await api("rules", { method: "POST", body: JSON.stringify({ type: "STRUCTURE_DESIGN", key: r.key, sort: r.sort, active: r.active, data }) });
+      onMsg(res.warning ? { ok: false, text: `Saved, but: ${res.warning}` } : { ok: true, text: `Saved ${r.key}` });
+      setEdit((e) => { const n = { ...e }; delete n[r.key]; return n; });
+      await load();
+      return true;
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); return false; }
+  };
+  const upload = async (r: DesignRow, file: File) => {
+    const res = await fetch(`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+    const j = await res.json().catch(() => ({}));
+    onMsg(res.ok ? { ok: true, text: `Uploaded ${file.name} to ${r.key}` } : { ok: false, text: j.error ?? "Upload failed" });
+    await load();
+  };
+  const removeFile = async (r: DesignRow, key: string) => {
+    if (!confirm("Remove this file?")) return;
+    await fetch(`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(key)}`, { method: "DELETE" });
+    await load();
+  };
+  const byOption = [...new Set(rows.map((r) => r.data.optionKey))];
+  const num = (v: string) => (v === "" ? 0 : Number(v));
+
+  return (
+    <div className="card space-y-4 p-4">
+      <p className="text-sm text-muted">
+        One structure price per <b>panel-count band</b>, separately for each structure type. A system is priced with the smallest design that
+        holds all its panels — e.g. 7 panels on low-rise use the low-rise 7–10 panel design. Attach the design files (<code>.BEN</code>, drawing PDF/DWG)
+        to each band; sales staff can download them from the quote. Two designs may share a band (single tier vs 2 tiers): the lower <i>sort</i> is the default
+        and the customer can switch.
+      </p>
+      <div className="flex gap-2">
+        <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setJson(JSON.stringify(NEW_DESIGN(), null, 2))}>+ Add design</button>
+      </div>
+      {byOption.map((opt) => (
+        <div key={opt}>
+          <h3 className="mb-1 text-sm font-bold text-ink">{opt}</h3>
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-muted"><tr><th className="px-2">Panels</th><th className="px-2">Tiers</th><th className="px-2">Structure cost ₹</th><th className="px-2">Sort</th><th className="px-2">Name / layout</th><th className="px-2">Design files</th><th /></tr></thead>
+            <tbody>
+              {rows.filter((r) => r.data.optionKey === opt).sort((a, b) => a.data.minPanels - b.data.minPanels || a.sort - b.sort).map((r) => {
+                const e = edit[r.key] ?? {};
+                const v = { ...r.data, ...e };
+                const dirty = Object.keys(e).length > 0;
+                const set = (k: keyof DesignRow["data"], val: number) => setEdit({ ...edit, [r.key]: { ...e, [k]: val } });
+                return (
+                  <tr key={r.key} className={`border-t border-slate-100 align-top ${r.active ? "" : "opacity-50"}`}>
+                    <td className="whitespace-nowrap px-2 py-1.5">
+                      <input aria-label={`From panels ${r.key}`} value={v.minPanels} onChange={(x) => set("minPanels", num(x.target.value))} className="num h-8 w-14 rounded-lg px-1 text-right ring-1 ring-slate-200" /> –{" "}
+                      <input aria-label={`To panels ${r.key}`} value={v.maxPanels} onChange={(x) => set("maxPanels", num(x.target.value))} className="num h-8 w-14 rounded-lg px-1 text-right ring-1 ring-slate-200" />
+                    </td>
+                    <td className="px-2 py-1.5"><input aria-label={`Tiers ${r.key}`} value={v.tiers} onChange={(x) => set("tiers", num(x.target.value))} className="num h-8 w-12 rounded-lg px-1 text-right ring-1 ring-slate-200" /></td>
+                    <td className="px-2 py-1.5"><input aria-label={`Cost ${r.key}`} value={v.cost} inputMode="numeric" onChange={(x) => set("cost", num(x.target.value))} className="num h-8 w-28 rounded-lg px-2 text-right ring-1 ring-slate-200" /></td>
+                    <td className="px-2 py-1.5 text-xs">{r.sort}</td>
+                    <td className="px-2 py-1.5 text-xs">{r.data.name.en}<div className="text-muted">{r.data.layout?.en}</div></td>
+                    <td className="px-2 py-1.5 text-xs">
+                      {(r.data.files ?? []).map((f) => (
+                        <div key={f.key} className="flex items-center gap-1">
+                          <a className="font-semibold text-brand-600 underline" href={`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(f.key)}`}>{f.name}</a>
+                          <span className="text-muted">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                          <button type="button" aria-label={`Remove ${f.name}`} className="text-alert-600" onClick={() => void removeFile(r, f.key)}>✕</button>
+                        </div>
+                      ))}
+                      <label className="mt-1 inline-block cursor-pointer font-semibold text-energy-600 underline">Upload .BEN / drawing
+                        <input type="file" className="sr-only" onChange={(x) => { const f = x.target.files?.[0]; if (f) void upload(r, f); x.target.value = ""; }} />
+                      </label>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      {dirty && <button type="button" className="btn btn-primary mr-1 px-2 py-1 text-xs" onClick={() => void save(r, e)}>Save</button>}
+                      <button type="button" className="mr-1 text-xs font-semibold text-energy-600 underline" onClick={() => setJson(JSON.stringify({ key: r.key, sort: r.sort, active: r.active, data: { ...r.data, files: undefined } }, null, 2))}>Edit all</button>
+                      <button type="button" className="text-xs underline" onClick={() => void save({ ...r, active: !r.active })}>{r.active ? "Deactivate" : "Re-activate"}</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      {json !== null && (
+        <div role="dialog" aria-modal="true" aria-label="Edit structure design" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4">
+          <div className="card w-full max-w-2xl space-y-3 p-5">
+            <h3 className="text-base font-bold text-ink">Structure design</h3>
+            <p className="text-xs text-muted"><code>optionKey</code> is the structure option (lowrise, highrise, …). Names and layout are shown to customers in English and Bengali.</p>
+            <textarea value={json} onChange={(e) => setJson(e.target.value)} rows={18} spellCheck={false} className="w-full rounded-xl bg-slate-50 p-3 font-mono text-xs ring-1 ring-slate-200" aria-label="Design JSON" />
+            <div className="flex gap-2">
+              <button type="button" className="btn btn-primary" onClick={async () => { let v: DesignRow; try { v = JSON.parse(json); } catch { onMsg({ ok: false, text: "Not valid JSON" }); return; } if (await save(v)) setJson(null); }}>Save</button>
+              <button type="button" className="btn bg-white ring-1 ring-slate-200" onClick={() => setJson(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

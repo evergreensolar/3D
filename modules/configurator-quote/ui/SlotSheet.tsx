@@ -2,7 +2,7 @@
 // Detail sheet for one component: what's included, the options with their price difference and status,
 // "How is this price calculated?", warranty / badges, and slot-specific controls (panel count, floors, inverter mode).
 import { useMemo, useState } from "react";
-import { price, inr, inrSigned, findOption, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
+import { price, inr, inrSigned, findOption, toBengaliDigits, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
 import { t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
 
@@ -91,6 +91,11 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
               </button>
             ))}
           </div>
+        )}
+
+        {slot.kind === "PANEL" && !slotLocked && <PanelStructureHint result={result} selection={selection} data={data} lang={lang} bd={bd} />}
+        {result.structure && current && result.structure.optionKey === current.key && (
+          <StructureBox result={result} selection={selection} data={data} lang={lang} bd={bd} locked={slotLocked} onChange={onChange} />
         )}
 
         {/* options */}
@@ -194,5 +199,100 @@ function Stepper({ label, value, min, max, onChange, hint, format, auto, autoLab
       <span className="num w-16 text-center text-lg font-bold text-ink" aria-live="polite">{format ? format(value) : value}</span>
       <button type="button" aria-label="+" disabled={value >= max} onClick={() => onChange(value + 1)} className="btn h-11 w-11 bg-slate-100 p-0 text-xl text-ink">+</button>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ structure design bands
+
+const tiersLabel = (lang: Lang, n: number, bd: boolean) => t(lang, n === 1 ? "str.tier1" : "str.tierN", { n }, { bengaliDigits: bd });
+
+/** The structure design in use, how full it is, the price per band, single/double tier choice and (staff) files. */
+function StructureBox({ result, selection, data, lang, bd, locked, onChange }: {
+  result: PriceResult; selection: Selection; data: ClientCatalog; lang: Lang; bd: boolean; locked: boolean; onChange: (s: Selection) => void;
+}) {
+  const st = result.structure!;
+  const designs = (data.catalog.structureDesigns ?? []).filter((d) => d.optionKey === st.optionKey).sort((a, b) => a.minPanels - b.minPanels || (a.sort ?? 0) - (b.sort ?? 0));
+  const cur = designs.find((d) => d.key === st.designKey);
+  const choices = designs.filter((d) => result.panelCount >= d.minPanels && result.panelCount <= d.maxPanels);
+  const fmt = (n: number) => inr(n, { bengaliDigits: bd });
+  const N = (n: number) => (bd ? toBengaliDigits(String(n)) : String(n));
+  // One row per band (the default design of the band), to show how the price steps up.
+  const bandMap = new Map<string, (typeof designs)[number]>();
+  for (const d of designs) if (!bandMap.has(`${d.minPanels}-${d.maxPanels}`)) bandMap.set(`${d.minPanels}-${d.maxPanels}`, d); // first = the band's default design
+  const bands = [...bandMap.values()];
+  return (
+    <section className="rounded-2xl bg-white p-3.5 ring-1 ring-slate-200">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "str.title")}</div>
+      {cur && <div className="mt-1 font-semibold text-ink">{tx(lang, cur.name)}</div>}
+      <div className="mt-0.5 text-xs text-muted">
+        {t(lang, "str.band", { min: st.minPanels, max: st.maxPanels, tiers: tiersLabel(lang, st.tiers, bd) }, { bengaliDigits: bd })}
+        {cur?.layout ? ` · ${tx(lang, cur.layout)}` : ""}
+      </div>
+      <p className="mt-2 text-[13px] text-ink">
+        {st.spare > 0 ? t(lang, "str.spare", { n: result.panelCount, max: st.maxPanels, spare: st.spare }, { bengaliDigits: bd }) : t(lang, "str.full", { n: result.panelCount }, { bengaliDigits: bd })}
+        {st.nextBandFrom ? ` ${t(lang, "str.next", { next: st.nextBandFrom }, { bengaliDigits: bd })}` : ""}
+      </p>
+
+      {choices.length > 1 && !locked && (
+        <div className="mt-3">
+          <div className="mb-1 text-xs font-semibold text-muted">{t(lang, "str.tiers")}</div>
+          <div className="inline-flex flex-wrap gap-1 rounded-full bg-slate-100 p-1 text-xs font-semibold">
+            {choices.map((d) => (
+              <button key={d.key} type="button" aria-pressed={d.key === st.designKey} onClick={() => onChange({ ...selection, structureTiers: d.tiers })}
+                className={`rounded-full px-3 py-1.5 ${d.key === st.designKey ? "bg-white text-ink shadow" : "text-muted"}`}>
+                {tiersLabel(lang, d.tiers, bd)}{d.key !== st.designKey ? ` ${inrSigned(d.cost - st.cost, { bengaliDigits: bd })}` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {bands.length > 1 && (
+        <details className="mt-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-energy-600">{t(lang, "str.bands")}</summary>
+          <table className="mt-2 w-full">
+            <tbody>
+              {bands.map((d) => {
+                const on = result.panelCount >= d.minPanels && result.panelCount <= d.maxPanels;
+                return (
+                  <tr key={d.key} className={on ? "font-bold text-ink" : "text-muted"}>
+                    <td className="py-0.5">{N(d.minPanels)}–{N(d.maxPanels)}</td>
+                    <td className="py-0.5">{tiersLabel(lang, on ? st.tiers : d.tiers, bd)}</td>
+                    <td className="num py-0.5 text-right">{fmt(on ? st.cost : d.cost)}{on ? " ◀" : ""}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </details>
+      )}
+
+      {data.coach && cur?.files && cur.files.length > 0 && (
+        <div className="mt-3 border-t border-slate-100 pt-2 text-xs">
+          <div className="font-semibold text-muted">{t(lang, "str.files")}</div>
+          {cur.files.map((f) => (
+            <a key={f.key} href={`/api/cq/structure-files?design=${encodeURIComponent(cur.key)}&key=${encodeURIComponent(f.key)}`} className="mr-3 inline-block font-semibold text-brand-600 underline">⬇ {f.name}</a>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Under the panel stepper: warns when the next panel moves the structure to a bigger design, with the cost. */
+function PanelStructureHint({ result, selection, data, lang, bd }: { result: PriceResult; selection: Selection; data: ClientCatalog; lang: Lang; bd: boolean }) {
+  const st = result.structure;
+  const next = useMemo(() => {
+    if (!st || st.spare > 0 || !st.nextBandFrom || result.panelCount >= data.catalog.settings.maxPanels) return null;
+    try {
+      const r = price(data.catalog, { ...selection, panelCount: result.panelCount + 1 });
+      return r.structure && r.structure.designKey !== st.designKey ? r.structure : null;
+    } catch { return null; }
+  }, [st, result.panelCount, selection, data.catalog]);
+  if (!st || !next) return null;
+  return (
+    <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600 ring-1 ring-sun-100">
+      ⚠ {t(lang, "str.crossing", { max: next.maxPanels, amt: inrSigned(next.cost - st.cost, { bengaliDigits: bd }) }, { bengaliDigits: bd })}
+    </p>
   );
 }

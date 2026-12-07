@@ -32,6 +32,8 @@ export interface LayoutInput {
   structure?: { heightFrontM?: number; heightRearM?: number };
   walkway: boolean;
   panelWp: number;
+  /** Panel rows of the structure design (1 = single tier, all panels side by side east–west). */
+  tiers?: number | null;
 }
 
 const PANEL_W = 1.13; // portrait width
@@ -41,7 +43,8 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   const storeys = Math.max(1, i.floors + 1);
   const floorH = 3;
   const sloped = i.roofType === "TIN_SHED" || i.roofType === "ASBESTOS";
-  const cols = Math.max(3, Math.min(8, Math.ceil(Math.sqrt(i.panelCount * 2))));
+  // Rows follow the structure design when there is one; otherwise a compact block.
+  const cols = i.tiers && i.tiers > 0 ? Math.max(1, Math.ceil(i.panelCount / i.tiers)) : Math.max(3, Math.min(8, Math.ceil(Math.sqrt(i.panelCount * 2))));
   const rows = Math.max(1, Math.ceil(i.panelCount / cols));
   const front = i.structure?.heightFrontM ?? 1;
   const rear = i.structure?.heightRearM ?? 1.5;

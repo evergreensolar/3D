@@ -40,3 +40,11 @@ test("every visible slot has a camera anchor for the fly-to", () => {
 test("layout is deterministic", () => {
   assert.deepEqual(layoutScene({ ...base, panelCount: 11 }), layoutScene({ ...base, panelCount: 11 }));
 });
+
+test("structure tiers set the panel rows: single tier = one east–west row", () => {
+  const single = layoutScene({ ...base, panelCount: 6, tiers: 1 });
+  assert.equal(new Set(single.panels.map((p) => p.pos[2])).size, 1);
+  const two = layoutScene({ ...base, panelCount: 8, tiers: 2 });
+  assert.equal(new Set(two.panels.map((p) => p.pos[2])).size, 2);
+  for (const p of single.panels) assert.ok(Math.abs(p.pos[0]) < single.house.w / 2, "the roof grows to fit a long row");
+});

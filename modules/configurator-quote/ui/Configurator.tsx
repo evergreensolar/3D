@@ -89,19 +89,32 @@ export function Configurator(p: ConfiguratorProps) {
   const shown = server && JSON.stringify(server.selection) === JSON.stringify(selection) ? server.result : local;
   const shownFinance = shown === server.result ? server.finance : finance;
 
-  // ---- blink + toast when the engine changes something on its own (inverter, tier)
+  // ---- blink + toast when the engine changes something on its own (inverter, structure design, tier).
+  // Everything is linked: more panels → bigger structure design → maybe a bigger inverter; each change is shown.
   const prev = useRef<PriceResult>(p.initial.result);
   useEffect(() => {
     const a = prev.current, b = local;
-    if (a.choices.inverter !== b.choices.inverter && b.inverter?.auto) {
-      setBlink(["inverter"]);
-      setToast(t(lang, "toast.inverter", { kw: b.inverter.acKw }, { bengaliDigits: bd }));
-      const id = setTimeout(() => setBlink([]), 4500);
-      prev.current = b;
-      return () => clearTimeout(id);
-    }
-    if (a.kwTier !== b.kwTier) setToast(t(lang, "toast.tier", { kw: b.kwTier }, { bengaliDigits: bd }));
     prev.current = b;
+    const blinks: string[] = [];
+    const msgs: string[] = [];
+    if (a.choices.inverter !== b.choices.inverter && b.inverter?.auto) {
+      blinks.push("inverter");
+      msgs.push(t(lang, "toast.inverter", { kw: b.inverter.acKw }, { bengaliDigits: bd }));
+    }
+    const sa = a.structure, sb = b.structure;
+    if (sb && sa && sa.optionKey === sb.optionKey && sa.designKey !== sb.designKey && a.panelCount !== b.panelCount) {
+      blinks.push("structure");
+      msgs.push(t(lang, "toast.structure", {
+        max: sb.maxPanels, tiers: t(lang, sb.tiers === 1 ? "str.tier1" : "str.tierN", { n: sb.tiers }, { bengaliDigits: bd }),
+        amt: inrSigned(sb.cost - sa.cost, { bengaliDigits: bd }),
+      }, { bengaliDigits: bd }));
+    }
+    if (a.kwTier !== b.kwTier) msgs.push(t(lang, "toast.tier", { kw: b.kwTier }, { bengaliDigits: bd }));
+    if (msgs.length) setToast(msgs.join(" · "));
+    if (!blinks.length) return;
+    setBlink(blinks);
+    const id = setTimeout(() => setBlink([]), 4500);
+    return () => clearTimeout(id);
   }, [local, lang, bd]);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 4000); return () => clearTimeout(id); }, [toast]);
 
@@ -132,8 +145,8 @@ export function Configurator(p: ConfiguratorProps) {
   const structure = findOption(cat, "structure", shown.choices.structure);
   const layout = useMemo(() => layoutScene({
     panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
-    panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number },
-  }), [shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure]);
+    panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number }, tiers: shown.structure?.tiers ?? null,
+  }), [shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers]);
   const tags: SceneTag[] = useMemo(() => cat.slots.filter((s) => layout.anchors[s.key]).map((s) => {
     const l = shown.lines.find((x) => x.slotKey === s.key);
     const amt = l?.amount ?? 0;
