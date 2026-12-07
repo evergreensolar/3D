@@ -9,8 +9,9 @@
 import { all, fires, type Ctx } from "./conditions";
 import { roundRupee } from "./format";
 import { pickInverter } from "./inverter";
+import { designsFor, pickDesign } from "./structure";
 import type {
-  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, Warning,
+  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, StructurePick, Warning,
 } from "./types";
 
 const EPS = 1e-9;
@@ -198,6 +199,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   const baseQty = { panels: pkg.baselinePanelCount, dcKwp: r2((pkg.baselinePanelCount * wpOf(basePanel)) / 1000), extraFloors: 0, cableM: pkg.includedCableM };
   const actQty = { panels: panelCount, dcKwp, extraFloors, cableM };
   const lines: PriceLine[] = [];
+  let structure: StructurePick | null = null;
   for (const slot of slots) {
     const key = choices[slot.key];
     if (!key) continue;
@@ -206,9 +208,31 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     const skuBase = isPanel ? pkg.baselinePanelCount : 1;
     const selected = findOption(cat, slot.key, key);
     const baseline = findOption(cat, slot.key, pkg.defaults[slot.key]);
-    const a = optionCost(selected, { ...actQty, skuQty: skuSel }, "selected", isPanel);
-    const b = optionCost(baseline, { ...baseQty, skuQty: skuBase }, "included", isPanel);
-    const facts = factsFor(slot, selected, actQty);
+    let a = optionCost(selected, { ...actQty, skuQty: skuSel }, "selected", isPanel);
+    let b = optionCost(baseline, { ...baseQty, skuQty: skuBase }, "included", isPanel);
+    let facts = factsFor(slot, selected, actQty);
+    // Structures with engineered designs are priced per design band, not per panel.
+    const selDesigns = designsFor(cat, selected?.key);
+    if (selDesigns.length) {
+      const pick = pickDesign(selDesigns, panelCount, sel.structureTiers);
+      if (pick) {
+        const d = selDesigns.find((x) => x.key === pick.designKey)!;
+        structure = pick;
+        a = { amount: pick.cost, parts: [{ side: "selected", type: "FIXED", qty: 1, unit: "unit", rate: pick.cost, amount: roundRupee(pick.cost), label: d.name }] };
+        if (pick.spare > 0) warnings.push({ code: "STRUCTURE_BAND", slotKey: slot.key, severity: "info", vars: { panels: panelCount, max: pick.maxPanels, tiers: pick.tiers } });
+        facts = { ...(facts ?? {}), designMaxPanels: pick.maxPanels, tiers: pick.tiers, ...(d.steelKg ? { steelKg: d.steelKg } : {}) };
+      } else {
+        warnings.push({ code: "STRUCTURE_NO_DESIGN", slotKey: slot.key, severity: "warn", vars: { panels: panelCount } });
+      }
+    }
+    const baseDesigns = designsFor(cat, baseline?.key);
+    if (baseDesigns.length) {
+      const bp = pickDesign(baseDesigns, pkg.baselinePanelCount);
+      if (bp) {
+        const d = baseDesigns.find((x) => x.key === bp.designKey)!;
+        b = { amount: bp.cost, parts: [{ side: "included", type: "FIXED", qty: 1, unit: "unit", rate: bp.cost, amount: roundRupee(bp.cost), label: d.name }] };
+      }
+    }
     lines.push({
       slotKey: slot.key, optionKey: key, baselineOptionKey: baseline?.key ?? null,
       amount: roundRupee(a.amount - b.amount), parts: [...a.parts, ...b.parts], locked: locked.has(slot.key),
@@ -242,7 +266,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, dcKwp, floors, extraFloors, cableM,
     roofType: sel.roofType ?? null, choices, inverter, basePrice: pkg.basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
-    optionStatus, warnings, valid: !warnings.some((w) => w.severity === "error"),
+    optionStatus, warnings, structure, valid: !warnings.some((w) => w.severity === "error"),
   };
 }
 

@@ -8,4 +8,5 @@ export * from "./finance";
 export * from "./bom";
 export * from "./diff";
 export * from "./recommend";
+export * from "./structure";
 export { readField, fires } from "./conditions";

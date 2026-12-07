@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   price, parseCapacity, inr, inrSigned, roundRupee, groupIndian, subsidyFor, financeFor, emi, buildBom, diffResults, recommend,
-  applyPreset, type Catalog, type Selection,
+  applyPreset, checkDesigns, type Catalog, type Selection,
 } from "../modules/configurator-quote/engine";
 import { SEED_CATALOG, SEED_RECOMMEND_RULES } from "../modules/configurator-quote/seed/catalog";
 
@@ -34,31 +34,32 @@ test("tiers: 2, 5, 10 kW pick their own package; in-between sizes use the tier b
   assert.equal(ten.panelCount, 19);
   assert.equal(ten.choices.inverter, "std-10k-3p");
   assert.equal(ten.total, 495000);
-  // 2.5 kW → 5 panels (2.75 kWp) → 2 kW tier (4 panels) + 1 panel: ₹10,000 panel + ₹3,000 structure + ₹1,500 BOS,
+  // 2.5 kW → 5 panels (2.75 kWp) → 2 kW tier (4 panels) + 1 panel: ₹10,000 panel + ₹1,500 BOS (5 panels still fit the
+  // 6-panel structure design, so no structure change),
   // and 2.75 / 2.0 = 1.375 > 1.2 → the inverter steps 2 kW → 3 kW (+₹6,000)
   const r = price(cat, sel({ requestedKw: 2.5 }));
   assert.equal(r.packageKey, "std-2kw");
   assert.equal(r.panelCount, 5);
   assert.equal(r.choices.inverter, "std-3k");
-  assert.equal(r.total, 125000 + 10000 + 3000 + 1500 + 6000);
+  assert.equal(r.total, 125000 + 10000 + 1500 + 6000);
 });
 
 // ------------------------------------------------------------------ panel upgrades (DELTA_VS_BASELINE_SKU)
 
-test("Premier 620 Wp × 5 is about +₹7,000 and shows the quantity × rate parts", () => {
+test("Premier 620 Wp × 5 is +₹10,000 and shows the quantity × rate parts", () => {
   const r = price(cat, sel({ choices: { panels: "premier620" } }));
   assert.equal(r.panelCount, 5);
   assert.equal(r.dcKwp, 3.1);
-  assert.equal(r.total - 175000, 7000);
+  assert.equal(r.total - 175000, 10000);
   const l = line(r, "panels");
   assert.equal(l.amount, 5 * 14300 - 6 * 10000);
   assert.deepEqual(l.parts.map((p) => [p.side, p.qty, p.rate]), [["selected", 5, 14300], ["included", 6, 10000]]);
-  assert.equal(line(r, "structure").amount, -3000, "one panel fewer → less steel");
+  assert.equal(line(r, "structure").amount, 0, "5 panels still use the 6-panel structure design");
   assert.equal(r.extraPanels.amount, -1500);
 });
 
-test("Waaree 620 Wp × 5 is about +₹19,000", () => {
-  assert.equal(price(cat, sel({ choices: { panels: "waaree620" } })).total - 175000, 19000);
+test("Waaree 620 Wp × 5 is +₹22,000", () => {
+  assert.equal(price(cat, sel({ choices: { panels: "waaree620" } })).total - 175000, 22000);
 });
 
 test("6 × 620 Wp = 3.72 kWp → inverter auto-steps to 3.6 kW (+₹1,000)", () => {
@@ -81,11 +82,12 @@ test("adding panels moves the system to a bigger tier and the price follows", ()
   assert.equal(eight.kwTier, 4);
   assert.equal(eight.choices.inverter, "std-4k");
   assert.equal(eight.total, 220000);
-  // 7 panels (3.85 kWp) stays on the 3 kW tier: +1 panel × (10,000 + 3,000 + 1,500); 3 kW inverter is too small → 3.6 kW
+  // 7 panels (3.85 kWp) stays on the 3 kW tier: +1 panel (₹10,000 + ₹1,500 BOS); the structure moves to the 10-panel
+  // design (₹30,000 − ₹18,000 = +₹12,000); the 3 kW inverter is too small → 3.6 kW (+₹1,000)
   const seven = price(cat, sel({ panelCount: 7 }));
   assert.equal(seven.kwTier, 3);
   assert.equal(seven.choices.inverter, "std-3.6k");
-  assert.equal(seven.total, 175000 + 14500 + 1000);
+  assert.equal(seven.total, 175000 + 11500 + 12000 + 1000);
 });
 
 test("removing panels makes it cheaper; panel limits are enforced with a warning", () => {
@@ -207,7 +209,7 @@ test("rounding: whole rupees, symmetric for savings, lines add up to the total",
 test("client tampering: price-like fields in the selection are ignored", () => {
   const forged = { ...sel({ choices: { panels: "waaree620" } }), total: 1, basePrice: 1, lines: [], price: 1 } as unknown as Selection;
   const r = price(cat, forged);
-  assert.equal(r.total, 194000);
+  assert.equal(r.total, 197000);
   // unknown option keys fall back to the package default
   const junk = price(cat, sel({ choices: { panels: "free-panel", structure: "<script>" } }));
   assert.equal(junk.total, 175000);
@@ -239,7 +241,7 @@ test("fixed kit: locked slots ignore the customer's choices; site-dependent slot
   assert.equal(r.choices.panels, "reliance720");
   assert.equal(r.choices.inverter, "reliance-3.6k");
   assert.equal(line(r, "panels").locked, true);
-  assert.equal(r.total, 190000 + 5 * 2500);
+  assert.equal(r.total, 190000 + (33000 - 18000), "high-rise 6-panel design instead of low-rise");
   // kit options are hidden in configurable packages
   assert.equal(price(cat, sel()).optionStatus.panels.reliance720, "HIDDEN");
 });
@@ -333,4 +335,52 @@ test("recommendation: tin shed, 2 floors, 400 units, walkway → sized and expla
 test("determinism: same input, same output", () => {
   const s = sel({ requestedKw: 4.2, floors: 3, roofType: "RCC", choices: { panels: "premier620", walkway: "walkway" } });
   assert.deepEqual(price(cat, s), price(cat, s));
+});
+
+// ------------------------------------------------------------------ structure designs (panel-count bands)
+
+test("structure: one design up to 6 panels, the 10-panel design from 7 to 10, per structure type", () => {
+  const costs = [4, 5, 6, 7, 8, 9, 10, 11].map((n) => price(cat, sel({ panelCount: n })).structure!.cost);
+  assert.deepEqual(costs, [18000, 18000, 18000, 30000, 30000, 30000, 30000, 42000]);
+  const seven = price(cat, sel({ panelCount: 7 }));
+  assert.equal(seven.structure!.maxPanels, 10);
+  assert.equal(seven.structure!.spare, 3);
+  assert.equal(seven.structure!.tiers, 2, "double tier by default for 7–10");
+  assert.equal(line(seven, "structure").amount, 30000 - 18000);
+  assert.ok(seven.warnings.some((w) => w.code === "STRUCTURE_BAND" && w.vars?.max === 10));
+  // high-rise has its own bands
+  const hr = price(cat, sel({ panelCount: 7, choices: { structure: "highrise" } }));
+  assert.equal(hr.structure!.cost, 55000);
+  assert.equal(line(hr, "structure").amount, 55000 - 18000);
+});
+
+test("structure: single tier can be chosen where a design exists; otherwise the default is kept", () => {
+  const single = price(cat, sel({ panelCount: 8, structureTiers: 1 }));
+  assert.equal(single.structure!.tiers, 1);
+  assert.equal(single.structure!.cost, 31000);
+  assert.ok(price(cat, sel({ panelCount: 8 })).structure!.alternatives.some((a) => a.tiers === 1));
+  assert.equal(price(cat, sel({ panelCount: 12, structureTiers: 1 })).structure!.tiers, 2, "no single-tier design for 11–14");
+});
+
+test("structure: base packages are unchanged at their baseline panel count", () => {
+  for (const kw of [1, 2, 3, 4, 5, 6, 7, 8, 10]) {
+    const r = price(cat, sel({ requestedKw: kw }));
+    assert.equal(line(r, "structure").amount, 0, `${kw} kW`);
+  }
+});
+
+test("structure: options without designs keep per-panel pricing; no covering design warns", () => {
+  const tin = price(cat, sel({ roofType: "TIN_SHED", panelCount: 7 }));
+  assert.equal(tin.structure, null);
+  assert.equal(line(tin, "structure").amount, 7 * 2250 - 6 * 3000 + 0, "tin rail per panel vs low-rise 6-panel design");
+  const c = structuredClone(cat);
+  c.structureDesigns = c.structureDesigns!.filter((d) => d.maxPanels <= 10);
+  const big = price(c, sel({ panelCount: 12 }));
+  assert.ok(big.warnings.some((w) => w.code === "STRUCTURE_NO_DESIGN"));
+});
+
+test("structure: design checks find gaps and bad ranges", () => {
+  assert.deepEqual(checkDesigns(cat.structureDesigns!), []);
+  const gap = checkDesigns([{ ...cat.structureDesigns![0] }, { ...cat.structureDesigns![0], key: "x", minPanels: 9, maxPanels: 12 }]);
+  assert.ok(gap.some((g) => g.includes("7–8")));
 });

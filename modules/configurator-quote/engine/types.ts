@@ -171,12 +171,40 @@ export interface EngineSettings {
   sizingStepKw: number;
 }
 
+/** A file attached to a structure design (the .BEN analysis file, a drawing PDF/DWG, a photo…). */
+export interface DesignFile { name: string; key: string; size: number; uploadedAt: string }
+
+/**
+ * One engineered structure for a range of panel counts. The whole structure has one price: a 7-panel
+ * system on low-rise is built (and priced) with the low-rise design for up to 10 panels.
+ */
+export interface StructureDesign {
+  key: string;
+  /** The structure option this design belongs to (e.g. "lowrise", "highrise"). */
+  optionKey: string;
+  minPanels: number;
+  maxPanels: number;
+  /** Rows of panels front to back: 1 = single tier (all panels side by side east–west). */
+  tiers: number;
+  /** Price of the complete structure for this design (GI steel, legs, fixing, fabrication). */
+  cost: number;
+  name: Text2;
+  /** e.g. "1 row × 6, east–west". */
+  layout?: Text2;
+  /** Steel weight of the whole structure (for the facts line), optional. */
+  steelKg?: number;
+  files?: DesignFile[];
+  sort?: number;
+}
+
 export interface Catalog {
   settings: EngineSettings;
   packages: CatalogPackage[];
   slots: CatalogSlot[];
   options: CatalogOption[];
   presets: Preset[];
+  /** Panel-count bands per structure option. Options without designs keep their per-panel terms. */
+  structureDesigns?: StructureDesign[];
 }
 
 /** What the browser is allowed to send. Never a price. */
@@ -200,6 +228,8 @@ export interface Selection {
   inverterMode?: "AUTO" | "MANUAL";
   /** Force a package (fixed kits). Configurable packages are chosen automatically. */
   packageKey?: string | null;
+  /** Preferred number of panel rows for the structure (1 = single tier). Used when two designs cover the count. */
+  structureTiers?: number | null;
   /** Questionnaire answers (used by Recommended / Not needed marks). */
   answers?: Record<string, string | number | boolean | null>;
 }
@@ -273,6 +303,23 @@ export interface PriceResult {
   tax: { gstPct: number; inclusive: number; exclusive: number; gst: number; display: "INCLUSIVE" | "EXCLUSIVE" };
   optionStatus: Record<string, Record<string, OptionStatus>>;
   warnings: Warning[];
+  /** The structure design used (null when the chosen structure is priced per panel). */
+  structure: StructurePick | null;
   /** true when the result can be finalized (no "error" warnings). */
   valid: boolean;
+}
+
+export interface StructurePick {
+  designKey: string;
+  optionKey: string;
+  minPanels: number;
+  maxPanels: number;
+  tiers: number;
+  cost: number;
+  /** The design's capacity is larger than the panel count (e.g. 7 panels on the 10-panel design). */
+  spare: number;
+  /** Panel count at which the next (bigger) design starts, if any. */
+  nextBandFrom: number | null;
+  /** Other designs of the same structure that also fit this panel count (e.g. single vs double tier). */
+  alternatives: { designKey: string; tiers: number; maxPanels: number; cost: number }[];
 }
