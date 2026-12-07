@@ -38,6 +38,42 @@ export function parsePvsyst(text: string, fileName = ""): Parsed<ModuleSpec> | P
   return isInv ? parseOnd(m) : parsePan(m);
 }
 
+const K_B = 8.617333e-5; // eV/K
+
+/**
+ * Voc temperature coefficient (%/°C) from the PVsyst one-diode model in the file, for .PAN files without
+ * muVocSpec (PVsyst then computes it from the model too): Voc is solved at 25 °C and 50 °C with the
+ * photocurrent following muISC, the saturation current following T³·exp(−Eg/(γkT)) and the diode factor
+ * following muGamma.
+ */
+export function vocCoefFromModel(p: { voc: number; isc: number; muIscMa?: number; ncs: number; gamma: number; muGamma?: number; rsh?: number; egEv?: number }): number | undefined {
+  const eg = p.egEv ?? 1.12;
+  const vt = (tC: number) => (K_B * (tC + 273.15)); // kT/q in volts
+  const g = (tC: number) => p.gamma + (p.muGamma ?? 0) * (tC - 25);
+  const rsh = p.rsh && p.rsh > 0 ? p.rsh : Infinity;
+  const a0 = g(25) * p.ncs * vt(25);
+  const i0ref = (p.isc - p.voc / rsh) / Math.expm1(p.voc / a0);
+  if (!(i0ref > 0)) return undefined;
+  const vocAt = (tC: number) => {
+    const T = tC + 273.15, Tr = 298.15;
+    const iph = p.isc + ((p.muIscMa ?? 0) / 1000) * (tC - 25);
+    const i0 = i0ref * (T / Tr) ** 3 * Math.exp((eg / (g(tC) * K_B)) * (1 / Tr - 1 / T));
+    const a = g(tC) * p.ncs * vt(tC);
+    let v = p.voc; // Newton on f(v) = iph − i0·(e^(v/a) − 1) − v/rsh
+    for (let k = 0; k < 50; k++) {
+      const e = Math.exp(v / a);
+      const f = iph - i0 * (e - 1) - v / rsh;
+      const df = -(i0 / a) * e - 1 / rsh;
+      const nv = v - f / df;
+      if (Math.abs(nv - v) < 1e-7) { v = nv; break; }
+      v = nv;
+    }
+    return v;
+  };
+  const coef = ((vocAt(50) - p.voc) / 25 / p.voc) * 100;
+  return Number.isFinite(coef) && coef < -0.1 && coef > -0.5 ? r2(coef, 3) : undefined;
+}
+
 function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
   const missing: string[] = [], guessed: string[] = [];
   const voc = num(m, "Voc"), isc = num(m, "Isc"), vmp = num(m, "Vmp"), imp = num(m, "Imp");
@@ -60,6 +96,15 @@ function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
     maxSystemV: num(m, "VMaxIEC", "VMaxUL"),
     bifacial: bif, ...(bif ? { bifaciality: num(m, "BifacialityFactor") } : {}), dcr: false, source: "pan",
   };
+  if (spec.tkVoc === undefined && voc && isc) {
+    // many PAN files leave out muVocSpec: work it out from the diode model, else from the power coefficient
+    const ncsAll = ncs ?? Math.round(voc / 0.72);
+    const fromModel = num(m, "Gamma") !== undefined
+      ? vocCoefFromModel({ voc, isc, muIscMa: muI, ncs: ncsAll, gamma: num(m, "Gamma")!, muGamma: num(m, "muGamma"), rsh: num(m, "RShunt"), egEv: tech.includes("cdte") ? 1.5 : 1.12 })
+      : undefined;
+    if (fromModel !== undefined) { spec.tkVoc = fromModel; guessed.push(`Voc temperature coefficient (${fromModel} %/°C, calculated from the PVsyst diode model in the file — check the datasheet)`); }
+    else if (muP !== undefined) { spec.tkVoc = r2(muP * 0.85, 3); guessed.push(`Voc temperature coefficient (${spec.tkVoc} %/°C, estimated from the power coefficient — check the datasheet)`); }
+  }
   if (spec.tkPmax === undefined) { spec.tkPmax = -0.35; guessed.push("Power temperature coefficient (−0.35 %/°C)"); }
   if (spec.maxSystemV === undefined) { spec.maxSystemV = 1500; guessed.push("Max system voltage (1500 V)"); }
   spec.maxSeriesFuseA = isc ? (isc > 14 ? 30 : 25) : 25; guessed.push(`Max series fuse (${spec.maxSeriesFuseA} A)`);

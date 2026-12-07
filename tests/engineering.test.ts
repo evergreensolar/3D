@@ -163,6 +163,19 @@ test("PVsyst .PAN and .OND files are read into module / inverter specs", async (
   assert.ok(o.guessed.some((g) => g.startsWith("Start voltage")));
 });
 
+test("PAN without muVocSpec: Voc coefficient from the file's diode model (Waaree BiN-03-700)", async () => {
+  const { parsePvsyst } = await import("@/lib/engineering/pvsyst");
+  const pan = "PVObject_=pvModule\n  PVObject_Commercial=pvCommercial\n    Manufacturer=Waaree\n    Model=BiN-03-700\n    Width=1.303\n    Height=2.384\n  End of PVObject pvCommercial\n  Technol=mtSiMono\n  NCelS=66\n  NCelP=2\n  PNom=700.0\n  BifacialityFactor=0.771\n  Isc=18.310\n  Voc=48.58\n  Imp=17.290\n  Vmp=40.49\n  muISC=7.40\n  muPmpReq=-0.291\n  RShunt=510\n  RSerie=0.166\n  Gamma=1.040\n  muGamma=-0.0003\n  VMaxIEC=1500\nEnd of PVObject pvModule\n";
+  const p = parsePvsyst(pan, "BiN-03-700.PAN");
+  const tk = (p.spec as { tkVoc?: number }).tkVoc!;
+  assert.equal(p.missing.length, 0);
+  assert.ok(tk < -0.22 && tk > -0.27, String(tk)); // TOPCon datasheets: about −0.25 %/°C
+  assert.ok(p.guessed.some((g) => g.startsWith("Voc temperature coefficient")));
+  // no diode model in the file: estimated from the power coefficient
+  const q = parsePvsyst(pan.replace(/  Gamma=.*\n/, ""), "x.PAN");
+  assert.equal((q.spec as { tkVoc?: number }).tkVoc, -0.247);
+});
+
 test("earthing material: 4 mm² Cu (LA 10 mm² Cu) or 19 × 3 GI strip throughout", () => {
   const { groups } = orientationGroups(Array.from({ length: 10 }, () => facing(180, 15)), 0);
   const d = suggestDesign(groups, mod, dual);
