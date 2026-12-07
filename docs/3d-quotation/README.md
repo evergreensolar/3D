@@ -92,24 +92,65 @@ keeps DC/AC within `[dcAcMin, dcAcMax]` (else the smallest that is not undersize
 `threePhaseAboveKw`; roof-area warning (`panels × panelArea × roofAreaFactor` vs the site's roof area);
 min/max kW and panel limits.
 
+### Structure designs (priced by panel-count band)
+
+A mounting structure is engineered as a whole, so structures that have **designs** are priced by design,
+not per panel. Each design covers a band of panel counts for one structure option (low-rise, high-rise, …),
+has a number of tiers, a cost, a layout note and its engineering files (the `.BEN` analysis file, drawings).
+
+| Panels | Low-rise | High-rise | Tiers |
+|---|---|---|---|
+| 1–6 | ₹18,000 | ₹33,000 | single tier (6 panels side by side, east–west) |
+| 7–10 | ₹30,000 (single tier ₹31,000) | ₹55,000 (single tier ₹57,000) | 2 (or 1) |
+| 11–14 | ₹42,000 | ₹77,000 | 2 |
+| 15–20 | ₹60,000 | ₹1,10,000 | 2 |
+| 21–30 | ₹90,000 | ₹1,65,000 | 3 |
+| 31–40 | ₹1,20,000 | ₹2,20,000 | 4 |
+
+*(Seeded placeholder costs — replace them in Prices & rules → Structure designs.)*
+
+- The design used is the smallest band that covers the panel count; where a band has a single-tier and a
+  two-tier design, the selection's `structureTiers` picks one (default: the first by `sort`).
+- The structure line = selected design cost − the baseline option's design cost at the package's included
+  panel count. A 7-panel low-rise system therefore uses the **10-panel design** (+₹12,000 over the 6-panel one).
+- The UI links it all: adding a 7th panel shows a hint before the click ("one more panel needs the 10-panel
+  structure: +₹12,000"), a toast after it, the structure sheet shows the band, spare places, the next band,
+  the tier choice and a price-by-band table; staff also get the design files.
+- The 3D layout follows the tiers (`cols = ceil(panels / tiers)`).
+- Options without designs (tin-shed rail, flush mount) keep their per-panel terms. Gaps between bands are
+  reported by the admin smoke test and priced with a `STRUCTURE_NO_DESIGN` warning.
+- The finalized version stores the design used (`catalogSnapshot.structureDesign`); the PDF prints it and the
+  ERP webhook sends it with links to its files.
+
+**Worked example — 3 kW, 6 → 7 panels (550 Wp, low-rise):** +₹10,000 panel, +₹1,500 installation,
++₹12,000 structure (₹30,000 10-panel design − ₹18,000 6-panel design), +₹1,000 inverter (3.85 kWp → 3.6 kW):
+₹1,75,000 → **₹1,99,500**.
+
 ### Worked examples (all in `tests/cq-engine.test.ts`, seeded prices)
 
 | Selection | Result |
 |---|---|
 | 3 kW, defaults (6 × 550 Wp, RCC low-rise, G+1) | ₹1,75,000 |
-| 3 kW, Premier 620 Wp | auto 5 panels (3.1 kWp): panels 5 × 14,300 − 6 × 10,000 = +₹11,500, structure one panel fewer −₹3,000, installation one panel fewer −₹1,500 → **+₹7,000 = ₹1,82,000** |
+| 3 kW, Premier 620 Wp | auto 5 panels (3.1 kWp): panels 5 × 14,300 − 6 × 10,000 = +₹11,500, installation one panel fewer −₹1,500, structure unchanged (same 6-panel design) → **+₹10,000 = ₹1,85,000** |
 | 3 kW, Premier 620 Wp × 6 | 3.72 kWp → DC/AC above 1.2 on a 3 kW inverter → auto-steps to 3.6 kW (+₹1,000) |
-| 3 kW, Waaree 620 Wp | +₹19,000 vs base |
-| 3 kW, high-rise structure (6 panels) | +6 × (5,500 − 3,000) = +₹15,000 |
-| 3 kW, tin-shed rail instead of low-rise | 6 × (2,250 − 3,000) = −₹4,500 |
+| 3 kW, Waaree 620 Wp | +₹22,000 vs base |
+| 3 kW, high-rise structure (6 panels) | ₹33,000 − ₹18,000 (6-panel designs) = +₹15,000 |
+| 3 kW, 7 panels | 10-panel structure design: ₹1,99,500 (see above) |
+| 3 kW, tin-shed rail instead of low-rise | 6 × 2,250 − ₹18,000 = −₹4,500 |
 | One extra floor | +₹13,200 building work + 4 m × (₹200 DC + ₹250 AC) cable = +₹15,000 |
-| 2.5 kW request | 5 panels, 2.75 kWp → 2 kW tier + 1 extra panel, inverter steps 2 → 3 kW (+₹6,000): ₹1,45,500 |
+| 2.5 kW request | 5 panels, 2.75 kWp → 2 kW tier + 1 extra panel, inverter steps 2 → 3 kW (+₹6,000), structure unchanged: ₹1,42,500 |
 
 ## Common changes
 
 **Change a price** — `/team/quotes/admin` → *Options & prices* (or *Packages & kW tiers*), edit the rate,
 Save. Or *Export CSV*, edit in Excel, *Import CSV*. New prices apply to new pricing immediately; quotes keep
 their stored versions and finalized quotes never change.
+
+**Structure designs and .BEN files** — *Prices & rules* → *Structure designs*. Each structure option has
+a table of bands: edit panels from/to, tiers and cost inline and Save, or *Edit all (JSON)* for names and
+layout notes. *Upload* attaches a file (any type, ≤ 25 MB — the `.BEN` analysis file, PDF drawings) to that
+design (*Upload .BEN / drawing*); staff see the files on the structure sheet and in the ERP payload. Add a design for a new band with
+*+ Add design* (key, option, panels from/to, tiers, cost). Saving checks for gaps between bands.
 
 **Add an option** — *Options & prices* → *+ Add*, e.g.
 

@@ -80,6 +80,8 @@ No other table holds data that depends on these (the back-relations are virtual 
 | Subsidy | `engine.subsidy` | PM Surya Ghar: ₹30,000/kW up to 2 kW, ₹18,000/kW for the 3rd kW, cap ₹78,000, DCR panels only — verify current scheme |
 | Savings | `engine.savings` | 4.0 units/kWp/day, ₹7.5/unit |
 | EMI | `engine.emi` | 9.5 %, 60 months, 10 % down |
+| Structure design costs | Prices & rules → Structure designs | Placeholders: low-rise ₹18,000 (1–6 panels), ₹30,000 (7–10), … high-rise ₹33,000, ₹55,000, … — replace with costed designs |
+| Structure design files | Structure designs → Upload | None — upload the low-rise and high-rise `.BEN` files per band |
 | ERP material codes | option `erpMaterials` | Placeholders |
 | Copper earthing, ESE LA prices | options | Placeholders |
 | Reliance kit | package `reliance-kit-3.6` | ₹1,90,000, 5 × 720 Wp, locked panels/inverter/ACDB |

@@ -15,6 +15,7 @@ server prices the `selection` itself. Errors are `{ "error": "…", "code"?: "�
   "phase": 1,                       // 1 | 3 (supply)
   "roofAreaM2": 40,                 // optional, for the roof-area warning
   "choices": { "panels": "premier620", "structure": "highrise" },   // slotKey → optionKey
+  "structureTiers": null,           // optional: prefer the single-tier (1) or two-tier (2) design of the band
   "inverterMode": "AUTO",           // AUTO (sized from DC kWp) | MANUAL (keep choices.inverter)
   "packageKey": null,               // a FIXED_KIT package key, or null for the configurable tiers
   "answers": { "roofType": "RCC" }  // guided-assistant answers (optional)
@@ -28,7 +29,9 @@ The **priced result** (`result`) returned by price/save contains: `packageKey`, 
 `panelCount`, `panelWp`, `floors`, `cableM`, `choices`, `inverter` (pick, DC/AC ratio, auto?), `basePrice`,
 `lines[]` (slotKey, optionKey, baselineOptionKey, amount, `parts[]` = quantity × rate breakdown),
 `extraPanels`, `discount`, `total`, `tax` (gstPct, inclusive, exclusive, gst), `optionStatus`
-(slot → option → AVAILABLE | RECOMMENDED | NOT_NEEDED | INCOMPATIBLE | HIDDEN), `warnings[]`, `valid`.
+(slot → option → AVAILABLE | RECOMMENDED | NOT_NEEDED | INCOMPATIBLE | HIDDEN), `warnings[]`, `valid`,
+and `structure` (null for structures priced per panel): `{ designKey, optionKey, minPanels, maxPanels, tiers,
+cost, spare, nextBandFrom, alternatives[] }` — the design used for the panel count.
 `finance` adds subsidy, net, monthly units/savings, payback and EMI.
 
 ## Staff API (session cookie, same-origin)
@@ -56,12 +59,15 @@ Discounts above the role's `discountLimitPct` return 403 `DISCOUNT_LIMIT`.
 
 | Method & path | Notes |
 |---|---|
-| `GET /api/cq/admin/{packages\|slots\|options\|rules\|brands}` | `{ items }` |
+| `GET /api/cq/admin/{packages\|slots\|options\|rules\|brands}` | `{ items }`. Structure designs are rules of type `STRUCTURE_DESIGN` (`data`: optionKey, minPanels, maxPanels, tiers, cost, name, layout, files) |
 | `POST /api/cq/admin/{entity}` | Upsert one row (by key). Returns `{ ok, warning? }` — the warning appears if a package no longer prices |
 | `DELETE /api/cq/admin/{entity}?key=…[&slotKey=…\|&type=…]` | Deactivates (never deletes) |
 | `GET/POST /api/cq/admin/settings` | Whole settings object (validated) |
 | `GET /api/cq/admin/{packages\|options}?format=csv` | CSV export (UTF-8 with BOM, opens in Excel) |
 | `POST /api/cq/admin/{packages\|options}?format=csv` | CSV import, body = the CSV text. `{ ok, saved, errors[] }` |
+| `POST /api/cq/structure-files?design=…&name=…` | Attach a file to a structure design; raw body (`application/octet-stream`), ≤ 25 MB |
+| `DELETE /api/cq/structure-files?design=…&key=…` | Remove a file |
+| `GET /api/cq/structure-files?design=…&key=…` | Download (any staff member with the module; not customers) |
 
 ## Customer API (link token + OTP cookie)
 
@@ -131,6 +137,9 @@ Example (numbers illustrative, seeded prices):
   "version": {
     "number": 3, "finalizedAt": "…", "packageKey": "std-3kw", "packageType": "CONFIGURABLE",
     "dcKwp": 3.1, "kwTier": 3, "panelCount": 5, "panelWp": 620, "floors": 1, "cableM": 30,
+    "structure": { "designKey": "lowrise-6p-1t", "optionKey": "lowrise", "name": "Low-rise structure for up to 6 panels (single tier)",
+                   "panelsFrom": 1, "panelsUpTo": 6, "tiers": 1, "cost": 18000,
+                   "files": [ { "name": "lowrise-6-panel.ben", "url": "https://…/api/cq/structure-files?design=…&key=…" } ] },
     "components": [ { "slotKey": "panels", "optionKey": "premier620", "name": "Premier Energies 620 Wp (DCR)", "amount": 11500 } ],
     "price": { "basePrice": 175000, "extraPanels": -1500, "discount": 0, "discountReason": null,
                "totalInclGst": 182000, "totalExclGst": 167126, "gst": 14874, "gstPct": 8.9,
@@ -143,4 +152,5 @@ Example (numbers illustrative, seeded prices):
 ```
 
 The BOM comes from the finalized version's own catalogue snapshot, so later price or material edits do not
-change an order already sent. Material codes are configured per option (`erpMaterials`).
+change an order already sent. Material codes are configured per option (`erpMaterials`). `structure` is the
+design used (null when the structure is priced per panel); its file URLs need a staff login.
