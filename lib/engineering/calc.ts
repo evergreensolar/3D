@@ -9,6 +9,7 @@
 //   • voltage drop ≤ 1.5 % DC and ≤ 1.5 % AC (cable losses stay inside the 8 % general loss allowance).
 import { irradianceTable, panelPoa, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
 import { bifacialResult } from "./bifacial";
+import { diodePoint, moduleLosses } from "./module-model";
 import { compassPoint } from "@/lib/scene/sun";
 import { cellTemp, fmtHour, moduleV, mpptVoltage, nominalDcV, thermal, DEFAULT_NOCT } from "./sim";
 import type {
@@ -75,11 +76,13 @@ export function orientationGroups(normals: [number, number, number][], northOffs
 
 export function stringLimits(m: ModuleSpec, inv: InverterSpec, site = WB_SITE) {
   const cold = site.minC, hot = site.maxAmbC + CELL_RISE;
+  // the Voc limit always uses the datasheet coefficient (what inspectors check against)
   const vocCold = m.voc * (1 + (m.tkVoc / 100) * (cold - 25));
-  // Vmp moves with temperature roughly like Pmax minus the small current gain.
+  // Vmp moves with temperature roughly like Pmax minus the small current gain; a PAN diode model gives it directly
   const tkVmp = m.tkPmax - m.tkIsc;
-  const vmpHot = m.vmp * (1 + (tkVmp / 100) * (hot - 25));
-  const vmpCold = m.vmp * (1 + (tkVmp / 100) * (cold - 25));
+  const dHot = m.diode ? diodePoint(m, hot, 1000) : null, dCold = m.diode ? diodePoint(m, cold, 1000) : null;
+  const vmpHot = dHot?.vmp ?? m.vmp * (1 + (tkVmp / 100) * (hot - 25));
+  const vmpCold = dCold?.vmp ?? m.vmp * (1 + (tkVmp / 100) * (cold - 25));
   const maxV = Math.min(inv.maxDcV, m.maxSystemV);
   const nMax = Math.max(0, Math.floor((maxV * 0.98) / vocCold)); // 2 % margin
   const nMppt = Math.max(0, Math.floor(inv.mpptMaxV / vmpCold));
@@ -437,6 +440,16 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { label: "DC cable (at full sun)", pct: dcDrop(dcMm2), note: `${d.dcRunM} m of ${dcMm2} mm²` },
     { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm² ${acMetal}` },
   ];
+  // module behaviour from its datasheet / PAN file: glass reflection, weak-light efficiency, power tolerance
+  const wired = Object.values(groupCount).some((n) => n > 0);
+  const ml = moduleLosses(m, d.groups.map((g) => ({ ...g, count: wired ? groupCount[g.id] ?? 0 : g.count })), ctx);
+  losses.splice(1, 0,
+    { label: "Reflection at the glass (incidence angle, IAM)", pct: ml.iamPct, note: ml.iamSource === "pan" ? `Module's own IAM profile from its PAN file${m.frontSurface ? ` (${m.frontSurface})` : ""}` : "Typical glass (ASHRAE b0 = 0.05) — import the PAN file for the module's own profile" },
+    { label: "Low light (efficiency in weak sun)", pct: ml.lowLightPct, note: ml.lowLightSource === "pan" ? `Module's measured efficiency at 200–800 W/m² (${m.lowLight!.map(([g, v]) => `${g}: ${v > 0 ? "+" : ""}${v} %`).join(", ")})` : ml.lowLightSource === "diode" ? "From the module's PVsyst diode model" : "Typical crystalline module — import the PAN file for the module's own data" },
+  );
+  if (ml.qualityPct) losses.splice(3, 0, { label: "Module quality (power tolerance)", pct: ml.qualityPct, note: `Tolerance ${m.tolLowPct ?? 0} / +${m.tolUpPct} % — modules are sorted, so they deliver a little above the label on average (gain)` });
+  if (m.diode) add("ok", "Module electrical model", `Panel voltages through the day use the module's PVsyst one-diode model (Rs ${m.diode.rs} Ω, Rsh ${m.diode.rsh} Ω, γ ${m.diode.gamma}) — Vmp ${L.vmpHot.toFixed(1)} V on hot afternoons, ${L.vmpCold.toFixed(1)} V on cold mornings.`);
+
   const ss = ctx.stringShade !== undefined ? ctx.stringShade : d.stringShade ?? null;
   if (ss) {
     losses.unshift(
@@ -497,6 +510,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     losses, mismatchPct: totMis, clippingPct: clip, voltageLossPct: totVolt, stringRange: { min: L.nMin, rec: nRec, max: Math.min(L.nMax, L.nMppt || L.nMax) }, thermal: th, inverters, cables, cableOptions, protection, earthing, bom, score,
     stringShade: ss,
     bifacial: bif,
+    moduleLoss: ml,
   };
 }
 
@@ -510,7 +524,10 @@ export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, in
   const thermalK = r.thermal ? (1 - r.thermal.annualLossPct / 100) / (1 - r.thermal.modelLossPct / 100) : 1;
   // the estimate holds shade panel by panel; series wiring adds the string effect
   const shadeK = (1 - (r.stringShade?.extraPct ?? 0) / 100) * (1 + (r.bifacial?.gainPct ?? 0) / 100);
-  const k = (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
+  // reflection, weak-light and tolerance are not in the estimate at all (older saved results lack them)
+  const ml = r.moduleLoss;
+  const modK = ml ? (1 - ml.iamPct / 100) * (1 - ml.lowLightPct / 100) * (1 - ml.qualityPct / 100) : 1;
+  const k = modK * (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
   return { base, adjusted: base * k };
 }
 

@@ -152,10 +152,17 @@ export function EngineeringEditor(p: {
             </div>
           </div>
           <dl className="mt-3 grid grid-cols-3 gap-2 text-xs sm:grid-cols-6">
-            {[["Voc", `${d.module.voc} V`], ["Vmp", `${d.module.vmp} V`], ["Isc", `${d.module.isc} A`], ["Imp", `${d.module.imp} A`], ["Voc coeff", `${d.module.tkVoc} %/°C`], ["Size", `${d.module.lengthMm}×${d.module.widthMm}`]].map(([k, v]) => (
+            {[["Voc", `${d.module.voc} V`], ["Vmp", `${d.module.vmp} V`], ["Isc", `${d.module.isc} A`], ["Imp", `${d.module.imp} A`], ["Voc coeff", `${d.module.tkVoc} %/°C`], ["Size", `${d.module.lengthMm}×${d.module.widthMm}${d.module.depthMm ? `×${d.module.depthMm}` : ""}`],
+              ["Pmax coeff", `${d.module.tkPmax} %/°C`], ["Efficiency", `${((d.module.wp / (d.module.lengthMm * d.module.widthMm)) * 1e5).toFixed(1)} %`], ["Weight", `${d.module.weightKg} kg`],
+              ...(d.module.tolUpPct !== undefined ? [["Tolerance", `${d.module.tolLowPct ?? 0}/+${d.module.tolUpPct} %`]] : []),
+              ...(d.module.nDiodes ? [["Bypass diodes", String(d.module.nDiodes)]] : []),
+              ...(d.module.bifacial ? [["Bifaciality", `${Math.round((d.module.bifaciality ?? 0.7) * 100)} %`]] : [])].map(([k, v]) => (
               <div key={k} className="rounded-lg bg-slate-50 px-2.5 py-2"><dt className="text-[10.5px] text-muted">{k}</dt><dd className="font-semibold tabular-nums text-ink">{v}</dd></div>
             ))}
           </dl>
+          {d.module.source === "pan" && (d.module.iam || d.module.lowLight || d.module.diode) && (
+            <p className="mt-2 text-[11px] text-muted">From the PVsyst file: {[d.module.iam && "own IAM profile", d.module.lowLight && "measured low-light efficiency", d.module.diode && "one-diode model for string voltages", d.module.dataSource && `tested by ${d.module.dataSource}`].filter(Boolean).join(" · ")}.</p>
+          )}
           {p.modelPanel && (sizeFit.ok ? (
             sizeFit.glass
               ? <p className="mt-3 rounded-xl bg-money-50 p-2.5 text-xs text-money-600">✓ Matches the design: the 3D model&apos;s panels measure {p.modelPanel.longMm} × {p.modelPanel.shortMm} mm on the glass ({-sizeFit.dLong} / {-sizeFit.dShort} mm less, the frame) — the module is {Math.max(d.module.lengthMm, d.module.widthMm)} × {Math.min(d.module.lengthMm, d.module.widthMm)} mm with its frame.</p>

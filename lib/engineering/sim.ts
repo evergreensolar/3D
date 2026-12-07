@@ -3,6 +3,7 @@
 //  • string voltage through the day vs the inverter's start and MPPT window → energy lost to
 //    late start-up / early shut-down and to running outside the MPPT range (short or long strings).
 import { PROFILE_HOURS, siteClimate } from "@/lib/energy/model";
+import { diodePoint } from "./module-model";
 import type { InverterSpec, ModuleSpec, MpptInput } from "./types";
 
 const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -23,6 +24,9 @@ export function cellTemp(ambC: number, poa: number, noct = DEFAULT_NOCT, flush =
 const tkVmp = (m: ModuleSpec) => m.tkPmax - m.tkIsc;
 /** Module Vmp / Voc at a cell temperature and irradiance (log irradiance dependence). */
 export function moduleV(m: ModuleSpec, cellC: number, poa: number) {
+  // with a PAN file's one-diode model the voltages come from the model itself
+  const dp = m.diode ? diodePoint(m, cellC, Math.max(poa, 20)) : null;
+  if (dp) return { vmp: dp.vmp, voc: dp.voc };
   const g = Math.max(poa, 20) / 1000;
   return {
     vmp: m.vmp * (1 + (tkVmp(m) / 100) * (cellC - 25)) * (1 + 0.04 * Math.log(g)),

@@ -331,3 +331,26 @@ test("bifacial rear gain: height, roof and mounting", async () => {
   assert.equal(mono.gainPct, 0);
   assert.ok(mono.ifBifacial > 3, "shows what a bifacial module would add");
 });
+
+test("PAN extras: IAM, low light, diode model and tolerance feed the losses", async () => {
+  const { diodePoint, iamAt, moduleLosses, relEffAt } = await import("@/lib/engineering/module-model");
+  const m = {
+    make: "T", model: "BiN", wp: 700, tech: "Mono bifacial", cells: "132 half-cut", voc: 48.58, isc: 18.31, vmp: 40.49, imp: 17.29,
+    tkVoc: -0.242, tkPmax: -0.291, tkIsc: 0.04, lengthMm: 2384, widthMm: 1303, weightKg: 39, maxSeriesFuseA: 30, maxSystemV: 1500, dcr: false,
+    tolUpPct: 2, iam: [[0, 1], [50, 0.996], [60, 0.983], [70, 0.951], [80, 0.793], [90, 0]] as [number, number][],
+    lowLight: [[800, -0.51], [600, -0.84], [400, -1.07], [200, -1.81]] as [number, number][],
+    diode: { rs: 0.166, rsh: 510, rsh0: 2000, rshExp: 5.5, gamma: 1.04, muGamma: -0.0003, ncs: 66, ncp: 2, muIscMa: 7.4 },
+  };
+  const stc = diodePoint(m, 25, 1000)!;
+  assert.ok(Math.abs(stc.voc - 48.58) < 0.01 && Math.abs(stc.pmp - 700) < 0.1);
+  const hot = diodePoint(m, 70, 1000)!;
+  assert.ok(hot.vmp < 37 && hot.vmp > 33, `hot Vmp ${hot.vmp}`);
+  assert.equal(iamAt(m, 60), 0.983);
+  assert.ok(Math.abs(relEffAt(m, 300) - -1.44) < 0.01);
+  const g = [{ normal: [0, Math.cos(0.17), Math.sin(0.17)] as [number, number, number], tilt: 10, count: 10 }];
+  const l = moduleLosses(m, g, { lat: 22.57, lng: 88.36, northOffsetDeg: 0 });
+  assert.ok(l.iamPct > 0.8 && l.iamPct < 3, `iam ${l.iamPct}`);
+  assert.ok(l.lowLightPct > 0.3 && l.lowLightPct < 2, `low light ${l.lowLightPct}`);
+  assert.equal(l.qualityPct, -0.5);
+  assert.equal(l.iamSource, "pan");
+});

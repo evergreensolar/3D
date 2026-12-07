@@ -18,7 +18,8 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "tkVoc", label: "Voc temp. coeff.", type: "num", unit: "%/°C" }, { k: "tkPmax", label: "Pmax temp. coeff.", type: "num", unit: "%/°C" }, { k: "tkIsc", label: "Isc temp. coeff.", type: "num", unit: "%/°C" },
     { k: "lengthMm", label: "Length", type: "num", unit: "mm" }, { k: "widthMm", label: "Width", type: "num", unit: "mm" }, { k: "weightKg", label: "Weight", type: "num", unit: "kg" },
     { k: "maxSeriesFuseA", label: "Max series fuse", type: "num", unit: "A" }, { k: "maxSystemV", label: "Max system voltage", type: "num", unit: "V" }, { k: "warrantyYears", label: "Power warranty", type: "num", unit: "years" },
-    { k: "noct", label: "NOCT / NMOT", type: "num", unit: "°C" },
+    { k: "noct", label: "NOCT / NMOT", type: "num", unit: "°C" }, { k: "depthMm", label: "Frame depth", type: "num", unit: "mm" },
+    { k: "tolLowPct", label: "Power tolerance −", type: "num", unit: "%" }, { k: "tolUpPct", label: "Power tolerance +", type: "num", unit: "%" },
     { k: "dcr", label: "DCR (domestic content)", type: "bool" }, { k: "bifacial", label: "Bifacial", type: "bool" }, { k: "bifaciality", label: "Bifaciality (rear ÷ front)", type: "num", unit: "e.g. 0.80" },
   ],
   inverter: [
@@ -28,6 +29,28 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "maxIscA", label: "Max Isc / MPPT", type: "num", unit: "A" }, { k: "effPct", label: "Max efficiency", type: "num", unit: "%" }, { k: "maxDcKw", label: "Max PV power", type: "num", unit: "kWp" }, { k: "nomDcV", label: "Nominal DC voltage", type: "num", unit: "V" },
   ],
 };
+
+const PAN_ONLY = ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode"] as const;
+
+/** What the PAN file added beyond the datasheet fields (read-only). */
+function PanExtras({ v }: { v: Partial<ModuleSpec> }) {
+  const rows: [string, string][] = [];
+  if (v.cellLayout || v.cellMm) rows.push(["Cells", [v.cellLayout, v.cellMm && `${v.cellMm[0]} × ${v.cellMm[1]} mm`].filter(Boolean).join(" · ")]);
+  if (v.nDiodes) rows.push(["Bypass diodes", String(v.nDiodes)]);
+  if (v.frontSurface) rows.push(["Front glass", v.frontSurface]);
+  if (v.iam?.length) rows.push(["IAM", v.iam.filter(([a]) => a >= 50 && a < 90).map(([a, f]) => `${a}°: ${f}`).join(", ")]);
+  if (v.lowLight?.length) rows.push(["Low light", v.lowLight.map(([g, x]) => `${g} W/m²: ${x > 0 ? "+" : ""}${x} %`).join(", ")]);
+  if (v.diode) rows.push(["Diode model", `Rs ${v.diode.rs} Ω · Rsh ${v.diode.rsh} Ω${v.diode.rsh0 ? ` (${v.diode.rsh0} Ω at 0 W/m²)` : ""} · γ ${v.diode.gamma}`]);
+  if (v.lidPct !== undefined) rows.push(["LID", `${v.lidPct} %`]);
+  if (v.dataSource) rows.push(["Tested by", v.dataSource]);
+  if (!rows.length) return null;
+  return (
+    <div className="mt-3 rounded-lg bg-energy-50 p-2 text-[11px] text-ink">
+      <p className="mb-1 font-semibold">From the PVsyst file — used in the yield and voltage calculations</p>
+      {rows.map(([k, x]) => <p key={k}><span className="text-muted">{k}:</span> {x}</p>)}
+    </div>
+  );
+}
 
 const BLANK: Record<Kind, Record<string, unknown>> = {
   module: { make: "", model: "", wp: 550, tech: "Mono PERC", cells: "144 half-cut", voc: 49.8, vmp: 41.8, isc: 13.9, imp: 13.1, tkVoc: -0.27, tkPmax: -0.35, tkIsc: 0.048, lengthMm: 2278, widthMm: 1134, weightKg: 27.5, maxSeriesFuseA: 25, maxSystemV: 1500, warrantyYears: 25, dcr: true },
@@ -56,6 +79,8 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
       else spec[f.k] = String(raw ?? "");
     }
     if (typeof edit.v.source === "string") spec.source = edit.v.source;
+    // data only a PAN file gives (IAM, low light, diode model …) is kept as it is
+    for (const k of PAN_ONLY) if (edit.v[k] !== undefined && edit.v[k] !== null && edit.v[k] !== "") spec[k] = edit.v[k];
     const res = edit.id
       ? await fetch(`/api/team/equipment/${edit.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) })
       : await fetch("/api/team/equipment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, spec }) });
@@ -96,6 +121,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                   {kind === "module" && (i.spec as ModuleSpec).dcr && <Chip tone="money">DCR</Chip>}
                   {i.seeded && <Chip>Typical values</Chip>}
                   {(i.spec as { source?: string }).source && <Chip tone="energy">{(i.spec as { source?: string }).source === "pan" ? ".PAN" : ".OND"}</Chip>}
+                  {kind === "module" && (i.spec as ModuleSpec).diode && <Chip tone="energy">Diode model · IAM</Chip>}
                 </div>
                 <div className="truncate text-xs text-muted">{sub(i)}</div>
               </div>
@@ -131,6 +157,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                 </div>
               ))}
             </div>
+            {kind === "module" && <PanExtras v={edit.v as Partial<ModuleSpec>} />}
             <div className="mt-4 flex gap-2">
               <button className="btn-primary flex-1" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
               <button className="btn-ghost" onClick={() => { setEdit(null); setCheck(null); }}>Cancel</button>

@@ -112,6 +112,27 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     ["Site temperatures", `${d.site.minC} °C coldest · ${d.site.maxAmbC} °C hottest`, `Module Voc at ${d.site.minC} °C = ${L.vocCold.toFixed(1)} V; Vmp at ${L.cellHotC.toFixed(0)} °C cell = ${L.vmpHot.toFixed(1)} V. Allowed string length ${L.nMin}–${L.nMax} modules.`],
   ], { title: tA });
 
+  // full module datasheet: everything known about the module (a PVsyst .PAN file gives the most)
+  {
+    const areaM2 = (m.lengthMm * m.widthMm) / 1e6;
+    const rows: string[][] = [
+      ["Dimensions", `${m.lengthMm} × ${m.widthMm}${m.depthMm ? ` × ${m.depthMm}` : ""} mm · ${areaM2.toFixed(2)} m²`, `Weight ${m.weightKg} kg (${(m.weightKg / areaM2).toFixed(1)} kg/m² on the roof, structure extra)`],
+      ["Efficiency", `${((m.wp / (areaM2 * 1000)) * 100).toFixed(1)} %`, `${m.wp} Wp at STC (1000 W/m², 25 °C)${m.tolUpPct !== undefined ? ` · power tolerance ${m.tolLowPct ?? 0} / +${m.tolUpPct} %` : ""}`],
+      ["Cells", `${m.cells || "—"}${m.cellLayout ? ` · ${m.cellLayout}` : ""}`, `${m.cellMm ? `Cell ${m.cellMm[0]} × ${m.cellMm[1]} mm · ` : ""}${m.nDiodes ? `${m.nDiodes} bypass diodes` : ""}${m.frontSurface ? ` · ${m.frontSurface}` : ""}`],
+      ["Temperature coefficients", `Pmax ${m.tkPmax} · Voc ${m.tkVoc} · Isc ${m.tkIsc} %/°C`, `NOCT ${m.noct ?? 45} °C${m.noct ? "" : " (typical)"}`],
+      ["Limits", `${m.maxSystemV} V system · ${m.maxSeriesFuseA} A fuse`, m.warrantyYears ? `${m.warrantyYears}-year power warranty` : ""],
+    ];
+    if (m.bifacial) rows.push(["Bifacial", `Bifaciality ${Math.round((m.bifaciality ?? 0.7) * 100)} %`, "Rear side adds power when raised above a bright roof"]);
+    if (m.iam?.length) rows.push(["Incidence angle (IAM)", m.iam.filter(([a]) => a >= 50 && a < 90).map(([a, f]) => `${a}° ${f}`).join(" · "), "Share of light through the glass when the sun is low on the panel"]);
+    const ll = m.lowLight?.length ? m.lowLight : null;
+    if (ll) rows.push(["Low-light efficiency", ll.map(([g, x]) => `${g} W/m² ${x > 0 ? "+" : ""}${x} %`).join(" · "), "Efficiency against STC in weak sun (mornings, evenings, cloud)"]);
+    if (m.diode) rows.push(["Electrical model (PVsyst)", `Rs ${m.diode.rs} Ω · Rsh ${m.diode.rsh} Ω · γ ${m.diode.gamma}`, `${m.diode.rsh0 ? `Rsh ${m.diode.rsh0} Ω at 0 W/m² (exp. ${m.diode.rshExp}) · ` : ""}used for the string voltages through the day`]);
+    if (m.lidPct !== undefined) rows.push(["LID", `${m.lidPct} %`, "Light-induced degradation in the first weeks"]);
+    if (m.dataSource) rows.push(["Tested by", m.dataSource, m.source === "pan" ? "Data from the manufacturer's PVsyst .PAN file" : ""]);
+    h2("Module datasheet", tA);
+    table([{ h: "", w: 120 }, { h: "Value", w: 190 }, { h: "Note", w: 210 }], rows, { title: tA });
+  }
+
   h2("Strings on each MPPT", tA);
   const used = r.mppts.filter((x) => x.strings > 0);
   table([
@@ -134,7 +155,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   table([{ h: "Loss", w: 170 }, { h: "%", w: 50, align: "right" }, { h: "Why", w: 280 }], r.losses.map((l) => [l.label, f1(l.pct), l.note]), { title: tA });
   if (yld) {
     doc.font("Helvetica").fontSize(9).fill(C.INK).text(T(`Expected generation after these losses: about ${n0(yld.adjusted)} units (kWh) a year`), 40, doc.y, { width: W(), continued: true })
-      .fill(C.MUTED).text(T(`  (${n0(yld.base)} before mismatch and clipping${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`));
+      .fill(C.MUTED).text(T(`  (${n0(yld.base)} before glass reflection, low light, mismatch and clipping${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`));
     doc.moveDown(0.6);
   }
 

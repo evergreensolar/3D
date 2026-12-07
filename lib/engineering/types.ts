@@ -26,6 +26,27 @@ export interface ModuleSpec {
   source?: string; // "pan" when imported from a PVsyst .PAN file
   warrantyYears?: number;
   note?: string;
+  // ---- from a PVsyst .PAN file (all optional; hand-entered modules use typical behaviour)
+  depthMm?: number;
+  /** Power tolerance (% of Wp): e.g. 0 / +2. */
+  tolLowPct?: number;
+  tolUpPct?: number;
+  /** Cell layout, e.g. "Twin half cells", and cell size (mm). */
+  cellLayout?: string;
+  cellMm?: [number, number];
+  /** Bypass diodes per module. */
+  nDiodes?: number;
+  frontSurface?: string;
+  /** Who tested the module for the PAN file (e.g. a test house). */
+  dataSource?: string;
+  /** Light-induced degradation (%), when the file states it. */
+  lidPct?: number;
+  /** Incidence angle modifier: [angle °, factor] points. */
+  iam?: [number, number][];
+  /** Efficiency at low irradiance relative to STC (%): [W/m², %] e.g. [[200, -1.81], [400, -1.07] …]. */
+  lowLight?: [number, number][];
+  /** PVsyst one-diode model. */
+  diode?: { rs: number; rsh: number; rsh0?: number; rshExp?: number; gamma: number; muGamma?: number; ncs: number; ncp?: number; muIscMa?: number };
 }
 
 export interface InverterSpec {
@@ -150,4 +171,6 @@ export interface EngineeringResult {
   stringShade: import("./stringshade").StringShade | null;
   /** Rear-side gain of a bifacial module (and what a bifacial one would give, for monofacial). */
   bifacial: import("./bifacial").BifacialResult;
+  /** IAM, low-light and power-tolerance effect of the chosen module over the year. */
+  moduleLoss?: import("./module-model").ModuleLosses;
 }

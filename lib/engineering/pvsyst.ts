@@ -31,11 +31,27 @@ const num = (m: Map<string, string>, ...keys: string[]) => {
 const str = (m: Map<string, string>, ...keys: string[]) => { for (const k of keys) { const v = m.get(k.toLowerCase()); if (v) return v.replace(/^"|"$/g, ""); } return undefined; };
 const r2 = (x: number, d = 2) => +x.toFixed(d);
 
+/** "Point_n=a,b" lines of one block (e.g. the IAM profile), in order. */
+function blockPoints(text: string, start: RegExp, end: RegExp): [number, number][] {
+  const lines = text.split(/\r?\n/);
+  const i = lines.findIndex((l) => start.test(l));
+  if (i < 0) return [];
+  const out: [number, number][] = [];
+  for (let k = i + 1; k < lines.length && !end.test(lines[k]); k++) {
+    const mm = lines[k].trim().match(/^Point_\d+=\s*([-\d.]+)\s*,\s*([-\d.]+)/i);
+    if (mm) out.push([Number(mm[1]), Number(mm[2])]);
+  }
+  return out.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b));
+}
+
+const LAYOUT: Record<string, string> = { sltwinhalfcells: "Twin half cells", slhalfcells: "Half cells", slfullcells: "Full cells", slshingled: "Shingled cells", slthirdcells: "Third cells", slquartercells: "Quarter cells" };
+const SURFACE: Record<string, string> = { fsarcoating: "AR-coated glass", fsnormal: "Normal glass", fstextured: "Textured glass", fsmicrotextured: "Micro-textured glass" };
+
 export function parsePvsyst(text: string, fileName = ""): Parsed<ModuleSpec> | Parsed<InverterSpec> {
   const m = readKeys(text);
   const obj = (str(m, "PVObject_") ?? "").toLowerCase();
   const isInv = obj.includes("inverter") || /\.ond$/i.test(fileName) || m.has("pnomconv");
-  return isInv ? parseOnd(m) : parsePan(m);
+  return isInv ? parseOnd(m) : parsePan(m, text);
 }
 
 const K_B = 8.617333e-5; // eV/K
@@ -74,7 +90,7 @@ export function vocCoefFromModel(p: { voc: number; isc: number; muIscMa?: number
   return Number.isFinite(coef) && coef < -0.1 && coef > -0.5 ? r2(coef, 3) : undefined;
 }
 
-function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
+function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   const missing: string[] = [], guessed: string[] = [];
   const voc = num(m, "Voc"), isc = num(m, "Isc"), vmp = num(m, "Vmp"), imp = num(m, "Imp");
   const muI = num(m, "muISC"), muV = num(m, "muVocSpec"), muP = num(m, "muPmpReq");
@@ -96,6 +112,29 @@ function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
     maxSystemV: num(m, "VMaxIEC", "VMaxUL"),
     bifacial: bif, ...(bif ? { bifaciality: num(m, "BifacialityFactor") } : {}), dcr: false, source: "pan",
   };
+  // ---- everything else the file says, used by the yield model and shown in the report
+  const mm = (k: string) => { const v = num(m, k); return v !== undefined ? Math.round(v < 10 ? v * 1000 : v) : undefined; };
+  const extra: Partial<ModuleSpec> = {
+    depthMm: mm("Depth"),
+    tolLowPct: num(m, "PNomTolLow") !== undefined ? -Math.abs(num(m, "PNomTolLow")!) : undefined,
+    tolUpPct: num(m, "PNomTolUp"),
+    cellLayout: LAYOUT[(str(m, "SubModuleLayout") ?? "").toLowerCase()] ?? undefined,
+    cellMm: num(m, "CellWidth") && num(m, "CellHeight") ? [mm("CellWidth")!, mm("CellHeight")!] : undefined,
+    nDiodes: num(m, "NDiode"),
+    frontSurface: SURFACE[(str(m, "FrontSurface") ?? "").toLowerCase()] ?? undefined,
+    dataSource: str(m, "DataSource"),
+    lidPct: num(m, "LIDLoss"),
+  };
+  const iam = blockPoints(text, /PVObject_IAM|IAMProfile=/i, /End of (TCubicProfile|PVObject pvIAM)/i).filter(([a, f]) => a >= 0 && a <= 90 && f >= 0 && f <= 1.2);
+  if (iam.length >= 3) extra.iam = iam;
+  const ll = ([800, 600, 400, 200] as const).map((g) => [g, num(m, `RelEffic${g}`)] as [number, number | undefined]).filter((x): x is [number, number] => x[1] !== undefined);
+  if (ll.length) extra.lowLight = ll;
+  const gam = num(m, "Gamma"), rs = num(m, "RSerie"), rsh = num(m, "RShunt");
+  if (gam !== undefined && rs !== undefined && rsh !== undefined && ncs) {
+    extra.diode = { rs, rsh, rsh0: num(m, "Rp_0"), rshExp: num(m, "Rp_Exp"), gamma: gam, muGamma: num(m, "muGamma"), ncs, ncp: ncp ?? 1, muIscMa: muI };
+  }
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") (spec as Record<string, unknown>)[k] = v;
+
   if (spec.tkVoc === undefined && voc && isc) {
     // many PAN files leave out muVocSpec: work it out from the diode model, else from the power coefficient
     const ncsAll = ncs ?? Math.round(voc / 0.72);
