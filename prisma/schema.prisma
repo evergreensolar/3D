@@ -50,6 +50,7 @@ model User {
   comments         Comment[]
   resolvedComments Comment[]        @relation("CommentResolvedBy")
   surveys          SurveyRequest[]  @relation("SurveyEngineer")
+  quotes3d         Quote3D[]        @relation("Quote3DCreatedBy")
 
   @@index([headId])
 }
@@ -121,6 +122,7 @@ model Project {
   notifications Notification[]
   approvals     Approval[]
   surveys       SurveyRequest[]
+  quote3d       Quote3D?
 
   @@index([status])
   @@index([designerId])
@@ -460,8 +462,10 @@ model ErpClient {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  surveys    SurveyRequest[]
-  deliveries ErpDelivery[]
+  surveys         SurveyRequest[]
+  deliveries      ErpDelivery[]
+  quotes3d        Quote3D[]
+  quoteDeliveries Quote3DDelivery[]
 }
 
 enum SurveyStatus {
@@ -659,4 +663,287 @@ model AiRun {
   @@index([surveyId, createdAt])
   @@index([createdAt])
   @@index([provider, createdAt])
+}
+
+// ---------------------------------------------------------------- 3D configurator quotation (modules/configurator-quote)
+// Additive only: no existing table changes (the back-relation fields added to User, Project and ErpClient are
+// Prisma-only and create no columns). Settings live in AppSetting "cq.settings". See docs/3d-quotation/.
+
+/**
+ * Brand / make master with logo and "authorised partner" badge.
+ */
+model ConfiguratorBrand {
+  id                String   @id @default(cuid())
+  key               String   @unique
+  name              String
+  logoUrl           String?  @db.Text
+  authorisedPartner Boolean  @default(false)
+  active            Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+enum ConfiguratorPackageType {
+  CONFIGURABLE
+  FIXED_KIT
+}
+
+/**
+ * Price tier (kW → base price + what the base includes) or a fixed kit.
+ */
+model ConfiguratorPackage {
+  id                 String                  @id @default(cuid())
+  key                String                  @unique
+  type               ConfiguratorPackageType @default(CONFIGURABLE)
+  nameEn             String
+  nameBn             String
+  kwTier             Float
+  basePrice          Int
+  // slotKey → optionKey included in the base price
+  defaults           Json
+  baselinePanelCount Int
+  includedFloors     Int                     @default(1)
+  includedCableM     Float                   @default(25)
+  // ₹ per panel above/below the baseline count (installation and balance of system)
+  extraPanelRate     Int                     @default(0)
+  lockedSlots        Json?
+  erpMaterials       Json?
+  sort               Int                     @default(0)
+  active             Boolean                 @default(true)
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  @@index([active, kwTier])
+}
+
+/**
+ * A component of the system shown as a 3D hotspot (panels, inverter, structure …).
+ */
+model ConfiguratorSlot {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  // PANEL | INVERTER | CHOICE | INFO
+  kind      String
+  nameEn    String
+  nameBn    String
+  descEn    String?  @db.Text
+  descBn    String?  @db.Text
+  modelKey  String
+  badges    Json?
+  coach     Json?
+  sort      Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  options ConfiguratorOption[]
+}
+
+/**
+ * One selectable option of a slot, with its pricing terms, rules and ERP material mapping.
+ */
+model ConfiguratorOption {
+  id           String           @id @default(cuid())
+  slotKey      String
+  slot         ConfiguratorSlot @relation(fields: [slotKey], references: [key], onUpdate: Cascade, onDelete: Cascade)
+  key          String
+  nameEn       String
+  nameBn       String
+  descEn       String?          @db.Text
+  descBn       String?          @db.Text
+  benefitEn    String?          @db.Text
+  benefitBn    String?          @db.Text
+  whyEn        String?          @db.Text
+  whyBn        String?          @db.Text
+  warrantyEn   String?          @db.Text
+  warrantyBn   String?          @db.Text
+  brandKey     String?
+  // panel { wp, areaM2, dcr } · inverter { acKw, phase, family } · structure { kgPerPanel, legsPerPanel, heightFrontM, heightRearM }
+  spec         Json
+  // [{ type: FIXED|PER_PANEL|PER_KW|PER_FLOOR|PER_METRE|DELTA_VS_BASELINE_SKU, rate, label? }]
+  terms        Json
+  rules        Json?
+  erpMaterials Json?
+  coach        Json?
+  imageUrl     String?          @db.Text
+  modelUrl     String?          @db.Text
+  // Optional link to the electrical-design equipment list (datasheet values)
+  equipmentId  String?
+  sort         Int              @default(0)
+  active       Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@unique([slotKey, key])
+}
+
+/**
+ * Admin-editable rules: RECOMMEND (questionnaire → option), PRESET (Good/Better/Best), QUESTION (guided questions).
+ */
+model ConfiguratorRule {
+  id        String   @id @default(cuid())
+  type      String
+  key       String
+  data      Json
+  sort      Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([type, key])
+}
+
+enum Quote3DStatus {
+  DRAFT
+  SHARED
+  CUSTOMER_EDITED
+  FINALIZED
+  CONVERTED_TO_PROJECT
+  EXPIRED
+  CANCELLED
+}
+
+model Quote3D {
+  id            String        @id @default(cuid())
+  code          String        @unique // EQ-2026-0001
+  status        Quote3DStatus @default(DRAFT)
+  // PVERP references (the inquiry/lead, customer and the ERP connection that created it)
+  erpInquiryId  String?
+  erpCustomerId String?
+  erpClientId   String?
+  erpClient     ErpClient?    @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
+
+  customerName       String
+  customerSalutation Salutation @default(NONE)
+  customerMobile     String // E.164
+  customerEmail      String?
+  address            String?    @db.Text
+  latitude           Float?
+  longitude          Float?
+  // "bn" | "en"
+  language           String     @default("bn")
+  // Notes for the survey team: { floors, roofAreaM2, shadowFreeAreaM2, inverterLocation, notes }
+  siteInfo           Json?
+  // Guided questionnaire answers
+  answers            Json?
+
+  currentVersionId String?         @unique
+  currentVersion   Quote3DVersion? @relation("QuoteCurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+
+  // Customer link: looked up by SHA-256 hash; the token itself is kept encrypted so staff can re-share it.
+  shareTokenHash  String?   @unique
+  shareTokenEnc   String?   @db.Text
+  shareExpiresAt  DateTime?
+  sharedAt        DateTime?
+  // Optional per-quote access code (alternative to OTP, behind a setting), bcrypt hash
+  accessCodeHash  String?
+  otpLockedUntil  DateTime?
+  validUntil      DateTime?
+  finalizedAt     DateTime?
+  finalizedBy     String? // "customer" | "user:<id>"
+  projectId       String?   @unique
+  project         Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  viewCount       Int       @default(0)
+  lastViewedAt    DateTime?
+  cancelledReason String?   @db.Text
+
+  createdById String
+  createdBy   User     @relation("Quote3DCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  versions   Quote3DVersion[]  @relation("QuoteVersions")
+  events     Quote3DEvent[]
+  otps       Quote3DOtp[]
+  deliveries Quote3DDelivery[]
+
+  @@index([status, updatedAt])
+  @@index([erpInquiryId])
+  @@index([createdById])
+}
+
+/**
+ * Immutable snapshot of one configuration and its server-computed price.
+ */
+model Quote3DVersion {
+  id              String    @id @default(cuid())
+  quoteId         String
+  quote           Quote3D   @relation("QuoteVersions", fields: [quoteId], references: [id], onDelete: Cascade)
+  versionNo       Int
+  // what was chosen (Selection) and what the server computed from it (PriceResult + finance)
+  selection       Json
+  result          Json
+  // names, terms and texts of the package/options used, so later catalogue edits never change this version
+  catalogSnapshot Json
+  kw              Float
+  panelCount      Int
+  floors          Int
+  totalPrice      Int
+  discount        Int       @default(0)
+  discountReason  String?   @db.Text
+  // SALES | CUSTOMER | SYSTEM
+  createdByType   String
+  createdById     String?
+  note            String?   @db.Text
+  finalizedAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  currentOf Quote3D? @relation("QuoteCurrentVersion")
+
+  @@unique([quoteId, versionNo])
+}
+
+model Quote3DEvent {
+  id        String   @id @default(cuid())
+  quoteId   String
+  quote     Quote3D  @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  // OPENED | OTP_SENT | OTP_VERIFIED | OTP_FAILED | CHANGED | SAVED | SHARED | LINK_REVOKED | FINALIZED | PDF_GENERATED | CONVERTED | CANCELLED …
+  type      String
+  actor     String // "user:<id>" | "customer" | "erp" | "system"
+  meta      Json?
+  ip        String?
+  userAgent String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([quoteId, createdAt])
+  @@index([type, createdAt])
+}
+
+model Quote3DOtp {
+  id         String    @id @default(cuid())
+  quoteId    String
+  quote      Quote3D   @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  mobile     String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  @@index([quoteId, createdAt])
+}
+
+/**
+ * Webhooks to PVERP about quotes (quote.finalized, quote.converted), retried like survey webhooks.
+ */
+model Quote3DDelivery {
+  id           String         @id @default(cuid())
+  eventId      String         @unique
+  event        String
+  erpClientId  String
+  erpClient    ErpClient      @relation(fields: [erpClientId], references: [id], onDelete: Cascade)
+  quoteId      String
+  quote        Quote3D        @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  payload      Json
+  status       DeliveryStatus @default(PENDING)
+  attempts     Int            @default(0)
+  lastStatus   Int?
+  lastResponse String?        @db.Text
+  nextRetryAt  DateTime?      @default(now())
+  deliveredAt  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([status, nextRetryAt])
 }
