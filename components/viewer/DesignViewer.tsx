@@ -303,12 +303,19 @@ export function DesignViewer(p: DesignViewerProps) {
       )}
       {/* controls */}
       <div className="flex max-h-[54vh] flex-col border-t border-slate-100 bg-white lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
-        {p.topBar}
-        <div className="mx-3 mt-3 flex gap-0.5 overflow-x-auto rounded-full bg-slate-100 p-1 [scrollbar-width:none]" role="tablist">
+        <div className="shrink-0">{p.topBar}</div>
+        {p.reportUrl && (
+          <a className="mx-3 mt-2 flex shrink-0 items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold text-brand-600 ring-1 ring-brand-600/20 hover:bg-brand-50" href={p.reportUrl}>
+            <svg viewBox="0 0 20 20" className="h-3.5 w-3.5"><path d="M10 3v9m0 0l-4-4m4 4l4-4M4 15h12" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" /></svg>
+            Download PDF report
+          </a>
+        )}
+        {/* tabs wrap onto a second row instead of running off the side */}
+        <div className="mx-3 mt-2 flex shrink-0 flex-wrap gap-0.5 rounded-2xl bg-slate-100 p-1" role="tablist">
           {([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
             <button
               key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-              className={`flex-1 whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold transition-all duration-300 ${tab === t ? "bg-brand-600 text-white shadow-[0_4px_12px_rgba(15,30,69,0.25)]" : "text-slate-500 hover:text-ink"}`}
+              className={`flex-auto whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold transition-all duration-300 ${tab === t ? "bg-brand-600 text-white shadow-[0_4px_12px_rgba(15,30,69,0.25)]" : "text-slate-500 hover:text-ink"}`}
             >
               {label}
             </button>

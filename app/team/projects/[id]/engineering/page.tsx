@@ -46,7 +46,8 @@ export default async function EngineeringPage({ params, searchParams }: { params
     listEquipment<ModuleSpec>("module"),
     listEquipment<InverterSpec>("inverter"),
   ]);
-  if (!groups.length || !modules.length || !inverters.length) {
+  const hasSaved = !!(version.engineering as unknown as EngineeringDesign | null)?.module;
+  if (!groups.length || (!hasSaved && (!modules.length || !inverters.length))) {
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header(!groups.length ? "No panels were found in this version's 3D model. Tag the panels first, then come back." : "The equipment list is empty. An admin can add modules and inverters in the Library.")}</main>;
   }
 

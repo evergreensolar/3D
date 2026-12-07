@@ -31,14 +31,66 @@ const num = (m: Map<string, string>, ...keys: string[]) => {
 const str = (m: Map<string, string>, ...keys: string[]) => { for (const k of keys) { const v = m.get(k.toLowerCase()); if (v) return v.replace(/^"|"$/g, ""); } return undefined; };
 const r2 = (x: number, d = 2) => +x.toFixed(d);
 
+/** "Point_n=a,b" lines of one block (e.g. the IAM profile), in order. */
+function blockPoints(text: string, start: RegExp, end: RegExp): [number, number][] {
+  const lines = text.split(/\r?\n/);
+  const i = lines.findIndex((l) => start.test(l));
+  if (i < 0) return [];
+  const out: [number, number][] = [];
+  for (let k = i + 1; k < lines.length && !end.test(lines[k]); k++) {
+    const mm = lines[k].trim().match(/^Point_\d+=\s*([-\d.]+)\s*,\s*([-\d.]+)/i);
+    if (mm) out.push([Number(mm[1]), Number(mm[2])]);
+  }
+  return out.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b));
+}
+
+const LAYOUT: Record<string, string> = { sltwinhalfcells: "Twin half cells", slhalfcells: "Half cells", slfullcells: "Full cells", slshingled: "Shingled cells", slthirdcells: "Third cells", slquartercells: "Quarter cells" };
+const SURFACE: Record<string, string> = { fsarcoating: "AR-coated glass", fsnormal: "Normal glass", fstextured: "Textured glass", fsmicrotextured: "Micro-textured glass" };
+
 export function parsePvsyst(text: string, fileName = ""): Parsed<ModuleSpec> | Parsed<InverterSpec> {
   const m = readKeys(text);
   const obj = (str(m, "PVObject_") ?? "").toLowerCase();
   const isInv = obj.includes("inverter") || /\.ond$/i.test(fileName) || m.has("pnomconv");
-  return isInv ? parseOnd(m) : parsePan(m);
+  return isInv ? parseOnd(m) : parsePan(m, text);
 }
 
-function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
+const K_B = 8.617333e-5; // eV/K
+
+/**
+ * Voc temperature coefficient (%/°C) from the PVsyst one-diode model in the file, for .PAN files without
+ * muVocSpec (PVsyst then computes it from the model too): Voc is solved at 25 °C and 50 °C with the
+ * photocurrent following muISC, the saturation current following T³·exp(−Eg/(γkT)) and the diode factor
+ * following muGamma.
+ */
+export function vocCoefFromModel(p: { voc: number; isc: number; muIscMa?: number; ncs: number; gamma: number; muGamma?: number; rsh?: number; egEv?: number }): number | undefined {
+  const eg = p.egEv ?? 1.12;
+  const vt = (tC: number) => (K_B * (tC + 273.15)); // kT/q in volts
+  const g = (tC: number) => p.gamma + (p.muGamma ?? 0) * (tC - 25);
+  const rsh = p.rsh && p.rsh > 0 ? p.rsh : Infinity;
+  const a0 = g(25) * p.ncs * vt(25);
+  const i0ref = (p.isc - p.voc / rsh) / Math.expm1(p.voc / a0);
+  if (!(i0ref > 0)) return undefined;
+  const vocAt = (tC: number) => {
+    const T = tC + 273.15, Tr = 298.15;
+    const iph = p.isc + ((p.muIscMa ?? 0) / 1000) * (tC - 25);
+    const i0 = i0ref * (T / Tr) ** 3 * Math.exp((eg / (g(tC) * K_B)) * (1 / Tr - 1 / T));
+    const a = g(tC) * p.ncs * vt(tC);
+    let v = p.voc; // Newton on f(v) = iph − i0·(e^(v/a) − 1) − v/rsh
+    for (let k = 0; k < 50; k++) {
+      const e = Math.exp(v / a);
+      const f = iph - i0 * (e - 1) - v / rsh;
+      const df = -(i0 / a) * e - 1 / rsh;
+      const nv = v - f / df;
+      if (Math.abs(nv - v) < 1e-7) { v = nv; break; }
+      v = nv;
+    }
+    return v;
+  };
+  const coef = ((vocAt(50) - p.voc) / 25 / p.voc) * 100;
+  return Number.isFinite(coef) && coef < -0.1 && coef > -0.5 ? r2(coef, 3) : undefined;
+}
+
+function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   const missing: string[] = [], guessed: string[] = [];
   const voc = num(m, "Voc"), isc = num(m, "Isc"), vmp = num(m, "Vmp"), imp = num(m, "Imp");
   const muI = num(m, "muISC"), muV = num(m, "muVocSpec"), muP = num(m, "muPmpReq");
@@ -60,6 +112,38 @@ function parsePan(m: Map<string, string>): Parsed<ModuleSpec> {
     maxSystemV: num(m, "VMaxIEC", "VMaxUL"),
     bifacial: bif, ...(bif ? { bifaciality: num(m, "BifacialityFactor") } : {}), dcr: false, source: "pan",
   };
+  // ---- everything else the file says, used by the yield model and shown in the report
+  const mm = (k: string) => { const v = num(m, k); return v !== undefined ? Math.round(v < 10 ? v * 1000 : v) : undefined; };
+  const extra: Partial<ModuleSpec> = {
+    depthMm: mm("Depth"),
+    tolLowPct: num(m, "PNomTolLow") !== undefined ? -Math.abs(num(m, "PNomTolLow")!) : undefined,
+    tolUpPct: num(m, "PNomTolUp"),
+    cellLayout: LAYOUT[(str(m, "SubModuleLayout") ?? "").toLowerCase()] ?? undefined,
+    cellMm: num(m, "CellWidth") && num(m, "CellHeight") ? [mm("CellWidth")!, mm("CellHeight")!] : undefined,
+    nDiodes: num(m, "NDiode"),
+    frontSurface: SURFACE[(str(m, "FrontSurface") ?? "").toLowerCase()] ?? undefined,
+    dataSource: str(m, "DataSource"),
+    lidPct: num(m, "LIDLoss"),
+  };
+  const iam = blockPoints(text, /PVObject_IAM|IAMProfile=/i, /End of (TCubicProfile|PVObject pvIAM)/i).filter(([a, f]) => a >= 0 && a <= 90 && f >= 0 && f <= 1.2);
+  if (iam.length >= 3) extra.iam = iam;
+  const ll = ([800, 600, 400, 200] as const).map((g) => [g, num(m, `RelEffic${g}`)] as [number, number | undefined]).filter((x): x is [number, number] => x[1] !== undefined);
+  if (ll.length) extra.lowLight = ll;
+  const gam = num(m, "Gamma"), rs = num(m, "RSerie"), rsh = num(m, "RShunt");
+  if (gam !== undefined && rs !== undefined && rsh !== undefined && ncs) {
+    extra.diode = { rs, rsh, rsh0: num(m, "Rp_0"), rshExp: num(m, "Rp_Exp"), gamma: gam, muGamma: num(m, "muGamma"), ncs, ncp: ncp ?? 1, muIscMa: muI };
+  }
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") (spec as Record<string, unknown>)[k] = v;
+
+  if (spec.tkVoc === undefined && voc && isc) {
+    // many PAN files leave out muVocSpec: work it out from the diode model, else from the power coefficient
+    const ncsAll = ncs ?? Math.round(voc / 0.72);
+    const fromModel = num(m, "Gamma") !== undefined
+      ? vocCoefFromModel({ voc, isc, muIscMa: muI, ncs: ncsAll, gamma: num(m, "Gamma")!, muGamma: num(m, "muGamma"), rsh: num(m, "RShunt"), egEv: tech.includes("cdte") ? 1.5 : 1.12 })
+      : undefined;
+    if (fromModel !== undefined) { spec.tkVoc = fromModel; guessed.push(`Voc temperature coefficient (${fromModel} %/°C, calculated from the PVsyst diode model in the file — check the datasheet)`); }
+    else if (muP !== undefined) { spec.tkVoc = r2(muP * 0.85, 3); guessed.push(`Voc temperature coefficient (${spec.tkVoc} %/°C, estimated from the power coefficient — check the datasheet)`); }
+  }
   if (spec.tkPmax === undefined) { spec.tkPmax = -0.35; guessed.push("Power temperature coefficient (−0.35 %/°C)"); }
   if (spec.maxSystemV === undefined) { spec.maxSystemV = 1500; guessed.push("Max system voltage (1500 V)"); }
   spec.maxSeriesFuseA = isc ? (isc > 14 ? 30 : 25) : 25; guessed.push(`Max series fuse (${spec.maxSeriesFuseA} A)`);

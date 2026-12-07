@@ -28,3 +28,13 @@ export async function POST(req: Request) {
   const row = await db.equipment.create({ data: { kind, make: spec.make, model: spec.model, rating: kind === "module" ? spec.wp : (spec as { acKw: number }).acKw * 1000, spec } });
   return NextResponse.json({ ok: true, id: row.id });
 }
+
+/** Admin: delete every module (?kind=module) or inverter (?kind=inverter) in the list. Saved designs keep their own copy. */
+export async function DELETE(req: Request) {
+  const user = await getTeamUser();
+  if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only an admin or the design head can edit the equipment list" }, { status: 403 });
+  const kind = new URL(req.url).searchParams.get("kind");
+  if (kind !== "module" && kind !== "inverter") return NextResponse.json({ error: "Say which list: kind=module or kind=inverter" }, { status: 400 });
+  const r = await db.equipment.deleteMany({ where: { kind } });
+  return NextResponse.json({ ok: true, deleted: r.count });
+}
