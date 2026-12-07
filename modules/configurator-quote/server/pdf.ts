@@ -50,7 +50,8 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
   // ---- customer + QR
   let y = 112;
   doc.fillColor(MUTED).fontSize(8).font("Helvetica-Bold").text("PREPARED FOR", 40, y);
-  doc.fillColor(INK).fontSize(12).text(safe(addressCustomer(q)), 40, y + 12);
+  // Salutation + name; with no salutation, just the name (addressCustomer would give "Sir/Ma'am").
+  doc.fillColor(INK).fontSize(12).text(safe(q.customerSalutation === "NONE" ? q.customerName : addressCustomer(q)), 40, y + 12);
   doc.font("Helvetica").fontSize(9).fillColor(MUTED).text(safe([q.customerMobile, q.customerEmail, q.address].filter(Boolean).join("  ·  ")), 40, y + 28, { width: W - 120 });
   if (o.link) {
     const png = await QRCode.toBuffer(o.link, { margin: 1, width: 180 });
@@ -90,7 +91,8 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     const extra = slot.kind === "PANEL" ? `${r.panelCount} panels` : slot.key === "dc_cable" ? `${r.cableM} m run` : "";
     const war = opt.warranty?.en ? `Warranty: ${opt.warranty.en}` : "";
     const text = safe([desc, extra, war].filter(Boolean).join("\n"));
-    const h = Math.max(16, doc.font("Helvetica").fontSize(8.5).heightOfString(text, { width: cols[2] - cols[1] - 10 }) + 6);
+    const nameH = doc.font("Helvetica-Bold").fontSize(9).heightOfString(safe(slot.name.en), { width: cols[1] - cols[0] - 8 });
+    const h = Math.max(16, nameH + 6, doc.font("Helvetica").fontSize(8.5).heightOfString(text, { width: cols[2] - cols[1] - 10 }) + 6);
     if (y + h > doc.page.height - 120) { doc.addPage(); y = 50; }
     y += 4;
     doc.font("Helvetica-Bold").fontSize(9).fillColor(INK).text(safe(slot.name.en), cols[0], y, { width: cols[1] - cols[0] - 8 });
@@ -101,22 +103,23 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     doc.moveTo(40, y).lineTo(40 + W, y).strokeColor(RULE).stroke();
   }
 
-  // ---- price breakdown
-  if (y > doc.page.height - 260) { doc.addPage(); y = 50; }
-  y += 14;
-  doc.fillColor(NAVY).font("Helvetica-Bold").fontSize(11).text("Price", 40, y);
-  y += 18;
+  // ---- price breakdown (kept together; moved to a new page only if it does not fit)
   const upgrades = r.lines.reduce((n, l) => n + l.amount, 0);
   const rows: [string, string, string?][] = [
     [`Base package (${safe(snap.package?.name.en ?? `${r.kwTier} kW`)})`, rs(r.basePrice)],
     ...(upgrades !== 0 ? [["Upgrades / changes", rsSigned(upgrades)] as [string, string]] : []),
-    ...(r.extraPanels.amount !== 0 ? [[`Installation for ${r.extraPanels.count > 0 ? "+" : ""}${r.extraPanels.count} panel(s)`, rsSigned(r.extraPanels.amount)] as [string, string]] : []),
+    ...(r.extraPanels.amount !== 0 ? [[r.extraPanels.count > 0 ? `Installation for ${r.extraPanels.count} extra panel(s)` : `Installation: ${-r.extraPanels.count} panel(s) fewer than the package`, rsSigned(r.extraPanels.amount)] as [string, string]] : []),
     ...(r.discount ? [[`Discount (${safe(r.discount.reason)})`, `-${rs(r.discount.amount)}`] as [string, string]] : []),
     [`Total ${r.tax.display === "EXCLUSIVE" ? "(excl. GST)" : "(incl. GST)"}`, rs(r.tax.display === "EXCLUSIVE" ? r.tax.exclusive : r.tax.inclusive), "bold"],
     [`GST ${r.tax.gstPct}% ${s.engine.pricesIncludeGst ? "(included)" : "(added)"}`, rs(r.tax.gst)],
     ...(r.tax.display === "EXCLUSIVE" ? [["Total incl. GST", rs(r.tax.inclusive), "bold"] as [string, string, string]] : []),
     ...(f && f.subsidy > 0 ? [["PM Surya Ghar subsidy (paid to you by the government)", `-${rs(f.subsidy)}`], ["Net cost after subsidy", rs(f.net), "bold"]] as [string, string, string?][] : []),
   ];
+  const blockH = 32 + rows.reduce((n, x) => n + (x[2] ? 18 : 15), 0) + (f && s.engine.savings.enabled ? 32 : 0);
+  if (y + blockH > doc.page.height - 42) { doc.addPage(); y = 50; } // bottom margin is 40
+  y += 14;
+  doc.fillColor(NAVY).font("Helvetica-Bold").fontSize(11).text("Price", 40, y);
+  y += 18;
   for (const [k, val, b] of rows) {
     doc.font(b ? "Helvetica-Bold" : "Helvetica").fontSize(b ? 11 : 9.5).fillColor(INK).text(k, 40, y, { width: W - 140 });
     doc.text(val, 40 + W - 140, y, { width: 140, align: "right" });

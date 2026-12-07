@@ -29,7 +29,7 @@ const S = {
   "price.subsidy": { en: "PM Surya Ghar subsidy", bn: "পিএম সূর্য ঘর ভর্তুকি" },
   "price.net": { en: "Net after subsidy", bn: "ভর্তুকির পর" },
   "price.discount": { en: "Discount", bn: "ছাড়" },
-  "price.extraPanels": { en: "Installation for {n} panel(s)", bn: "{n}টি প্যানেলের ইনস্টলেশন" },
+  "price.extraPanels": { en: "Installation for {n} extra panel(s)", bn: "{n}টি অতিরিক্ত প্যানেলের ইনস্টলেশন" },
   "price.expired": { en: "Prices have expired — please re-confirm with our sales team.", bn: "দামের মেয়াদ শেষ — আমাদের সেলস টিমের সঙ্গে আবার নিশ্চিত করুন।" },
   "price.validUntil": { en: "Valid until {date}", bn: "{date} পর্যন্ত বৈধ" },
   "price.checking": { en: "Checking price…", bn: "দাম যাচাই হচ্ছে…" },
