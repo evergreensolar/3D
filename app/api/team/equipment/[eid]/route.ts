@@ -28,3 +28,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ eid: s
   await db.equipment.update({ where: { id: eid }, data });
   return NextResponse.json({ ok: true });
 }
+
+/** Admin: delete a module / inverter. Saved designs keep their own copy of its values. */
+export async function DELETE(_req: Request, { params }: { params: Promise<{ eid: string }> }) {
+  const user = await getTeamUser();
+  if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only an admin or the design head can edit the equipment list" }, { status: 403 });
+  const { eid } = await params;
+  const r = await db.equipment.deleteMany({ where: { id: eid } });
+  return r.count ? NextResponse.json({ ok: true }) : NextResponse.json({ error: "Not found" }, { status: 404 });
+}

@@ -89,6 +89,25 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
     if (!res.ok) { setMsg({ ok: false, text: j.error ?? "Could not save" }); return; }
     setMsg({ ok: true, text: "Saved" }); setEdit(null); router.refresh();
   }
+  async function remove(i: EqItem) {
+    if (!confirm(`Delete ${i.make} ${i.model}? Saved designs that use it keep their values.`)) return;
+    const res = await fetch(`/api/team/equipment/${i.id}`, { method: "DELETE" });
+    const j = await res.json().catch(() => ({}));
+    setMsg(res.ok ? { ok: true, text: `Deleted ${i.make} ${i.model}` } : { ok: false, text: j.error ?? "Could not delete" });
+    if (edit?.id === i.id) setEdit(null);
+    router.refresh();
+  }
+
+  async function removeAll() {
+    const word = kind === "module" ? "modules" : "inverters";
+    if (prompt(`This deletes ALL ${items.length} ${word} from the list. Saved designs keep their values.\n\nType DELETE to confirm.`) !== "DELETE") return;
+    const res = await fetch(`/api/team/equipment?kind=${kind}`, { method: "DELETE" });
+    const j = await res.json().catch(() => ({}));
+    setMsg(res.ok ? { ok: true, text: `Deleted ${j.deleted} ${word}. Import your PVsyst files or add them by hand.` } : { ok: false, text: j.error ?? "Could not delete" });
+    setEdit(null);
+    router.refresh();
+  }
+
   async function toggle(i: EqItem) {
     await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ active: !i.active }) });
     router.refresh();
@@ -112,6 +131,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
             setEdit({ id: ex?.id ?? null, v: { ...BLANK[kind], ...spec } }); setCheck(chk); setMsg(null);
           }} />
           <button className="btn-primary" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); setCheck(null); }}>Add {kind}</button>
+          {items.length > 0 && <button className="btn-ghost px-3 text-xs text-alert-600" onClick={removeAll}>Delete all</button>}
         </div>
         <ul className="mt-4 divide-y divide-slate-100">
           {list.map((i) => (
@@ -127,6 +147,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
               </div>
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => { setEdit({ id: i.id, v: { ...(i.spec as unknown as Record<string, unknown>) } }); setMsg(null); }}>Edit</button>
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => toggle(i)}>{i.active ? "Hide" : "Show"}</button>
+              <button className="btn-ghost px-3 py-1.5 text-xs text-alert-600" onClick={() => remove(i)}>Delete</button>
             </li>
           ))}
         </ul>

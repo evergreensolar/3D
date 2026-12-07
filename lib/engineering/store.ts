@@ -73,16 +73,21 @@ export function modelPanelSize(panels: { tris: ArrayLike<number>; sizeMm?: numbe
 export interface EquipmentRow<T> { id: string; make: string; model: string; rating: number; spec: T; seeded: boolean; active: boolean }
 
 let seeding: Promise<void> | null = null;
-/** Adds the default modules and inverters that are not in the catalogue yet (first use, and after updates). */
+/** Adds the typical modules and inverters on first use (once; never again after that). */
 export async function ensureCatalog() {
   if (!seeding) {
     seeding = (async () => {
-      const have = new Set((await db.equipment.findMany({ select: { kind: true, make: true, model: true } })).map((r) => `${r.kind}|${r.make}|${r.model}`));
+      // the typical catalogue is added once only, so items the team deletes do not come back
+      if (await db.appSetting.findUnique({ where: { key: "equipment-seeded" } })) return;
+      const mark = () => db.appSetting.upsert({ where: { key: "equipment-seeded" }, create: { key: "equipment-seeded", value: true }, update: {} });
+      if (await db.equipment.count()) { await mark(); return; }
+      const have = new Set<string>();
       const data = [
         ...defaultModules().map((m) => ({ kind: "module", make: m.make, model: m.model, rating: m.wp, spec: m as object, seeded: true })),
         ...defaultInverters().map((i) => ({ kind: "inverter", make: i.make, model: i.model, rating: i.acKw * 1000, spec: i as object, seeded: true })),
       ].filter((x) => !have.has(`${x.kind}|${x.make}|${x.model}`));
       if (data.length) await db.equipment.createMany({ data });
+      await mark();
     })().catch((e) => { seeding = null; throw e; });
   }
   await seeding;
