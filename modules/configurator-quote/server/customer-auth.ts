@@ -1,6 +1,5 @@
 // Customer access to a quote link: registered mobile → OTP (primary) or the optional per-quote access code.
 // Codes are stored as HMACs, single use, rate limited, and the quote locks after repeated failures.
-import "server-only";
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
@@ -70,25 +69,27 @@ export async function sendQuoteOtp(q: Quote3D, mobileInput: string, channel: Otp
   return { ok: true, resendInSec: s.otp.cooldownSec, devCode: env.devShowOtp ? code : undefined };
 }
 
+/** Checks the code only; on success the route starts the customer session (cookie). */
 export async function verifyQuoteOtp(q: Quote3D, mobileInput: string, code: string, meta: Meta): Promise<AuthResult> {
   const s = await getSettings();
   const locked = lockedResult(q) ?? mobileMatches(q, mobileInput, meta);
   if (locked) return locked;
   const c = await db.quote3DOtp.findFirst({ where: { quoteId: q.id, consumedAt: null }, orderBy: { createdAt: "desc" } });
   if (!c || c.expiresAt < new Date() || c.mobile !== q.customerMobile) return { ok: false, code: "EXPIRED", error: "The code has expired. Please request a new one." };
-  if (c.attempts >= s.otp.maxAttempts) return { ok: false, code: "ATTEMPTS", error: "Too many wrong attempts. Please request a new code." };
-  await db.quote3DOtp.update({ where: { id: c.id }, data: { attempts: { increment: 1 } } });
+  // Count the attempt atomically so parallel guesses cannot exceed maxAttempts.
+  const counted = await db.quote3DOtp.updateMany({ where: { id: c.id, attempts: { lt: s.otp.maxAttempts } }, data: { attempts: { increment: 1 } } });
+  if (counted.count !== 1) return { ok: false, code: "ATTEMPTS", error: "Too many wrong attempts. Please request a new code." };
   const a = Buffer.from(hmac(c.id, code.trim()));
   const b = Buffer.from(c.codeHash);
   if (!/^\d{6}$/.test(code.trim()) || a.length !== b.length || !timingSafeEqual(a, b)) {
-    const left = s.otp.maxAttempts - c.attempts - 1;
+    const tried = (await db.quote3DOtp.findUnique({ where: { id: c.id }, select: { attempts: true } }))?.attempts ?? s.otp.maxAttempts;
+    const left = s.otp.maxAttempts - tried;
     await logQuoteEvent(q.id, "OTP_FAILED", "customer", { left }, meta);
     if (left <= 0) await maybeLock(q.id, s.otp.lockAfterFailedCodes, s.otp.lockMinutes);
     return { ok: false, code: "WRONG", error: left > 0 ? `That code is not correct. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many wrong attempts. Please request a new code." };
   }
   const used = await db.quote3DOtp.updateMany({ where: { id: c.id, consumedAt: null }, data: { consumedAt: new Date() } });
   if (used.count !== 1) return { ok: false, code: "USED", error: "This code was already used. Please request a new one." };
-  await startQuoteSession(q);
   await logQuoteEvent(q.id, "OTP_VERIFIED", "customer", {}, meta);
   return { ok: true };
 }
@@ -119,7 +120,6 @@ export async function verifyAccessCode(q: Quote3D, mobileInput: string, code: st
     await logQuoteEvent(q.id, "ACCESS_CODE_FAILED", "customer", {}, meta);
     return { ok: false, code: "WRONG", error: "That access code is not correct." };
   }
-  await startQuoteSession(q);
   await logQuoteEvent(q.id, "ACCESS_CODE_VERIFIED", "customer", {}, meta);
   return { ok: true };
 }

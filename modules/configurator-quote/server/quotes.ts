@@ -1,6 +1,5 @@
 // Quote lifecycle: create → (share) → customer/sales edits as versions → finalize (immutable) → convert.
 // Every price stored here is computed on the server by the engine from the selection alone.
-import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import type { Prisma, Quote3D, Quote3DStatus, Role, User } from "@prisma/client";
@@ -172,10 +171,12 @@ export async function saveVersion(quoteId: string, rawSelection: unknown, actor:
   const status: Quote3DStatus = actor.type === "CUSTOMER" ? "CUSTOMER_EDITED" : quote.status === "EXPIRED" ? "DRAFT" : quote.status;
   const version = await db.$transaction(async (tx) => {
     const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, o.note) });
-    await tx.quote3D.update({
-      where: { id: quoteId },
+    // Guarded: if a finalize/cancel landed in between, this save must not reopen the quote.
+    const moved = await tx.quote3D.updateMany({
+      where: { id: quoteId, status: { notIn: LOCKED } },
       data: { currentVersionId: v.id, status, ...(quote!.status === "EXPIRED" && actor.type === "SALES" ? { validUntil: validUntilFrom(full.settings) } : {}) },
     });
+    if (moved.count !== 1) throw new QuoteError(409, "This quotation is locked", "LOCKED");
     return v;
   });
   await logQuoteEvent(quoteId, "SAVED", actor, { versionNo: nextNo, total: priced.result.tax.inclusive, discount: priced.result.discount?.amount ?? 0, reason: priced.result.discount?.reason }, o.req);
