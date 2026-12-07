@@ -19,6 +19,9 @@ export const selectionSchema = z.object({
   packageKey: key.nullable().optional(),
   structureTiers: z.coerce.number().int().min(1).max(6).nullable().optional(),
   answers: z.record(key, answerValue).optional(),
+  // Staff only (the server keeps the staff value when a customer saves).
+  laExtensionM: z.coerce.number().min(0).max(30).nullable().optional(),
+  laNote: z.string().trim().max(300).nullable().optional(),
 });
 export type SelectionInput = z.infer<typeof selectionSchema>;
 

@@ -90,6 +90,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     const desc = [opt.name.en, brand && !opt.name.en.includes(brand) ? brand : null].filter(Boolean).join(" · ");
     const design = r.structure && r.structure.optionKey === opt.key ? r.structure : null;
     const extra = slot.kind === "PANEL" ? `${r.panelCount} panels` : slot.key === "dc_cable" ? `${r.cableM} m run`
+      : slot.key === "la" && r.la && r.la.metres > 0 ? `LA extender ${r.la.units} × ${r.la.unitM} m${r.la.note ? ` (${r.la.note})` : ""}`
       : design ? `Design: ${snap.structureDesign?.name.en ?? `up to ${design.maxPanels} panels`}${snap.structureDesign?.layout ? ` (${snap.structureDesign.layout.en})` : ""}` : "";
     const war = opt.warranty?.en ? `Warranty: ${opt.warranty.en}` : "";
     const text = safe([desc, extra, war].filter(Boolean).join("\n"));

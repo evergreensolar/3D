@@ -1,6 +1,6 @@
 // Pure scene layout for the procedural house: where every component sits, derived from the priced result.
 // Kept free of three.js so it can be unit-tested and reused for the 2D fallback / PDF snapshot later.
-// Units: metres, Y up, the front of the house (door) faces +Z, panels face south = +Z.
+// Units: metres, Y up, the front of the house (door) faces +Z, panels face south = +Z (low edge at +Z).
 import type { PriceResult } from "../engine/types";
 
 export type Vec3 = [number, number, number];
@@ -8,18 +8,41 @@ export type Vec3 = [number, number, number];
 export interface PanelBox { pos: Vec3; tiltDeg: number; w: number; h: number }
 export interface Leg { pos: Vec3; height: number }
 export interface Anchor { target: Vec3; camera: Vec3; tag: Vec3 }
+/** One steel member between two points (square GI section of `size` metres). */
+export interface Member { a: Vec3; b: Vec3; size: number; kind: "leg" | "rafter" | "purlin" | "brace" | "tie" | "plate" }
+
+/**
+ * An engineered structure as one table: `tiers` panels one above the other along the slope (portrait), on the
+ * same rafters, and `cols` columns east–west. Drawn for the design's full capacity, so spare places show empty.
+ */
+export interface TableSpec {
+  cols: number;
+  tiers: number;
+  /** Panels installed (the rest of the design's places stay empty). */
+  filled: number;
+  /** Clear height of the low (front) edge above the roof, metres — the number the customer cares about. */
+  front: number;
+  tiltDeg: number;
+  roofY: number;
+  /** Table centre (x = 0) along z. */
+  zc: number;
+}
 
 export interface SceneLayout {
   house: { w: number; d: number; h: number; floorH: number; storeys: number; parapet: number; sloped: boolean };
   panels: PanelBox[];
   legs: Leg[];
+  /** Raised structure as a table (null: rails / flush mount on a sheet roof). */
+  table: TableSpec | null;
+  /** A 5′10″ person walking under (high-rise) or beside (low-rise) the structure, for scale. */
+  person: { from: Vec3; to: Vec3; under: boolean } | null;
   walkways: { pos: Vec3; size: Vec3 }[];
   inverter: Vec3;
   boxes: { acdb: Vec3; dcdb: Vec3; meter: Vec3 };
   cable: Vec3[];
   cableLabel: Vec3;
   earthPits: Vec3[];
-  la: { base: Vec3; height: number };
+  la: { base: Vec3; height: number; extensionM: number };
   anchors: Record<string, Anchor>;
   overview: { camera: Vec3; target: Vec3 };
 }
@@ -32,49 +55,170 @@ export interface LayoutInput {
   structure?: { heightFrontM?: number; heightRearM?: number };
   walkway: boolean;
   panelWp: number;
-  /** Panel rows of the structure design (1 = single tier, all panels side by side east–west). */
+  /** Panels one above the other on one frame (1 = single tier, all panels side by side east–west). */
   tiers?: number | null;
+  /** Places of the structure design (its max panels); defaults to the panel count. */
+  designPanels?: number | null;
+  /** Lightning-arrester mast extension, metres. */
+  laExtensionM?: number;
 }
 
-const PANEL_W = 1.13; // portrait width
-const PANEL_L = 2.28; // length along the slope
+export const PANEL_W = 1.13; // portrait width (east–west)
+export const PANEL_L = 2.28; // length along the slope
+export const PERSON_H = 1.778; // 5′10″
+const GAP = 0.02;
+const DECK = 0.11; // rafter + purlin depth under the panels
+
+/** Panels, spare places and every steel member of a table, for a given clear front height (animated by the scene). */
+/** A bolted joint of the table: where the installer puts nuts and bolts (shown and toured in the 3D view). */
+export interface Joint { pos: Vec3; kind: "base" | "legRafter" | "rafterPurlin" | "clamp" }
+
+export function buildTable(t: TableSpec, front = t.front) {
+  const th = (t.tiltDeg * Math.PI) / 180;
+  const L = t.tiers * PANEL_L + (t.tiers - 1) * GAP;
+  const D = L * Math.cos(th);
+  const zFront = t.zc + D / 2, zRear = t.zc - D / 2;
+  const yFront = t.roofY + front; // underside of the deck at the low edge
+  const yRear = yFront + L * Math.sin(th);
+  const arrayW = t.cols * (PANEL_W + GAP);
+  const xL = -arrayW / 2, xR = arrayW / 2;
+  const at = (s: number, lift = 0): [number, number] => [zFront - s * Math.cos(th) + lift * Math.sin(th), yFront + s * Math.sin(th) + lift * Math.cos(th)];
+
+  const panels: PanelBox[] = [];
+  const empty: PanelBox[] = [];
+  // Fill column by column from the west, bottom tier first — a 2-tier frame holds panels in pairs.
+  for (let c = 0; c < t.cols; c++) {
+    for (let r = 0; r < t.tiers; r++) {
+      const n = c * t.tiers + r;
+      const [z, y] = at(r * (PANEL_L + GAP) + PANEL_L / 2, DECK + 0.02);
+      const box: PanelBox = { pos: [xL + PANEL_W / 2 + c * (PANEL_W + GAP), y, z], tiltDeg: t.tiltDeg, w: PANEL_W, h: PANEL_L };
+      (n < t.filled ? panels : empty).push(box);
+    }
+  }
+
+  const members: Member[] = [];
+  const joints: Joint[] = [];
+  const frames = Math.max(2, Math.ceil(arrayW / 2.2) + 1);
+  const inset = 0.25;
+  const [zF, yF] = at(inset), [zR, yR] = at(L - inset);
+  const high = front >= 1.8;
+  const sec = high ? 0.075 : 0.06;
+  for (let i = 0; i < frames; i++) {
+    const x = xL + 0.15 + (i * (arrayW - 0.3)) / (frames - 1);
+    members.push({ a: [x, t.roofY, zF], b: [x, yF, zF], size: sec, kind: "leg" });
+    members.push({ a: [x, t.roofY, zR], b: [x, yR, zR], size: sec, kind: "leg" });
+    const [z0, y0] = at(-0.05), [z1, y1] = at(L + 0.05);
+    members.push({ a: [x, y0 + 0.03, z0], b: [x, y1 + 0.03, z1], size: 0.06, kind: "rafter" });
+    // diagonal brace front-foot → rear leg at 60 %, and a cross tie between the legs (high-rise at head height)
+    members.push({ a: [x, t.roofY + 0.05, zF], b: [x, t.roofY + (yR - t.roofY) * 0.6, zR], size: 0.04, kind: "brace" });
+    if (high) members.push({ a: [x, t.roofY + PERSON_H + 0.25, zF], b: [x, t.roofY + PERSON_H + 0.25, zR], size: 0.045, kind: "tie" });
+    for (const z of [zF, zR]) members.push({ a: [x - 0.12, t.roofY + 0.005, z], b: [x + 0.12, t.roofY + 0.005, z], size: 0.2, kind: "plate" });
+    // anchor bolts on the base plates, and the leg-head bolts through the rafter
+    for (const z of [zF, zR]) for (const dx of [-0.08, 0.08]) joints.push({ pos: [x + dx, t.roofY + 0.02, z], kind: "base" });
+    joints.push({ pos: [x + 0.05, yF + 0.03, zF], kind: "legRafter" }, { pos: [x + 0.05, yR + 0.03, zR], kind: "legRafter" });
+  }
+  // two purlins under every tier, east–west
+  for (let r = 0; r < t.tiers; r++) {
+    for (const f of [0.22, 0.78]) {
+      const [z, y] = at(r * (PANEL_L + GAP) + PANEL_L * f, DECK - 0.02);
+      members.push({ a: [xL - 0.05, y, z], b: [xR + 0.05, y, z], size: 0.05, kind: "purlin" });
+      for (let i = 0; i < frames; i++) joints.push({ pos: [xL + 0.15 + (i * (arrayW - 0.3)) / (frames - 1), y + 0.035, z + 0.03], kind: "rafterPurlin" });
+      // panel clamps on the purlin: end clamps at both ends, a mid clamp between every two panels
+      const [zc, yc] = at(r * (PANEL_L + GAP) + PANEL_L * f, DECK + 0.06);
+      for (let c = 0; c <= t.cols; c++) joints.push({ pos: [xL + c * (PANEL_W + GAP) - (c === t.cols ? GAP : 0), yc, zc], kind: "clamp" });
+    }
+  }
+  // east–west ties at the leg heads (and knee bracing along the rows on high-rise)
+  members.push({ a: [xL, yF - 0.05, zF], b: [xR, yF - 0.05, zF], size: 0.045, kind: "tie" });
+  members.push({ a: [xL, yR - 0.05, zR], b: [xR, yR - 0.05, zR], size: 0.045, kind: "tie" });
+  if (high) {
+    const xs = Array.from({ length: frames }, (_, i) => xL + 0.15 + (i * (arrayW - 0.3)) / (frames - 1));
+    for (let i = 0; i + 1 < frames; i += 2) {
+      members.push({ a: [xs[i], yF - 0.6, zF], b: [xs[i + 1], yF - 0.05, zF], size: 0.04, kind: "brace" });
+      members.push({ a: [xs[i], yR - 0.6, zR], b: [xs[i + 1], yR - 0.05, zR], size: 0.04, kind: "brace" });
+    }
+  }
+  return { panels, empty, members, joints, yFront, yRear, zFront, zRear, arrayW, L, D };
+}
+
+/** Roof area the structure stands on (frame outline in plan), metres east–west × north–south. */
+export function roofFootprint(l: SceneLayout): { ewM: number; nsM: number } | null {
+  if (l.table) {
+    const g = buildTable(l.table);
+    return { ewM: Math.round((g.arrayW + 0.1) * 10) / 10, nsM: Math.round((g.D + 0.1) * 10) / 10 };
+  }
+  if (!l.panels.length) return null;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of l.panels) {
+    const dz = (p.h * Math.cos((p.tiltDeg * Math.PI) / 180)) / 2;
+    x0 = Math.min(x0, p.pos[0] - p.w / 2); x1 = Math.max(x1, p.pos[0] + p.w / 2);
+    z0 = Math.min(z0, p.pos[2] - dz); z1 = Math.max(z1, p.pos[2] + dz);
+  }
+  return { ewM: Math.round((x1 - x0 + 0.1) * 10) / 10, nsM: Math.round((z1 - z0 + 0.1) * 10) / 10 };
+}
 
 export function layoutScene(i: LayoutInput): SceneLayout {
   const storeys = Math.max(1, i.floors + 1);
   const floorH = 3;
   const sloped = i.roofType === "TIN_SHED" || i.roofType === "ASBESTOS";
-  // Rows follow the structure design when there is one; otherwise a compact block.
-  const cols = i.tiers && i.tiers > 0 ? Math.max(1, Math.ceil(i.panelCount / i.tiers)) : Math.max(3, Math.min(8, Math.ceil(Math.sqrt(i.panelCount * 2))));
-  const rows = Math.max(1, Math.ceil(i.panelCount / cols));
   const front = i.structure?.heightFrontM ?? 1;
   const rear = i.structure?.heightRearM ?? 1.5;
   const flushish = rear < 0.5;
-  const tiltDeg = flushish ? (sloped ? 0 : 5) : Math.round((Math.atan2(rear - front, PANEL_L * 0.9) * 180) / Math.PI);
-  const rowPitch = flushish ? PANEL_L + 0.05 : PANEL_L + 1.2 + (i.walkway ? 0.6 : 0);
-  const w = Math.max(8, cols * (PANEL_W + 0.03) + 3);
-  const d = Math.max(7, rows * rowPitch + 2.5);
   const h = storeys * floorH;
   const roofY = h + (sloped ? 0.6 : 0);
-  const midH = flushish ? Math.max(0.12, (front + rear) / 2) : (front + rear) / 2;
-
   const panels: PanelBox[] = [];
   const legs: Leg[] = [];
-  const arrayW = cols * (PANEL_W + 0.03);
-  const x0 = -arrayW / 2 + PANEL_W / 2;
-  const z0 = -((rows - 1) * rowPitch) / 2;
-  for (let n = 0; n < i.panelCount; n++) {
-    const r = Math.floor(n / cols), c = n % cols;
-    const x = x0 + c * (PANEL_W + 0.03);
-    const z = z0 + r * rowPitch;
-    panels.push({ pos: [x, roofY + midH, z], tiltDeg, w: PANEL_W, h: PANEL_L });
-    if (!flushish && c % 2 === 0) {
-      legs.push({ pos: [x, roofY, z + PANEL_L * 0.42], height: front });
-      legs.push({ pos: [x, roofY, z - PANEL_L * 0.42], height: rear });
+  let table: TableSpec | null = null;
+  let person: SceneLayout["person"] = null;
+  let w: number, d: number, arrayW: number, x0: number, z0: number, midH: number, arrayDepth: number;
+  let walkways: SceneLayout["walkways"] = [];
+
+  if (!flushish) {
+    // ---- a raised structure: one table, tiers along the slope (two panels one above the other per frame)
+    const tiers = Math.max(1, Math.round(i.tiers ?? (i.panelCount > 6 ? 2 : 1)));
+    const places = Math.max(i.panelCount, i.designPanels ?? i.panelCount);
+    const cols = Math.max(1, Math.ceil(places / tiers));
+    const tiltDeg = Math.max(8, Math.min(20, Math.round((Math.atan2(rear - front, PANEL_L * 0.9) * 180) / Math.PI)));
+    const L = tiers * PANEL_L + (tiers - 1) * GAP;
+    const D = L * Math.cos((tiltDeg * Math.PI) / 180);
+    arrayW = cols * (PANEL_W + GAP);
+    w = Math.max(8, arrayW + 3.5);
+    const walkSpace = front >= 1.8 ? 0 : 1.6; // low-rise: room to walk in front of it
+    d = Math.max(7, D + walkSpace + 3);
+    const zc = -walkSpace / 2;
+    table = { cols, tiers, filled: i.panelCount, front, tiltDeg, roofY, zc };
+    const g = buildTable(table);
+    panels.push(...g.panels);
+    x0 = -arrayW / 2 + PANEL_W / 2;
+    z0 = g.zRear + PANEL_L / 2;
+    midH = (g.yFront + g.yRear) / 2 - roofY;
+    arrayDepth = D;
+    const span = Math.max(0.6, arrayW / 2 - 0.6);
+    person = front >= 1.8
+      ? { from: [-span, roofY, zc], to: [span, roofY, zc], under: true }
+      : { from: [-span, roofY, g.zFront + 0.85], to: [span, roofY, g.zFront + 0.85], under: false };
+    if (i.walkway) walkways = [{ pos: [0, roofY + 0.04, g.zFront + 0.45], size: [arrayW, 0.05, 0.6] }];
+  } else {
+    // ---- rails / flush mount on a sheet roof: rows that follow the roof
+    const cols = i.tiers && i.tiers > 0 ? Math.max(1, Math.ceil(i.panelCount / i.tiers)) : Math.max(3, Math.min(8, Math.ceil(Math.sqrt(i.panelCount * 2))));
+    const rows = Math.max(1, Math.ceil(i.panelCount / cols));
+    const tiltDeg = sloped ? 0 : 5;
+    const rowPitch = PANEL_L + 0.05 + (i.walkway ? 0.6 : 0);
+    arrayW = cols * (PANEL_W + 0.03);
+    w = Math.max(8, arrayW + 3);
+    d = Math.max(7, rows * rowPitch + 2.5);
+    midH = Math.max(0.12, (front + rear) / 2);
+    x0 = -arrayW / 2 + PANEL_W / 2;
+    z0 = -((rows - 1) * rowPitch) / 2;
+    arrayDepth = rows * rowPitch;
+    for (let n = 0; n < i.panelCount; n++) {
+      const r = Math.floor(n / cols), c = n % cols;
+      panels.push({ pos: [x0 + c * (PANEL_W + 0.03), roofY + midH, z0 + r * rowPitch], tiltDeg, w: PANEL_W, h: PANEL_L });
     }
+    walkways = i.walkway ? Array.from({ length: rows }, (_, r) => ({
+      pos: [0, roofY + 0.08, z0 + r * rowPitch + PANEL_L / 2 + 0.45] as Vec3, size: [arrayW, 0.05, 0.5] as Vec3,
+    })) : [];
   }
-  const walkways = i.walkway ? Array.from({ length: rows }, (_, r) => ({
-    pos: [0, roofY + 0.08, z0 + r * rowPitch + PANEL_L / 2 + 0.45] as Vec3, size: [arrayW, 0.05, 0.5] as Vec3,
-  })) : [];
 
   const side = w / 2 + 0.06;
   const inverter: Vec3 = [side, 1.6, 0.6];
@@ -85,31 +229,38 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   const cable: Vec3[] = [edge, [side, roofY + 0.1, z0], [side, roofY + 0.1, -0.3], [side, 2.0, -0.3], [dcdb[0], dcdb[1] + 0.3, dcdb[2]]];
   const earthPits: Vec3[] = [[side + 1.2, 0, -1.5], [side + 1.2, 0, 0.8], [side + 1.2, 0, 2.6]];
   const laBase: Vec3 = [-w / 2 + 0.4, roofY, -d / 2 + 0.4];
+  const laExt = Math.max(0, i.laExtensionM ?? 0);
+  const laH = 3 + laExt;
 
   const look = (target: Vec3, dist: number, dir: Vec3 = [1, 0.6, 1]): Anchor => {
     const len = Math.hypot(...dir);
     return { target, camera: [target[0] + (dir[0] / len) * dist, target[1] + (dir[1] / len) * dist, target[2] + (dir[2] / len) * dist], tag: [target[0], target[1] + 0.6, target[2]] };
   };
-  const arrayCenter: Vec3 = [0, roofY + midH, 0];
+  const arrayCenter: Vec3 = [0, roofY + midH, table ? table.zc : 0];
+  // Structure: a low, side-on view at the east end, so the clear height and the person read at a glance.
+  const structView: Anchor = table
+    ? { ...look([arrayW * 0.18, roofY + Math.max(1.1, midH * 0.75), table.zc], Math.max(6.5, arrayW * 0.55 + 4), [1, 0.18, 0.75]), tag: [-arrayW / 2 - 0.3, roofY + midH + 0.9, table.zc] }
+    : { ...look([x0, roofY + midH / 2, z0], 4.5, [1, 0.3, 1]), tag: [x0 - 0.6, roofY + midH + 0.3, z0 + 0.8] };
   const anchors: Record<string, Anchor> = {
     panels: look(arrayCenter, Math.max(7, w * 0.8), [0.3, 1, 1]),
-    structure: { ...look([x0, roofY + midH / 2, z0], 4.5, [1, 0.3, 1]), tag: [x0 - 0.6, roofY + midH + 0.3, z0 + 0.8] },
-    walkway: look([0, roofY + 0.1, z0 + PANEL_L / 2 + 0.45], 5, [0.4, 1, 0.8]),
+    structure: structView,
+    walkway: look([0, roofY + 0.1, walkways[0]?.pos[2] ?? z0], 5, [0.4, 1, 0.8]),
     inverter: look(inverter, 3.5, [1, 0.2, 0.4]),
     acdb_dcdb: look(acdb, 3.2, [1, 0.2, 0.2]),
     dc_cable: { ...look([side, h * 0.6, -0.3], Math.max(6, h * 0.9), [1, 0.1, 0.3]), tag: [side + 0.2, h * 0.6, -0.3] },
     ac_cable: { ...look(meter, 4, [0.2, 0.3, 1]), tag: [meter[0] + 0.8, meter[1] + 0.8, meter[2]] },
     earthing: look(earthPits[1], 4, [1, 0.6, 0.6]),
-    la: { ...look([laBase[0], laBase[1] + 1.5, laBase[2]], 5, [-0.6, 0.4, -1]), tag: [laBase[0], laBase[1] + 3.3, laBase[2]] },
+    la: { ...look([laBase[0], laBase[1] + laH / 2, laBase[2]], 4 + laH * 0.6, [-0.6, 0.4, -1]), tag: [laBase[0], laBase[1] + laH + 0.3, laBase[2]] },
     building: { ...look([-w / 2, h / 2, d / 2], Math.max(10, h * 1.4), [-1, 0.3, 1]), tag: [-w / 2 - 0.2, h * 0.7, d / 2] },
     hardware: { ...look([x0 + 0.5, roofY + 0.2, z0 + 0.6], 3, [1, 0.6, 1]), tag: [x0 + 1.4, roofY + 0.4, z0 + 1.4] },
     net_meter: look(meter, 3.5, [0, 0.3, 1]),
   };
+  void arrayDepth;
   const size = Math.max(w, d, h);
   return {
     house: { w, d, h, floorH, storeys, parapet: sloped ? 0 : 0.9, sloped },
-    panels, legs, walkways, inverter, boxes: { acdb, dcdb, meter }, cable, cableLabel: [side + 0.3, h / 2, -0.3], earthPits,
-    la: { base: laBase, height: 3 }, anchors,
+    panels, legs, table, person, walkways, inverter, boxes: { acdb, dcdb, meter }, cable, cableLabel: [side + 0.3, h / 2, -0.3], earthPits,
+    la: { base: laBase, height: laH, extensionM: laExt }, anchors,
     // Looks down onto the roof so the panels and their hotspot tags are in view, with the whole house below.
     overview: { camera: [size * 1.2, h + size * 1.15, size * 1.45], target: [0, h * 0.72, 0] },
   };

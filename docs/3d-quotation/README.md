@@ -140,6 +140,40 @@ has a number of tiers, a cost, a layout note and its engineering files (the `.BE
 | One extra floor | +₹13,200 building work + 4 m × (₹200 DC + ₹250 AC) cable = +₹15,000 |
 | 2.5 kW request | 5 panels, 2.75 kWp → 2 kW tier + 1 extra panel, inverter steps 2 → 3 kW (+₹6,000), structure unchanged: ₹1,42,500 |
 
+### Questions, inverter brands, lightning arrester (Dec 2026)
+
+**Right panel = three required questions.** 1 Panels → 2 Inverter brand → 3 Structure (with the LA extender).
+Each opens only after the previous one is confirmed; the answers are kept in `selection.answers.rq_panels /
+rq_inverter / rq_structure`, and *Review* stays disabled until all three are answered. Everything else is listed
+under them as "included — change if needed". The price bar flashes ▲/▼ with the change after every answer.
+
+**Inverter brands.** The customer picks a brand (PV Blink base, Microtek, Growatt, Solis, Sungrow, Huawei,
+hybrid-ready); the engine sizes the inverter *inside that brand* from the DC kWp (`pickInverter` keeps the
+family). Brand premiums over PV Blink are placeholders in `seed/catalog.ts` (`range(…, premium)`).
+
+**Lightning arrester.** Copper-mounted LA is included in the base package; brass LA is an option at +₹3,500.
+The **LA extender** is a 3 m piece at ₹2,500 (`engine.laExtenderLengthM`, `engine.laExtenderPrice`), and it is
+compulsory on high-rise (`structure` option `spec.laExtensionM: 3`, or a design's `laExtensionM`). The
+salesperson can enter the total mast extension for the site (`selection.laExtensionM`, plus `laNote`):
+it is rounded up to whole extenders and never below what the structure needs. Customers cannot change it.
+Priced on the `la` line; `result.la` = `{ neededM, units, unitM, metres, rate, amount, mandatory, override, note }`.
+
+| Selection | Result |
+|---|---|
+| 3 kW, defaults (copper LA, low-rise) | ₹1,75,000, no extender |
+| Brass LA | +₹3,500 |
+| High-rise | structure +₹15,000, extender 1 × 3 m +₹2,500 |
+| High-rise + brass | LA line +₹6,000 |
+| High-rise, staff enters 4 m | 2 extenders (6 m) = +₹5,000 |
+
+**3D.** Raised structures are drawn as one GI table: two-tier = two panels one above the other on the same
+rafters (spare places of the design shown dashed). A 5′10″ (1.78 m) person walks under a high-rise and beside a
+low-rise; the clear height animates when the structure changes. While the structure question is open, a guided
+tour runs: the frame rises → leg-to-rafter bolts → rafter-to-purlin bolts → panel mid/end clamps on the purlins →
+the LA tip height above the panels (with the extender marked). Dragging the view pauses it. The roof space the
+frame needs is shown on the roof and in the structure card. **Every length is shown in metres and feet**
+(`mft()` in `i18n`).
+
 ## Common changes
 
 **Change a price** — `/team/quotes/admin` → *Options & prices* (or *Packages & kW tiers*), edit the rate,

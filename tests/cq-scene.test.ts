@@ -48,3 +48,25 @@ test("structure tiers set the panel rows: single tier = one east–west row", ()
   assert.equal(new Set(two.panels.map((p) => p.pos[2])).size, 2);
   for (const p of single.panels) assert.ok(Math.abs(p.pos[0]) < single.house.w / 2, "the roof grows to fit a long row");
 });
+
+test("two tiers = two panels one above the other on the same frame; spare places of the design stay empty", () => {
+  const seven = layoutScene({ ...base, panelCount: 7, tiers: 2, designPanels: 10 });
+  assert.equal(seven.table?.cols, 5);
+  assert.equal(seven.panels.length, 7);
+  // both tiers of a column share the same x and sit one above the other along the slope
+  const col0 = seven.panels.filter((p) => p.pos[0] === seven.panels[0].pos[0]);
+  assert.equal(col0.length, 2);
+  assert.ok(col0[1].pos[1] > col0[0].pos[1] && col0[1].pos[2] < col0[0].pos[2], "upper tier is higher and further back");
+  assert.ok(Math.abs(col0[0].pos[2] - col0[1].pos[2]) < 2.4, "no gap between the tiers: one frame, not two rows");
+});
+
+test("a 5′10″ person walks under the high-rise and beside the low-rise", () => {
+  const low = layoutScene({ ...base, structure: { heightFrontM: 1.0, heightRearM: 1.5 }, tiers: 1 });
+  const high = layoutScene({ ...base, structure: { heightFrontM: 2.4, heightRearM: 2.9 }, tiers: 1 });
+  assert.equal(low.person?.under, false);
+  assert.equal(high.person?.under, true);
+  // the person's head clears the high-rise deck
+  const panelLow = Math.min(...high.panels.map((p) => p.pos[1])) - high.house.h;
+  assert.ok(panelLow > 1.83, `deck at ${panelLow} m`);
+  assert.ok(low.la.height < layoutScene({ ...base, laExtensionM: 3 }).la.height, "LA extension makes the mast taller");
+});

@@ -28,6 +28,8 @@ export function buildBom(cat: Catalog, r: PriceResult): BomLine[] {
   for (const [slotKey, optionKey] of Object.entries(r.choices)) {
     for (const m of findOption(cat, slotKey, optionKey)?.erpMaterials ?? []) add(m, `${slotKey}:${optionKey}`);
   }
+  // LA mast extension (raised structures, or entered by staff for the site)
+  if (r.la && r.la.metres > 0) add({ code: "LA-EXTENDER", name: `Lightning arrester extender, ${r.la.unitM} m`, qty: r.la.units, per: "UNIT", uom: "pc" }, "la:extension");
   return [...out.values()];
 }
 

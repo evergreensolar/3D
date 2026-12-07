@@ -18,7 +18,9 @@ server prices the `selection` itself. Errors are `{ "error": "…", "code"?: "�
   "structureTiers": null,           // optional: prefer the single-tier (1) or two-tier (2) design of the band
   "inverterMode": "AUTO",           // AUTO (sized from DC kWp) | MANUAL (keep choices.inverter)
   "packageKey": null,               // a FIXED_KIT package key, or null for the configurable tiers
-  "answers": { "roofType": "RCC" }  // guided-assistant answers (optional)
+  "answers": { "roofType": "RCC" }, // guided-assistant answers (optional); rq_panels/rq_inverter/rq_structure = required questions answered
+  "laExtensionM": null,             // STAFF ONLY: total LA mast extension for the site, m (rounded up to whole extenders)
+  "laNote": null                    // STAFF ONLY: where the mast goes / site detail (≤ 300 chars)
 }
 ```
 
@@ -31,7 +33,9 @@ The **priced result** (`result`) returned by price/save contains: `packageKey`, 
 `extraPanels`, `discount`, `total`, `tax` (gstPct, inclusive, exclusive, gst), `optionStatus`
 (slot → option → AVAILABLE | RECOMMENDED | NOT_NEEDED | INCOMPATIBLE | HIDDEN), `warnings[]`, `valid`,
 and `structure` (null for structures priced per panel): `{ designKey, optionKey, minPanels, maxPanels, tiers,
-cost, spare, nextBandFrom, alternatives[] }` — the design used for the panel count.
+cost, spare, nextBandFrom, alternatives[] }` — the design used for the panel count; and `la`:
+`{ neededM, units, unitM, metres, rate, amount, mandatory, override, note }` (LA extender).
+`laExtensionM` / `laNote` sent through the customer link are ignored: the server keeps the staff's values.
 `finance` adds subsidy, net, monthly units/savings, payback and EMI.
 
 ## Staff API (session cookie, same-origin)
@@ -154,3 +158,9 @@ Example (numbers illustrative, seeded prices):
 The BOM comes from the finalized version's own catalogue snapshot, so later price or material edits do not
 change an order already sent. Material codes are configured per option (`erpMaterials`). `structure` is the
 design used (null when the structure is priced per panel); its file URLs need a staff login.
+
+### LA extender in the ERP payload
+
+Each version carries `laExtension: { pieces, pieceLengthM, ratePerPiece, mandatory, metres, neededByStructureM,
+enteredByStaff, note, amount } | null`, and the BOM has `LA-EXTENDER` (pcs). Brass LA is the `la` option
+`brass` (material `LA-BRASS`).

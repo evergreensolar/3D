@@ -9,10 +9,11 @@ import {
   type PriceResult, type Selection, type FinanceView, type Text2,
 } from "../engine";
 import type { Answers } from "../engine/recommend";
-import { t, tx, type Lang } from "../i18n";
-import { layoutScene } from "../scene/layout";
+import { mft, t, tx, type Lang } from "../i18n";
+import { layoutScene, roofFootprint } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
 import { SlotSheet } from "./SlotSheet";
+import { QuestionFlow, REQUIRED_STEPS, pendingCount, isAnswered } from "./QuestionFlow";
 import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
@@ -69,6 +70,8 @@ export function Configurator(p: ConfiguratorProps) {
   const [error, setError] = useState<string | null>(null);
   const [discount, setDiscount] = useState<{ amount: number; reason: string } | null>(p.initial.result.discount);
   const [confirmTick, setConfirmTick] = useState(false);
+  const [qOpen, setQOpen] = useState<string | null>(null);
+  const [priceMove, setPriceMove] = useState<number | null>(null);
   const readOnly = p.quote.locked || (p.quote.expired && mode === "customer");
 
   useEffect(() => {
@@ -146,7 +149,19 @@ export function Configurator(p: ConfiguratorProps) {
   const layout = useMemo(() => layoutScene({
     panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
     panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number }, tiers: shown.structure?.tiers ?? null,
-  }), [shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers]);
+    designPanels: shown.structure?.maxPanels ?? null, laExtensionM: shown.la?.metres ?? 0,
+  }), [shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers, shown.structure?.maxPanels, shown.la?.metres]);
+  const tour = useMemo(() => ({
+    rise: t(lang, "tour.rise"), legRafter: t(lang, "tour.legRafter"), rafterPurlin: t(lang, "tour.rafterPurlin"), clamp: t(lang, "tour.clamp"),
+    la: (m: number, e: number) => t(lang, e > 0 ? "tour.laExt" : "tour.la", { m: mft(m, lang), e: mft(e, lang) }, { bengaliDigits: bd }),
+  }), [lang, bd]);
+  const space = useMemo(() => roofFootprint(layout), [layout]);
+  const spaceText = space ? t(lang, "space.value", { w: mft(space.ewM, lang), d: mft(space.nsM, lang) }, { bengaliDigits: bd }) : null;
+  const spaceShort = space ? t(lang, "space.short", { w: mft(space.ewM, lang), d: mft(space.nsM, lang) }, { bengaliDigits: bd }) : null;
+  const lengthLabel = useCallback((m: number) => t(lang, "scene.len", { m: mft(m, lang) }, { bengaliDigits: bd }), [lang, bd]);
+  const heightLabel = useCallback((m: number) => {
+    return t(lang, "scene.clear", { h: mft(m, lang) }, { bengaliDigits: bd });
+  }, [lang, bd]);
   const tags: SceneTag[] = useMemo(() => cat.slots.filter((s) => layout.anchors[s.key]).map((s) => {
     const l = shown.lines.find((x) => x.slotKey === s.key);
     const amt = l?.amount ?? 0;
@@ -197,6 +212,26 @@ export function Configurator(p: ConfiguratorProps) {
   const showTotal = cat.settings.taxDisplay === "EXCLUSIVE" ? shown.tax.exclusive : shown.tax.inclusive;
   const fmt = (n: number) => inr(n, { bengaliDigits: bd });
   const N = (n: number | string) => (bd ? toBengaliDigits(String(n)) : String(n));
+
+  // ---- did the last change make the price go up or down? (shown on the price bar for a few seconds)
+  const lastTotal = useRef(showTotal);
+  useEffect(() => {
+    const d = showTotal - lastTotal.current;
+    lastTotal.current = showTotal;
+    if (d === 0) return;
+    setPriceMove(d);
+    const id = setTimeout(() => setPriceMove(null), 6000);
+    return () => clearTimeout(id);
+  }, [showTotal]);
+
+  // ---- required questions
+  const pending = pendingCount(data, selection, shown);
+  const requiredSlots = new Set<string>(REQUIRED_STEPS.map((x) => x.slot));
+  const flowActive = readOnly ? null : (qOpen ?? REQUIRED_STEPS.find((x) => cat.slots.some((y) => y.key === x.slot) && !isAnswered(selection, x.slot))?.slot ?? null);
+  const select3d = (slot: string | null) => {
+    if (slot && requiredSlots.has(slot) && !readOnly) { setFocus(null); setQOpen(slot); return; }
+    setFocus(slot);
+  };
 
   // ------------------------------------------------------------------ render
   if (step === "capacity") {
@@ -261,14 +296,14 @@ export function Configurator(p: ConfiguratorProps) {
 
   const list = (
     <ul className="grid grid-cols-1 gap-2 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-1" aria-label={t(lang, "comp.list")}>
-      {cat.slots.map((s) => {
+      {cat.slots.filter((s) => !requiredSlots.has(s.key) || readOnly).map((s) => {
         const l = shown.lines.find((x) => x.slotKey === s.key);
         const o = findOption(cat, s.key, shown.choices[s.key]);
         if (!o) return null;
         const amt = l?.amount ?? 0;
         return (
           <li key={s.key}>
-            <button type="button" onClick={() => setFocus(s.key)} className={`flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 transition ${focus === s.key ? "ring-2 ring-brand-500" : "ring-slate-200 hover:ring-slate-300"} ${blink.includes(s.key) ? "animate-pulse ring-2 ring-sun-500" : ""}`}>
+            <button type="button" onClick={() => select3d(s.key)} className={`flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 transition ${focus === s.key ? "ring-2 ring-brand-500" : "ring-slate-200 hover:ring-slate-300"} ${blink.includes(s.key) ? "animate-pulse ring-2 ring-sun-500" : ""}`}>
               <div className="min-w-0 flex-1">
                 <div className="text-[11px] font-semibold text-muted">{tx(lang, s.name)}</div>
                 <div className="truncate text-sm font-semibold text-ink">{tx(lang, o.name)}</div>
@@ -296,17 +331,28 @@ export function Configurator(p: ConfiguratorProps) {
             <span data-testid="cq-total" className="num text-2xl font-bold text-ink" aria-live="polite">{fmt(showTotal)}</span>
             <span className="text-[11px] text-muted">{t(lang, cat.settings.taxDisplay === "EXCLUSIVE" ? "price.exclGst" : "price.inclGst")}{checking ? ` · ${t(lang, "price.checking")}` : ""}</span>
           </div>
+          {priceMove !== null && (
+            <div role="status" className={`tip-in mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ${priceMove > 0 ? "bg-alert-50 text-alert-600" : "bg-money-50 text-money-600"}`}>
+              {priceMove > 0 ? "▲" : "▼"} {t(lang, priceMove > 0 ? "price.up" : "price.down", { amt: inrSigned(priceMove, { bengaliDigits: bd }) })}
+            </div>
+          )}
           {shownFinance.subsidy > 0 && <div className="text-xs text-money-600">{t(lang, "price.subsidy")} −{fmt(shownFinance.subsidy)} → <b>{t(lang, "price.net")} {fmt(shownFinance.net)}</b></div>}
         </div>
-        {!readOnly && <button type="button" onClick={() => setStep("review")} className="btn btn-primary h-12 px-5">{t(lang, "review.cta")} →</button>}
+        {!readOnly && <button type="button" onClick={() => setStep("review")} disabled={pending > 0} title={pending > 0 ? t(lang, "rq.pending", { n: pending }) : undefined} className="btn btn-primary h-12 px-5 disabled:opacity-50">{t(lang, "review.cta")} →</button>}
         {readOnly && <a href={p.api.pdf} className="btn btn-primary h-12 px-5">{t(lang, "review.pdf")}</a>}
       </div>
       {p.quote.locked && <p className="mt-1 text-xs text-muted">🔒 {t(lang, "review.locked")}</p>}
+      {!readOnly && pending > 0 && <p className="mt-1 text-xs font-semibold text-alert-600">{t(lang, "rq.pending", { n: pending }, { bengaliDigits: bd })}</p>}
     </div>
   );
 
+  const flow = (
+    <QuestionFlow data={data} selection={selection} result={shown} lang={lang} bd={bd} readOnly={readOnly} staff={mode === "sales"} spaceText={spaceText} spaceShort={spaceShort}
+      open={qOpen} onOpen={setQOpen} onChange={change} others={<>{presets}{list}</>} />
+  );
+
   const sheet = focus && (
-    <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly} onChange={change} onClose={() => setFocus(null)} bd={bd} />
+    <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly} onChange={change} onClose={() => setFocus(null)} bd={bd} spaceText={spaceText} />
   );
 
   if (step === "review") {
@@ -362,18 +408,19 @@ export function Configurator(p: ConfiguratorProps) {
           {header}
           {!lite && (
             <div className="relative h-[52dvh] min-h-[300px] lg:h-auto lg:flex-1">
-              <HouseScene layout={layout} tags={tags} look={look} focus={focus} blink={blink} onSelect={setFocus} models={data.models}
-                cableLabel={t(lang, "comp.cableM", { m: N(shown.cableM) })} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
+              <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}
+                cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, "scene.person")} heightLabel={heightLabel} tour={tour}
+                laLabel={shown.la?.metres ? t(lang, "scene.laExt", { m: mft(shown.la.metres, lang) }, { bengaliDigits: bd }) : undefined} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
               {focus && <button type="button" onClick={() => setFocus(null)} className="btn absolute left-3 top-3 bg-white/90 px-3 py-1.5 text-xs text-ink shadow">← {t(lang, "comp.back")}</button>}
             </div>
           )}
           {toast && <div role="status" className="tip-in pointer-events-none absolute left-1/2 top-24 z-30 max-w-[90%] -translate-x-1/2 rounded-2xl bg-ink px-4 py-2.5 text-center text-sm font-semibold text-white shadow-lg">{toast}</div>}
-          <div className="lg:hidden">{presets}{list}</div>
+          <div className="pt-3 lg:hidden">{flow}</div>
           <div className="sticky bottom-0 z-20 lg:hidden">{priceBar}</div>
         </div>
         <aside className="hidden flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
           <div className="flex-1 overflow-y-auto">
-            {sheet ? <div className="h-full bg-white">{sheet}</div> : <div className="pt-3">{presets}{list}</div>}
+            {sheet ? <div className="h-full bg-white">{sheet}</div> : <div className="pt-3">{flow}</div>}
             {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
           </div>
           {priceBar}

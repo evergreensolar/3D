@@ -64,6 +64,8 @@ export const engineSettingsSchema = z.object({
   savings: z.object({ enabled: z.boolean(), unitsPerKwpPerDay: z.coerce.number().min(0).max(10), tariff: pos }),
   emi: z.object({ enabled: z.boolean(), ratePct: z.coerce.number().min(0).max(40), months: z.coerce.number().int().min(1).max(360), downPaymentPct: z.coerce.number().min(0).max(100) }),
   sizingStepKw: z.coerce.number().min(0.1).max(5),
+  laExtenderLengthM: z.coerce.number().min(0.5).max(10).optional(),
+  laExtenderPrice: z.coerce.number().min(0).max(100000).optional(),
 }).refine((s) => s.minKw < s.maxKw && s.dcAcMin <= s.dcAcMax && s.minPanels <= s.maxPanels, { message: "Check the min/max values" });
 
 export const settingsSchema = z.object({

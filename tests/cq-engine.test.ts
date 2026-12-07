@@ -241,7 +241,7 @@ test("fixed kit: locked slots ignore the customer's choices; site-dependent slot
   assert.equal(r.choices.panels, "reliance720");
   assert.equal(r.choices.inverter, "reliance-3.6k");
   assert.equal(line(r, "panels").locked, true);
-  assert.equal(r.total, 190000 + (33000 - 18000), "high-rise 6-panel design instead of low-rise");
+  assert.equal(r.total, 190000 + (33000 - 18000) + 2500, "high-rise 6-panel design instead of low-rise, plus its compulsory 3 m LA extender");
   // kit options are hidden in configurable packages
   assert.equal(price(cat, sel()).optionStatus.panels.reliance720, "HIDDEN");
 });
@@ -305,7 +305,7 @@ test("diff lists what changed with the price effect", () => {
   const a = price(cat, sel());
   const b = price(cat, sel({ choices: { structure: "highrise", earthing: "copper" } }));
   const d = diffResults(a, b);
-  assert.deepEqual(d.filter((c) => c.kind === "option").map((c) => [c.slotKey, c.delta]), [["structure", 15000], ["earthing", 9500]]);
+  assert.deepEqual(d.filter((c) => c.kind === "option").map((c) => [c.slotKey, c.delta]), [["structure", 15000], ["earthing", 9500], ["la", 2500]]);
 });
 
 test("presets apply on top of the selection", () => {
@@ -383,4 +383,40 @@ test("structure: design checks find gaps and bad ranges", () => {
   assert.deepEqual(checkDesigns(cat.structureDesigns!), []);
   const gap = checkDesigns([{ ...cat.structureDesigns![0] }, { ...cat.structureDesigns![0], key: "x", minPanels: 9, maxPanels: 12 }]);
   assert.ok(gap.some((g) => g.includes("7–8")));
+});
+
+// ------------------------------------------------------------------ inverter brands, LA extension
+
+test("inverter brands: the engine sizes the inverter inside the chosen brand", () => {
+  for (const [key, prefix] of [["mtk-3k", "mtk-"], ["solis-3k", "solis-"], ["sung-3k", "sung-"], ["huaw-3k", "huaw-"], ["prem-3k", "prem-"]] as const) {
+    const r = price(cat, sel({ choices: { inverter: key } }));
+    assert.ok(r.choices.inverter.startsWith(prefix), `${key} → ${r.choices.inverter}`);
+    const seven = price(cat, sel({ choices: { inverter: key }, panelCount: 7 }));
+    assert.ok(seven.choices.inverter.startsWith(prefix) && seven.inverter!.acKw === 3.6, `${key} at 7 panels → ${seven.choices.inverter}`);
+  }
+  // brand premium over the PV Blink base, same size
+  assert.equal(line(price(cat, sel({ choices: { inverter: "huaw-3k" } })), "inverter").amount, 11000);
+  const brands = new Set(cat.options.filter((o) => o.slotKey === "inverter").map((o) => o.brandKey).filter(Boolean));
+  for (const b of ["pvblink", "microtek", "growatt", "solis", "sungrow", "huawei"]) assert.ok(brands.has(b), b);
+});
+
+test("LA: copper included, brass +3,500; high-rise must have a 3 m extender at 2,500; staff adds whole pieces", () => {
+  const low = price(cat, sel());
+  assert.deepEqual([low.la.neededM, low.la.units, low.la.amount, low.la.mandatory], [0, 0, 0, false]);
+  assert.equal(line(price(cat, sel({ choices: { la: "brass" } })), "la").amount, 3500);
+  const hr = price(cat, sel({ choices: { structure: "highrise" } }));
+  assert.deepEqual([hr.la.neededM, hr.la.units, hr.la.metres, hr.la.amount, hr.la.mandatory], [3, 1, 3, 2500, true]);
+  assert.ok(hr.warnings.some((w) => w.code === "LA_EXTENSION"));
+  // brass on high-rise: both add up on the LA line
+  assert.equal(line(price(cat, sel({ choices: { structure: "highrise", la: "brass" } })), "la").amount, 6000);
+  // staff: 4 m on the site → 2 pieces (6 m)
+  const site = price(cat, sel({ choices: { structure: "highrise" }, laExtensionM: 4, laNote: "Mast on the stair room" }));
+  assert.deepEqual([site.la.units, site.la.metres, site.la.amount, site.la.override, site.la.note], [2, 6, 5000, true, "Mast on the stair room"]);
+  assert.equal(site.total - hr.total, 2500);
+  // the compulsory extender cannot be removed by staff on high-rise
+  assert.equal(price(cat, sel({ choices: { structure: "highrise" }, laExtensionM: 0 })).la.units, 1);
+  // staff can add one on low-rise too (e.g. a tall tank next to the array)
+  assert.equal(price(cat, sel({ laExtensionM: 1 })).la.amount, 2500);
+  // nonsense is clamped (30 m → 10 pieces)
+  assert.equal(price(cat, sel({ laExtensionM: 999 })).la.units, 10);
 });

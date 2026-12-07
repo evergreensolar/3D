@@ -47,6 +47,9 @@ export const SEED_SETTINGS: EngineSettings = {
   savings: { enabled: true, unitsPerKwpPerDay: 4.0, tariff: 7.5 },
   emi: { enabled: true, ratePct: 9.5, months: 60, downPaymentPct: 10 },
   sizingStepKw: 1,
+  // PLACEHOLDER: GI pipe + fixing per metre of lightning-arrester mast extension.
+  laExtenderLengthM: 3,
+  laExtenderPrice: 2500,
 };
 
 // ------------------------------------------------------------------ slots
@@ -73,7 +76,7 @@ export const SEED_SLOTS: CatalogSlot[] = [
     name: t("Inverter", "ইনভার্টার"),
     desc: t("Converts the panels' DC power into AC power for your home.", "প্যানেলের ডিসি বিদ্যুৎকে বাড়ির এসি বিদ্যুতে রূপান্তর করে।"),
     coach: {
-      points: [t("We size the inverter automatically from the panels — no need to choose it yourself.", "প্যানেল অনুযায়ী ইনভার্টার আমরা নিজেরাই ঠিক করি — আপনাকে বাছতে হবে না।")],
+      points: [t("The customer chooses the brand; we size the inverter inside that brand from the panels.", "কাস্টমার ব্র্যান্ড বাছেন; প্যানেল অনুযায়ী সেই ব্র্যান্ডের মধ্যে ইনভার্টারের মাপ আমরা ঠিক করি।")],
       objections: [{ q: t("Why did the inverter change?", "ইনভার্টার বদলাল কেন?"), a: t("More panels make more DC power; a slightly bigger inverter avoids losing it on sunny afternoons.", "বেশি প্যানেলে বেশি ডিসি বিদ্যুৎ; একটু বড় ইনভার্টার রোদের দুপুরে সেই বিদ্যুৎ নষ্ট হতে দেয় না।") }],
     },
   },
@@ -135,7 +138,7 @@ export const SEED_SLOTS: CatalogSlot[] = [
   {
     key: "la", kind: "CHOICE", modelKey: "la", sort: 100,
     name: t("Lightning arrester", "বজ্র নিরোধক"),
-    desc: t("Rod on the roof that protects the system from lightning.", "ছাদে রড যা বজ্রপাত থেকে সিস্টেমকে রক্ষা করে।"),
+    desc: t("Rod on the roof that protects the system from lightning. A high-rise structure must have a 3 m LA extender.", "ছাদে রড যা বজ্রপাত থেকে সিস্টেমকে রক্ষা করে। হাই-রাইজ স্ট্রাকচারে ৩ মিটারের এলএ এক্সটেন্ডার বাধ্যতামূলক।"),
   },
   {
     key: "hardware", kind: "INFO", modelKey: "hardware", sort: 110,
@@ -166,14 +169,31 @@ const inv = (key: string, family: string, acKw: number, phase: 1 | 3, unit: numb
   erpMaterials: [{ code: `INV-${family.toUpperCase()}-${acKw}K-${phase}P`, name: `On-grid inverter ${acKw} kW ${phase}-phase`, qty: 1, per: "UNIT" }],
   ...extra,
 });
-const stdInv = (acKw: number, phase: 1 | 3, unit: number) =>
-  inv(`std-${acKw}k${phase === 3 ? "-3p" : ""}`, "std", acKw, phase, unit, t(`${acKw} kW on-grid inverter${phase === 3 ? " (3-phase)" : ""}`, `${toBengaliDigits(String(acKw))} কিলোওয়াট অন-গ্রিড ইনভার্টার${phase === 3 ? " (থ্রি-ফেজ)" : ""}`));
-const premInv = (acKw: number, phase: 1 | 3, unit: number) =>
-  inv(`prem-${acKw}k${phase === 3 ? "-3p" : ""}`, "premium", acKw, phase, unit, t(`${acKw} kW premium inverter (Wi-Fi monitoring)${phase === 3 ? " 3-phase" : ""}`, `${toBengaliDigits(String(acKw))} কিলোওয়াট প্রিমিয়াম ইনভার্টার (ওয়াই-ফাই মনিটরিং)${phase === 3 ? " থ্রি-ফেজ" : ""}`),
-    { benefit: t("Better efficiency and app monitoring, 10-year warranty", "বেশি দক্ষতা ও অ্যাপে নজরদারি, ১০ বছর ওয়ারেন্টি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
+// Inverter brands (the ones in the Library): one family per brand; the engine sizes the inverter inside the chosen
+// brand. Prices are PLACEHOLDERS — replace in Prices & rules. Keys: std-* = PV Blink (the base), prem-* = Growatt.
+const BN_BRAND: Record<string, string> = { "PV Blink": "পিভি ব্লিঙ্ক", Microtek: "মাইক্রোটেক", Growatt: "গ্রোওয়াট", Solis: "সোলিস", Sungrow: "সানগ্রো", Huawei: "হুয়াওয়ে" };
+const brandInv = (prefix: string, family: string, brand: string, brandKey: string, extra: Partial<CatalogOption> = {}, tag?: { en: string; bn: string }) =>
+  (acKw: number, phase: 1 | 3, unit: number) =>
+    inv(`${prefix}-${acKw}k${phase === 3 ? "-3p" : ""}`, family, acKw, phase, unit,
+      t(`${brand} ${acKw} kW on-grid inverter${phase === 3 ? " (3-phase)" : ""}${tag ? ` — ${tag.en}` : ""}`,
+        `${BN_BRAND[brand] ?? brand} ${toBengaliDigits(String(acKw))} কিলোওয়াট অন-গ্রিড ইনভার্টার${phase === 3 ? " (থ্রি-ফেজ)" : ""}${tag ? ` — ${tag.bn}` : ""}`),
+      { brandKey, ...extra });
+const stdInv = brandInv("std", "std", "PV Blink", "pvblink", { benefit: t("Value inverter, local service", "সাশ্রয়ী ইনভার্টার, স্থানীয় সার্ভিস") });
+const mtkInv = brandInv("mtk", "microtek", "Microtek", "microtek", { benefit: t("Trusted Indian brand, wide service network", "বিশ্বস্ত ভারতীয় ব্র্যান্ড, বড় সার্ভিস নেটওয়ার্ক") });
+const premInv = brandInv("prem", "premium", "Growatt", "growatt",
+  { benefit: t("Better efficiency and Wi-Fi app monitoring, 10-year warranty", "বেশি দক্ষতা ও ওয়াই-ফাই অ্যাপে নজরদারি, ১০ বছর ওয়ারেন্টি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
+const solisInv = brandInv("solis", "solis", "Solis", "solis",
+  { benefit: t("Global brand, Wi-Fi monitoring", "আন্তর্জাতিক ব্র্যান্ড, ওয়াই-ফাই নজরদারি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
+const sungInv = brandInv("sung", "sungrow", "Sungrow", "sungrow",
+  { benefit: t("Top-tier efficiency, app monitoring", "শীর্ষ মানের দক্ষতা, অ্যাপে নজরদারি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
+const huawInv = brandInv("huaw", "huawei", "Huawei", "huawei",
+  { benefit: t("Premium: highest efficiency, smart monitoring", "প্রিমিয়াম: সর্বোচ্চ দক্ষতা, স্মার্ট নজরদারি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
 const hybInv = (acKw: number, phase: 1 | 3, unit: number) =>
   inv(`hyb-${acKw}k${phase === 3 ? "-3p" : ""}`, "hybrid", acKw, phase, unit, t(`${acKw} kW hybrid-ready inverter`, `${toBengaliDigits(String(acKw))} কিলোওয়াট হাইব্রিড-রেডি ইনভার্টার`),
     { benefit: t("Add a battery later for power cuts", "পরে ব্যাটারি লাগিয়ে লোডশেডিংয়ে বিদ্যুৎ পাবেন") });
+/** Same sizes for every brand; price = the PV Blink price + the brand's premium. */
+const SIZES: [number, 1 | 3, number][] = [[1, 1, 15000], [2, 1, 22000], [3, 1, 28000], [3.6, 1, 29000], [4, 1, 32000], [5, 1, 38000], [6, 3, 48000], [8, 3, 60000], [10, 3, 70000]];
+const range = (f: (kw: number, ph: 1 | 3, unit: number) => CatalogOption, premium: number, from = 2) => SIZES.filter(([kw]) => kw >= from).map(([kw, ph, u]) => f(kw, ph, u + premium * (kw <= 5 ? 1 : 1.5)));
 
 export const SEED_OPTIONS: CatalogOption[] = [
   // panels — DELTA_VS_BASELINE_SKU: (unit × count) − (baseline unit × baseline count)
@@ -191,9 +211,12 @@ export const SEED_OPTIONS: CatalogOption[] = [
   }),
 
   // inverters — the engine picks the smallest one in the chosen family within the DC/AC band
-  stdInv(1, 1, 15000), stdInv(2, 1, 22000), stdInv(3, 1, 28000), stdInv(3.6, 1, 29000), stdInv(4, 1, 32000), stdInv(5, 1, 38000),
-  stdInv(6, 3, 48000), stdInv(8, 3, 60000), stdInv(10, 3, 70000),
+  ...range(stdInv, 0, 1),
+  ...range(mtkInv, 1500),
   premInv(2, 1, 27000), premInv(3, 1, 34000), premInv(3.6, 1, 36000), premInv(4, 1, 39000), premInv(5, 1, 46000), premInv(6, 3, 58000), premInv(8, 3, 72000), premInv(10, 3, 84000),
+  ...range(solisInv, 6500),
+  ...range(sungInv, 8000),
+  ...range(huawInv, 11000),
   hybInv(3, 1, 52000), hybInv(5, 1, 68000), hybInv(6, 3, 85000), hybInv(10, 3, 120000),
   inv("reliance-3.6k", "reliance", 3.6, 1, 0, t("Reliance kit inverter 3.6 kW", "রিলায়েন্স কিট ইনভার্টার ৩.৬ কিলোওয়াট"), {
     brandKey: "reliance", rules: { showIf: [{ field: "packageType", op: "eq", value: "FIXED_KIT" }] },
@@ -203,7 +226,7 @@ export const SEED_OPTIONS: CatalogOption[] = [
   // structure — PER_PANEL absolute rates; the line is (selected − baseline) × panels, negative for lighter mounts
   {
     key: "lowrise", slotKey: "structure", sort: 10, name: t("Low-rise GI structure (≈1 m front / 1.5 m rear)", "লো-রাইজ জিআই স্ট্রাকচার (সামনে ≈১ মি / পিছনে ১.৫ মি)"),
-    spec: { kgPerPanel: 7, legsPerPanel: 1, heightFrontM: 1.0, heightRearM: 1.5 },
+    spec: { kgPerPanel: 7, legsPerPanel: 1, heightFrontM: 1.0, heightRearM: 1.5, laExtensionM: 0 },
     terms: [{ type: "PER_PANEL", rate: 3000, label: t("GI steel, legs and fixing per panel", "প্রতি প্যানেলে জিআই স্টিল, পায়া ও লাগানো") }],
     warranty: t("Hot-dip galvanised, 10-year rust warranty", "হট-ডিপ গ্যালভানাইজড, ১০ বছর মরিচা ওয়ারেন্টি"),
     rules: { incompatibleIf: [{ field: "roofType", op: "in", value: TIN }], incompatibleReason: t("Needs a concrete (RCC) roof", "কংক্রিটের (RCC) ছাদ লাগবে"),
@@ -213,7 +236,7 @@ export const SEED_OPTIONS: CatalogOption[] = [
   },
   {
     key: "highrise", slotKey: "structure", sort: 20, name: t("High-rise elevated structure (walk-under, ≈2.4 m)", "হাই-রাইজ উঁচু স্ট্রাকচার (নিচে হাঁটা যায়, ≈২.৪ মি)"),
-    spec: { kgPerPanel: 14, legsPerPanel: 1, heightFrontM: 2.4, heightRearM: 2.9 },
+    spec: { kgPerPanel: 14, legsPerPanel: 1, heightFrontM: 2.4, heightRearM: 2.9, laExtensionM: 3 },
     terms: [{ type: "PER_PANEL", rate: 5500, label: t("Heavier GI steel, taller legs and fixing per panel", "প্রতি প্যানেলে ভারী জিআই স্টিল, লম্বা পায়া ও লাগানো") }],
     benefit: t("Use the roof underneath; panels stay above tank shadows", "নিচের ছাদ ব্যবহার করুন; প্যানেল ট্যাঙ্কের ছায়ার উপরে থাকে"),
     warranty: t("Hot-dip galvanised, 10-year rust warranty", "হট-ডিপ গ্যালভানাইজড, ১০ বছর মরিচা ওয়ারেন্টি"),
@@ -313,8 +336,11 @@ export const SEED_OPTIONS: CatalogOption[] = [
     benefit: t("Lower resistance and no rust — lasts longer", "কম রোধ, মরিচা নেই — বেশি দিন টেকে"),
     erpMaterials: [{ code: "EARTH-CU-10", name: "Copper earthing cable 10 sq mm (LA)", qty: 15, per: "UNIT", uom: "m" }, { code: "EARTH-CU-4G", name: "Green copper earthing cable 4 sq mm", qty: 30, per: "UNIT", uom: "m" }],
   },
-  { key: "std", slotKey: "la", sort: 10, name: t("Conventional lightning arrester", "সাধারণ বজ্র নিরোধক"), spec: {}, terms: [],
-    erpMaterials: [{ code: "LA-STD", name: "Lightning arrester, conventional", qty: 1, per: "UNIT" }] },
+  { key: "std", slotKey: "la", sort: 10, name: t("Copper-mounted lightning arrester", "কপার মাউন্টেড বজ্র নিরোধক"), spec: {}, terms: [],
+    erpMaterials: [{ code: "LA-STD", name: "Lightning arrester, copper-mounted", qty: 1, per: "UNIT" }] },
+  { key: "brass", slotKey: "la", sort: 15, name: t("Brass lightning arrester", "পিতলের (ব্রাস) বজ্র নিরোধক"), spec: {}, terms: [{ type: "FIXED", rate: 3500 }],
+    benefit: t("Solid brass head — does not corrode", "পুরো পিতলের মাথা — মরচে ধরে না"),
+    erpMaterials: [{ code: "LA-BRASS", name: "Lightning arrester, brass", qty: 1, per: "UNIT" }] },
   { key: "ese", slotKey: "la", sort: 20, name: t("ESE lightning arrester (wider protection)", "ইএসই বজ্র নিরোধক (বেশি এলাকা সুরক্ষা)"), spec: {}, terms: [{ type: "FIXED", rate: 18000 }],
     benefit: t("Protects a much larger radius incl. neighbouring structures", "অনেক বড় এলাকা রক্ষা করে"),
     rules: { notNeededIf: [{ field: "floors", op: "lte", value: 2 }] },
@@ -436,6 +462,12 @@ export const SEED_BRANDS = [
   { key: "waaree", name: "Waaree", authorisedPartner: true },
   { key: "finolex", name: "Finolex", authorisedPartner: false },
   { key: "reliance", name: "Reliance", authorisedPartner: true },
+  { key: "pvblink", name: "PV Blink", authorisedPartner: true },
+  { key: "microtek", name: "Microtek", authorisedPartner: false },
+  { key: "growatt", name: "Growatt", authorisedPartner: true },
+  { key: "solis", name: "Solis", authorisedPartner: false },
+  { key: "sungrow", name: "Sungrow", authorisedPartner: false },
+  { key: "huawei", name: "Huawei", authorisedPartner: false },
 ];
 
 /** Central "Standard Offering" badges (edited in one place, referenced by slot.badges). */

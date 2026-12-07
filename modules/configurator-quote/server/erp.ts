@@ -54,6 +54,7 @@ export async function quotePayload(quoteId: string, event: string, eventId: stri
         panelsFrom: r.structure.minPanels, panelsUpTo: r.structure.maxPanels, tiers: r.structure.tiers, cost: r.structure.cost,
         files: (snap.structureDesign?.files ?? []).map((f) => ({ name: f.name, url: `${env.appUrl}/api/cq/structure-files?design=${encodeURIComponent(r.structure!.designKey)}&key=${encodeURIComponent(f.key)}` })),
       } : null,
+      laExtension: r.la && r.la.metres > 0 ? { pieces: r.la.units, pieceLengthM: r.la.unitM, ratePerPiece: r.la.rate, mandatory: r.la.mandatory, metres: r.la.metres, neededByStructureM: r.la.neededM, enteredByStaff: r.la.override, note: r.la.note, amount: r.la.amount } : null,
       components: Object.entries(r.choices).map(([slotKey, optionKey]) => ({ slotKey, optionKey, name: optionName(slotKey, optionKey), amount: r.lines.find((l) => l.slotKey === slotKey)?.amount ?? 0 })),
       price: {
         basePrice: r.basePrice, extraPanels: r.extraPanels.amount, discount: r.discount?.amount ?? 0, discountReason: r.discount?.reason ?? null,

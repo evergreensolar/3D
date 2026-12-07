@@ -3,7 +3,7 @@
 // "How is this price calculated?", warranty / badges, and slot-specific controls (panel count, floors, inverter mode).
 import { useMemo, useState } from "react";
 import { price, inr, inrSigned, findOption, toBengaliDigits, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
-import { t, tx, type Lang } from "../i18n";
+import { mft, t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
 
 const STATUS_CHIP: Partial<Record<OptionStatus, { key: "comp.recommended" | "comp.notNeeded" | "comp.incompatible"; cls: string }>> = {
@@ -12,9 +12,15 @@ const STATUS_CHIP: Partial<Record<OptionStatus, { key: "comp.recommended" | "com
   INCOMPATIBLE: { key: "comp.incompatible", cls: "bg-alert-50 text-alert-600 ring-alert-500/20" },
 };
 
-export function SlotSheet({ slotKey, data, selection, result, lang, locked, onChange, onClose, bd }: {
+export function SlotSheet({ slotKey, data, selection, result, lang, locked, onChange, onClose, bd, embedded = false, staff = false, spaceText }: {
   slotKey: string; data: ClientCatalog; selection: Selection; result: PriceResult; lang: Lang; locked: boolean;
   onChange: (s: Selection) => void; onClose: () => void; bd: boolean;
+  /** Inside the question flow: no header / close button. */
+  embedded?: boolean;
+  /** Salesperson view: may enter the LA extension. */
+  staff?: boolean;
+  /** Roof space the chosen structure needs, in metres and feet. */
+  spaceText?: string | null;
 }) {
   const cat = data.catalog;
   const slot = cat.slots.find((s) => s.key === slotKey);
@@ -35,6 +41,8 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
     }
     return out;
   }, [opts, selection, result.total, cat, slotKey, slot?.kind, statuses]);
+  const manualInverter = slot?.kind === "INVERTER" && selection.inverterMode === "MANUAL";
+  const family = (o?: CatalogOption) => String(o?.spec.family ?? o?.key ?? "");
 
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
@@ -45,16 +53,16 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-start gap-3 border-b border-slate-100 px-5 pb-3 pt-4">
+      {!embedded && <div className="flex items-start gap-3 border-b border-slate-100 px-5 pb-3 pt-4">
         <div className="min-w-0 flex-1">
           <p className="eyebrow">{t(lang, line && line.amount !== 0 ? "comp.upgrade" : "comp.included")}</p>
           <h2 className="text-lg font-bold text-ink">{tx(lang, slot.name)}</h2>
           {slot.desc && <p className="mt-0.5 text-[13px] text-muted">{tx(lang, slot.desc)}</p>}
         </div>
         <button type="button" onClick={onClose} className="btn bg-slate-100 px-3 py-1.5 text-xs text-ink hover:bg-slate-200" aria-label={t(lang, "comp.back")}>✕</button>
-      </div>
+      </div>}
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+      <div className={embedded ? "space-y-4" : "flex-1 space-y-4 overflow-y-auto px-5 py-4"}>
         {/* what's included now */}
         {current && (
           <section className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-100">
@@ -98,12 +106,18 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
           <StructureBox result={result} selection={selection} data={data} lang={lang} bd={bd} locked={slotLocked} onChange={onChange} />
         )}
 
-        {/* options */}
-        {opts.length > 1 && (
+        {slot.kind === "INVERTER" && !slotLocked && (
+          <InverterBrands data={data} selection={selection} result={result} lang={lang} bd={bd} onChange={onChange} />
+        )}
+        {slot.key === "structure" && current && <HeightNote option={current} tiers={result.structure?.tiers ?? null} lang={lang} bd={bd} space={spaceText ?? null} />}
+        {slot.key === "structure" && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} onChange={onChange} />}
+
+        {/* options (inverter: the sizes of the chosen brand, in manual mode only) */}
+        {opts.length > 1 && (slot.kind !== "INVERTER" || manualInverter || slotLocked) && (
           <section>
             <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "comp.options")}</div>
             <ul className="space-y-2">
-              {opts.filter((o) => statuses[o.key] !== "HIDDEN").map((o) => {
+              {opts.filter((o) => statuses[o.key] !== "HIDDEN" && (slot.kind !== "INVERTER" || slotLocked || family(o) === family(current))).map((o) => {
                 const sel = result.choices[slotKey] === o.key;
                 const st = statuses[o.key];
                 const chip = st ? STATUS_CHIP[st] : undefined;
@@ -154,7 +168,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
                       <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, side === "selected" ? "calc.selected" : "calc.included")}</div>
                       {parts.map((p, i) => (
                         <div key={i} className="flex justify-between gap-3">
-                          <span className="text-slate-600">{p.label ? `${tx(lang, p.label)}: ` : ""}{p.type === "FIXED" ? "" : t(lang, `calc.${p.unit}` as "calc.panel", { qty: p.qty, rate: inr(p.rate, { bengaliDigits: bd }) })}</span>
+                          <span className="text-slate-600">{p.label ? `${tx(lang, p.label)}: ` : ""}{p.type === "FIXED" && p.unit !== "unit" ? "" : t(lang, `calc.${p.unit}` as "calc.panel", { qty: p.qty, rate: inr(p.rate, { bengaliDigits: bd }) })}</span>
                           <span className="num font-semibold">{inr(p.amount, { bengaliDigits: bd })}</span>
                         </div>
                       ))}
@@ -294,5 +308,100 @@ function PanelStructureHint({ result, selection, data, lang, bd }: { result: Pri
     <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600 ring-1 ring-sun-100">
       ⚠ {t(lang, "str.crossing", { max: next.maxPanels, amt: inrSigned(next.cost - st.cost, { bengaliDigits: bd }) }, { bengaliDigits: bd })}
     </p>
+  );
+}
+
+// ------------------------------------------------------------------ inverter brands
+
+/** One card per brand (inverter family); the engine sizes the inverter inside the brand. */
+function InverterBrands({ data, selection, result, lang, bd, onChange }: { data: ClientCatalog; selection: Selection; result: PriceResult; lang: Lang; bd: boolean; onChange: (s: Selection) => void }) {
+  const cat = data.catalog;
+  const st = result.optionStatus.inverter ?? {};
+  const cur = findOption(cat, "inverter", result.choices.inverter);
+  const fams = useMemo(() => {
+    const m = new Map<string, CatalogOption>();
+    for (const o of cat.options.filter((x) => x.slotKey === "inverter").sort((a, b) => a.sort - b.sort)) {
+      if (st[o.key] === "HIDDEN") continue;
+      const f = String(o.spec.family ?? o.key);
+      if (!m.has(f)) m.set(f, o);
+    }
+    return [...m.entries()].map(([f, rep]) => {
+      const s: Selection = { ...selection, inverterMode: "AUTO", choices: { ...selection.choices, inverter: rep.key } };
+      let r: PriceResult | null = null;
+      try { r = price(cat, s); } catch { r = null; }
+      return { family: f, rep, picked: r ? findOption(cat, "inverter", r.choices.inverter) : undefined, delta: r ? r.total - result.total : 0 };
+    }).filter((x) => x.picked && String(x.picked.spec.family) === x.family);
+  }, [cat, selection, result.total, st]);
+  const brandName = (k?: string | null) => data.brands.find((b) => b.key === k)?.name;
+  return (
+    <section>
+      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "inv.brand")}</div>
+      <ul className="grid grid-cols-1 gap-2">
+        {fams.map((f) => {
+          const on = String(cur?.spec.family) === f.family;
+          const name = brandName(f.rep.brandKey) ?? tx(lang, f.rep.name);
+          return (
+            <li key={f.family}>
+              <button type="button" aria-pressed={on} onClick={() => onChange({ ...selection, inverterMode: "AUTO", choices: { ...selection.choices, inverter: f.rep.key } })}
+                className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>
+                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2 ${on ? "bg-brand-600 ring-brand-600" : "ring-slate-300"}`}>{on && <i className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-ink">{name}{f.family === "hybrid" ? "" : ""}</span>
+                  <span className="block text-xs text-muted">{t(lang, "inv.sized", { kw: Number(f.picked!.spec.acKw) }, { bengaliDigits: bd })}{f.rep.benefit ? ` · ${tx(lang, f.rep.benefit)}` : ""}</span>
+                </span>
+                <span className={`num shrink-0 text-sm font-bold ${on ? "text-brand-600" : f.delta < 0 ? "text-money-600" : "text-ink"}`}>{on ? "✓" : f.delta === 0 ? "±₹0" : inrSigned(f.delta, { bengaliDigits: bd })}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ structure height, LA extension
+
+function HeightNote({ option, tiers, lang, bd, space }: { option: CatalogOption; tiers: number | null; lang: Lang; bd: boolean; space: string | null }) {
+  const h = Number(option.spec.heightFrontM ?? 0);
+  if (!h) return null;
+  const hs = bd ? toBengaliDigits(mft(h, lang)) : mft(h, lang);
+  const key = h >= 1.83 ? "h.high" : h >= 0.5 ? "h.low" : "h.flat";
+  return (
+    <div className="rounded-2xl bg-energy-50 p-3 text-[13px] text-ink ring-1 ring-energy-100">
+      <div>📏 {t(lang, key, { h: hs })}</div>
+      {space && <div className="mt-1.5 font-semibold">📐 {t(lang, "space.title")}: {space}</div>}
+      {tiers && tiers > 1 && <div className="mt-1 text-xs text-muted">{t(lang, "h.tiers2")}</div>}
+    </div>
+  );
+}
+
+function LaBox({ result, selection, lang, bd, staff, onChange }: { result: PriceResult; selection: Selection; lang: Lang; bd: boolean; staff: boolean; onChange: (s: Selection) => void }) {
+  const la = result.la;
+  const [m, setM] = useState(selection.laExtensionM != null ? String(selection.laExtensionM) : "");
+  const [note, setNote] = useState(selection.laNote ?? "");
+  if (!la) return null;
+  const N = (n: number) => (bd ? toBengaliDigits(String(n)) : String(n));
+  const apply = () => {
+    const v = m.trim() === "" ? null : Math.max(0, Math.min(30, Number(m.replace(",", "."))));
+    onChange({ ...selection, laExtensionM: v != null && Number.isFinite(v) ? v : null, laNote: note.trim() || null });
+  };
+  return (
+    <section className="rounded-2xl bg-white p-3.5 ring-1 ring-slate-200">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">⚡ {t(lang, "la.title")}</div>
+      <p className="mt-1 text-[13px] text-ink">{la.mandatory ? t(lang, "la.needed", { m: mft(la.unitM, lang) }, { bengaliDigits: bd }) : t(lang, "la.none")}</p>
+      {la.metres > 0 && <p className="mt-1 text-[13px] font-semibold text-ink">{t(lang, "la.priced", { n: N(la.units), m: mft(la.unitM, lang), amt: inr(la.units * la.rate, { bengaliDigits: bd }) }, { bengaliDigits: bd })}{la.note ? ` · ${la.note}` : ""}</p>}
+      {staff && (
+        <div className="mt-3 rounded-xl bg-slate-50 p-2.5">
+          <div className="text-xs font-semibold text-muted">{t(lang, "la.staff")}</div>
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            <input inputMode="decimal" value={m} onChange={(e) => setM(e.target.value)} placeholder={N(la.metres)} aria-label={t(lang, "la.metres")} className="h-9 w-20 rounded-lg bg-white px-2 text-sm ring-1 ring-slate-200" />
+            <span className="self-center text-xs text-muted">{t(lang, "la.metres")}</span>
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder={t(lang, "la.note")} aria-label={t(lang, "la.note")} className="h-9 min-w-[10rem] flex-1 rounded-lg bg-white px-2 text-sm ring-1 ring-slate-200" />
+            <button type="button" onClick={apply} className="btn h-9 bg-ink px-3 text-xs text-white">{t(lang, "la.apply")}</button>
+          </div>
+          {la.override && <button type="button" onClick={() => { setM(""); onChange({ ...selection, laExtensionM: null }); }} className="mt-1 text-xs font-semibold text-energy-600 underline">{t(lang, "la.reset")}</button>}
+        </div>
+      )}
+    </section>
   );
 }

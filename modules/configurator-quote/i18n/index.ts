@@ -56,7 +56,7 @@ const S = {
   "comp.floors": { en: "Floors", bn: "তলা" },
   "comp.floorsLabel": { en: "G+{n}", bn: "G+{n}" },
   "comp.ground": { en: "Ground only", bn: "শুধু একতলা" },
-  "comp.cableM": { en: "Cable run: {m} m", bn: "তারের দৈর্ঘ্য: {m} মিটার" },
+  "comp.cableM": { en: "Cable run: {m}", bn: "তারের দৈর্ঘ্য: {m}" },
   "comp.inverterAuto": { en: "Sized automatically", bn: "স্বয়ংক্রিয়ভাবে নির্বাচিত" },
   "comp.inverterManual": { en: "Choose myself", bn: "নিজে বাছব" },
   "comp.authorised": { en: "Authorised partner", bn: "অনুমোদিত অংশীদার" },
@@ -73,6 +73,9 @@ const S = {
   "calc.steelKg": { en: "≈ {v} kg GI steel", bn: "≈ {v} কেজি জিআই স্টিল" },
   "calc.legs": { en: "{v} legs", bn: "{v}টি পায়া" },
   "calc.cableM": { en: "{v} m cable run", bn: "{v} মিটার তার" },
+  "calc.designMaxPanels": { en: "design for up to {v} panels", bn: "{v}টি প্যানেল পর্যন্ত ডিজাইন" },
+  "calc.tiers": { en: "{v} tier(s)", bn: "{v} টায়ার" },
+  "calc.laExtensionM": { en: "LA extension {v} m", bn: "এলএ এক্সটেনশন {v} মিটার" },
 
   // warnings
   "warn.KW_OUT_OF_RANGE": { en: "Size must be between {min} and {max} kW.", bn: "মাপ {min} থেকে {max} কিলোওয়াটের মধ্যে হতে হবে।" },
@@ -101,6 +104,56 @@ const S = {
   "str.bands": { en: "Structure price by number of panels", bn: "প্যানেল সংখ্যা অনুযায়ী স্ট্রাকচারের দাম" },
   "str.tiers": { en: "Panel rows", bn: "প্যানেলের সারি" },
   "str.files": { en: "Design files (staff only)", bn: "ডিজাইন ফাইল (শুধু স্টাফ)" },
+  // required questions (right panel)
+  "rq.title": { en: "Answer 3 questions to build your quote", bn: "কোটেশন তৈরি করতে ৩টি প্রশ্নের উত্তর দিন" },
+  "rq.step": { en: "Question {n} of {of}", bn: "প্রশ্ন {n} / {of}" },
+  "rq.panels": { en: "Which panels, and how many?", bn: "কোন প্যানেল, কতগুলো?" },
+  "rq.inverter": { en: "Which inverter brand?", bn: "কোন ব্র্যান্ডের ইনভার্টার?" },
+  "rq.structure": { en: "Low-rise or high-rise structure? Single or two tiers?", bn: "লো-রাইজ না হাই-রাইজ স্ট্রাকচার? সিঙ্গল না দুই টায়ার?" },
+  "rq.required": { en: "Required", bn: "উত্তর দিতে হবে" },
+  "rq.answered": { en: "Answered", bn: "উত্তর দেওয়া হয়েছে" },
+  "rq.confirm": { en: "Confirm and next", bn: "নিশ্চিত করে পরের প্রশ্ন" },
+  "rq.confirmLast": { en: "Confirm", bn: "নিশ্চিত করুন" },
+  "rq.change": { en: "Change", bn: "বদলান" },
+  "rq.locked": { en: "Answer question {n} first", bn: "আগে প্রশ্ন {n}-এর উত্তর দিন" },
+  "rq.others": { en: "Everything else (included — change if needed)", bn: "বাকি সব (দামের মধ্যে — দরকার হলে বদলান)" },
+  "rq.pending": { en: "Answer the {n} remaining question(s) to continue", bn: "এগোতে বাকি {n}টি প্রশ্নের উত্তর দিন" },
+  "price.up": { en: "Price went up {amt}", bn: "দাম বাড়ল {amt}" },
+  "price.down": { en: "Price went down {amt}", bn: "দাম কমল {amt}" },
+  "price.same": { en: "No change in price", bn: "দাম একই আছে" },
+  // inverter brands
+  "inv.brand": { en: "Brand", bn: "ব্র্যান্ড" },
+  "inv.sized": { en: "{kw} kW, sized from your panels", bn: "{kw} কিলোওয়াট, প্যানেল অনুযায়ী" },
+  "inv.sizes": { en: "Sizes in this brand", bn: "এই ব্র্যান্ডের মাপ" },
+  // structure height
+  "h.low": { en: "Panels start {h} above the roof — about waist height of a 5′10″ person. People walk beside it, not under it.", bn: "প্যানেল ছাদ থেকে {h} উপরে শুরু — ৫ ফুট ১০ ইঞ্চি মানুষের প্রায় কোমর সমান। পাশ দিয়ে হাঁটা যায়, নিচ দিয়ে নয়।" },
+  "h.high": { en: "Panels start {h} above the roof — over 6 ft clear: a 5′10″ person walks under it and the roof stays usable.", bn: "প্যানেল ছাদ থেকে {h} উপরে শুরু — ৬ ফুটের বেশি ফাঁকা: ৫ ফুট ১০ ইঞ্চি মানুষ নিচ দিয়ে হাঁটতে পারেন, ছাদ ব্যবহার করা যায়।" },
+  "h.flat": { en: "Panels sit {h} above the sheet, following the roof.", bn: "প্যানেল শিট থেকে {h} উপরে, ছাদের ঢাল অনুযায়ী।" },
+  "h.tiers2": { en: "Two tiers = two panels one above the other on the same frame.", bn: "দুই টায়ার = একই ফ্রেমে একটার উপরে আরেকটা, দুটো প্যানেল।" },
+  // LA extension
+  "la.title": { en: "Lightning arrester extender", bn: "বজ্র নিরোধক (এলএ) এক্সটেন্ডার" },
+  "la.needed": { en: "High-rise: an LA extender ({m} taller mast) is compulsory.", bn: "হাই-রাইজ: এলএ এক্সটেন্ডার ({m} লম্বা মাস্ট) বাধ্যতামূলক।" },
+  "la.none": { en: "No LA extender needed for this structure.", bn: "এই স্ট্রাকচারে এলএ এক্সটেন্ডার লাগবে না।" },
+  "la.priced": { en: "LA extender {n} × {m}: {amt}", bn: "এলএ এক্সটেন্ডার {n} × {m}: {amt}" },
+  "la.staff": { en: "Salesperson: total mast extension for this site (rounded up to whole extenders)", bn: "সেলসপার্সন: এই সাইটে মোট কত মিটার মাস্ট বাড়াতে হবে (পুরো এক্সটেন্ডারে রাউন্ড হবে)" },
+  "la.metres": { en: "Metres", bn: "মিটার" },
+  "la.note": { en: "Note (where the mast goes, site detail)", bn: "নোট (মাস্ট কোথায়, সাইটের বিবরণ)" },
+  "la.apply": { en: "Apply", bn: "প্রয়োগ করুন" },
+  "la.reset": { en: "Use what the structure needs", bn: "স্ট্রাকচার অনুযায়ী" },
+  "scene.person": { en: "Person 5′10″ (1.78 m)", bn: "মানুষ ৫′১০″ (১.৭৮ মি)" },
+  "scene.clear": { en: "{h} clear", bn: "{h} ফাঁকা" },
+  "space.title": { en: "Roof space needed", bn: "ছাদে জায়গা লাগবে" },
+  "space.value": { en: "{w} east–west × {d} north–south", bn: "{w} পূর্ব–পশ্চিম × {d} উত্তর–দক্ষিণ" },
+  "scene.len": { en: "{m}", bn: "{m}" },
+  "space.short": { en: "Roof space {w} × {d}", bn: "ছাদে জায়গা {w} × {d}" },
+  "tour.rise": { en: "Frame rises to its real height", bn: "স্ট্রাকচার আসল উচ্চতায় উঠছে" },
+  "tour.legRafter": { en: "Leg → rafter: nut & bolt", bn: "লেগ → রাফটার: নাট-বোল্ট" },
+  "tour.rafterPurlin": { en: "Rafter → purlin: nut & bolt", bn: "রাফটার → পারলিন: নাট-বোল্ট" },
+  "tour.clamp": { en: "Panel → purlin: mid & end clamps, bolted", bn: "প্যানেল → পারলিন: মিড ও এন্ড ক্ল্যাম্প, নাট-বোল্ট" },
+  "tour.la": { en: "LA tip {m} above the panels", bn: "এলএ-র মাথা প্যানেলের {m} উপরে" },
+  "tour.laExt": { en: "LA tip {m} above the panels (incl. {e} extender)", bn: "এলএ-র মাথা প্যানেলের {m} উপরে ({e} এক্সটেন্ডার সহ)" },
+  "scene.laExt": { en: "+{m} LA extender", bn: "+{m} এলএ এক্সটেন্ডার" },
+  "warn.LA_EXTENSION": { en: "LA extender ({m} m / {ft}) included.", bn: "এলএ এক্সটেন্ডার ({m} মিটার / {ft}) ধরা হয়েছে।" },
   "str.crossing": { en: "One more panel needs the {max}-panel structure ({amt}).", bn: "আর একটি প্যানেল যোগ করলে {max}-প্যানেলের স্ট্রাকচার লাগবে ({amt})।" },
   "toast.tier": { en: "Your system is now {kw} kW.", bn: "আপনার সিস্টেম এখন {kw} কিলোওয়াট।" },
 
@@ -159,6 +212,13 @@ export function t(lang: Lang, key: StringKey, vars?: Record<string, string | num
   let s: string = S[key]?.[lang] ?? S[key]?.en ?? key;
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return lang === "bn" && o.bengaliDigits ? toBengaliDigits(s) : s;
+}
+
+/** A length in metres and feet-inches, e.g. "2.4 m (7′10″)". Digits become Bengali through t(…, { bengaliDigits }). */
+export function mft(m: number, lang: Lang = "en"): string {
+  const r = Math.round(m * 100) / 100;
+  const inches = Math.round(m / 0.0254);
+  return `${r} ${lang === "bn" ? "মি" : "m"} (${Math.floor(inches / 12)}′${inches % 12}″)`;
 }
 
 /** Picks the language from admin text. */

@@ -84,4 +84,7 @@ No other table holds data that depends on these (the back-relations are virtual 
 | Structure design files | Structure designs → Upload | None — upload the low-rise and high-rise `.BEN` files per band |
 | ERP material codes | option `erpMaterials` | Placeholders |
 | Copper earthing, ESE LA prices | options | Placeholders |
+| LA | `la` options, `engine.laExtender*` | Copper-mounted included; brass +₹3,500; extender 3 m at ₹2,500, compulsory on high-rise (from the Dec 2026 price list) |
+| Inverter brand premiums | `inverter` options | Placeholders: Microtek +₹1,500, Growatt +₹6,000, Solis +₹6,500, Sungrow +₹8,000, Huawei +₹11,000 (×1.5 above 5 kW) |
+| One-time catalogue top-ups | `server/catalog.ts` | `seedBrandsAndLa` (marker `2026-12-inverter-brands-la`) and `seedLaTypes` (marker `2026-12-la-brass-extender`) add the new brands/options to an existing DB once; they never overwrite an admin's edit |
 | Reliance kit | package `reliance-kit-3.6` | ₹1,90,000, 5 × 720 Wp, locked panels/inverter/ACDB |

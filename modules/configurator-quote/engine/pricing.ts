@@ -11,7 +11,7 @@ import { roundRupee } from "./format";
 import { pickInverter } from "./inverter";
 import { designsFor, pickDesign } from "./structure";
 import type {
-  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, StructurePick, Warning,
+  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, LaExtension, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, StructurePick, Warning,
 } from "./types";
 
 const EPS = 1e-9;
@@ -240,6 +240,20 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     });
   }
 
+  // ---- 5b. lightning-arrester extension: a raised structure needs a taller LA mast. What the structure needs
+  // comes from its design (else the option's spec); staff may enter the metres for the site. Priced on the "la" line.
+  const la = laExtension(cat, sel, choices.structure, structure?.designKey ?? null, pkg.defaults.structure, pkg.baselinePanelCount);
+  if (la.amount !== 0 || la.metres > 0) {
+    const label = { en: `LA extender (${la.unitM} m each)`, bn: `এলএ এক্সটেন্ডার (প্রতিটি ${la.unitM} মিটার)` };
+    const parts: CalcPart[] = la.units > 0 ? [{ side: "selected", type: "FIXED", qty: la.units, unit: "unit", rate: la.rate, amount: roundRupee(la.units * la.rate), label }] : [];
+    const baseAmt = roundRupee(la.units * la.rate) - la.amount;
+    if (baseAmt) parts.push({ side: "included", type: "FIXED", qty: Math.round(baseAmt / la.rate), unit: "unit", rate: la.rate, amount: baseAmt, label });
+    const line = lines.find((l) => l.slotKey === "la");
+    if (line) { line.amount += la.amount; line.parts.push(...parts); line.facts = { ...(line.facts ?? {}), laExtensionM: la.metres }; }
+    else lines.push({ slotKey: "la", optionKey: "", baselineOptionKey: null, amount: la.amount, parts, locked: false, facts: { laExtensionM: la.metres } });
+    if (la.metres > 0) warnings.push({ code: "LA_EXTENSION", slotKey: "la", severity: "info", vars: { m: la.metres, ft: `${Math.floor(Math.round(la.metres / 0.0254) / 12)}′${Math.round(la.metres / 0.0254) % 12}″` } });
+  }
+
   // ---- 6. extra panels, discount, totals
   const extraCount = countLocked ? 0 : panelCount - pkg.baselinePanelCount;
   const extraPanels = { count: extraCount, rate: pkg.extraPanelRate, amount: roundRupee(extraCount * pkg.extraPanelRate) };
@@ -266,8 +280,29 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, dcKwp, floors, extraFloors, cableM,
     roofType: sel.roofType ?? null, choices, inverter, basePrice: pkg.basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
-    optionStatus, warnings, structure, valid: !warnings.some((w) => w.severity === "error"),
+    optionStatus, warnings, structure, la, valid: !warnings.some((w) => w.severity === "error"),
   };
+}
+
+/** LA extender the selected structure needs (design, else option spec), the staff entry, and the ₹ above the base
+ *  package. Extenders come in whole pieces (default 3 m, ₹2,500); a structure that needs one (high-rise) always gets
+ *  at least that — staff can add more for the site but never fewer. */
+export function laExtension(cat: Catalog, sel: Selection, structureKey: string | undefined, designKey: string | null, baselineKey: string | undefined, baselinePanels: number): LaExtension {
+  const unitM = Math.max(0.5, cat.settings.laExtenderLengthM ?? 3);
+  const rate = Math.max(0, cat.settings.laExtenderPrice ?? 2500);
+  const pieces = (m: number) => (m > 0 ? Math.ceil(m / unitM - 1e-9) : 0);
+  const needOf = (optKey: string | undefined, dKey: string | null) => {
+    const d = dKey ? (cat.structureDesigns ?? []).find((x) => x.key === dKey) : undefined;
+    if (d?.laExtensionM != null) return Math.max(0, d.laExtensionM);
+    return Math.max(0, Number(findOption(cat, "structure", optKey)?.spec.laExtensionM ?? 0));
+  };
+  const neededM = r2(needOf(structureKey, designKey));
+  const override = sel.laExtensionM != null && Number.isFinite(sel.laExtensionM);
+  const wantM = override ? Math.max(neededM, clamp(Number(sel.laExtensionM), 0, 30)) : neededM;
+  const units = pieces(wantM);
+  const baseDesign = pickDesign(designsFor(cat, baselineKey), baselinePanels);
+  const baseUnits = pieces(needOf(baselineKey, baseDesign?.designKey ?? null));
+  return { neededM, metres: r2(units * unitM), units, unitM, rate, mandatory: neededM > 0, amount: roundRupee((units - baseUnits) * rate), override, note: sel.laNote?.trim() ? sel.laNote.trim().slice(0, 300) : null };
 }
 
 /** Quantity facts for the "How is this price calculated?" explainer (steel weight, legs, cable metres). */

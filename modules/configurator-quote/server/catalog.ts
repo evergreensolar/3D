@@ -117,10 +117,65 @@ export async function seedStructureDesigns(client: PrismaClient | typeof db = db
   return true;
 }
 
+/**
+ * One-time top-up of catalogues created before inverter brands and the LA extension: adds the missing brands and
+ * inverter options, brands the old PV Blink (std-*) / Growatt (prem-*) rows that had no brand, and records the
+ * LA extension each structure needs. Never overwrites a value an admin set. Runs once (marker rule).
+ */
+export async function seedBrandsAndLa(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-inverter-brands-la" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const brands = new Set((await client.configuratorBrand.findMany({ select: { key: true } })).map((b) => b.key));
+  for (const b of SEED_BRANDS) if (!brands.has(b.key)) await client.configuratorBrand.create({ data: b });
+  const have = await client.configuratorOption.findMany({ where: { slotKey: { in: ["inverter", "structure"] } } });
+  const exists = new Set(have.map((o) => `${o.slotKey}:${o.key}`));
+  for (const o of SEED_OPTIONS.filter((x) => x.slotKey === "inverter" && !exists.has(`inverter:${x.key}`))) await client.configuratorOption.create({ data: optionToRow(o) });
+  for (const row of have) {
+    const seed = SEED_OPTIONS.find((x) => x.slotKey === row.slotKey && x.key === row.key);
+    if (!seed) continue;
+    if (row.slotKey === "inverter" && !row.brandKey && seed.brandKey) {
+      await client.configuratorOption.update({ where: { id: row.id }, data: { brandKey: seed.brandKey, nameEn: seed.name.en, nameBn: seed.name.bn } });
+    }
+    const spec = (row.spec ?? {}) as Record<string, unknown>;
+    if (row.slotKey === "structure" && spec.laExtensionM === undefined && seed.spec.laExtensionM !== undefined) {
+      await client.configuratorOption.update({ where: { id: row.id }, data: { spec: { ...spec, laExtensionM: seed.spec.laExtensionM } as Prisma.InputJsonValue } });
+    }
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString() } } });
+  return true;
+}
+
+/**
+ * One-time top-up (Dec 2026 price list): copper-mounted LA is the included one, brass LA is +₹3,500, and the LA
+ * extender is a 3 m piece at ₹2,500, compulsory on high-rise. Adds the brass option, renames the old seed name of the
+ * included LA, and moves the high-rise need from the old 2 m seed value to 3 m. Values an admin changed are kept.
+ */
+export async function seedLaTypes(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-la-brass-extender" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const rows = await client.configuratorOption.findMany({ where: { slotKey: { in: ["la", "structure"] } } });
+  const brass = SEED_OPTIONS.find((x) => x.slotKey === "la" && x.key === "brass");
+  if (brass && !rows.some((r) => r.slotKey === "la" && r.key === "brass")) await client.configuratorOption.create({ data: optionToRow(brass) });
+  const std = SEED_OPTIONS.find((x) => x.slotKey === "la" && x.key === "std");
+  for (const row of rows) {
+    if (row.slotKey === "la" && row.key === "std" && std && row.nameEn === "Conventional lightning arrester") {
+      await client.configuratorOption.update({ where: { id: row.id }, data: { nameEn: std.name.en, nameBn: std.name.bn } });
+    }
+    const spec = (row.spec ?? {}) as Record<string, unknown>;
+    if (row.slotKey === "structure" && row.key === "highrise" && spec.laExtensionM === 2) {
+      await client.configuratorOption.update({ where: { id: row.id }, data: { spec: { ...spec, laExtensionM: 3 } as Prisma.InputJsonValue } });
+    }
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString() } } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then((done) => (done ? null : seedStructureDesigns())).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

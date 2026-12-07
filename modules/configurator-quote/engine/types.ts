@@ -169,6 +169,10 @@ export interface EngineSettings {
   emi: { enabled: boolean; ratePct: number; months: number; downPaymentPct: number };
   /** Sizing from the bill: kW = monthly units ÷ (units per kWp per day × 30), rounded up to this step. */
   sizingStepKw: number;
+  /** LA extender: one piece adds this many metres to the lightning-arrester mast. Default 3. */
+  laExtenderLengthM?: number;
+  /** ₹ per LA extender piece. Default 2500. Raised (high-rise) structures must have one. */
+  laExtenderPrice?: number;
 }
 
 /** A file attached to a structure design (the .BEN analysis file, a drawing PDF/DWG, a photo…). */
@@ -195,6 +199,8 @@ export interface StructureDesign {
   steelKg?: number;
   files?: DesignFile[];
   sort?: number;
+  /** Lightning-arrester extension this design needs, metres (overrides the option's spec.laExtensionM). */
+  laExtensionM?: number;
 }
 
 export interface Catalog {
@@ -232,6 +238,10 @@ export interface Selection {
   structureTiers?: number | null;
   /** Questionnaire answers (used by Recommended / Not needed marks). */
   answers?: Record<string, string | number | boolean | null>;
+  /** Staff only: lightning-arrester mast extension, metres. null = what the structure needs. */
+  laExtensionM?: number | null;
+  /** Staff only: note on the LA extension (site detail, where the mast goes). */
+  laNote?: string | null;
 }
 
 export type OptionStatus = "AVAILABLE" | "RECOMMENDED" | "NOT_NEEDED" | "INCOMPATIBLE" | "HIDDEN";
@@ -305,8 +315,30 @@ export interface PriceResult {
   warnings: Warning[];
   /** The structure design used (null when the chosen structure is priced per panel). */
   structure: StructurePick | null;
+  /** Lightning-arrester extension: what the structure needs, what is priced (staff may override) and its cost. */
+  la: LaExtension;
   /** true when the result can be finalized (no "error" warnings). */
   valid: boolean;
+}
+
+export interface LaExtension {
+  /** Metres the chosen structure needs (0 for low structures). */
+  neededM: number;
+  /** Metres of mast extension fitted: pieces × length of one extender. */
+  metres: number;
+  /** Extender pieces fitted (staff entry rounded up to whole pieces, never below what the structure needs). */
+  units: number;
+  /** Length of one extender, m. */
+  unitM: number;
+  /** ₹ per extender piece. */
+  rate: number;
+  /** true when the structure makes the extender compulsory. */
+  mandatory: boolean;
+  /** ₹ above what the base package includes (part of the "la" line). */
+  amount: number;
+  /** true when staff entered the metres. */
+  override: boolean;
+  note: string | null;
 }
 
 export interface StructurePick {

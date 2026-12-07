@@ -34,6 +34,12 @@ export function priceOnServer(full: Pick<FullCatalog, "catalog">, raw: unknown, 
   return { result, finance, selection };
 }
 
+/** Fields only staff may set (LA extension). A customer's selection keeps the values from the last saved version. */
+export function keepStaffFields(raw: unknown, prev: unknown): unknown {
+  const p = (prev ?? {}) as { laExtensionM?: number | null; laNote?: string | null };
+  return { ...(raw && typeof raw === "object" ? raw : {}), laExtensionM: p.laExtensionM ?? null, laNote: p.laNote ?? null };
+}
+
 /** Names, terms and texts of everything a version used, so later catalogue edits never change it. */
 export function catalogSnapshot(cat: Catalog, r: PriceResult) {
   const pkg = cat.packages.find((p) => p.key === r.packageKey);
@@ -163,7 +169,7 @@ export async function saveVersion(quoteId: string, rawSelection: unknown, actor:
   } else if (prev && prev.discount > 0) {
     discount = { amount: prev.discount, reason: prev.discountReason ?? "" };
   }
-  const priced = priceOnServer(full, rawSelection, discount);
+  const priced = priceOnServer(full, actor.type === "SALES" ? rawSelection : keepStaffFields(rawSelection, prev?.selection), discount);
   if (discount && actor.type === "SALES") checkDiscount(full.settings, actor.user.role, priced, discount.amount);
 
   if (prev && stable(prev.selection) === stable(priced.selection) && prev.discount === (priced.result.discount?.amount ?? 0) && prev.totalPrice === priced.result.tax.inclusive) {

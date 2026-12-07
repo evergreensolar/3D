@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { clientMeta } from "@/lib/request";
-import { finalizeQuote, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
+import { finalizeQuote, keepStaffFields, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
 import { hasQuoteSession, sendQuoteOtp, startQuoteSession, verifyAccessCode, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
@@ -43,7 +43,7 @@ export async function POST(req: Request, ctx: Ctx) {
         // Customers never send a discount; the stored one (if any) is kept by the server.
         const b = z.object({ selection: z.unknown() }).parse(body);
         const cur = q.currentVersionId ? await db.quote3DVersion.findUnique({ where: { id: q.currentVersionId } }) : null;
-        return json(priceOnServer(await loadCatalog(), b.selection, cur && cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null));
+        return json(priceOnServer(await loadCatalog(), keepStaffFields(b.selection, cur?.selection), cur && cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null));
       }
       case "save": {
         const b = z.object({ selection: z.unknown() }).parse(body);

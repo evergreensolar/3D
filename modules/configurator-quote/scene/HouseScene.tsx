@@ -5,10 +5,10 @@
 // (modelKey → URL), see docs/3d-quotation/README.md "Swapping in GLB models".
 import { Component, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Html, Line, OrbitControls, PerformanceMonitor, useGLTF } from "@react-three/drei";
+import { Environment, Html, Lightformer, Line, OrbitControls, PerformanceMonitor, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import type { SceneLayout, Vec3 } from "./layout";
+import { buildTable, PERSON_H, type Joint, type Member, type PanelBox, type SceneLayout, type TableSpec, type Vec3 } from "./layout";
 
 export interface SceneTag { slotKey: string; label: string; badge?: string; tone?: "included" | "upgrade" | "save" | "locked" }
 
@@ -30,12 +30,30 @@ export interface HouseSceneProps {
   /** modelKey → GLB URL replacing the placeholder (panels: one module, instanced on every panel position). */
   models?: Partial<Record<string, string>>;
   cableLabel: string;
+  /** Scale labels: the person ("5′10″ person") and the clear height under the panels ("2.4 m clear"). */
+  personLabel?: string;
+  heightLabel?: (m: number) => string;
+  /** Formats a length (metres and feet) for the roof-space dimensions of the structure. */
+  lengthLabel?: (m: number) => string;
+  /** Shown beside the lightning-arrester mast when it is extended. */
+  laLabel?: string;
+  /** Captions of the guided structure tour (runs while the structure is focused). Omit to turn the tour off. */
+  tour?: TourText;
   onContextLost?: () => void;
 }
 
+export interface TourText {
+  rise: string;
+  legRafter: string;
+  rafterPurlin: string;
+  clamp: string;
+  /** LA tip height above the panels, and the extender length (0: none). */
+  la: (aboveM: number, extenderM: number) => string;
+}
+
 const COLORS = {
-  wall: "#f4efe6", wallDark: "#e6dccb", roof: "#d9d4cc", tin: "#9fb3c8", parapet: "#ebe4d6", panel: "#14254f", frame: "#c7ccd6",
-  steel: "#9aa3ad", copper: "#c46a2b", gi: "#8d959e", cable: "#111827", ac: "#b45309", highlight: "#f5a300", ground: "#cfe3c2",
+  wall: "#efe9df", wallDark: "#e2d8c8", roof: "#b9b4ab", tin: "#9fb3c8", parapet: "#dcd4c6", panel: "#0d1b3d", frame: "#c9ced6",
+  steel: "#b4bcc5", copper: "#c46a2b", gi: "#8d959e", cable: "#111827", ac: "#b45309", highlight: "#f5a300", ground: "#cfe3c2",
 };
 
 // ------------------------------------------------------------------ camera fly-to
@@ -66,7 +84,7 @@ function CameraRig({ to, controls }: { to: { camera: Vec3; target: Vec3 }; contr
 
 // ------------------------------------------------------------------ highlight / blink material
 
-function useGlow(slot: string, focus: string | null, blink: string[]) {
+function useGlow(slot: string, focus: string | null, blink: string[], focusLevel = 0.45) {
   const ref = useRef<THREE.MeshStandardMaterial>(null);
   const on = focus === slot;
   const blinking = blink.includes(slot);
@@ -75,13 +93,13 @@ function useGlow(slot: string, focus: string | null, blink: string[]) {
     if (!m) return;
     const pulse = blinking ? (Math.sin(clock.elapsedTime * 8) + 1) / 2 : 0;
     m.emissive.set(COLORS.highlight);
-    m.emissiveIntensity = on ? 0.45 : pulse * 0.9;
+    m.emissiveIntensity = on ? focusLevel : pulse * 0.9;
   });
   return ref;
 }
 
-function Glow({ slot, focus, blink, color, ...rest }: { slot: string; focus: string | null; blink: string[]; color: string; metalness?: number; roughness?: number }) {
-  const ref = useGlow(slot, focus, blink);
+function Glow({ slot, focus, blink, color, focusLevel, ...rest }: { slot: string; focus: string | null; blink: string[]; color: string; metalness?: number; roughness?: number; focusLevel?: number }) {
+  const ref = useGlow(slot, focus, blink, focusLevel);
   return <meshStandardMaterial ref={ref} color={color} {...rest} />;
 }
 
@@ -148,30 +166,254 @@ function House({ l, focus, blink }: { l: SceneLayout; focus: string | null; blin
   );
 }
 
-function Panels({ l, focus, blink, url }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string }) {
+// ---- solar module: a cell texture (half-cut mono cells, busbars), aluminium frame, glass
+let cellTex: THREE.CanvasTexture | null = null;
+function cellTexture() {
+  if (cellTex || typeof document === "undefined") return cellTex;
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 512;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#dfe5ee"; g.fillRect(0, 0, 256, 512); // backsheet showing between cells
+  const cols = 6, rows = 20, pad = 2;
+  const cw = (256 - pad * (cols + 1)) / cols, ch = (512 - pad * (rows + 1) - 6) / rows;
+  for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) {
+    const x = pad + k * (cw + pad), y = pad + r * (ch + pad) + (r >= rows / 2 ? 6 : 0);
+    const grd = g.createLinearGradient(x, y, x + cw, y + ch);
+    grd.addColorStop(0, "#14244a"); grd.addColorStop(1, "#0a1631");
+    g.fillStyle = grd; g.fillRect(x, y, cw, ch);
+    g.fillStyle = "rgba(190,200,215,.55)";
+    for (let b = 1; b <= 4; b++) g.fillRect(x + (b * cw) / 5 - 0.5, y, 1, ch); // busbars
+  }
+  cellTex = new THREE.CanvasTexture(c);
+  cellTex.colorSpace = THREE.SRGBColorSpace;
+  cellTex.anisotropy = 4;
+  return cellTex;
+}
+
+function Module({ p, focus, blink, url }: { p: PanelBox; focus: string | null; blink: string[]; url?: string }) {
+  const tex = useMemo(() => cellTexture(), []);
+  const f = 0.035; // frame width
   return (
-    <group>
-      {l.panels.map((p, i) => (
-        <group key={i} position={p.pos} rotation={[-(p.tiltDeg * Math.PI) / 180, 0, 0]}>
-          <Swappable url={url} size={[p.w, 0.04, p.h]}>
-            <mesh castShadow><boxGeometry args={[p.w, 0.04, p.h]} /><Glow slot="panels" focus={focus} blink={blink} color={COLORS.panel} metalness={0.3} roughness={0.25} /></mesh>
-            <mesh position={[0, 0.021, 0]}><boxGeometry args={[p.w * 0.98, 0.002, p.h * 0.98]} /><meshStandardMaterial color="#1e3a8a" metalness={0.6} roughness={0.15} /></mesh>
-          </Swappable>
-        </group>
-      ))}
+    <group position={p.pos} rotation={[(p.tiltDeg * Math.PI) / 180, 0, 0]}>
+      <Swappable url={url} size={[p.w, 0.035, p.h]}>
+        <mesh castShadow receiveShadow><boxGeometry args={[p.w - 0.01, 0.03, p.h - 0.01]} /><Glow slot="panels" focus={focus} blink={blink} color="#1a2340" metalness={0.2} roughness={0.6} /></mesh>
+        <mesh position={[0, 0.0155, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[p.w - 2 * f, p.h - 2 * f]} />
+          <meshPhysicalMaterial map={tex ?? undefined} color={tex ? "#ffffff" : COLORS.panel} roughness={0.12} metalness={0.1} clearcoat={1} clearcoatRoughness={0.05} />
+        </mesh>
+        {/* aluminium frame */}
+        {[[0, p.h / 2 - f / 2, p.w, f], [0, -p.h / 2 + f / 2, p.w, f], [p.w / 2 - f / 2, 0, f, p.h], [-p.w / 2 + f / 2, 0, f, p.h]].map(([x, z, sx, sz], i) => (
+          <mesh key={i} position={[x, 0.012, z]} castShadow><boxGeometry args={[sx, 0.038, sz]} /><meshStandardMaterial color="#d5d9df" metalness={0.9} roughness={0.28} /></mesh>
+        ))}
+      </Swappable>
     </group>
   );
 }
 
-function Structure({ l, focus, blink }: { l: SceneLayout; focus: string | null; blink: string[] }) {
+function Panels({ list, focus, blink, url }: { list: PanelBox[]; focus: string | null; blink: string[]; url?: string }) {
+  return <group>{list.map((p, i) => <Module key={i} p={p} focus={focus} blink={blink} url={url} />)}</group>;
+}
+
+/** Empty place of the structure design (e.g. 3 spare places on the 10-panel design for 7 panels). */
+function SparePlace({ p }: { p: PanelBox }) {
+  return (
+    <group position={p.pos} rotation={[(p.tiltDeg * Math.PI) / 180, 0, 0]}>
+      <mesh><boxGeometry args={[p.w - 0.04, 0.005, p.h - 0.04]} /><meshStandardMaterial color="#f5a300" transparent opacity={0.16} depthWrite={false} /></mesh>
+      <Line points={[[-p.w / 2 + 0.03, 0.01, -p.h / 2 + 0.03], [p.w / 2 - 0.03, 0.01, -p.h / 2 + 0.03], [p.w / 2 - 0.03, 0.01, p.h / 2 - 0.03], [-p.w / 2 + 0.03, 0.01, p.h / 2 - 0.03], [-p.w / 2 + 0.03, 0.01, -p.h / 2 + 0.03]]}
+        color="#f5a300" lineWidth={1.5} dashed dashSize={0.12} gapSize={0.08} />
+    </group>
+  );
+}
+
+// ---- GI steel members (square hollow sections between two points)
+const UP = new THREE.Vector3(0, 1, 0);
+function Steel({ m, focus, blink }: { m: Member; focus: string | null; blink: string[] }) {
+  const { pos, quat, len } = useMemo(() => {
+    const a = new THREE.Vector3(...m.a), b = new THREE.Vector3(...m.b);
+    const dir = b.clone().sub(a);
+    const len = dir.length();
+    const quat = new THREE.Quaternion().setFromUnitVectors(UP, dir.clone().normalize());
+    return { pos: a.add(b).multiplyScalar(0.5), quat, len };
+  }, [m]);
+  if (m.kind === "plate") {
+    return <mesh position={pos} receiveShadow><boxGeometry args={[0.24, 0.012, 0.24]} /><meshStandardMaterial color="#8f979f" metalness={0.8} roughness={0.45} /></mesh>;
+  }
+  return (
+    <mesh position={pos} quaternion={quat} castShadow receiveShadow>
+      <boxGeometry args={[m.size, len, m.size]} />
+      <Glow slot="structure" focus={focus} blink={blink} focusLevel={0} color={m.kind === "purlin" || m.kind === "rafter" ? "#cfd5db" : "#bfc6cd"} metalness={0.55} roughness={0.38} />
+    </mesh>
+  );
+}
+
+/** The raised structure with its panels; the clear height animates when low-rise ↔ high-rise is switched. */
+/** Text drawn on a canvas and shown as a sprite in the scene (always faces the camera, no DOM overlay). */
+function TextSprite({ text, position, height = 0.034, bg = "#f5b400", fg = "#14202b", screen = true }: { text: string; position: Vec3; height?: number; bg?: string; fg?: string; screen?: boolean }) {
+  const { tex, aspect } = useMemo(() => {
+    const c = document.createElement("canvas");
+    const px = 64, pad = 20;
+    const ctx = c.getContext("2d")!;
+    const font = `700 ${px * 0.62}px system-ui, -apple-system, "Segoe UI", "Noto Sans Bengali", sans-serif`;
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(text).width) + pad * 2;
+    c.width = w; c.height = px;
+    ctx.font = font;
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.roundRect(0, 0, w, px, 14); ctx.fill();
+    ctx.fillStyle = fg; ctx.textBaseline = "middle"; ctx.fillText(text, pad, px / 2 + 2);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return { tex: t, aspect: w / px };
+  }, [text, bg, fg]);
+  useEffect(() => () => tex.dispose(), [tex]);
+  return (
+    <sprite position={position} scale={[height * aspect, height, 1]} renderOrder={10}>
+      <spriteMaterial map={tex} depthTest={false} transparent toneMapped={false} sizeAttenuation={!screen} />
+    </sprite>
+  );
+}
+
+// ---- nuts & bolts at every joint (hex heads; aluminium clamps on the panels); the toured kind pulses
+const HEX = new THREE.CylinderGeometry(0.022, 0.022, 0.026, 6);
+const CLAMP = new THREE.BoxGeometry(0.045, 0.03, 0.07);
+function Bolts({ joints, hi }: { joints: Joint[]; hi: Joint["kind"] | null }) {
+  const groups = useMemo(() => {
+    const by = new Map<Joint["kind"], Joint[]>();
+    for (const j of joints) by.set(j.kind, [...(by.get(j.kind) ?? []), j]);
+    return [...by.entries()];
+  }, [joints]);
+  return <>{groups.map(([kind, list]) => <BoltSet key={kind} list={list} kind={kind} on={hi === kind} />)}</>;
+}
+function BoltSet({ list, kind, on }: { list: Joint[]; kind: Joint["kind"]; on: boolean }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const mat = useRef<THREE.MeshStandardMaterial>(null);
+  const o = useMemo(() => new THREE.Object3D(), []);
+  useFrame(({ clock }) => {
+    const m = ref.current;
+    if (!m) return;
+    const big = kind === "clamp" ? 1.3 : 2.8;
+    const pulse = on ? big + Math.sin(clock.elapsedTime * 6) * big * 0.2 : 1;
+    list.forEach((j, i) => {
+      o.position.set(...j.pos);
+      o.rotation.set(kind === "clamp" || kind === "base" ? 0 : 0, 0, kind === "legRafter" || kind === "rafterPurlin" ? Math.PI / 2 : 0);
+      o.scale.setScalar(pulse);
+      o.updateMatrix();
+      m.setMatrixAt(i, o.matrix);
+    });
+    m.instanceMatrix.needsUpdate = true;
+    if (mat.current) { mat.current.emissive.set(COLORS.highlight); mat.current.emissiveIntensity = on ? 1.1 + Math.sin(clock.elapsedTime * 6) * 0.5 : 0; mat.current.color.set(on ? "#ffcf4a" : kind === "clamp" ? "#d9dde2" : "#9aa1a8"); }
+  });
+  return (
+    <instancedMesh ref={ref} args={[kind === "clamp" ? CLAMP : HEX, undefined, list.length]} castShadow frustumCulled={false}>
+      <meshStandardMaterial ref={mat} color={kind === "clamp" ? "#d9dde2" : "#9aa1a8"} metalness={0.7} roughness={0.35} />
+    </instancedMesh>
+  );
+}
+
+function Table({ spec, focus, blink, url, heightLabel, lengthLabel, hi, replay }: { spec: TableSpec; focus: string | null; blink: string[]; url?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; hi: Joint["kind"] | null; replay: number }) {
+  const [front, setFront] = useState(spec.front);
+  const cur = useRef(spec.front);
+  // the tour starts with the frame rising from the roof to its real height
+  useEffect(() => { if (replay > 0) cur.current = Math.min(0.3, spec.front); }, [replay, spec.front]);
+  useFrame((_, dt) => {
+    const d = spec.front - cur.current;
+    if (Math.abs(d) < 0.002) { if (cur.current !== spec.front) { cur.current = spec.front; setFront(spec.front); } return; }
+    cur.current += d * (1 - Math.exp(-dt * 2.6));
+    setFront(cur.current);
+  });
+  const g = useMemo(() => buildTable(spec, front), [spec, front]);
+  const xEnd = g.arrayW / 2 + 0.45;
   return (
     <group>
-      {l.legs.map((g, i) => (
-        <mesh key={i} position={[g.pos[0], g.pos[1] + g.height / 2, g.pos[2]]} castShadow>
-          <cylinderGeometry args={[0.035, 0.035, g.height, 8]} />
-          <Glow slot="structure" focus={focus} blink={blink} color={COLORS.steel} metalness={0.7} roughness={0.35} />
-        </mesh>
+      {g.members.map((m, i) => <Steel key={i} m={m} focus={focus} blink={blink} />)}
+      <Panels list={g.panels} focus={focus} blink={blink} url={url} />
+      {g.empty.map((p, i) => <SparePlace key={`e${i}`} p={p} />)}
+      {/* clear height under the low edge */}
+      <Line points={[[xEnd, spec.roofY, g.zFront], [xEnd, g.yFront, g.zFront]]} color="#f5a300" lineWidth={2.5} />
+      <Line points={[[xEnd - 0.12, g.yFront, g.zFront], [xEnd + 0.12, g.yFront, g.zFront]]} color="#f5a300" lineWidth={2.5} />
+      <Line points={[[xEnd - 0.12, spec.roofY + 0.01, g.zFront], [xEnd + 0.12, spec.roofY + 0.01, g.zFront]]} color="#f5a300" lineWidth={2.5} />
+      <Bolts joints={g.joints} hi={hi} />
+      {/* roof space the frame stands on: east–west along the front, north–south along the east side */}
+      {lengthLabel && (() => {
+        const y = spec.roofY + 0.02, zf = g.zFront + 0.35, xe = g.arrayW / 2 + 0.95, zr = g.zRear - 0.05;
+        const ew = Math.round((g.arrayW + 0.1) * 10) / 10, ns = Math.round((g.D + 0.1) * 10) / 10;
+        return (
+          <group>
+            <Line points={[[-g.arrayW / 2 - 0.05, y, zf], [g.arrayW / 2 + 0.05, y, zf]]} color="#1d4ed8" lineWidth={2} />
+            {[-1, 1].map((k) => <Line key={k} points={[[k * (g.arrayW / 2 + 0.05), y, zf - 0.12], [k * (g.arrayW / 2 + 0.05), y, zf + 0.12]]} color="#1d4ed8" lineWidth={2} />)}
+            <TextSprite text={`↔ ${lengthLabel(ew)}`} position={[0, y + 0.12, zf]} bg="#1d4ed8" fg="#ffffff" height={0.03} />
+            <Line points={[[xe, y, g.zFront + 0.05], [xe, y, zr]]} color="#1d4ed8" lineWidth={2} />
+            {[g.zFront + 0.05, zr].map((z, k) => <Line key={k} points={[[xe - 0.12, y, z], [xe + 0.12, y, z]]} color="#1d4ed8" lineWidth={2} />)}
+            <TextSprite text={`↕ ${lengthLabel(ns)}`} position={[xe + 0.1, y + 0.12, (g.zFront + zr) / 2]} bg="#1d4ed8" fg="#ffffff" height={0.03} />
+          </group>
+        );
+      })()}
+      {heightLabel && <TextSprite text={`↕ ${heightLabel(Math.round((g.yFront - spec.roofY) * 20) / 20)}`} position={[xEnd + 0.15, spec.roofY + (g.yFront - spec.roofY) / 2, g.zFront]} height={0.04} />}
+    </group>
+  );
+}
+
+/** A 5′10″ (1.78 m) person walking back and forth: under a high-rise, beside a low-rise. */
+function Walker({ from, to, label }: { from: Vec3; to: Vec3; label?: string }) {
+  const body = useRef<THREE.Group>(null);
+  const legL = useRef<THREE.Group>(null), legR = useRef<THREE.Group>(null), armL = useRef<THREE.Group>(null), armR = useRef<THREE.Group>(null);
+  const a = useMemo(() => new THREE.Vector3(...from), [from]);
+  const b = useMemo(() => new THREE.Vector3(...to), [to]);
+  const len = a.distanceTo(b);
+  useFrame(({ clock }) => {
+    if (!body.current) return;
+    const speed = 0.85; // m/s
+    const t = len > 0 ? (clock.elapsedTime * speed) % (2 * len) : 0;
+    const fwd = t < len;
+    const s = fwd ? t / len : 2 - t / len;
+    body.current.position.lerpVectors(a, b, s);
+    body.current.rotation.y = Math.atan2(b.x - a.x, b.z - a.z) + (fwd ? 0 : Math.PI);
+    const ph = clock.elapsedTime * speed * 4.2;
+    const sw = Math.sin(ph) * 0.45;
+    body.current.position.y = a.y + Math.abs(Math.cos(ph)) * 0.025;
+    if (legL.current) legL.current.rotation.x = sw;
+    if (legR.current) legR.current.rotation.x = -sw;
+    if (armL.current) armL.current.rotation.x = -sw * 0.8;
+    if (armR.current) armR.current.rotation.x = sw * 0.8;
+  });
+  const H = PERSON_H; // proportions of a 1.78 m adult
+  const skin = "#b9805c", shirt = "#3f6fa3", trousers = "#2b313c", shoe = "#1f2329", hair = "#22170f";
+  const hip = H * 0.53, shoulder = H * 0.82;
+  return (
+    <group ref={body} position={from}>
+      {/* legs (pivot at the hip) */}
+      {[[legL, -0.1], [legR, 0.1]].map(([ref, x], i) => (
+        <group key={i} ref={ref as React.RefObject<THREE.Group>} position={[x as number, hip, 0]}>
+          <mesh position={[0, -hip / 2 + 0.05, 0]} castShadow><capsuleGeometry args={[0.068, hip - 0.2, 4, 10]} /><meshStandardMaterial color={trousers} roughness={0.85} /></mesh>
+          <mesh position={[0, -hip + 0.045, 0.05]} castShadow><boxGeometry args={[0.11, 0.08, 0.27]} /><meshStandardMaterial color={shoe} roughness={0.6} /></mesh>
+        </group>
       ))}
+      {/* torso, neck, head */}
+      <mesh position={[0, (hip + shoulder) / 2 + 0.02, 0]} castShadow><capsuleGeometry args={[0.17, shoulder - hip - 0.2, 4, 12]} /><meshStandardMaterial color={shirt} roughness={0.8} /></mesh>
+      <mesh position={[0, shoulder + 0.05, 0]}><cylinderGeometry args={[0.05, 0.055, 0.1, 10]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
+      <mesh position={[0, H - 0.115, 0]} castShadow><sphereGeometry args={[0.105, 20, 16]} /><meshStandardMaterial color={skin} roughness={0.65} /></mesh>
+      <mesh position={[0, H - 0.085, -0.015]}><sphereGeometry args={[0.108, 20, 16, 0, Math.PI * 2, 0, Math.PI / 2.1]} /><meshStandardMaterial color={hair} roughness={0.9} /></mesh>
+      {/* arms (pivot at the shoulder) */}
+      {[[armL, -0.23], [armR, 0.23]].map(([ref, x], i) => (
+        <group key={i} ref={ref as React.RefObject<THREE.Group>} position={[x as number, shoulder - 0.02, 0]}>
+          <mesh position={[0, -0.3, 0]} castShadow><capsuleGeometry args={[0.048, 0.5, 4, 8]} /><meshStandardMaterial color={shirt} roughness={0.8} /></mesh>
+          <mesh position={[0, -0.62, 0]}><sphereGeometry args={[0.045, 10, 8]} /><meshStandardMaterial color={skin} /></mesh>
+        </group>
+      ))}
+      {label && (
+        <Html position={[0, H + 0.25, 0]} center zIndexRange={[15, 0]}>
+          <span className="pointer-events-none whitespace-nowrap rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-ink shadow">{label}</span>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+function Structure({ l, focus, blink, url, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number }) {
+  return (
+    <group>
+      {l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : <Panels list={l.panels} focus={focus} blink={blink} url={url} />}
+      {l.person && <Walker from={l.person.from} to={l.person.to} label={personLabel} />}
       {l.walkways.map((wk, i) => (
         <mesh key={`w${i}`} position={wk.pos} receiveShadow><boxGeometry args={wk.size} /><Glow slot="walkway" focus={focus} blink={blink} color="#a8b0b9" metalness={0.6} roughness={0.5} /></mesh>
       ))}
@@ -179,7 +421,7 @@ function Structure({ l, focus, blink }: { l: SceneLayout; focus: string | null; 
   );
 }
 
-function Equipment({ l, look, focus, blink, models }: { l: SceneLayout; look: SceneLook; focus: string | null; blink: string[]; models?: HouseSceneProps["models"] }) {
+function Equipment({ l, look, focus, blink, models, laLabel }: { l: SceneLayout; look: SceneLook; focus: string | null; blink: string[]; models?: HouseSceneProps["models"]; laLabel?: string }) {
   const earth = look.copperEarthing ? COLORS.copper : COLORS.gi;
   return (
     <group>
@@ -208,6 +450,13 @@ function Equipment({ l, look, focus, blink, models }: { l: SceneLayout; look: Sc
         {look.eseLa
           ? <mesh position={[0, l.la.height + 0.15, 0]}><sphereGeometry args={[0.14, 16, 12]} /><Glow slot="la" focus={focus} blink={blink} color="#e5e7eb" metalness={0.9} roughness={0.2} /></mesh>
           : <mesh position={[0, l.la.height + 0.12, 0]}><coneGeometry args={[0.06, 0.25, 8]} /><Glow slot="la" focus={focus} blink={blink} color={COLORS.gi} metalness={0.8} /></mesh>}
+        {l.la.extensionM > 0 && (
+          <>
+            {/* the extension: a coupler and a contrasting band on the added length */}
+            <mesh position={[0, l.la.height - l.la.extensionM, 0]}><cylinderGeometry args={[0.055, 0.055, 0.12, 12]} /><meshStandardMaterial color="#f5a300" metalness={0.5} roughness={0.4} /></mesh>
+            {laLabel && <TextSprite text={laLabel} position={[0.75, l.la.height - l.la.extensionM / 2, 0]} />}
+          </>
+        )}
       </group>
       <Line points={[[l.la.base[0], l.la.base[1] + 0.1, l.la.base[2]], [-l.house.w / 2 - 0.05, l.la.base[1], l.la.base[2]], [-l.house.w / 2 - 0.05, 0.15, l.la.base[2]], [l.earthPits[0][0], 0.15, -l.house.d / 2 - 0.5]]}
         color={earth} lineWidth={1.5} dashed dashSize={0.3} gapSize={0.15} />
@@ -241,13 +490,80 @@ function Tags({ l, tags, focus, blink, onSelect }: { l: SceneLayout; tags: Scene
   );
 }
 
+// ------------------------------------------------------------------ guided structure tour
+
+const TOUR_STEPS = ["rise", "legRafter", "rafterPurlin", "clamp", "la"] as const;
+type TourStep = (typeof TOUR_STEPS)[number];
+const TOUR_MS = 4500;
+
+/** Where the camera goes for each step, and where its caption sits. */
+function tourPlan(l: SceneLayout) {
+  if (!l.table) return null;
+  const g = buildTable(l.table);
+  const pick = (kind: Joint["kind"], score: (j: Joint) => number) => g.joints.filter((j) => j.kind === kind).sort((a, b) => score(a) - score(b))[0];
+  const nearMidFront = (j: Joint) => Math.abs(j.pos[0]) - j.pos[2] * 0.5;
+  const lr = pick("legRafter", nearMidFront), rp = pick("rafterPurlin", nearMidFront), cl = pick("clamp", (j) => Math.abs(j.pos[0]) - j.pos[2]);
+  const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const panelTop = g.yRear + 0.16;
+  const tip = l.la.base[1] + l.la.height;
+  // nearest top corner of the array to the mast: the LA height is read from there
+  const corner: Vec3 = [Math.max(-g.arrayW / 2, Math.min(g.arrayW / 2, l.la.base[0])), panelTop, g.zRear];
+  const laMid: Vec3 = [(l.la.base[0] + corner[0]) / 2, panelTop + (tip - panelTop) * 0.35, (l.la.base[2] + corner[2]) / 2];
+  const span = Math.max(3.5, tip - panelTop, Math.hypot(l.la.base[0] - corner[0], l.la.base[2] - corner[2]));
+  const views: Record<TourStep, { camera: Vec3; target: Vec3; caption: Vec3 }> = {
+    rise: { ...l.anchors.structure, caption: [0, g.yRear + 0.9, g.zRear] },
+    legRafter: { target: lr.pos, camera: add(lr.pos, [1.4, 0.1, 2.0]), caption: add(lr.pos, [0, 0.38, 0]) },
+    rafterPurlin: { target: rp.pos, camera: add(rp.pos, [1.2, -0.7, 1.6]), caption: add(rp.pos, [0, -0.32, 0.1]) },
+    clamp: { target: cl.pos, camera: add(cl.pos, [0.7, 1.3, 1.6]), caption: add(cl.pos, [0, 0.3, 0]) },
+    la: { target: laMid, camera: add(laMid, [span * 1.1, span * 0.35, span * 1.5]), caption: [l.la.base[0] + 0.6, tip + 0.4, l.la.base[2]] },
+  };
+  return { views, panelTop, tip, corner };
+}
+
+/** The LA tip measured from the top of the panels: a dimension line beside the mast. */
+function LaHeight({ l, panelTop, tip, corner, label }: { l: SceneLayout; panelTop: number; tip: number; corner: Vec3; label: string }) {
+  const x = l.la.base[0] + 0.3, z = l.la.base[2];
+  const ext = l.la.extensionM;
+  return (
+    <group>
+      {/* level of the top of the panels, carried over to the mast */}
+      <Line points={[corner, [corner[0], panelTop, z], [x + 0.15, panelTop, z]]} color="#f5a300" lineWidth={2} dashed dashSize={0.12} gapSize={0.08} />
+      <Line points={[[x, panelTop, z], [x, tip, z]]} color="#f5a300" lineWidth={2.5} />
+      <Line points={[[x - 0.12, tip, z], [x + 0.12, tip, z]]} color="#f5a300" lineWidth={2.5} />
+      {ext > 0 && <Line points={[[x + 0.2, tip - ext, z], [x + 0.2, tip, z]]} color="#1d4ed8" lineWidth={4} />}
+      <TextSprite text={label} position={[x + 0.25, panelTop + (tip - panelTop) * 0.22, z]} bg="#14202b" fg="#ffffff" />
+    </group>
+  );
+}
+
 // ------------------------------------------------------------------ canvas
 
 export default function HouseScene(p: HouseSceneProps) {
   const controls = useRef<OrbitControlsImpl | null>(null);
   const [dpr, setDpr] = useState(1.5);
   const [shadows, setShadows] = useState(true);
-  const view = useMemo(() => (p.focus && p.layout.anchors[p.focus]) ? { camera: p.layout.anchors[p.focus].camera, target: p.layout.anchors[p.focus].target } : p.layout.overview, [p.focus, p.layout]);
+  const plan = useMemo(() => tourPlan(p.layout), [p.layout]);
+  const touring = !!p.tour && !!plan && p.focus === "structure";
+  const [step, setStep] = useState(0);
+  const [replay, setReplay] = useState(0);
+  const paused = useRef(false);
+  const tableFront = p.layout.table?.front;
+  useEffect(() => {
+    if (!touring) return;
+    paused.current = false;
+    setStep(0);
+    setReplay((r) => r + 1);
+    const id = setInterval(() => { if (!paused.current) setStep((s) => (s + 1) % TOUR_STEPS.length); }, TOUR_MS);
+    return () => clearInterval(id);
+  }, [touring, tableFront]);
+  const stepKey: TourStep | null = touring ? TOUR_STEPS[step] : null;
+  const view = useMemo(() => {
+    if (stepKey && plan) return plan.views[stepKey];
+    return (p.focus && p.layout.anchors[p.focus]) ? { camera: p.layout.anchors[p.focus].camera, target: p.layout.anchors[p.focus].target } : p.layout.overview;
+  }, [p.focus, p.layout, stepKey, plan]);
+  const hi: Joint["kind"] | null = stepKey === "legRafter" || stepKey === "rafterPurlin" || stepKey === "clamp" ? stepKey : null;
+  const laAbove = plan ? Math.round((plan.tip - plan.panelTop) * 10) / 10 : 0;
+  const caption = stepKey && p.tour ? (stepKey === "la" ? null : p.tour[stepKey]) : null;
   const { w, d, h } = p.layout.house;
   // Low-end phones: start with a lower pixel ratio and no shadows.
   useEffect(() => {
@@ -256,6 +572,7 @@ export default function HouseScene(p: HouseSceneProps) {
     if (cores <= 4 || mem <= 3) { setDpr(1); setShadows(false); }
   }, []);
   return (
+    <div className="relative h-full w-full">
     <Canvas
       shadows={shadows}
       dpr={dpr}
@@ -265,20 +582,36 @@ export default function HouseScene(p: HouseSceneProps) {
       gl={{ antialias: dpr > 1, powerPreference: "low-power" }}
     >
       <PerformanceMonitor onDecline={() => { setDpr(1); setShadows(false); }} />
-      <color attach="background" args={["#eef3f8"]} />
-      <hemisphereLight args={["#ffffff", "#cfe3c2", 0.9]} />
-      <directionalLight position={[w, h * 2 + 8, d * 1.4]} intensity={1.6} castShadow={shadows} shadow-mapSize={[1024, 1024]}
+      <color attach="background" args={["#dfe9f3"]} />
+      <fog attach="fog" args={["#dfe9f3", 60, 160]} />
+      {/* Studio-free reflections (no HDR download): a soft sky and a sun strip for the glass and the GI steel. */}
+      <Environment resolution={128}>
+        <Lightformer form="rect" intensity={2} color="#dbe8ff" position={[0, 10, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[30, 30, 1]} />
+        <Lightformer form="rect" intensity={4} color="#fff3d6" position={[8, 6, 10]} scale={[6, 2, 1]} />
+        <Lightformer form="rect" intensity={0.8} color="#c8d6c0" position={[0, -4, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[30, 30, 1]} />
+      </Environment>
+      <hemisphereLight args={["#ffffff", "#b8c9a8", 0.55]} />
+      <directionalLight position={[w * 0.8, h * 2 + 10, d * 1.6]} intensity={2.2} color="#fff6e8" castShadow={shadows} shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02}
         shadow-camera-left={-w} shadow-camera-right={w} shadow-camera-top={d + h} shadow-camera-bottom={-d - h} />
       <House l={p.layout} focus={p.focus} blink={p.blink} />
-      <Structure l={p.layout} focus={p.focus} blink={p.blink} />
-      <Panels l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} />
-      <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} />
+      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
+      {plan && p.tour && (stepKey === "la" || p.focus === "la") && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}
+      <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} laLabel={p.laLabel} />
       <Html position={p.layout.cableLabel} center zIndexRange={[10, 0]}>
         <span className="pointer-events-none whitespace-nowrap rounded-md bg-ink/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">{p.cableLabel}</span>
       </Html>
       <Tags l={p.layout} tags={p.tags} focus={p.focus} blink={p.blink} onSelect={(k) => p.onSelect(k)} />
-      <OrbitControls ref={controls} makeDefault enableDamping dampingFactor={0.12} minDistance={2} maxDistance={80} maxPolarAngle={Math.PI / 2.05} />
+      <OrbitControls ref={controls} onStart={() => { paused.current = true; }} makeDefault enableDamping dampingFactor={0.12} minDistance={2} maxDistance={80} maxPolarAngle={Math.PI / 2.05} />
       <CameraRig to={view} controls={controls} />
     </Canvas>
+    {stepKey && p.tour && (
+      <div className="pointer-events-none absolute inset-x-0 top-14 flex justify-center sm:top-3 px-3" aria-live="polite">
+        <div className="flex items-center gap-2 rounded-full bg-ink/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur">
+          <span className="flex gap-1">{TOUR_STEPS.map((k, i) => <span key={k} className={`h-1.5 w-1.5 rounded-full ${i === step ? "bg-sun-400" : "bg-white/40"}`} />)}</span>
+          <span>{stepKey === "la" ? p.tour.la(laAbove, p.layout.la.extensionM) : caption}</span>
+        </div>
+      </div>
+    )}
+    </div>
   );
 }
