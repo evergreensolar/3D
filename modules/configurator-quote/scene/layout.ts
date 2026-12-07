@@ -107,6 +107,7 @@ export function layoutScene(i: LayoutInput): SceneLayout {
     house: { w, d, h, floorH, storeys, parapet: sloped ? 0 : 0.9, sloped },
     panels, legs, walkways, inverter, boxes: { acdb, dcdb, meter }, cable, cableLabel: [side + 0.3, h / 2, -0.3], earthPits,
     la: { base: laBase, height: 3 }, anchors,
-    overview: { camera: [size * 1.25, size * 1.0, size * 1.45], target: [0, h * 0.55, 0] },
+    // Looks down onto the roof so the panels and their hotspot tags are in view, with the whole house below.
+    overview: { camera: [size * 1.2, h + size * 1.15, size * 1.45], target: [0, h * 0.72, 0] },
   };
 }

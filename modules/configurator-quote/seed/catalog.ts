@@ -11,6 +11,7 @@
 //   Each floor > G+1 : 13,200 building work + 4 m × (₹200 DC + ₹250 AC) cable → ₹15,000
 import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, EngineSettings, Preset, Text2 } from "../engine/types";
 import type { Question, RecommendRule } from "../engine/recommend";
+import { toBengaliDigits } from "../engine/format";
 
 const t = (en: string, bn: string): Text2 => ({ en, bn });
 
@@ -166,12 +167,12 @@ const inv = (key: string, family: string, acKw: number, phase: 1 | 3, unit: numb
   ...extra,
 });
 const stdInv = (acKw: number, phase: 1 | 3, unit: number) =>
-  inv(`std-${acKw}k${phase === 3 ? "-3p" : ""}`, "std", acKw, phase, unit, t(`${acKw} kW on-grid inverter${phase === 3 ? " (3-phase)" : ""}`, `${acKw} কিলোওয়াট অন-গ্রিড ইনভার্টার${phase === 3 ? " (থ্রি-ফেজ)" : ""}`));
+  inv(`std-${acKw}k${phase === 3 ? "-3p" : ""}`, "std", acKw, phase, unit, t(`${acKw} kW on-grid inverter${phase === 3 ? " (3-phase)" : ""}`, `${toBengaliDigits(String(acKw))} কিলোওয়াট অন-গ্রিড ইনভার্টার${phase === 3 ? " (থ্রি-ফেজ)" : ""}`));
 const premInv = (acKw: number, phase: 1 | 3, unit: number) =>
-  inv(`prem-${acKw}k${phase === 3 ? "-3p" : ""}`, "premium", acKw, phase, unit, t(`${acKw} kW premium inverter (Wi-Fi monitoring)${phase === 3 ? " 3-phase" : ""}`, `${acKw} কিলোওয়াট প্রিমিয়াম ইনভার্টার (ওয়াই-ফাই মনিটরিং)${phase === 3 ? " থ্রি-ফেজ" : ""}`),
+  inv(`prem-${acKw}k${phase === 3 ? "-3p" : ""}`, "premium", acKw, phase, unit, t(`${acKw} kW premium inverter (Wi-Fi monitoring)${phase === 3 ? " 3-phase" : ""}`, `${toBengaliDigits(String(acKw))} কিলোওয়াট প্রিমিয়াম ইনভার্টার (ওয়াই-ফাই মনিটরিং)${phase === 3 ? " থ্রি-ফেজ" : ""}`),
     { benefit: t("Better efficiency and app monitoring, 10-year warranty", "বেশি দক্ষতা ও অ্যাপে নজরদারি, ১০ বছর ওয়ারেন্টি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
 const hybInv = (acKw: number, phase: 1 | 3, unit: number) =>
-  inv(`hyb-${acKw}k${phase === 3 ? "-3p" : ""}`, "hybrid", acKw, phase, unit, t(`${acKw} kW hybrid-ready inverter`, `${acKw} কিলোওয়াট হাইব্রিড-রেডি ইনভার্টার`),
+  inv(`hyb-${acKw}k${phase === 3 ? "-3p" : ""}`, "hybrid", acKw, phase, unit, t(`${acKw} kW hybrid-ready inverter`, `${toBengaliDigits(String(acKw))} কিলোওয়াট হাইব্রিড-রেডি ইনভার্টার`),
     { benefit: t("Add a battery later for power cuts", "পরে ব্যাটারি লাগিয়ে লোডশেডিংয়ে বিদ্যুৎ পাবেন") });
 
 export const SEED_OPTIONS: CatalogOption[] = [
@@ -331,7 +332,7 @@ const DEFAULTS = (inverter: string): Record<string, string> => ({
   acdb_dcdb: "std", earthing: "gi", la: "std", hardware: "included", net_meter: "included",
 });
 const tier = (kw: number, basePrice: number, inverter: string, includedCableM: number): CatalogPackage => ({
-  key: `std-${kw}kw`, type: "CONFIGURABLE", name: t(`${kw} kW rooftop package`, `${kw} কিলোওয়াট রুফটপ প্যাকেজ`),
+  key: `std-${kw}kw`, type: "CONFIGURABLE", name: t(`${kw} kW rooftop package`, `${toBengaliDigits(String(kw))} কিলোওয়াট রুফটপ প্যাকেজ`),
   kwTier: kw, basePrice, defaults: DEFAULTS(inverter), baselinePanelCount: Math.ceil((kw * 1000) / 550 - 1e-9),
   includedFloors: 1, includedCableM, extraPanelRate: 1500,
 });

@@ -105,21 +105,26 @@ export function Configurator(p: ConfiguratorProps) {
   }, [local, lang, bd]);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 4000); return () => clearTimeout(id); }, [toast]);
 
-  // ---- server check (debounced)
+  // ---- server check (debounced). Keyed on what was last sent, not on the server's normalised echo,
+  // so a selection the server rewrites (defaults, key order) never loops.
+  const lastSent = useRef<string | null>(null);
   useEffect(() => {
     if (readOnly) return;
-    if (JSON.stringify(server.selection) === JSON.stringify(selection) && (server.result.discount?.amount ?? 0) === (discount?.amount ?? 0)) return;
+    const key = JSON.stringify([selection, discount?.amount ?? 0]);
+    if (lastSent.current === null) { lastSent.current = key; return; } // the initial state came from the server
+    if (key === lastSent.current) return;
     setChecking(true);
+    let live = true;
     const id = setTimeout(async () => {
+      lastSent.current = key;
       try {
         const r = await postJson<ServerPriced>(p.api.price, { selection, discount });
-        setServer(r);
-        setError(null);
-      } catch (e) { setError((e as Error).message); }
-      finally { setChecking(false); }
+        if (live) { setServer(r); setError(null); }
+      } catch (e) { if (live) setError((e as Error).message); }
+      finally { if (live) setChecking(false); }
     }, 450);
-    return () => clearTimeout(id);
-  }, [selection, discount, p.api.price, readOnly, server.selection, server.result.discount]);
+    return () => { live = false; clearTimeout(id); setChecking(false); };
+  }, [selection, discount, p.api.price, readOnly]);
 
   const change = useCallback((s: Selection) => { if (!readOnly) { setSelection(s); setSaving("idle"); } }, [readOnly]);
 
@@ -242,7 +247,7 @@ export function Configurator(p: ConfiguratorProps) {
   );
 
   const list = (
-    <ul className="grid gap-2 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-1" aria-label={t(lang, "comp.list")}>
+    <ul className="grid grid-cols-1 gap-2 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-1" aria-label={t(lang, "comp.list")}>
       {cat.slots.map((s) => {
         const l = shown.lines.find((x) => x.slotKey === s.key);
         const o = findOption(cat, s.key, shown.choices[s.key]);
@@ -275,7 +280,7 @@ export function Configurator(p: ConfiguratorProps) {
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted">{t(lang, "price.base")} {fmt(shown.basePrice)} {upgrades !== 0 && <>· {t(lang, "price.upgrades")} <span className={upgrades < 0 ? "text-money-600" : ""}>{inrSigned(upgrades, { bengaliDigits: bd })}</span></>}{shown.discount ? <> · {t(lang, "price.discount")} −{fmt(shown.discount.amount)}</> : null}</div>
           <div className="flex items-baseline gap-2">
-            <span className="num text-2xl font-bold text-ink" aria-live="polite">{fmt(showTotal)}</span>
+            <span data-testid="cq-total" className="num text-2xl font-bold text-ink" aria-live="polite">{fmt(showTotal)}</span>
             <span className="text-[11px] text-muted">{t(lang, cat.settings.taxDisplay === "EXCLUSIVE" ? "price.exclGst" : "price.inclGst")}{checking ? ` · ${t(lang, "price.checking")}` : ""}</span>
           </div>
           {shownFinance.subsidy > 0 && <div className="text-xs text-money-600">{t(lang, "price.subsidy")} −{fmt(shownFinance.subsidy)} → <b>{t(lang, "price.net")} {fmt(shownFinance.net)}</b></div>}
