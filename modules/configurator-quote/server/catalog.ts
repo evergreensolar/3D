@@ -172,10 +172,29 @@ export async function seedLaTypes(client: PrismaClient | typeof db = db) {
   return true;
 }
 
+/** One-time top-up: the hardware slot becomes a choice with the SS nuts & bolts option (it unlocks the free
+ *  insurance offer). Renames the old seed name of the included GI hardware; admin edits are kept. */
+export async function seedSsHardware(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-ss-hardware-offers" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const slot = await client.configuratorSlot.findFirst({ where: { key: "hardware" } });
+  if (slot && slot.kind === "INFO") await client.configuratorSlot.update({ where: { id: slot.id }, data: { kind: "CHOICE" } });
+  const rows = await client.configuratorOption.findMany({ where: { slotKey: "hardware" } });
+  const ss = SEED_OPTIONS.find((x) => x.slotKey === "hardware" && x.key === "ss");
+  if (slot && ss && !rows.some((r) => r.key === "ss")) await client.configuratorOption.create({ data: optionToRow(ss) });
+  const inc = SEED_OPTIONS.find((x) => x.slotKey === "hardware" && x.key === "included");
+  for (const r of rows) if (r.key === "included" && inc && r.nameEn === "SS/GI nuts, bolts, GI strips, conduits") {
+    await client.configuratorOption.update({ where: { id: r.id }, data: { nameEn: inc.name.en, nameBn: inc.name.bn } });
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString() } } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await seedSsHardware(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

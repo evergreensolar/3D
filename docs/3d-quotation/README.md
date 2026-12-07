@@ -174,6 +174,28 @@ the LA tip height above the panels (with the extender marked). Dragging the view
 frame needs is shown on the roof and in the structure card. **Every length is shown in metres and feet**
 (`mft()` in `i18n`).
 
+### Free gifts and push selling
+
+Two gifts in the Dec 2026 price list (`DEFAULT_OFFERS` in `engine/pricing.ts`, replaceable from Settings →
+`engine.offers`):
+
+| Gift | Unlocked when |
+|---|---|
+| 🧽 Solar panel cleaning brush | quote total ₹1,90,000 or more |
+| 🛡️ 1 year system insurance | quote total ₹2,00,000 or more **and** SS (stainless steel) nuts & bolts (`hardware: ss`) |
+
+The engine decides (`result.offers[]`: `unlocked`, `shortBy`, `missing`), so the gift is server-authoritative
+like the price; a discount that drops the total below the line removes it. Unlocked gifts go to the PDF
+("Free gift … FREE"), the ERP payload (`freeGifts`) and the BOM (`GIFT-BRUSH`, `GIFT-INS-1Y`, zero price).
+
+On the customer link a "magic" pop-up opens once per visit (after the capacity step): one card per gift — either
+"already yours" or "only ₹X more" with the two cheapest one-tap upgrades that unlock it (worked out with the same
+engine; never the structure). When a change crosses a line, a celebration pop-up shows the unlocked gift. The price
+bar always shows progress to each gift (sales and customer). Example: high-rise + SS + brass LA = ₹1,99,300 →
+"only ₹700 more" for the insurance.
+
+SS nuts & bolts are a placeholder price (₹1,000 per kWp); the hardware slot is now a choice.
+
 ## Common changes
 
 **Change a price** — `/team/quotes/admin` → *Options & prices* (or *Packages & kW tiers*), edit the rate,

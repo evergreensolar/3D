@@ -11,7 +11,7 @@ import { roundRupee } from "./format";
 import { pickInverter } from "./inverter";
 import { designsFor, pickDesign } from "./structure";
 import type {
-  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, LaExtension, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, StructurePick, Warning,
+  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, LaExtension, OfferRule, OfferStatus, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, StructurePick, Warning,
 } from "./types";
 
 const EPS = 1e-9;
@@ -280,8 +280,28 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, dcKwp, floors, extraFloors, cableM,
     roofType: sel.roofType ?? null, choices, inverter, basePrice: pkg.basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
-    optionStatus, warnings, structure, la, valid: !warnings.some((w) => w.severity === "error"),
+    optionStatus, warnings, structure, la, offers: offerStatus(s.offers ?? DEFAULT_OFFERS, total, choices), valid: !warnings.some((w) => w.severity === "error"),
   };
+}
+
+/** Free gifts of the price list (Dec 2026): a cleaning brush from ₹1,90,000; one year of insurance from
+ *  ₹2,00,000 with stainless-steel nuts & bolts. Admins can replace them with `engine.offers`. */
+export const DEFAULT_OFFERS: OfferRule[] = [
+  { key: "brush", emoji: "🧽", minTotal: 190000, erpCode: "GIFT-BRUSH",
+    gift: { en: "Free solar panel cleaning brush", bn: "সোলার প্যানেল পরিষ্কারের ব্রাশ ফ্রি" },
+    note: { en: "On systems of ₹1,90,000 or more", bn: "₹১,৯০,০০০ বা তার বেশি সিস্টেমে" } },
+  { key: "insurance", emoji: "🛡️", minTotal: 200000, erpCode: "GIFT-INS-1Y", requires: [{ slotKey: "hardware", optionKey: "ss" }],
+    gift: { en: "1 year system insurance free", bn: "১ বছরের সিস্টেম ইন্স্যুরেন্স ফ্রি" },
+    note: { en: "On systems of ₹2,00,000 or more with SS (stainless steel) nuts & bolts", bn: "₹২,০০,০০০ বা তার বেশি সিস্টেমে, এসএস (স্টেইনলেস স্টিল) নাট-বোল্ট সহ" } },
+];
+
+/** Which gifts the quote unlocks. Worked out on the server like every price; the browser only displays it. */
+export function offerStatus(rules: OfferRule[], total: number, choices: Record<string, string>): OfferStatus[] {
+  return rules.map((o) => {
+    const missing = (o.requires ?? []).filter((r) => choices[r.slotKey] !== r.optionKey);
+    const shortBy = Math.max(0, roundRupee(o.minTotal - total));
+    return { key: o.key, gift: o.gift, note: o.note ?? null, emoji: o.emoji ?? "🎁", minTotal: o.minTotal, unlocked: shortBy === 0 && missing.length === 0, shortBy, missing, erpCode: o.erpCode ?? null };
+  });
 }
 
 /** LA extender the selected structure needs (design, else option spec), the staff entry, and the ₹ above the base

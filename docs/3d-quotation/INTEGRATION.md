@@ -86,5 +86,7 @@ No other table holds data that depends on these (the back-relations are virtual 
 | Copper earthing, ESE LA prices | options | Placeholders |
 | LA | `la` options, `engine.laExtender*` | Copper-mounted included; brass +₹3,500; extender 3 m at ₹2,500, compulsory on high-rise (from the Dec 2026 price list) |
 | Inverter brand premiums | `inverter` options | Placeholders: Microtek +₹1,500, Growatt +₹6,000, Solis +₹6,500, Sungrow +₹8,000, Huawei +₹11,000 (×1.5 above 5 kW) |
-| One-time catalogue top-ups | `server/catalog.ts` | `seedBrandsAndLa` (marker `2026-12-inverter-brands-la`) and `seedLaTypes` (marker `2026-12-la-brass-extender`) add the new brands/options to an existing DB once; they never overwrite an admin's edit |
+| Free gifts | `engine.offers` (default in code) | Brush ≥ ₹1,90,000; 1-year insurance ≥ ₹2,00,000 with SS nuts & bolts |
+| SS nuts & bolts | `hardware` option `ss` | Placeholder ₹1,000 per kWp |
+| One-time catalogue top-ups | `server/catalog.ts` | `seedBrandsAndLa` (marker `2026-12-inverter-brands-la`) `seedLaTypes` (marker `2026-12-la-brass-extender`) and `seedSsHardware` (marker `2026-12-ss-hardware-offers`) add the new brands/options to an existing DB once; they never overwrite an admin's edit |
 | Reliance kit | package `reliance-kit-3.6` | ₹1,90,000, 5 × 720 Wp, locked panels/inverter/ACDB |

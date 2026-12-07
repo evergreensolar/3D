@@ -66,6 +66,11 @@ export const engineSettingsSchema = z.object({
   sizingStepKw: z.coerce.number().min(0.1).max(5),
   laExtenderLengthM: z.coerce.number().min(0.5).max(10).optional(),
   laExtenderPrice: z.coerce.number().min(0).max(100000).optional(),
+  offers: z.array(z.object({
+    key: z.string().regex(/^[a-z0-9_-]{1,40}$/), gift: text2, note: text2.optional(), minTotal: z.coerce.number().min(0).max(100000000),
+    requires: z.array(z.object({ slotKey: z.string().max(60), optionKey: z.string().max(60) })).max(10).optional(),
+    erpCode: z.string().max(60).optional(), emoji: z.string().max(8).optional(),
+  })).max(10).optional(),
 }).refine((s) => s.minKw < s.maxKw && s.dcAcMin <= s.dcAcMax && s.minPanels <= s.maxPanels, { message: "Check the min/max values" });
 
 export const settingsSchema = z.object({

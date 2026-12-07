@@ -169,6 +169,8 @@ export interface EngineSettings {
   emi: { enabled: boolean; ratePct: number; months: number; downPaymentPct: number };
   /** Sizing from the bill: kW = monthly units ÷ (units per kWp per day × 30), rounded up to this step. */
   sizingStepKw: number;
+  /** Free gifts unlocked by the quote value (and, optionally, by chosen options). Default: DEFAULT_OFFERS. */
+  offers?: OfferRule[];
   /** LA extender: one piece adds this many metres to the lightning-arrester mast. Default 3. */
   laExtenderLengthM?: number;
   /** ₹ per LA extender piece. Default 2500. Raised (high-rise) structures must have one. */
@@ -317,8 +319,40 @@ export interface PriceResult {
   structure: StructurePick | null;
   /** Lightning-arrester extension: what the structure needs, what is priced (staff may override) and its cost. */
   la: LaExtension;
+  /** Free gifts: which are unlocked, and how far the quote is from the others (for upselling). */
+  offers: OfferStatus[];
   /** true when the result can be finalized (no "error" warnings). */
   valid: boolean;
+}
+
+/** A free gift the customer gets once the quote total reaches minTotal and every required option is chosen. */
+export interface OfferRule {
+  key: string;
+  /** The gift, e.g. "Free panel cleaning brush". */
+  gift: Text2;
+  /** Short reason line, e.g. "On systems of ₹1,90,000 or more". */
+  note?: Text2;
+  /** Quote total (after discount, as priced) at or above which the gift is unlocked. */
+  minTotal: number;
+  /** Options that must also be chosen (all of them). */
+  requires?: { slotKey: string; optionKey: string }[];
+  /** ERP material/service code added to the BOM at zero price when unlocked. */
+  erpCode?: string;
+  emoji?: string;
+}
+
+export interface OfferStatus {
+  key: string;
+  gift: Text2;
+  note: Text2 | null;
+  emoji: string;
+  minTotal: number;
+  unlocked: boolean;
+  /** ₹ still needed to reach minTotal (0 when reached). */
+  shortBy: number;
+  /** Required options not chosen yet. */
+  missing: { slotKey: string; optionKey: string }[];
+  erpCode: string | null;
 }
 
 export interface LaExtension {

@@ -13,6 +13,7 @@ import { mft, t, tx, type Lang } from "../i18n";
 import { layoutScene, roofFootprint } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
 import { SlotSheet } from "./SlotSheet";
+import { OfferPopup, OfferStrip } from "./Offers";
 import { QuestionFlow, REQUIRED_STEPS, pendingCount, isAnswered } from "./QuestionFlow";
 import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
@@ -72,6 +73,7 @@ export function Configurator(p: ConfiguratorProps) {
   const [confirmTick, setConfirmTick] = useState(false);
   const [qOpen, setQOpen] = useState<string | null>(null);
   const [priceMove, setPriceMove] = useState<number | null>(null);
+  const [offerPop, setOfferPop] = useState<{ keys: string[]; celebrate: boolean } | null>(null);
   const readOnly = p.quote.locked || (p.quote.expired && mode === "customer");
 
   useEffect(() => {
@@ -143,6 +145,32 @@ export function Configurator(p: ConfiguratorProps) {
   }, [selection, discount, p.api.price, readOnly]);
 
   const change = useCallback((s: Selection) => { if (!readOnly) { setSelection(s); setSaving("idle"); } }, [readOnly]);
+
+  // ---- free gifts (push selling): a magic pop-up when the customer opens the quote, and whenever a gift unlocks
+  const offers = useMemo(() => shown.offers ?? [], [shown.offers]);
+  const closeOffers = useCallback(() => setOfferPop(null), []);
+  useEffect(() => {
+    if (mode !== "customer" || step === "capacity" || !offers.length) return;
+    const key = `cq-offers-${p.quote.id}`;
+    try { if (sessionStorage.getItem(key)) return; } catch {}
+    const list = readOnly ? offers.filter((o) => o.unlocked) : offers;
+    if (!list.length) return;
+    const id = setTimeout(() => {
+      setOfferPop({ keys: list.map((o) => o.key), celebrate: false });
+      try { sessionStorage.setItem(key, "1"); } catch {}
+    }, 1200);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, step, offers.length > 0]);
+  const unlockedRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const now = new Set(offers.filter((o) => o.unlocked).map((o) => o.key));
+    const before = unlockedRef.current;
+    unlockedRef.current = now;
+    if (!before || readOnly) return;
+    const fresh = [...now].filter((k) => !before.has(k));
+    if (fresh.length) setOfferPop({ keys: fresh, celebrate: true });
+  }, [offers, readOnly]);
 
   // ---- 3D data
   const structure = findOption(cat, "structure", shown.choices.structure);
@@ -323,6 +351,7 @@ export function Configurator(p: ConfiguratorProps) {
   const priceBar = (
     <div className="border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
       {p.quote.expired && <p className="mb-2 rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600">{t(lang, "price.expired")}</p>}
+      <OfferStrip offers={offers} total={shown.total} lang={lang} bd={bd} onOpen={() => setOfferPop({ keys: offers.map((o) => o.key), celebrate: false })} />
       {warnings.length > 0 && <ul className="mb-2 space-y-0.5 text-xs text-sun-600">{warnings.map((w, i) => <li key={i}>⚠ {t(lang, `warn.${w.code}` as "warn.ROOF_AREA", w.vars, { bengaliDigits: bd })}</li>)}</ul>}
       <div className="flex items-end gap-3">
         <div className="min-w-0 flex-1">
@@ -353,6 +382,11 @@ export function Configurator(p: ConfiguratorProps) {
 
   const sheet = focus && (
     <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly} onChange={change} onClose={() => setFocus(null)} bd={bd} spaceText={spaceText} />
+  );
+
+  const popup = offerPop && (
+    <OfferPopup key={`${offerPop.keys.join()}|${offerPop.celebrate}`} cat={cat} offers={offers.filter((o) => offerPop.keys.includes(o.key))} selection={selection} result={shown} discount={discount}
+      lang={lang} bd={bd} canChange={!readOnly} celebrate={offerPop.celebrate} onApply={(s) => { setOfferPop(null); change(s); }} onClose={closeOffers} />
   );
 
   if (step === "review") {
@@ -397,6 +431,7 @@ export function Configurator(p: ConfiguratorProps) {
             <button type="button" onClick={finalize} disabled={!confirmTick || !shown.valid || saving === "saving"} className="btn btn-primary ml-auto">{t(lang, "review.finalize")}</button>
           </div>
         </div>
+        {popup}
       </Shell>
     );
   }
@@ -437,6 +472,7 @@ export function Configurator(p: ConfiguratorProps) {
           </div>
         </div>
       )}
+      {popup}
     </Shell>
   );
 }

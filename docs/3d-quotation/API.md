@@ -33,7 +33,8 @@ The **priced result** (`result`) returned by price/save contains: `packageKey`, 
 `extraPanels`, `discount`, `total`, `tax` (gstPct, inclusive, exclusive, gst), `optionStatus`
 (slot → option → AVAILABLE | RECOMMENDED | NOT_NEEDED | INCOMPATIBLE | HIDDEN), `warnings[]`, `valid`,
 and `structure` (null for structures priced per panel): `{ designKey, optionKey, minPanels, maxPanels, tiers,
-cost, spare, nextBandFrom, alternatives[] }` — the design used for the panel count; and `la`:
+cost, spare, nextBandFrom, alternatives[] }` — the design used for the panel count; and `offers[]`:
+`{ key, gift, note, emoji, minTotal, unlocked, shortBy, missing[], erpCode }`; and `la`:
 `{ neededM, units, unitM, metres, rate, amount, mandatory, override, note }` (LA extender).
 `laExtensionM` / `laNote` sent through the customer link are ignored: the server keeps the staff's values.
 `finance` adds subsidy, net, monthly units/savings, payback and EMI.
@@ -164,3 +165,7 @@ design used (null when the structure is priced per panel); its file URLs need a 
 Each version carries `laExtension: { pieces, pieceLengthM, ratePerPiece, mandatory, metres, neededByStructureM,
 enteredByStaff, note, amount } | null`, and the BOM has `LA-EXTENDER` (pcs). Brass LA is the `la` option
 `brass` (material `LA-BRASS`).
+
+### Free gifts in the ERP payload
+
+Each version carries `freeGifts: [{ key, gift, erpCode }]` (unlocked only); the BOM lists them at zero price.

@@ -141,9 +141,9 @@ export const SEED_SLOTS: CatalogSlot[] = [
     desc: t("Rod on the roof that protects the system from lightning. A high-rise structure must have a 3 m LA extender.", "ছাদে রড যা বজ্রপাত থেকে সিস্টেমকে রক্ষা করে। হাই-রাইজ স্ট্রাকচারে ৩ মিটারের এলএ এক্সটেন্ডার বাধ্যতামূলক।"),
   },
   {
-    key: "hardware", kind: "INFO", modelKey: "hardware", sort: 110,
+    key: "hardware", kind: "CHOICE", modelKey: "hardware", sort: 110,
     name: t("Nuts, bolts, GI strips & hardware", "নাট, বোল্ট, জিআই স্ট্রিপ ও হার্ডওয়্যার"),
-    desc: t("All fixing hardware is included.", "সব ফিক্সিং হার্ডওয়্যার দামের মধ্যে।"),
+    desc: t("GI fixing hardware is included. Stainless-steel (SS) nuts & bolts never rust — and unlock a free year of insurance on systems of ₹2,00,000 or more.", "জিআই ফিক্সিং হার্ডওয়্যার দামের মধ্যে। এসএস (স্টেইনলেস স্টিল) নাট-বোল্টে কখনও মরচে ধরে না — আর ₹২,০০,০০০ বা তার বেশি সিস্টেমে ১ বছরের ইন্স্যুরেন্স ফ্রি।"),
   },
   {
     key: "net_meter", kind: "INFO", modelKey: "net_meter", sort: 120, badges: ["liaisoning"],
@@ -345,8 +345,11 @@ export const SEED_OPTIONS: CatalogOption[] = [
     benefit: t("Protects a much larger radius incl. neighbouring structures", "অনেক বড় এলাকা রক্ষা করে"),
     rules: { notNeededIf: [{ field: "floors", op: "lte", value: 2 }] },
     erpMaterials: [{ code: "LA-ESE", name: "Lightning arrester, ESE", qty: 1, per: "UNIT" }] },
-  { key: "included", slotKey: "hardware", sort: 10, name: t("SS/GI nuts, bolts, GI strips, conduits", "এসএস/জিআই নাট, বোল্ট, জিআই স্ট্রিপ, কন্ডুইট"), spec: {}, terms: [],
+  { key: "included", slotKey: "hardware", sort: 10, name: t("GI nuts, bolts, GI strips, conduits", "জিআই নাট, বোল্ট, জিআই স্ট্রিপ, কন্ডুইট"), spec: {}, terms: [],
     erpMaterials: [{ code: "HW-KIT", name: "Hardware kit", qty: 1, per: "KW", uom: "set" }] },
+  { key: "ss", slotKey: "hardware", sort: 20, name: t("SS (stainless steel) nuts & bolts", "এসএস (স্টেইনলেস স্টিল) নাট-বোল্ট"), spec: {}, terms: [{ type: "PER_KW", rate: 1000 }],
+    benefit: t("Never rusts — and unlocks 1 year free insurance from ₹2,00,000", "মরচে ধরে না — ₹২,০০,০০০ থেকে ১ বছরের ইন্স্যুরেন্স ফ্রি"),
+    erpMaterials: [{ code: "HW-KIT-SS", name: "Hardware kit, stainless steel nuts & bolts", qty: 1, per: "KW", uom: "set" }] },
   { key: "included", slotKey: "net_meter", sort: 10, name: t("Net meter, DISCOM liaisoning, installation & commissioning", "নেট মিটার, ডিসকম লিয়াজোঁ, ইনস্টলেশন ও চালু"), spec: {}, terms: [],
     erpMaterials: [{ code: "SRV-LIAISON", name: "Liaisoning + net meter", qty: 1, per: "UNIT", uom: "job" }, { code: "SRV-INSTALL", name: "Installation & commissioning", qty: 1, per: "KW", uom: "kW" }] },
 ];

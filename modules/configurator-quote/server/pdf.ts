@@ -113,6 +113,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     ...(upgrades !== 0 ? [["Upgrades / changes", rsSigned(upgrades)] as [string, string]] : []),
     ...(r.extraPanels.amount !== 0 ? [[r.extraPanels.count > 0 ? `Installation for ${r.extraPanels.count} extra panel(s)` : `Installation: ${-r.extraPanels.count} panel(s) fewer than the package`, rsSigned(r.extraPanels.amount)] as [string, string]] : []),
     ...(r.discount ? [[`Discount (${safe(r.discount.reason)})`, `-${rs(r.discount.amount)}`] as [string, string]] : []),
+    ...(r.offers ?? []).filter((o) => o.unlocked).map((o) => [`Free gift: ${safe(o.gift.en)}`, "FREE"] as [string, string]),
     [`Total ${r.tax.display === "EXCLUSIVE" ? "(excl. GST)" : "(incl. GST)"}`, rs(r.tax.display === "EXCLUSIVE" ? r.tax.exclusive : r.tax.inclusive), "bold"],
     [`GST ${r.tax.gstPct}% ${s.engine.pricesIncludeGst ? "(included)" : "(added)"}`, rs(r.tax.gst)],
     ...(r.tax.display === "EXCLUSIVE" ? [["Total incl. GST", rs(r.tax.inclusive), "bold"] as [string, string, string]] : []),

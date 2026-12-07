@@ -30,6 +30,8 @@ export function buildBom(cat: Catalog, r: PriceResult): BomLine[] {
   }
   // LA mast extension (raised structures, or entered by staff for the site)
   if (r.la && r.la.metres > 0) add({ code: "LA-EXTENDER", name: `Lightning arrester extender, ${r.la.unitM} m`, qty: r.la.units, per: "UNIT", uom: "pc" }, "la:extension");
+  // free gifts the quote unlocked (zero price; the store issues them with the order)
+  for (const o of r.offers ?? []) if (o.unlocked && o.erpCode) add({ code: o.erpCode, name: `Free gift: ${o.gift.en}`, qty: 1, per: "UNIT", uom: "nos" }, `offer:${o.key}`);
   return [...out.values()];
 }
 

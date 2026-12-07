@@ -420,3 +420,48 @@ test("LA: copper included, brass +3,500; high-rise must have a 3 m extender at 2
   // nonsense is clamped (30 m → 10 pieces)
   assert.equal(price(cat, sel({ laExtensionM: 999 })).la.units, 10);
 });
+
+test("free gifts: brush from ₹1,90,000; insurance from ₹2,00,000 with SS nuts & bolts", () => {
+  const off = (r: ReturnType<typeof price>, k: string) => r.offers.find((o) => o.key === k)!;
+  const base = price(cat, sel());
+  assert.deepEqual([off(base, "brush").unlocked, off(base, "brush").shortBy], [false, 15000]);
+  assert.deepEqual(off(base, "insurance").missing, [{ slotKey: "hardware", optionKey: "ss" }]);
+  // SS nuts & bolts are priced per kW (placeholder ₹1,000/kW)
+  assert.equal(line(price(cat, sel({ choices: { hardware: "ss" } })), "hardware").amount, Math.round(base.dcKwp * 1000));
+  // high-rise (+15,000 + 2,500 extender) = 1,92,500 → brush unlocked, insurance not (needs SS and 2,00,000)
+  const hr = price(cat, sel({ choices: { structure: "highrise" } }));
+  assert.equal(hr.total, 192500);
+  assert.equal(off(hr, "brush").unlocked, true);
+  assert.equal(off(hr, "insurance").unlocked, false);
+  const near = price(cat, sel({ choices: { structure: "highrise", hardware: "ss", la: "brass" } }));
+  assert.deepEqual([near.total, off(near, "insurance").unlocked, off(near, "insurance").shortBy], [199300, false, 700]);
+  const big = price(cat, sel({ choices: { structure: "highrise", hardware: "ss", la: "brass", earthing: "copper" } }));
+  assert.ok(big.total >= 200000, String(big.total));
+  assert.equal(off(big, "insurance").unlocked, true);
+  // a discount that drops the total below the line takes the gift away
+  assert.equal(off(price(cat, sel({ choices: { structure: "highrise" } }), { discount: { amount: 5000, reason: "x" } }), "brush").unlocked, false);
+  // unlocked gifts go to the BOM at zero price
+  assert.ok(buildBom(cat, big).some((b) => b.code === "GIFT-INS-1Y") && buildBom(cat, big).some((b) => b.code === "GIFT-BRUSH"));
+  // admins can replace the offers
+  const c2 = structuredClone(cat); c2.settings.offers = [{ key: "x", gift: { en: "Mug", bn: "মগ" }, minTotal: 100 }];
+  assert.deepEqual(price(c2, sel()).offers.map((o) => [o.key, o.unlocked]), [["x", true]]);
+});
+
+test("push selling: the cheapest one-tap upgrades that unlock a gift", async () => {
+  const { upgradesFor } = await import("../modules/configurator-quote/ui/Offers");
+  const s0 = sel();
+  const r0 = price(cat, s0);
+  const brush = r0.offers.find((o) => o.key === "brush")!;
+  const ups = upgradesFor(cat, s0, r0, brush, null);
+  assert.ok(ups.length > 0 && ups.length <= 2);
+  for (const u of ups) {
+    const r = price(cat, u.selection);
+    assert.equal(r.offers.find((o) => o.key === "brush")!.unlocked, true);
+    assert.equal(r.total - r0.total, u.delta);
+    assert.ok(!u.changes.some((c) => c.slotKey === "structure"), "never pushes the structure");
+  }
+  assert.ok(ups[0].delta <= (ups[1]?.delta ?? Infinity));
+  // insurance always includes SS nuts & bolts
+  const ins = upgradesFor(cat, s0, r0, r0.offers.find((o) => o.key === "insurance")!, null);
+  for (const u of ins) assert.equal(u.selection.choices.hardware, "ss");
+});
