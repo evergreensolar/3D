@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { TopNav, type NavItem } from "@/components/ui/TopNav";
 import { eventText } from "@/lib/projects";
 import { formatIST } from "@/lib/time";
+import { getSettings as getQuoteSettings, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
 
 // Never pre-render team pages at build time (the database is configured at runtime via /setup).
 export const dynamic = "force-dynamic";
@@ -12,9 +13,10 @@ export const dynamic = "force-dynamic";
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTeamUser();
   const scope = await projectScope(user);
-  const [byStatus, events] = await Promise.all([
+  const [byStatus, events, quoteSettings] = await Promise.all([
     db.project.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
     db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
+    getQuoteSettings().catch(() => null),
   ]);
   const items: NavItem[] = [
     { href: "/team", label: "Home", icon: "home" },
@@ -22,6 +24,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     { href: "/team/surveys", label: "Surveys", icon: "clipboard" },
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
+    ...(quoteSettings && isModuleEnabledFor(quoteSettings, user.role) ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/ai", label: "AI", icon: "spark" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
