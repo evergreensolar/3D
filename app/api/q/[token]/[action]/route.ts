@@ -1,0 +1,74 @@
+// Customer link API: otp · verify · access-code · price · save · finalize · pdf.
+// The customer can only reach the quote their link + verified mobile number point to.
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { clientMeta } from "@/lib/request";
+import { finalizeQuote, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
+import { hasQuoteSession, sendQuoteOtp, verifyAccessCode, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
+import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
+import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
+import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
+
+export const runtime = "nodejs";
+type Ctx = { params: Promise<{ token: string; action: string }> };
+
+export async function POST(req: Request, ctx: Ctx) {
+  const { token, action } = await ctx.params;
+  if (!sameOrigin(req)) return fail(403, "Cross-site request blocked");
+  const q = await quoteByToken(token);
+  if (!q) return fail(404, "This link is not valid or has expired.");
+  const meta = clientMeta(req);
+  try {
+    const body = await readJson(req, 32 * 1024);
+    if (action === "otp") {
+      const b = z.object({ mobile: z.string().max(20), channel: z.enum(["SMS", "WHATSAPP"]).default("SMS") }).parse(body);
+      const r = await sendQuoteOtp(q, b.mobile, b.channel, meta);
+      return json(r, r.ok ? 200 : r.code === "MOBILE" ? 400 : 429);
+    }
+    if (action === "verify") {
+      const b = z.object({ mobile: z.string().max(20), code: z.string().max(10) }).parse(body);
+      const r = await verifyQuoteOtp(q, b.mobile, b.code, meta);
+      return json(r, r.ok ? 200 : r.code === "LOCKED" ? 429 : 400);
+    }
+    if (action === "access-code") {
+      const b = z.object({ mobile: z.string().max(20), code: z.string().max(20) }).parse(body);
+      const r = await verifyAccessCode(q, b.mobile, b.code, meta);
+      return json(r, r.ok ? 200 : 400);
+    }
+    if (!(await hasQuoteSession(q))) return fail(401, "Please verify your mobile number first.", "AUTH");
+    switch (action) {
+      case "price": {
+        // Customers never send a discount; the stored one (if any) is kept by the server.
+        const b = z.object({ selection: z.unknown() }).parse(body);
+        const cur = q.currentVersionId ? await db.quote3DVersion.findUnique({ where: { id: q.currentVersionId } }) : null;
+        return json(priceOnServer(await loadCatalog(), b.selection, cur && cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null));
+      }
+      case "save": {
+        const b = z.object({ selection: z.unknown() }).parse(body);
+        const r = await saveVersion(q.id, b.selection, { type: "CUSTOMER" }, { req: meta });
+        return json({ ok: true, versionNo: r.version.versionNo, unchanged: r.unchanged, priced: r.priced });
+      }
+      case "finalize": {
+        const r = await finalizeQuote(q.id, { type: "CUSTOMER" }, meta);
+        return json({ ok: true, versionNo: r.version.versionNo });
+      }
+      default: return fail(404, "Unknown action");
+    }
+  } catch (e) { return handleError(e); }
+}
+
+export async function GET(_req: Request, ctx: Ctx) {
+  const { token, action } = await ctx.params;
+  if (action !== "pdf") return fail(404, "Unknown action");
+  const q = await quoteByToken(token);
+  if (!q) return fail(404, "This link is not valid or has expired.");
+  if (!(await hasQuoteSession(q))) return fail(401, "Please verify your mobile number first.", "AUTH");
+  try {
+    const v = q.currentVersionId ? await db.quote3DVersion.findUnique({ where: { id: q.currentVersionId } }) : null;
+    if (!v) return fail(404, "Quote not found");
+    const full = await loadCatalog();
+    const pdf = await buildQuotePdf({ quote: q, version: v, settings: full.settings, link: quoteLink(token), brands: full.brands });
+    await logQuoteEvent(q.id, "PDF_GENERATED", "customer", { versionNo: v.versionNo });
+    return new Response(new Uint8Array(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${q.code}.pdf"`, "cache-control": "no-store" } });
+  } catch (e) { return handleError(e); }
+}
