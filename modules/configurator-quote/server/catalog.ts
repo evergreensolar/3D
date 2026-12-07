@@ -1,6 +1,5 @@
 // Loads the admin-edited catalogue from the database into the engine's plain-data Catalog, and seeds the
 // illustrative data the first time the module is used (no script needed on Hostinger).
-import "server-only";
 import type { ConfiguratorOption, ConfiguratorPackage, ConfiguratorSlot, Prisma, PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Preset, Text2 } from "../engine/types";

@@ -1,7 +1,6 @@
 // Bridge to PVERP. Inbound: the ERP creates a 3D quote for an inquiry (POST /api/erp/v1/quotes, same API key
 // and HMAC signing as the survey API). Outbound: signed webhooks quote.finalized / quote.converted with the
 // final snapshot and the BOM (ERP material codes) — retried 1 min → 24 h, delivered by the in-process scheduler.
-import "server-only";
 import { randomUUID } from "node:crypto";
 import type { ErpClient, Prisma } from "@prisma/client";
 import { z } from "zod";

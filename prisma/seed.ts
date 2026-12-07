@@ -3,6 +3,7 @@
 import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/password";
 import { createDemoProject } from "@/lib/setup/demo";
+import { createDemoQuotes } from "@/modules/configurator-quote/seed/demo";
 
 const PASSWORD = "evergreen123";
 
@@ -22,6 +23,8 @@ async function main() {
   }
   const p = await createDemoProject(db, created[1].id);
   if (p) console.log(`Demo project ${p.code}: customer link /p/${p.shareToken}`);
+  const quotes = await createDemoQuotes(created[3]);
+  for (const q of quotes) console.log(`3D quote ${q.code} (${q.status})${q.link ? `: ${q.link}` : ""}`);
   console.log(`Seeded ${created.length} users. Password for all: ${PASSWORD}`);
 }
 

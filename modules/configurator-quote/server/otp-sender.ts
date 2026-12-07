@@ -1,7 +1,6 @@
 // OTP sender adapter. The default sends through the portal's notify layer (lib/notify), which already has
 // console (dev), MSG91 / Twilio SMS and Meta WhatsApp Cloud API / webhook providers chosen by env vars.
 // To plug in another provider for quotes only, implement OtpSender and register it with setOtpSender().
-import "server-only";
 import { dispatch } from "@/lib/notify";
 import type { Rendered } from "@/lib/notify/templates";
 

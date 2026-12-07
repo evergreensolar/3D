@@ -1,6 +1,5 @@
 // Module settings (admin → Quotes → Settings): engine auto-rules, subsidy, savings, tax, validity, OTP,
 // PDF branding, the feature flag and role permissions. Stored as one AppSetting row ("cq.settings").
-import "server-only";
 import type { Role } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
