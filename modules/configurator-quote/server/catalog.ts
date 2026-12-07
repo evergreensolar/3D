@@ -105,7 +105,7 @@ export async function seedCatalog(client: PrismaClient | typeof db = db): Promis
 }
 
 const g = globalThis as unknown as { __cqSeeded?: boolean };
-async function ensureSeeded() {
+export async function ensureSeeded() {
   if (g.__cqSeeded) return;
   await seedCatalog().catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
