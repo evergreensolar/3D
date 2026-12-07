@@ -1,0 +1,336 @@
+// Pricing engine of the 3D Configurator Quotation module (modules/configurator-quote/engine).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  price, parseCapacity, inr, inrSigned, roundRupee, groupIndian, subsidyFor, financeFor, emi, buildBom, diffResults, recommend,
+  applyPreset, type Catalog, type Selection,
+} from "../modules/configurator-quote/engine";
+import { SEED_CATALOG, SEED_RECOMMEND_RULES } from "../modules/configurator-quote/seed/catalog";
+
+const cat: Catalog = structuredClone(SEED_CATALOG);
+const sel = (s: Partial<Selection> = {}): Selection => ({ requestedKw: 3, choices: {}, ...s });
+const line = (r: ReturnType<typeof price>, slot: string) => r.lines.find((l) => l.slotKey === slot)!;
+
+// ------------------------------------------------------------------ base package
+
+test("3 kW base package: ₹1,75,000 with 6 × 550 Wp (3.30 kWp), 3 kW inverter, every line ₹0", () => {
+  const r = price(cat, sel());
+  assert.equal(r.packageKey, "std-3kw");
+  assert.equal(r.panelCount, 6);
+  assert.equal(r.dcKwp, 3.3);
+  assert.equal(r.choices.inverter, "std-3k");
+  assert.equal(r.inverter?.ratio, 1.1);
+  assert.equal(r.total, 175000);
+  assert.ok(r.lines.every((l) => l.amount === 0), "baseline lines are all included");
+  assert.equal(r.extraPanels.amount, 0);
+  assert.equal(r.valid, true);
+  assert.equal(inr(r.total), "₹1,75,000");
+});
+
+test("tiers: 2, 5, 10 kW pick their own package; in-between sizes use the tier below + per-panel marginal", () => {
+  assert.equal(price(cat, sel({ requestedKw: 2 })).total, 125000);
+  assert.equal(price(cat, sel({ requestedKw: 5 })).total, 265000);
+  const ten = price(cat, sel({ requestedKw: 10 }));
+  assert.equal(ten.panelCount, 19);
+  assert.equal(ten.choices.inverter, "std-10k-3p");
+  assert.equal(ten.total, 495000);
+  // 2.5 kW → 5 panels (2.75 kWp) → 2 kW tier (4 panels) + 1 panel: ₹10,000 panel + ₹3,000 structure + ₹1,500 BOS,
+  // and 2.75 / 2.0 = 1.375 > 1.2 → the inverter steps 2 kW → 3 kW (+₹6,000)
+  const r = price(cat, sel({ requestedKw: 2.5 }));
+  assert.equal(r.packageKey, "std-2kw");
+  assert.equal(r.panelCount, 5);
+  assert.equal(r.choices.inverter, "std-3k");
+  assert.equal(r.total, 125000 + 10000 + 3000 + 1500 + 6000);
+});
+
+// ------------------------------------------------------------------ panel upgrades (DELTA_VS_BASELINE_SKU)
+
+test("Premier 620 Wp × 5 is about +₹7,000 and shows the quantity × rate parts", () => {
+  const r = price(cat, sel({ choices: { panels: "premier620" } }));
+  assert.equal(r.panelCount, 5);
+  assert.equal(r.dcKwp, 3.1);
+  assert.equal(r.total - 175000, 7000);
+  const l = line(r, "panels");
+  assert.equal(l.amount, 5 * 14300 - 6 * 10000);
+  assert.deepEqual(l.parts.map((p) => [p.side, p.qty, p.rate]), [["selected", 5, 14300], ["included", 6, 10000]]);
+  assert.equal(line(r, "structure").amount, -3000, "one panel fewer → less steel");
+  assert.equal(r.extraPanels.amount, -1500);
+});
+
+test("Waaree 620 Wp × 5 is about +₹19,000", () => {
+  assert.equal(price(cat, sel({ choices: { panels: "waaree620" } })).total - 175000, 19000);
+});
+
+test("6 × 620 Wp = 3.72 kWp → inverter auto-steps to 3.6 kW (+₹1,000)", () => {
+  const r = price(cat, sel({ choices: { panels: "premier620" }, panelCount: 6 }));
+  assert.equal(r.dcKwp, 3.72);
+  assert.equal(r.choices.inverter, "std-3.6k");
+  assert.equal(r.inverter?.auto, true);
+  assert.equal(line(r, "inverter").amount, 1000);
+  assert.equal(r.optionStatus.inverter["std-3.6k"], "RECOMMENDED");
+});
+
+// ------------------------------------------------------------------ panel count → kW → tier
+
+test("adding panels moves the system to a bigger tier and the price follows", () => {
+  const r = price(cat, sel({ panelCount: 10 }));
+  assert.equal(r.dcKwp, 5.5);
+  assert.equal(r.kwTier, 5);
+  assert.equal(r.total, 265000);
+  const eight = price(cat, sel({ panelCount: 8 }));
+  assert.equal(eight.kwTier, 4);
+  assert.equal(eight.choices.inverter, "std-4k");
+  assert.equal(eight.total, 220000);
+  // 7 panels (3.85 kWp) stays on the 3 kW tier: +1 panel × (10,000 + 3,000 + 1,500); 3 kW inverter is too small → 3.6 kW
+  const seven = price(cat, sel({ panelCount: 7 }));
+  assert.equal(seven.kwTier, 3);
+  assert.equal(seven.choices.inverter, "std-3.6k");
+  assert.equal(seven.total, 175000 + 14500 + 1000);
+});
+
+test("removing panels makes it cheaper; panel limits are enforced with a warning", () => {
+  assert.ok(price(cat, sel({ panelCount: 5 })).total < 175000);
+  const r = price(cat, sel({ panelCount: 500 }));
+  assert.equal(r.panelCount, cat.settings.maxPanels);
+  assert.ok(r.warnings.some((w) => w.code === "PANELS_OUT_OF_RANGE"));
+});
+
+test("min/max kW are enforced", () => {
+  const r = price(cat, sel({ requestedKw: 25 }));
+  assert.equal(r.valid, false);
+  assert.ok(r.warnings.some((w) => w.code === "KW_OUT_OF_RANGE" && w.severity === "error"));
+  assert.equal(price(cat, sel({ requestedKw: 0.2 })).valid, false);
+});
+
+// ------------------------------------------------------------------ inverter auto-suggest boundaries
+
+test("inverter: DC/AC exactly at the band edge stays, just above steps up", () => {
+  const c = structuredClone(cat);
+  // 6 × 600 Wp = 3.6 kWp → 3.6 / 3.0 = 1.20 (edge, keep 3 kW)
+  c.options.push({ ...c.options.find((o) => o.key === "mono550")!, key: "p600", spec: { wp: 600, areaM2: 2.7, dcr: true } });
+  const edge = price(c, sel({ choices: { panels: "p600" }, panelCount: 6 }));
+  assert.equal(edge.inverter?.ratio, 1.2);
+  assert.equal(edge.choices.inverter, "std-3k");
+  // 6 × 610 Wp = 3.66 → 1.22 > 1.20 → 3.6 kW
+  c.options.push({ ...c.options.find((o) => o.key === "mono550")!, key: "p610", spec: { wp: 610, areaM2: 2.7, dcr: true } });
+  assert.equal(price(c, sel({ choices: { panels: "p610" }, panelCount: 6 })).choices.inverter, "std-3.6k");
+});
+
+test("inverter: three-phase above the threshold, family kept, manual choice warns when too small", () => {
+  const r = price(cat, sel({ requestedKw: 6.5 }));
+  assert.equal(r.inverter?.requiredPhase, 3);
+  assert.equal(r.inverter?.phase, 3);
+  // premium family stays premium when panels change
+  const prem = price(cat, sel({ choices: { inverter: "prem-3k" }, panelCount: 7 }));
+  assert.equal(prem.choices.inverter, "prem-3.6k");
+  // manual 2 kW on 3.3 kWp → too small warning, but allowed
+  const man = price(cat, sel({ choices: { inverter: "std-2k" }, inverterMode: "MANUAL" }));
+  assert.equal(man.choices.inverter, "std-2k");
+  assert.ok(man.warnings.some((w) => w.code === "INVERTER_TOO_SMALL"));
+  // single-phase supply on a 7 kW system
+  assert.ok(price(cat, sel({ requestedKw: 7, phase: 1 })).warnings.some((w) => w.code === "SUPPLY_PHASE"));
+});
+
+// ------------------------------------------------------------------ structure, walkway, floors, earthing
+
+test("high-rise is a per-panel rate difference: +₹15,000 at 6 panels, scales with panels", () => {
+  const r = price(cat, sel({ choices: { structure: "highrise" }, roofType: "RCC" }));
+  assert.equal(line(r, "structure").amount, 15000);
+  assert.equal(line(r, "structure").facts?.steelKg, 84);
+  const ten = price(cat, sel({ choices: { structure: "highrise" }, panelCount: 10 }));
+  assert.equal(line(ten, "structure").amount, (5500 - 3000) * 10);
+});
+
+test("lighter tin-shed mount gives a negative delta (you save ₹4,500)", () => {
+  const r = price(cat, sel({ roofType: "TIN_SHED", choices: { structure: "tin_rail" } }));
+  assert.equal(line(r, "structure").amount, -4500);
+  assert.equal(r.total, 175000 - 4500);
+});
+
+test("roof type rules: low-rise is not allowed on a tin shed and is replaced; high-rise hidden there", () => {
+  const r = price(cat, sel({ roofType: "TIN_SHED" }));
+  assert.equal(r.optionStatus.structure.lowrise, "INCOMPATIBLE");
+  assert.equal(r.optionStatus.structure.highrise, "HIDDEN");
+  assert.equal(r.choices.structure, "tin_rail");
+  const rcc = price(cat, sel({ roofType: "RCC", floors: 1, choices: { structure: "highrise" } }));
+  assert.equal(rcc.optionStatus.structure.highrise, "NOT_NEEDED", "1-floor RCC roof does not need high-rise");
+  const forced = price(cat, sel({ roofType: "RCC", choices: { structure: "tin_rail" } }));
+  assert.equal(forced.choices.structure, "lowrise");
+  assert.ok(forced.warnings.some((w) => w.code === "OPTION_RESET" && w.slotKey === "structure"));
+});
+
+test("walkway ≈ ₹15,000 at 3 kW (per panel), cheaper with fewer panels, same on RCC and tin shed", () => {
+  const rcc = price(cat, sel({ roofType: "RCC", choices: { walkway: "walkway" } }));
+  const tin = price(cat, sel({ roofType: "TIN_SHED", choices: { walkway: "walkway" } }));
+  assert.equal(line(rcc, "walkway").amount, 15000);
+  assert.equal(line(tin, "walkway").amount, 15000);
+  assert.equal(line(price(cat, sel({ requestedKw: 2, choices: { walkway: "walkway" } })), "walkway").amount, 10000);
+});
+
+test("each floor above G+1 adds ₹15,000 (₹13,200 work + 4 m × ₹450 cable)", () => {
+  const g1 = price(cat, sel({ floors: 1 }));
+  const g2 = price(cat, sel({ floors: 2 }));
+  const g3 = price(cat, sel({ floors: 3 }));
+  assert.equal(g2.total - g1.total, 15000);
+  assert.equal(g3.total - g1.total, 30000);
+  assert.equal(g3.cableM, 33);
+  assert.equal(line(g2, "building").amount, 13200);
+  assert.equal(line(g2, "dc_cable").amount, 800);
+  assert.equal(line(g2, "ac_cable").amount, 1000);
+  // ground-floor house: shorter cable is a small saving, no building charge
+  assert.ok(price(cat, sel({ floors: 0 })).total < 175000);
+});
+
+test("copper earthing adds the admin-entered FIXED amount", () => {
+  const r = price(cat, sel({ choices: { earthing: "copper" } }));
+  assert.equal(line(r, "earthing").amount, 9500);
+});
+
+// ------------------------------------------------------------------ discount, rounding, tamper, GST
+
+test("rounding: whole rupees, symmetric for savings, lines add up to the total", () => {
+  assert.equal(roundRupee(0.5), 1);
+  assert.equal(roundRupee(-0.5), -1);
+  assert.equal(roundRupee(-0.4), 0);
+  assert.equal(Object.is(roundRupee(-0.2), -0), false);
+  const c = structuredClone(cat);
+  c.options.find((o) => o.key === "walkway")!.terms = [{ type: "PER_KW", rate: 4999.7 }];
+  const r = price(c, sel({ choices: { walkway: "walkway" } }));
+  assert.equal(line(r, "walkway").amount, Math.round(4999.7 * 3.3));
+  assert.equal(r.total, r.basePrice + r.lines.reduce((n, l) => n + l.amount, 0) + r.extraPanels.amount);
+  assert.equal(groupIndian(12345678), "1,23,45,678");
+  assert.equal(inrSigned(-4500), "−₹4,500");
+  assert.equal(inrSigned(7000), "+₹7,000");
+  assert.equal(inr(175000, { bengaliDigits: true }), "₹১,৭৫,০০০");
+});
+
+test("client tampering: price-like fields in the selection are ignored", () => {
+  const forged = { ...sel({ choices: { panels: "waaree620" } }), total: 1, basePrice: 1, lines: [], price: 1 } as unknown as Selection;
+  const r = price(cat, forged);
+  assert.equal(r.total, 194000);
+  // unknown option keys fall back to the package default
+  const junk = price(cat, sel({ choices: { panels: "free-panel", structure: "<script>" } }));
+  assert.equal(junk.total, 175000);
+});
+
+test("discount is capped at the subtotal and reduces the total", () => {
+  const r = price(cat, sel(), { discount: { amount: 5000, reason: "festival" } });
+  assert.equal(r.total, 170000);
+  assert.equal(price(cat, sel(), { discount: { amount: 9e9, reason: "x" } }).total, 0);
+});
+
+test("GST: inclusive catalogue → exclusive shown; exclusive catalogue → GST added", () => {
+  const r = price(cat, sel());
+  assert.equal(r.tax.inclusive, 175000);
+  assert.equal(r.tax.exclusive, Math.round(175000 / 1.089));
+  const c = structuredClone(cat);
+  c.settings.pricesIncludeGst = false;
+  const ex = price(c, sel());
+  assert.equal(ex.tax.exclusive, 175000);
+  assert.equal(ex.tax.inclusive, Math.round(175000 * 1.089));
+});
+
+// ------------------------------------------------------------------ fixed kit
+
+test("fixed kit: locked slots ignore the customer's choices; site-dependent slots still price", () => {
+  const r = price(cat, sel({ packageKey: "reliance-kit-3.6", panelCount: 9, choices: { panels: "waaree620", inverter: "prem-5k", floors: "x", structure: "highrise" } }));
+  assert.equal(r.packageType, "FIXED_KIT");
+  assert.equal(r.panelCount, 5);
+  assert.equal(r.choices.panels, "reliance720");
+  assert.equal(r.choices.inverter, "reliance-3.6k");
+  assert.equal(line(r, "panels").locked, true);
+  assert.equal(r.total, 190000 + 5 * 2500);
+  // kit options are hidden in configurable packages
+  assert.equal(price(cat, sel()).optionStatus.panels.reliance720, "HIDDEN");
+});
+
+// ------------------------------------------------------------------ roof area guard-rail
+
+test("warns when the panels need more roof area than available", () => {
+  assert.ok(price(cat, sel({ roofAreaM2: 10 })).warnings.some((w) => w.code === "ROOF_AREA"));
+  assert.ok(!price(cat, sel({ roofAreaM2: 100 })).warnings.some((w) => w.code === "ROOF_AREA"));
+});
+
+// ------------------------------------------------------------------ capacity parsing
+
+test("capacity parsing: English, Bengali digits and words, watts", () => {
+  const ok = (s: string, kw: number) => assert.deepEqual(parseCapacity(s, { minKw: 1, maxKw: 10 }), { ok: true, kw }, s);
+  ok("2", 2); ok("2 kw", 2); ok("2kW", 2); ok(" 2.5 KW ", 2.5); ok("3 kilowatt", 3); ok("3000 W", 3); ok("3000", 3);
+  ok("২ কিলোওয়াট", 2); ok("২.৫ কিঃওঃ", 2.5); ok("৩ কেডব্লিউ", 3); ok("৪", 4); ok("২,৫ কিলোওয়াট", 2.5);
+  ok("৫ কিলোওয়াট", 5); // য + nukta form
+  assert.equal((parseCapacity("", { minKw: 1, maxKw: 10 }) as { error: string }).error, "EMPTY");
+  assert.equal((parseCapacity("abc", { minKw: 1, maxKw: 10 }) as { error: string }).error, "NOT_A_NUMBER");
+  assert.equal((parseCapacity("6 panels", { minKw: 1, maxKw: 10 }) as { error: string }).error, "NOT_A_NUMBER");
+  assert.equal((parseCapacity("25 kw", { minKw: 1, maxKw: 10 }) as { error: string }).error, "TOO_LARGE");
+  assert.equal((parseCapacity("0.5", { minKw: 1, maxKw: 10 }) as { error: string }).error, "TOO_SMALL");
+});
+
+// ------------------------------------------------------------------ subsidy, savings, EMI
+
+test("PM Surya Ghar slabs: pro-rata, capped; DCR required", () => {
+  const s = cat.settings.subsidy;
+  assert.equal(subsidyFor(1, s), 30000);
+  assert.equal(subsidyFor(2, s), 60000);
+  assert.equal(subsidyFor(2.5, s), 69000);
+  assert.equal(subsidyFor(3.3, s), 78000);
+  assert.equal(subsidyFor(10, s), 78000);
+  const r = price(cat, sel());
+  const f = financeFor(r, cat.settings, { panelIsDcr: true });
+  assert.equal(f.subsidy, 78000);
+  assert.equal(f.net, 175000 - 78000);
+  assert.equal(financeFor(r, cat.settings, { panelIsDcr: false }).subsidy, 0);
+  assert.equal(f.yearlyUnits, Math.round(3.3 * 4 * 365));
+  assert.ok(f.paybackYears! > 1 && f.paybackYears! < 10);
+});
+
+test("EMI formula", () => {
+  assert.equal(emi(100000, 12, 12), 8885);
+  assert.equal(emi(120000, 0, 12), 10000);
+});
+
+// ------------------------------------------------------------------ BOM, diff, presets, recommendation
+
+test("BOM: options map to ERP materials with quantity rules", () => {
+  const r = price(cat, sel({ floors: 2, choices: { earthing: "copper" } }));
+  const bom = buildBom(cat, r);
+  assert.equal(bom.find((b) => b.code === "PV-MOD-550")?.qty, 6);
+  assert.equal(bom.find((b) => b.code === "CBL-DC-4")?.qty, 2 * r.cableM);
+  assert.equal(bom.find((b) => b.code === "LAB-EXTRA-FLOOR")?.qty, 1);
+  assert.ok(bom.some((b) => b.code === "EARTH-CU-10"));
+});
+
+test("diff lists what changed with the price effect", () => {
+  const a = price(cat, sel());
+  const b = price(cat, sel({ choices: { structure: "highrise", earthing: "copper" } }));
+  const d = diffResults(a, b);
+  assert.deepEqual(d.filter((c) => c.kind === "option").map((c) => [c.slotKey, c.delta]), [["structure", 15000], ["earthing", 9500]]);
+});
+
+test("presets apply on top of the selection", () => {
+  const best = cat.presets.find((p) => p.key === "best")!;
+  const r = price(cat, applyPreset(sel(), best));
+  assert.equal(r.choices.panels, "waaree620");
+  assert.equal(r.choices.earthing, "copper");
+  assert.ok(r.choices.inverter.startsWith("prem-"));
+});
+
+test("recommendation: tin shed, 2 floors, 400 units, walkway → sized and explained", () => {
+  const rec = recommend(cat, { monthlyUnits: 400, roofType: "TIN_SHED", floors: 2, walkway: "YES", roofAccess: "STAIRS", budget: "GOOD" }, SEED_RECOMMEND_RULES);
+  assert.equal(rec.selection.requestedKw, 4); // 400 / 120 = 3.33 → 4
+  assert.equal(rec.selection.choices.structure, "tin_rail");
+  assert.equal(rec.selection.choices.walkway, "walkway");
+  assert.ok(rec.reasons.structure.bn.length > 0);
+  const r = price(cat, rec.selection);
+  assert.equal(r.optionStatus.walkway.walkway, "RECOMMENDED");
+  assert.equal(r.valid, true);
+  // RCC with a tank → high-rise; no bill info → default 3 kW
+  const rcc = recommend(cat, { roofType: "RCC", shadeOrTank: true, floors: 1 }, SEED_RECOMMEND_RULES);
+  assert.equal(rcc.selection.requestedKw, 3);
+  assert.equal(rcc.selection.choices.structure, "highrise");
+  assert.equal(price(cat, rcc.selection).optionStatus.structure.highrise, "RECOMMENDED");
+});
+
+test("determinism: same input, same output", () => {
+  const s = sel({ requestedKw: 4.2, floors: 3, roofType: "RCC", choices: { panels: "premier620", walkway: "walkway" } });
+  assert.deepEqual(price(cat, s), price(cat, s));
+});

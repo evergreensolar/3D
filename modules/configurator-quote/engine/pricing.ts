@@ -1,0 +1,265 @@
+// The pricing engine. Pure and deterministic: the same catalogue + selection always gives the same
+// result, in the browser (instant optimistic total) and on the server (the authority — the browser never
+// sends a price). See docs/3d-quotation/README.md §Pricing for worked examples.
+//
+//   total = basePackagePrice(tier)
+//         + Σ slot lines        line = cost(selected option, actual qty) − cost(baseline option, included qty)
+//         + extra panels        (panels − baseline panels) × package.extraPanelRate
+//         − discount            (staff only, within the role's limit)
+import { all, fires, type Ctx } from "./conditions";
+import { roundRupee } from "./format";
+import { pickInverter } from "./inverter";
+import type {
+  CalcPart, Catalog, CatalogOption, CatalogPackage, CatalogSlot, OptionStatus, PriceLine, PriceResult, PriceTerm, Selection, Warning,
+} from "./types";
+
+const EPS = 1e-9;
+const r2 = (x: number) => Math.round(x * 100) / 100;
+export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+/** Quantities one cost is measured against. */
+interface Qty { panels: number; dcKwp: number; extraFloors: number; cableM: number; skuQty: number }
+
+const UNIT: Record<PriceTerm["type"], CalcPart["unit"]> = {
+  FIXED: "unit", PER_PANEL: "panel", PER_KW: "kW", PER_FLOOR: "floor", PER_METRE: "m", DELTA_VS_BASELINE_SKU: "unit",
+};
+
+function qtyFor(t: PriceTerm, q: Qty): number {
+  switch (t.type) {
+    case "FIXED": return 1;
+    case "PER_PANEL": return q.panels;
+    case "PER_KW": return q.dcKwp;
+    case "PER_FLOOR": return q.extraFloors;
+    case "PER_METRE": return q.cableM;
+    case "DELTA_VS_BASELINE_SKU": return q.skuQty;
+  }
+}
+
+/** Absolute cost of an option for the given quantities, with the parts for the explainer. */
+export function optionCost(o: CatalogOption | undefined, q: Qty, side: CalcPart["side"], isPanelSlot: boolean): { amount: number; parts: CalcPart[] } {
+  if (!o) return { amount: 0, parts: [] };
+  let amount = 0;
+  const parts: CalcPart[] = [];
+  for (const t of o.terms) {
+    const qty = qtyFor(t, q);
+    const a = qty * t.rate;
+    amount += a;
+    if (t.rate !== 0) {
+      parts.push({
+        side, type: t.type, qty: r2(qty), rate: t.rate, amount: roundRupee(a), label: t.label,
+        unit: t.type === "DELTA_VS_BASELINE_SKU" && isPanelSlot ? "panel" : UNIT[t.type],
+      });
+    }
+  }
+  return { amount, parts };
+}
+
+export const optionsOf = (cat: Catalog, slotKey: string) =>
+  cat.options.filter((o) => o.slotKey === slotKey).sort((a, b) => a.sort - b.sort || a.key.localeCompare(b.key));
+
+export const findOption = (cat: Catalog, slotKey: string, key: string | undefined | null) =>
+  key ? cat.options.find((o) => o.slotKey === slotKey && o.key === key) : undefined;
+
+export const panelSlot = (cat: Catalog) => cat.slots.find((s) => s.kind === "PANEL");
+export const inverterSlot = (cat: Catalog) => cat.slots.find((s) => s.kind === "INVERTER");
+export const wpOf = (o: CatalogOption | undefined) => Number(o?.spec?.wp ?? 0);
+
+/** Configurable package for a DC kWp: the largest tier at or below it (the smallest tier when below all). */
+export function tierFor(cat: Catalog, kwp: number): CatalogPackage {
+  const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
+  if (!tiers.length) throw new Error("No configurable package is set up");
+  let pick = tiers[0];
+  for (const t of tiers) if (t.kwTier <= kwp + EPS) pick = t;
+  return pick;
+}
+
+/** Status of each option of a slot for the context (before the current choice is applied). */
+function statusesFor(opts: CatalogOption[], ctx: Ctx): Record<string, OptionStatus> {
+  const out: Record<string, OptionStatus> = {};
+  for (const o of opts) {
+    const r = o.rules;
+    if (r?.showIf && !all(ctx, r.showIf, false)) out[o.key] = "HIDDEN";
+    else if (fires(ctx, r?.incompatibleIf)) out[o.key] = "INCOMPATIBLE";
+    else if (fires(ctx, r?.recommendIf)) out[o.key] = "RECOMMENDED";
+    else if (fires(ctx, r?.notNeededIf)) out[o.key] = "NOT_NEEDED";
+    else out[o.key] = "AVAILABLE";
+  }
+  return out;
+}
+const selectable = (s: OptionStatus | undefined) => s !== undefined && s !== "HIDDEN" && s !== "INCOMPATIBLE";
+
+export interface PriceOptions {
+  /** Staff discount (₹, positive). Role limits are enforced by the server before calling. */
+  discount?: { amount: number; reason: string } | null;
+}
+
+export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): PriceResult {
+  const s = cat.settings;
+  const warnings: Warning[] = [];
+  const pSlot = panelSlot(cat);
+  if (!pSlot) throw new Error("The catalogue has no panel slot");
+
+  // ---- 1. capacity and package
+  let requestedKw = Number(sel.requestedKw);
+  if (!Number.isFinite(requestedKw) || requestedKw < s.minKw - EPS || requestedKw > s.maxKw + EPS) {
+    warnings.push({ code: "KW_OUT_OF_RANGE", severity: "error", vars: { min: s.minKw, max: s.maxKw } });
+    requestedKw = clamp(Number.isFinite(requestedKw) ? requestedKw : s.minKw, s.minKw, s.maxKw);
+  }
+  const kit = sel.packageKey ? cat.packages.find((p) => p.key === sel.packageKey && p.type === "FIXED_KIT") : undefined;
+  if (sel.packageKey && !kit && !cat.packages.some((p) => p.key === sel.packageKey)) warnings.push({ code: "PACKAGE_UNKNOWN", severity: "warn" });
+  const locked = new Set(kit?.lockedSlots ?? []);
+  const prelim = kit ?? tierFor(cat, requestedKw);
+
+  // ---- 2. panels → DC kWp → tier
+  const panelOpts = optionsOf(cat, pSlot.key);
+  const baseCtx: Ctx = {
+    roofType: sel.roofType ?? undefined, phase: sel.phase ?? undefined, answers: sel.answers ?? {},
+    packageType: prelim.type, kwTier: prelim.kwTier, requestedKw,
+  };
+  const optionStatus: PriceResult["optionStatus"] = {};
+  optionStatus[pSlot.key] = statusesFor(panelOpts, baseCtx);
+  let panelKey = locked.has(pSlot.key) ? prelim.defaults[pSlot.key] : (sel.choices[pSlot.key] ?? prelim.defaults[pSlot.key]);
+  if (!selectable(optionStatus[pSlot.key][panelKey])) {
+    const fallback = selectable(optionStatus[pSlot.key][prelim.defaults[pSlot.key]]) ? prelim.defaults[pSlot.key]
+      : panelOpts.find((o) => selectable(optionStatus[pSlot.key][o.key]))?.key;
+    if (!fallback) throw new Error("No panel option is available");
+    if (sel.choices[pSlot.key]) warnings.push({ code: "OPTION_RESET", slotKey: pSlot.key, severity: "info" });
+    panelKey = fallback;
+  }
+  const panel = findOption(cat, pSlot.key, panelKey)!;
+  const wp = wpOf(panel);
+  if (!(wp > 0)) throw new Error(`Panel option ${panel.key} has no Wp`);
+
+  const countLocked = !!kit && locked.has(pSlot.key);
+  let panelCountAuto = countLocked || sel.panelCount == null;
+  let panelCount = countLocked ? kit!.baselinePanelCount
+    : sel.panelCount != null ? Math.round(sel.panelCount) : Math.ceil((requestedKw * 1000) / wp - EPS);
+  if (panelCount < s.minPanels || panelCount > s.maxPanels) {
+    if (sel.panelCount != null && !countLocked) warnings.push({ code: "PANELS_OUT_OF_RANGE", severity: "warn", vars: { min: s.minPanels, max: s.maxPanels } });
+    panelCount = clamp(panelCount, s.minPanels, s.maxPanels);
+    panelCountAuto = panelCountAuto && sel.panelCount == null;
+  }
+  const dcKwp = r2((panelCount * wp) / 1000);
+  if (dcKwp > s.maxKw * 1.25 + EPS) warnings.push({ code: "KWP_ABOVE_MAX", severity: "error", vars: { max: s.maxKw } });
+  const pkg = kit ?? tierFor(cat, dcKwp);
+
+  // ---- 3. floors and cable
+  const floors = clamp(Math.round(sel.floors ?? pkg.includedFloors), 0, 20);
+  const extraFloors = Math.max(0, floors - pkg.includedFloors);
+  const cableM = Math.max(5, r2(pkg.includedCableM + s.cableMetresPerFloor * (floors - pkg.includedFloors) + Math.max(0, sel.extraCableM ?? 0)));
+
+  // ---- 4. resolve every slot (rules see the choices of earlier slots)
+  const choices: Record<string, string> = { [pSlot.key]: panelKey };
+  const ctx: Ctx = { ...baseCtx, packageType: pkg.type, kwTier: pkg.kwTier, dcKwp, panelCount, floors, choice: choices };
+  const slots = [...cat.slots].sort((a, b) => a.sort - b.sort || a.key.localeCompare(b.key));
+  const iSlot = inverterSlot(cat);
+  let inverter: PriceResult["inverter"] = null;
+
+  for (const slot of slots) {
+    if (slot.kind === "PANEL") continue;
+    const opts = optionsOf(cat, slot.key);
+    if (!opts.length) continue;
+    const st = statusesFor(opts, ctx);
+    optionStatus[slot.key] = st;
+    const def = pkg.defaults[slot.key];
+    const isLocked = locked.has(slot.key);
+
+    if (slot.kind === "INVERTER" && !isLocked) {
+      const manual = sel.inverterMode === "MANUAL" && sel.choices[slot.key];
+      const pick = pickInverter(opts.filter((o) => selectable(st[o.key])), dcKwp, s, {
+        manualKey: manual ? sel.choices[slot.key] : null,
+        familyOf: sel.choices[slot.key] ?? def,
+        supplyPhase: sel.phase ?? null,
+      });
+      if (!pick) throw new Error("No inverter is available");
+      inverter = pick.pick;
+      warnings.push(...pick.warnings.map((w) => ({ ...w, slotKey: slot.key })));
+      if (pick.pick.auto && st[pick.pick.optionKey] !== "NOT_NEEDED") st[pick.pick.optionKey] = "RECOMMENDED";
+      choices[slot.key] = pick.pick.optionKey;
+      continue;
+    }
+
+    let want = isLocked ? def : (sel.choices[slot.key] ?? def);
+    if (!want || !selectable(st[want])) {
+      const fallback = def && selectable(st[def]) ? def : opts.find((o) => selectable(st[o.key]))?.key;
+      if (want && sel.choices[slot.key] && fallback !== want) warnings.push({ code: "OPTION_RESET", slotKey: slot.key, severity: "info" });
+      want = fallback ?? "";
+    }
+    if (want) choices[slot.key] = want;
+    if (slot.kind === "INVERTER" && want) {
+      const o = findOption(cat, slot.key, want)!;
+      const acKw = Number(o.spec.acKw ?? 0);
+      inverter = { optionKey: want, acKw, phase: (Number(o.spec.phase) === 3 ? 3 : 1), ratio: acKw ? r2(dcKwp / acKw) : 0, auto: false, requiredPhase: 1, minAcKw: r2(dcKwp / s.dcAcMax) };
+    }
+  }
+
+  // ---- 5. price lines
+  const basePanel = findOption(cat, pSlot.key, pkg.defaults[pSlot.key]) ?? panel;
+  const baseQty = { panels: pkg.baselinePanelCount, dcKwp: r2((pkg.baselinePanelCount * wpOf(basePanel)) / 1000), extraFloors: 0, cableM: pkg.includedCableM };
+  const actQty = { panels: panelCount, dcKwp, extraFloors, cableM };
+  const lines: PriceLine[] = [];
+  for (const slot of slots) {
+    const key = choices[slot.key];
+    if (!key) continue;
+    const isPanel = slot.kind === "PANEL";
+    const skuSel = isPanel ? panelCount : 1;
+    const skuBase = isPanel ? pkg.baselinePanelCount : 1;
+    const selected = findOption(cat, slot.key, key);
+    const baseline = findOption(cat, slot.key, pkg.defaults[slot.key]);
+    const a = optionCost(selected, { ...actQty, skuQty: skuSel }, "selected", isPanel);
+    const b = optionCost(baseline, { ...baseQty, skuQty: skuBase }, "included", isPanel);
+    const facts = factsFor(slot, selected, actQty);
+    lines.push({
+      slotKey: slot.key, optionKey: key, baselineOptionKey: baseline?.key ?? null,
+      amount: roundRupee(a.amount - b.amount), parts: [...a.parts, ...b.parts], locked: locked.has(slot.key),
+      ...(facts ? { facts } : {}),
+    });
+  }
+
+  // ---- 6. extra panels, discount, totals
+  const extraCount = countLocked ? 0 : panelCount - pkg.baselinePanelCount;
+  const extraPanels = { count: extraCount, rate: pkg.extraPanelRate, amount: roundRupee(extraCount * pkg.extraPanelRate) };
+  const subtotal = pkg.basePrice + lines.reduce((n, l) => n + l.amount, 0) + extraPanels.amount;
+  let discount: PriceResult["discount"] = null;
+  if (opt.discount && opt.discount.amount > 0) {
+    discount = { amount: Math.min(roundRupee(opt.discount.amount), Math.max(0, subtotal)), reason: opt.discount.reason };
+  }
+  const total = roundRupee(subtotal - (discount?.amount ?? 0));
+  const g = s.gstPct / 100;
+  const inclusive = s.pricesIncludeGst ? total : roundRupee(total * (1 + g));
+  const exclusive = s.pricesIncludeGst ? roundRupee(total / (1 + g)) : total;
+
+  // ---- 7. guard-rails
+  if (sel.roofAreaM2 && sel.roofAreaM2 > 0) {
+    const need = r2(panelCount * Number(panel.spec.areaM2 ?? s.defaultPanelAreaM2) * s.roofAreaFactor);
+    if (need > sel.roofAreaM2) warnings.push({ code: "ROOF_AREA", slotKey: pSlot.key, severity: "warn", vars: { need, have: sel.roofAreaM2 } });
+  }
+  if (kit && sel.panelCount != null && countLocked && sel.panelCount !== kit.baselinePanelCount) warnings.push({ code: "KIT_LOCKED", slotKey: pSlot.key, severity: "info" });
+  if (iSlot && !choices[iSlot.key]) warnings.push({ code: "NO_INVERTER", severity: "error" });
+
+  return {
+    packageKey: pkg.key, packageType: pkg.type, kwTier: pkg.kwTier, requestedKw,
+    panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, dcKwp, floors, extraFloors, cableM,
+    roofType: sel.roofType ?? null, choices, inverter, basePrice: pkg.basePrice, lines, extraPanels, discount, total,
+    tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
+    optionStatus, warnings, valid: !warnings.some((w) => w.severity === "error"),
+  };
+}
+
+/** Quantity facts for the "How is this price calculated?" explainer (steel weight, legs, cable metres). */
+function factsFor(slot: CatalogSlot, o: CatalogOption | undefined, q: { panels: number; cableM: number }) {
+  if (!o) return undefined;
+  const f: Record<string, number> = {};
+  const kg = Number(o.spec.kgPerPanel ?? 0);
+  if (kg) f.steelKg = Math.round(kg * q.panels);
+  const legs = Number(o.spec.legsPerPanel ?? 0);
+  if (legs) f.legs = Math.ceil(legs * q.panels);
+  if (o.terms.some((t) => t.type === "PER_METRE")) f.cableM = q.cableM;
+  if (slot.kind === "PANEL") f.panels = q.panels;
+  return Object.keys(f).length ? f : undefined;
+}
+
+/** Applies a preset's choices on top of a selection (unknown slots/options are ignored by price()). */
+export function applyPreset(sel: Selection, preset: { choices: Record<string, string> }): Selection {
+  return { ...sel, choices: { ...sel.choices, ...preset.choices }, inverterMode: preset.choices.inverter ? "MANUAL" : sel.inverterMode };
+}
