@@ -117,7 +117,7 @@ test("finalize: recomputed on the server, immutable, double-submit safe", async 
   await assert.rejects(mods.q.saveVersion(q.id, { requestedKw: 5, choices: {} }, { type: "CUSTOMER" }), (e: { code?: string }) => e.code === "LOCKED");
   await assert.rejects(mods.q.saveVersion(q.id, { requestedKw: 5, choices: {} }, salesActor()), (e: { code?: string }) => e.code === "LOCKED");
   // A later catalogue price change does not touch the finalized snapshot.
-  const opt = await mods.db.configuratorOption.findFirstOrThrow({ where: { slotKey: "panels", key: "waaree620" } });
+  const opt = await mods.db.configuratorOption.findFirstOrThrow({ where: { slotKey: "panels", key: { not: "reliance720" } } }); // any panel (keys come from the Library)
   await mods.db.configuratorOption.update({ where: { id: opt.id }, data: { terms: [{ type: "PER_PANEL", rate: 99999 }] } });
   try {
     const again = await fresh(q.id);

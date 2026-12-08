@@ -172,6 +172,14 @@ export async function seedLaTypes(client: PrismaClient | typeof db = db) {
   return true;
 }
 
+/** Renames the seed name of the included LA ("copper-mounted" → "copper-bonded"); admin edits are kept. */
+export async function renameCopperBondedLa(client: PrismaClient | typeof db = db) {
+  const std = SEED_OPTIONS.find((x) => x.slotKey === "la" && x.key === "std");
+  if (!std) return 0;
+  const r = await client.configuratorOption.updateMany({ where: { slotKey: "la", key: "std", nameEn: "Copper-mounted lightning arrester" }, data: { nameEn: std.name.en, nameBn: std.name.bn } });
+  return r.count;
+}
+
 /** One-time top-up: the hardware slot becomes a choice with the SS nuts & bolts option (it unlocks the free
  *  insurance offer). Renames the old seed name of the included GI hardware; admin edits are kept. */
 export async function seedSsHardware(client: PrismaClient | typeof db = db) {
@@ -191,10 +199,23 @@ export async function seedSsHardware(client: PrismaClient | typeof db = db) {
   return true;
 }
 
+/** One-time switch to the Library: the configurator's panels and inverters are replaced by the Design Portal
+ *  Library's (Equipment), with prices carried over (see library-sync.ts). Admins can re-sync any time. */
+export async function seedLibraryOptions(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-library-panels-inverters" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const { syncFromLibrary } = await import("./library-sync");
+  const r = await syncFromLibrary(client);
+  if (!r.ok) return false; // empty Library: try again next start
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), ...r } as Prisma.InputJsonValue } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await seedSsHardware(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

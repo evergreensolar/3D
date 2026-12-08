@@ -14,7 +14,7 @@ const TABS: { id: Entity; label: string }[] = [
 const STRIP = ["id", "createdAt", "updatedAt"];
 const clean = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
 
-async function api(entity: Entity, init?: RequestInit & { query?: string }) {
+async function api(entity: Entity | "library-sync", init?: RequestInit & { query?: string }) {
   const res = await fetch(`/api/cq/admin/${entity}${init?.query ?? ""}`, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error ?? `Failed (${res.status})`);
@@ -63,6 +63,15 @@ export function AdminConsole() {
     await load();
   };
 
+  const syncLibrary = async () => {
+    if (!confirm("Replace the panel and inverter options with the design-portal Library? Kit items stay; matched prices are kept, new ones get a placeholder price.")) return;
+    try {
+      const r = await api("library-sync", { method: "POST", body: "{}" });
+      setMsg({ ok: !r.placeholders, text: `Library synced: ${r.panels} panels, ${r.inverters} inverters, ${r.removed} old options removed${r.newBrands?.length ? `, new brands: ${r.newBrands.join(", ")}` : ""}${r.placeholders ? ` · ${r.placeholders} need a real price (marked "price needed")` : ""}` });
+      await load();
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+  };
+
   const slots = useMemo(() => [...new Set(rows.map((r) => String(r.slotKey ?? "")))].filter(Boolean), [rows]);
   const shown = tab === "options" && slotFilter ? rows.filter((r) => r.slotKey === slotFilter) : rows;
 
@@ -94,6 +103,7 @@ export function AdminConsole() {
             <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setEditing({ text: JSON.stringify(TEMPLATE[tab as Exclude<Entity, "settings" | "structures">], null, 2), isNew: true })}>+ Add</button>
             {(tab === "packages" || tab === "options") && <>
               <a href={`/api/cq/admin/${tab}?format=csv`} className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Export CSV</a>
+              {tab === "options" && <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => void syncLibrary()}>Sync panels &amp; inverters from Library</button>}
               <label className="btn cursor-pointer bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Import CSV<input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ""; }} /></label>
             </>}
             <span className="ml-auto text-xs text-muted">{shown.length} rows · changes apply to new prices immediately; finalized quotes never change.</span>
@@ -142,7 +152,7 @@ const COLUMNS: Record<Exclude<Entity, "settings" | "structures">, Col[]> = {
     { label: "Extra panel ₹", get: (r) => String(r.extraPanelRate), field: "extraPanelRate", numeric: true },
   ],
   options: [
-    { label: "Slot", get: (r) => String(r.slotKey) }, { label: "Key", get: (r) => String(r.key) },
+    { label: "Slot", get: (r) => String(r.slotKey) }, { label: "Key", get: (r) => String(r.key) + ((r.spec as { pricePlaceholder?: boolean } | undefined)?.pricePlaceholder ? "  ⚠ price needed" : "") },
     { label: "Name (EN)", get: (r) => String(r.nameEn), field: "nameEn" }, { label: "নাম (BN)", get: (r) => String(r.nameBn), field: "nameBn" },
     { label: "Price terms", get: termRate },
   ],

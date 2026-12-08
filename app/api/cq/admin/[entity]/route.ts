@@ -40,6 +40,12 @@ export async function POST(req: Request, ctx: Ctx) {
       if (text.length > 2_000_000) return fail(413, "File too large");
       return json(await importCsv(entity, text));
     }
+    if (entity === "library-sync") {
+      // panels and inverters from the Design Portal Library (Equipment); admin prices are kept
+      const { syncFromLibrary } = await import("@/modules/configurator-quote/server/library-sync");
+      const r = await syncFromLibrary();
+      return r.ok ? json(r) : fail(400, r.error);
+    }
     const body = await readJson(req, 256 * 1024);
     if (entity === "settings") {
       const r = await saveSettings(body);

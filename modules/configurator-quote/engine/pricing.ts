@@ -318,7 +318,9 @@ export function laExtension(cat: Catalog, sel: Selection, structureKey: string |
   };
   const neededM = r2(needOf(structureKey, designKey));
   const override = sel.laExtensionM != null && Number.isFinite(sel.laExtensionM);
-  const wantM = override ? Math.max(neededM, clamp(Number(sel.laExtensionM), 0, 30)) : neededM;
+  // The customer may ask for an extender where none is compulsory (answers.laExtender); staff set exact metres.
+  const asked = sel.answers?.laExtender === true ? unitM : 0;
+  const wantM = override ? Math.max(neededM, clamp(Number(sel.laExtensionM), 0, 30)) : Math.max(neededM, asked);
   const units = pieces(wantM);
   const baseDesign = pickDesign(designsFor(cat, baselineKey), baselinePanels);
   const baseUnits = pieces(needOf(baselineKey, baseDesign?.designKey ?? null));

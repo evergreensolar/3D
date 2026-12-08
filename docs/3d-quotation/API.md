@@ -68,6 +68,7 @@ Discounts above the role's `discountLimitPct` return 403 `DISCOUNT_LIMIT`.
 | `POST /api/cq/admin/{entity}` | Upsert one row (by key). Returns `{ ok, warning? }` — the warning appears if a package no longer prices |
 | `DELETE /api/cq/admin/{entity}?key=…[&slotKey=…\|&type=…]` | Deactivates (never deletes) |
 | `GET/POST /api/cq/admin/settings` | Whole settings object (validated) |
+| `POST /api/cq/admin/library-sync` | Editor only. Replaces the panel and inverter options with the Design Portal Library (kit items kept, prices kept, new ones flagged `pricePlaceholder`). Returns `{ ok, panels, inverters, removed, placeholders, newBrands }` |
 | `GET /api/cq/admin/{packages\|options}?format=csv` | CSV export (UTF-8 with BOM, opens in Excel) |
 | `POST /api/cq/admin/{packages\|options}?format=csv` | CSV import, body = the CSV text. `{ ok, saved, errors[] }` |
 | `POST /api/cq/structure-files?design=…&name=…` | Attach a file to a structure design; raw body (`application/octet-stream`), ≤ 25 MB |

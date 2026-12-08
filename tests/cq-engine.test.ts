@@ -415,6 +415,9 @@ test("LA: copper included, brass +3,500; high-rise must have a 3 m extender at 2
   assert.equal(site.total - hr.total, 2500);
   // the compulsory extender cannot be removed by staff on high-rise
   assert.equal(price(cat, sel({ choices: { structure: "highrise" }, laExtensionM: 0 })).la.units, 1);
+  // the customer can ask for one where it is not compulsory; on high-rise it changes nothing
+  assert.equal(price(cat, sel({ answers: { laExtender: true } })).la.amount, 2500);
+  assert.equal(price(cat, sel({ choices: { structure: "highrise" }, answers: { laExtender: true } })).la.units, 1);
   // staff can add one on low-rise too (e.g. a tall tank next to the array)
   assert.equal(price(cat, sel({ laExtensionM: 1 })).la.amount, 2500);
   // nonsense is clamped (30 m → 10 pieces)

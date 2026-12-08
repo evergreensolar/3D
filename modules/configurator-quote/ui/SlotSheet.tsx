@@ -31,18 +31,27 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   const slotLocked = locked || !!line?.locked;
   const statuses = result.optionStatus[slotKey] ?? {};
 
-  // Price difference of each option against the current total (runs the same pure engine).
+  const manualInverter = slot?.kind === "INVERTER" && selection.inverterMode === "MANUAL";
+  const family = (o?: CatalogOption) => String(o?.spec.family ?? o?.key ?? "");
+  // Panels: pick a brand first, then a size of that brand (the Library has 150+ panels).
+  const panelBrands = useMemo(() => slot?.kind === "PANEL" ? [...new Set(opts.filter((o) => statuses[o.key] !== "HIDDEN").map((o) => o.brandKey ?? ""))] : [], [opts, slot?.kind, statuses]);
+  const [panelBrand, setPanelBrand] = useState<string | null>(null);
+  const shownBrand = panelBrand ?? current?.brandKey ?? panelBrands[0] ?? "";
+  const visible = useMemo(() => opts.filter((o) => statuses[o.key] !== "HIDDEN"
+    && (slot?.kind !== "INVERTER" || slotLocked || family(o) === family(current))
+    && (slot?.kind !== "PANEL" || panelBrands.length < 2 || (o.brandKey ?? "") === shownBrand)), // eslint-disable-line react-hooks/exhaustive-deps
+  [opts, statuses, slot?.kind, slotLocked, current, panelBrands, shownBrand]);
+
+  // Price difference of each shown option against the current total (runs the same pure engine).
   const deltas = useMemo(() => {
     const out: Record<string, number> = {};
-    for (const o of opts) {
+    for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
       const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}) };
       try { out[o.key] = price(cat, s).total - result.total; } catch { /* option not priceable */ }
     }
     return out;
-  }, [opts, selection, result.total, cat, slotKey, slot?.kind, statuses]);
-  const manualInverter = slot?.kind === "INVERTER" && selection.inverterMode === "MANUAL";
-  const family = (o?: CatalogOption) => String(o?.spec.family ?? o?.key ?? "");
+  }, [visible, selection, result.total, cat, slotKey, slot?.kind, statuses]);
 
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
@@ -110,14 +119,26 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
           <InverterBrands data={data} selection={selection} result={result} lang={lang} bd={bd} onChange={onChange} />
         )}
         {slot.key === "structure" && current && <HeightNote option={current} tiers={result.structure?.tiers ?? null} lang={lang} bd={bd} space={spaceText ?? null} />}
-        {slot.key === "structure" && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} onChange={onChange} />}
 
         {/* options (inverter: the sizes of the chosen brand, in manual mode only) */}
         {opts.length > 1 && (slot.kind !== "INVERTER" || manualInverter || slotLocked) && (
           <section>
+            {slot.kind === "PANEL" && panelBrands.length > 1 && !slotLocked && (
+              <div className="mb-3">
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "inv.brand")}</div>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={t(lang, "inv.brand")}>
+                  {panelBrands.map((b) => (
+                    <button key={b} type="button" aria-pressed={b === shownBrand} onClick={() => setPanelBrand(b)}
+                      className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${b === shownBrand ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200 hover:ring-slate-300"}`}>
+                      {brand(b)?.name ?? (b || "—")}{current?.brandKey === b ? " ✓" : ""}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "comp.options")}</div>
             <ul className="space-y-2">
-              {opts.filter((o) => statuses[o.key] !== "HIDDEN" && (slot.kind !== "INVERTER" || slotLocked || family(o) === family(current))).map((o) => {
+              {visible.map((o) => {
                 const sel = result.choices[slotKey] === o.key;
                 const st = statuses[o.key];
                 const chip = st ? STATUS_CHIP[st] : undefined;
@@ -151,6 +172,8 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
             </ul>
           </section>
         )}
+
+        {slot.key === "la" && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} locked={locked} onChange={onChange} />}
 
         {/* How is this price calculated? */}
         {line && line.parts.length > 0 && (
@@ -375,7 +398,7 @@ function HeightNote({ option, tiers, lang, bd, space }: { option: CatalogOption;
   );
 }
 
-function LaBox({ result, selection, lang, bd, staff, onChange }: { result: PriceResult; selection: Selection; lang: Lang; bd: boolean; staff: boolean; onChange: (s: Selection) => void }) {
+function LaBox({ result, selection, lang, bd, staff, locked, onChange }: { result: PriceResult; selection: Selection; lang: Lang; bd: boolean; staff: boolean; locked: boolean; onChange: (s: Selection) => void }) {
   const la = result.la;
   const [m, setM] = useState(selection.laExtensionM != null ? String(selection.laExtensionM) : "");
   const [note, setNote] = useState(selection.laNote ?? "");
@@ -389,6 +412,22 @@ function LaBox({ result, selection, lang, bd, staff, onChange }: { result: Price
     <section className="rounded-2xl bg-white p-3.5 ring-1 ring-slate-200">
       <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">⚡ {t(lang, "la.title")}</div>
       <p className="mt-1 text-[13px] text-ink">{la.mandatory ? t(lang, "la.needed", { m: mft(la.unitM, lang) }, { bengaliDigits: bd }) : t(lang, "la.none")}</p>
+      {!la.mandatory && !la.override && !locked && (
+        <div className="mt-2">
+          <div className="text-xs font-semibold text-ink">{t(lang, "la.ask")}</div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={t(lang, "la.ask")}>
+            {[false, true].map((v) => {
+              const on = (selection.answers?.laExtender === true) === v;
+              return (
+                <button key={String(v)} type="button" aria-pressed={on} onClick={() => onChange({ ...selection, answers: { ...(selection.answers ?? {}), laExtender: v } })}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${on ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200 hover:ring-slate-300"}`}>
+                  {v ? t(lang, "la.yes", { m: mft(la.unitM, lang), amt: inr(la.rate, { bengaliDigits: bd }) }, { bengaliDigits: bd }) : t(lang, "la.no")}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {la.metres > 0 && <p className="mt-1 text-[13px] font-semibold text-ink">{t(lang, "la.priced", { n: N(la.units), m: mft(la.unitM, lang), amt: inr(la.units * la.rate, { bengaliDigits: bd }) }, { bengaliDigits: bd })}{la.note ? ` · ${la.note}` : ""}</p>}
       {staff && (
         <div className="mt-3 rounded-xl bg-slate-50 p-2.5">

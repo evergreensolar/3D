@@ -12,6 +12,9 @@ export const REQUIRED_STEPS = [
   { slot: "panels", q: "rq.panels" },
   { slot: "inverter", q: "rq.inverter" },
   { slot: "structure", q: "rq.structure" },
+  { slot: "hardware", q: "rq.hardware" },
+  { slot: "la", q: "rq.la" },
+  { slot: "earthing", q: "rq.earthing" },
 ] as const;
 
 const flag = (slot: string) => `rq_${slot}`;
@@ -49,7 +52,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
 
   return (
     <div className="space-y-2.5 px-4 pb-4">
-      {!readOnly && pending > 0 && <p className="pt-1 text-sm font-bold text-ink">{t(lang, "rq.title")}</p>}
+      {!readOnly && pending > 0 && <p className="pt-1 text-sm font-bold text-ink">{t(lang, "rq.title", { n: steps.length }, { bengaliDigits: bd })}</p>}
       <ol className="space-y-2.5">
         {steps.map((s, i) => {
           const slot = data.catalog.slots.find((x) => x.key === s.slot)!;
@@ -60,7 +63,9 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
           const amt = result.lines.find((l) => l.slotKey === s.slot)?.amount ?? 0;
           const summary = s.slot === "panels" ? `${tx(lang, o?.name)} × ${N(result.panelCount)}`
             : s.slot === "inverter" ? `${data.brands.find((b) => b.key === o?.brandKey)?.name ?? tx(lang, o?.name)} · ${N(result.inverter?.acKw ?? 0)} kW`
-            : `${tx(lang, o?.name)}${result.structure ? ` · ${t(lang, result.structure.tiers === 1 ? "str.tier1" : "str.tierN", { n: result.structure.tiers }, { bengaliDigits: bd })}` : ""}${result.la?.metres ? ` · LA +${bd ? toBengaliDigits(mft(result.la.metres, lang)) : mft(result.la.metres, lang)}` : ""}${spaceShort ? ` · ${spaceShort}` : ""}`;
+            : s.slot === "la" ? `${tx(lang, o?.name)} · ${result.la?.units ? `${t(lang, "la.short")} ${N(result.la.units)} × ${bd ? toBengaliDigits(mft(result.la.unitM, lang)) : mft(result.la.unitM, lang)}` : t(lang, "la.noShort")}`
+            : s.slot !== "structure" ? tx(lang, o?.name)
+            : `${tx(lang, o?.name)}${result.structure ? ` · ${t(lang, result.structure.tiers === 1 ? "str.tier1" : "str.tierN", { n: result.structure.tiers }, { bengaliDigits: bd })}` : ""}$${spaceShort ? ` · ${spaceShort}` : ""}`;
           return (
             <li key={s.slot} className={`rounded-2xl bg-white ring-1 ${isOpen ? "ring-2 ring-brand-500 shadow-sm" : "ring-slate-200"} ${blocked ? "opacity-60" : ""}`}>
               <button type="button" disabled={blocked || readOnly} onClick={() => onOpen(isOpen ? null : s.slot)} aria-expanded={isOpen}
