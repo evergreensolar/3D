@@ -26,9 +26,15 @@ test("floors raise the building; high-rise raises the panels", () => {
   assert.ok(high.panels[0].pos[1] > g1.panels[0].pos[1]);
 });
 
-test("walkway adds walkways; tin roof is sloped", () => {
+test("walkway only on a tin shed, with a person walking on it; tin roof is sloped", () => {
   assert.equal(layoutScene(base).walkways.length, 0);
-  assert.ok(layoutScene({ ...base, walkway: true, panelCount: 9 }).walkways.length > 0);
+  assert.equal(layoutScene({ ...base, walkway: true, panelCount: 9 }).walkways.length, 0, "no walkway on RCC");
+  const tinNo = layoutScene({ ...base, roofType: "TIN_SHED", walkway: false, panelCount: 9 });
+  assert.equal(tinNo.walkways.length, 0);
+  assert.equal(tinNo.person, null, "nobody walks on a tin shed without a walkway");
+  const tin = layoutScene({ ...base, roofType: "TIN_SHED", walkway: true, panelCount: 9 });
+  assert.ok(tin.walkways.length > 0);
+  assert.ok(tin.person && tin.person.from[1] > tin.house.h, "the person walks on the walkway, on the roof");
   assert.equal(layoutScene({ ...base, roofType: "TIN_SHED" }).house.sloped, true);
 });
 

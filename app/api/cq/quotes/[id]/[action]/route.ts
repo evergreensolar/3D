@@ -1,9 +1,9 @@
-// 3D quotations (team): price · save · finalize · share · revoke · access-code · cancel · convert · site-info · pdf.
+// 3D quotations (team): price · save · finalize (sales approve a quote the customer sent) · discount-approve/-reject (admin) · share · revoke · access-code · cancel · convert · site-info · pdf.
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { clientMeta } from "@/lib/request";
 import { canAccessQuote } from "@/modules/configurator-quote/server/view";
-import { cancelQuote, finalizeQuote, priceOnServer, quoteLink, revokeLink, saveSiteInfo, saveVersion, shareQuote, checkDiscount, logQuoteEvent, QuoteError } from "@/modules/configurator-quote/server/quotes";
+import { approveDiscount, rejectDiscount, cancelQuote, finalizeQuote, priceOnServer, quoteLink, revokeLink, saveSiteInfo, saveVersion, shareQuote, checkDiscount, logQuoteEvent, QuoteError } from "@/modules/configurator-quote/server/quotes";
 import { convertQuote, convertSchema } from "@/modules/configurator-quote/server/erp";
 import { newAccessCode } from "@/modules/configurator-quote/server/customer-auth";
 import { discountSchema, siteInfoSchema } from "@/modules/configurator-quote/server/schema";
@@ -42,6 +42,15 @@ export async function POST(req: Request, ctx: Ctx) {
       case "finalize": {
         const r = await finalizeQuote(id, actor, meta);
         return json({ ok: true, versionNo: r.version.versionNo });
+      }
+      case "discount-approve": {
+        const r = await approveDiscount(id, actor, meta);
+        return json({ ok: true, versionNo: r.version.versionNo });
+      }
+      case "discount-reject": {
+        const b = z.object({ reason: z.string().trim().max(300).default("") }).parse(body);
+        await rejectDiscount(id, actor, b.reason);
+        return json({ ok: true });
       }
       case "share": {
         const b = z.object({ regenerate: z.boolean().optional(), send: z.array(z.enum(["WHATSAPP", "SMS", "EMAIL"])).optional() }).parse(body);

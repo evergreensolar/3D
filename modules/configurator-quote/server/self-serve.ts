@@ -1,0 +1,52 @@
+// A customer starts a quotation themselves (no salesperson yet): name + mobile → a quote owned by the default
+// portal user, and the customer's link. The link opens behind the usual OTP gate, so nothing is shown until the
+// mobile number is verified. Limited per IP and per mobile; an open quotation for the same mobile is reused
+// (the enquiry and the customer's own quote stay one quotation that staff and customer both work on).
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { normaliseMobile } from "@/lib/validation";
+import { loadCatalog } from "./catalog";
+import { LOCKED, QuoteError, createQuote, logQuoteEvent, shareQuote } from "./quotes";
+
+export const selfQuoteSchema = z.object({
+  customerName: z.string().trim().min(2, "Please enter your name").max(120),
+  customerMobile: z.string().trim().min(10).max(20),
+  requestedKw: z.coerce.number().min(1).max(100).optional(),
+  language: z.enum(["bn", "en"]).optional(),
+  /** Honeypot: people never fill it in. */
+  website: z.string().max(200).optional(),
+});
+
+const g = globalThis as unknown as { __cqSelfHits?: Map<string, number[]> };
+const hits = () => (g.__cqSelfHits ??= new Map());
+function limited(key: string, max: number, windowMs: number) {
+  const now = Date.now();
+  const list = (hits().get(key) ?? []).filter((t: number) => now - t < windowMs);
+  if (list.length >= max) return true;
+  list.push(now);
+  hits().set(key, list);
+  return false;
+}
+
+export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, meta: { ip?: string; userAgent?: string }) {
+  const full = await loadCatalog();
+  if (!full.settings.selfServeEnabled) throw new QuoteError(403, "Please contact our sales team for a quotation.", "DISABLED");
+  if (input.website) throw new QuoteError(400, "Please try again.");
+  const mobile = normaliseMobile(input.customerMobile);
+  if (!mobile) throw new QuoteError(400, "Enter a valid 10-digit mobile number", "MOBILE");
+  if (limited(`ip:${meta.ip ?? "?"}`, 6, 3600_000) || limited(`m:${mobile}`, 4, 86400_000)) {
+    throw new QuoteError(429, "Too many requests. Please try again later.", "RATE");
+  }
+  const owner = await db.user.findFirst({ where: { role: "ADMIN", active: true }, orderBy: { createdAt: "asc" } });
+  if (!owner) throw new QuoteError(409, "Quotations are not open yet. Please contact our sales team.");
+  const actor = { type: "SALES" as const, user: owner };
+
+  const open = await db.quote3D.findFirst({
+    where: { customerMobile: mobile, status: { notIn: [...LOCKED, "EXPIRED"] }, shareTokenHash: { not: null }, shareExpiresAt: { gt: new Date() }, createdAt: { gt: new Date(Date.now() - 30 * 86400_000) } },
+    orderBy: { createdAt: "desc" },
+  });
+  const quote = open ?? await createQuote({ customerName: input.customerName, customerMobile: mobile, requestedKw: input.requestedKw, language: input.language }, actor);
+  await logQuoteEvent(quote.id, open ? "SELF_REOPENED" : "SELF_CREATED", "customer", { kw: input.requestedKw ?? null }, meta);
+  const { link } = await shareQuote(quote.id, actor);
+  return { path: new URL(link).pathname };
+}

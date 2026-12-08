@@ -17,6 +17,7 @@ import { OfferPopup, OfferStrip } from "./Offers";
 import { QuestionFlow, REQUIRED_STEPS, STEP_SLOT, pendingCount, activeSlot, requiredSteps, isAnswered } from "./QuestionFlow";
 import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
+import { useRouter } from "next/navigation";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
 
 const HouseScene = dynamic(() => import("../scene/HouseScene"), {
@@ -48,6 +49,10 @@ export interface ConfiguratorProps {
   api: ConfiguratorApi;
   /** Sales only: maximum discount for the user's role, %. */
   discountMaxPct?: number;
+  /** Sales only: a new / larger discount from this user waits for admin approval (not in the price until then). */
+  discountNeedsApproval?: boolean;
+  /** Sales only: the amount of a discount already waiting for admin approval. */
+  discountPending?: number | null;
   startWithCapacity?: boolean;
 }
 
@@ -70,7 +75,16 @@ export function Configurator(p: ConfiguratorProps) {
   const [saving, setSaving] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const [discount, setDiscount] = useState<{ amount: number; reason: string } | null>(p.initial.result.discount);
+  const router = useRouter();
   const [confirmTick, setConfirmTick] = useState(false);
+  // A discount this user asked for that needs an admin's approval: sent with the save, never in the price.
+  const [asked, setAsked] = useState<{ amount: number; reason: string } | null | undefined>(undefined);
+  const discountOut = asked !== undefined ? asked : discount;
+  const onDiscount = (v: { amount: number; reason: string } | null) => {
+    if (p.discountNeedsApproval && v && (!discount || v.amount > discount.amount)) { setAsked(v); return; }
+    setAsked(undefined); setDiscount(v);
+  };
+  const [shared, setShared] = useState<{ link: string; whatsappUrl: string; qr?: string; sent?: string } | null>(null);
   const [qOpen, setQOpen] = useState<string | null>(null);
   const [priceMove, setPriceMove] = useState<number | null>(null);
   const [offerPop, setOfferPop] = useState<{ keys: string[]; celebrate: boolean } | null>(null);
@@ -174,8 +188,11 @@ export function Configurator(p: ConfiguratorProps) {
 
   // ---- 3D data
   const structure = findOption(cat, "structure", shown.choices.structure);
+  // The walkway is a sheet-roof (tin / asbestos) thing only: on RCC it is neither shown nor listed.
+  const sheetRoof = ["TIN_SHED", "ASBESTOS"].includes(String(shown.roofType ?? ""));
+  const slotShown = (k: string) => k !== "walkway" || sheetRoof;
   const layout = useMemo(() => layoutScene({
-    panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
+    panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: sheetRoof && shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
     panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number }, tiers: shown.structure?.tiers ?? null,
     designPanels: shown.structure?.maxPanels ?? null, laExtensionM: shown.la?.metres ?? 0,
     facing: (selection.answers?.roofFacing as RoofFacing | undefined) ?? null,
@@ -191,7 +208,7 @@ export function Configurator(p: ConfiguratorProps) {
   const heightLabel = useCallback((m: number) => {
     return t(lang, "scene.clear", { h: mft(m, lang) }, { bengaliDigits: bd });
   }, [lang, bd]);
-  const tags: SceneTag[] = useMemo(() => cat.slots.filter((s) => layout.anchors[s.key]).map((s) => {
+  const tags: SceneTag[] = useMemo(() => cat.slots.filter((s) => layout.anchors[s.key] && slotShown(s.key)).map((s) => {
     const l = shown.lines.find((x) => x.slotKey === s.key);
     const amt = l?.amount ?? 0;
     return {
@@ -199,7 +216,7 @@ export function Configurator(p: ConfiguratorProps) {
       badge: l?.locked ? "🔒" : amt > 0 ? inrSigned(amt, { bengaliDigits: bd }) : amt < 0 ? inrSigned(amt, { bengaliDigits: bd }) : undefined,
       tone: l?.locked ? "locked" : amt > 0 ? "upgrade" : amt < 0 ? "save" : "included",
     };
-  }), [cat.slots, layout.anchors, shown.lines, lang, bd]);
+  }), [cat.slots, layout.anchors, shown.lines, lang, bd, sheetRoof]);
   const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", brassLa: shown.choices.la === "brass", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured" };
 
   // ---- actions
@@ -221,17 +238,32 @@ export function Configurator(p: ConfiguratorProps) {
   const save = async () => {
     setSaving("saving");
     try {
-      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...(mode === "sales" ? { discount } : {}) });
+      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...(mode === "sales" ? { discount: discountOut } : {}) });
       setServer(r.priced);
+      setSaving("saved");
+      if (asked !== undefined) router.refresh();
+    } catch (e) { setSaving("error"); setError((e as Error).message); }
+  };
+  // Staff never confirm for the customer: they save their changes and send the customer the link; the customer
+  // (after the OTP on that link) can change it further and is the only one who confirms.
+  const saveAndShare = async (send?: "WHATSAPP" | "SMS") => {
+    if (!p.api.share) return;
+    setSaving("saving"); setError(null);
+    try {
+      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, discount: discountOut });
+      setServer(r.priced);
+      const sh = await postJson<{ link: string; whatsappUrl: string; qr?: string }>(p.api.share, send ? { send: [send] } : {});
+      setShared({ ...sh, sent: send });
       setSaving("saved");
     } catch (e) { setSaving("error"); setError((e as Error).message); }
   };
   const finalize = async () => {
     setSaving("saving");
     try {
-      await postJson(p.api.save, { selection, ...(mode === "sales" ? { discount } : {}) });
+      await postJson(p.api.save, { selection, ...(mode === "sales" ? { discount: discountOut } : {}) });
       await postJson(p.api.finalize, {});
       setStep("done");
+      if (mode === "sales") router.refresh();
       setSaving("saved");
     } catch (e) { setSaving("error"); setError((e as Error).message); }
   };
@@ -289,9 +321,10 @@ export function Configurator(p: ConfiguratorProps) {
       <Shell lang={lang} onLang={switchLang}>
         <div className="mx-auto max-w-md px-5 py-16 text-center">
           <div className="text-6xl">✅</div>
-          <h1 className="mt-4 text-2xl font-bold text-ink">{t(lang, "review.done")}</h1>
+          <h1 className="mt-4 text-2xl font-bold text-ink">{t(lang, mode === "customer" ? "review.sent" : "review.approved")}</h1>
           <p className="num mt-2 text-3xl font-bold text-ink">{fmt(showTotal)}</p>
-          <a href={p.api.pdf} className="btn btn-primary mt-6">{t(lang, "review.pdf")}</a>
+          {mode === "customer" && <p className="mt-3 text-sm text-muted">{t(lang, "review.sentSub")}</p>}
+          <a href={p.api.pdf} className="btn btn-primary mt-6">{t(lang, mode === "customer" ? "review.pdfPre" : "review.pdf")}</a>
         </div>
       </Shell>
     );
@@ -325,7 +358,7 @@ export function Configurator(p: ConfiguratorProps) {
 
   const list = (
     <ul className="grid grid-cols-1 gap-2 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-1" aria-label={t(lang, "comp.list")}>
-      {cat.slots.filter((s) => !requiredSlots.has(s.key) || readOnly).map((s) => {
+      {cat.slots.filter((s) => (!requiredSlots.has(s.key) || readOnly) && slotShown(s.key)).map((s) => {
         const l = shown.lines.find((x) => x.slotKey === s.key);
         const o = findOption(cat, s.key, shown.choices[s.key]);
         if (!o) return null;
@@ -373,7 +406,7 @@ export function Configurator(p: ConfiguratorProps) {
           )}
           {shownFinance.subsidy > 0 && <div className="text-xs text-money-600">{t(lang, "price.subsidy")} −{fmt(shownFinance.subsidy)} → <b>{t(lang, "price.net")} {fmt(shownFinance.net)}</b></div>}
         </div>
-        {!readOnly && <button type="button" onClick={() => setStep("review")} disabled={pending > 0} title={pending > 0 ? t(lang, "rq.pending", { n: pending }) : undefined} className="btn btn-primary h-12 px-5 disabled:opacity-50">{t(lang, "review.cta")} →</button>}
+        {!readOnly && <button type="button" onClick={() => setStep("review")} disabled={pending > 0} title={pending > 0 ? t(lang, "rq.pending", { n: pending }) : undefined} className="btn btn-primary h-12 px-5 disabled:opacity-50">{t(lang, mode === "sales" ? "review.ctaSales" : "review.cta")} →</button>}
         {readOnly && <a href={p.api.pdf} className="btn btn-primary h-12 px-5">{t(lang, "review.pdf")}</a>}
       </div>
       {p.quote.locked && <p className="mt-1 text-xs text-muted">🔒 {t(lang, "review.locked")}</p>}
@@ -401,7 +434,7 @@ export function Configurator(p: ConfiguratorProps) {
         <div className="mx-auto max-w-2xl px-4 py-6">
           <h1 className="text-2xl font-bold text-ink">{t(lang, "review.title")}</h1>
           <div className="card mt-4 divide-y divide-slate-100">
-            {cat.slots.map((s) => {
+            {cat.slots.filter((s) => slotShown(s.key)).map((s) => {
               const o = findOption(cat, s.key, shown.choices[s.key]);
               const l = shown.lines.find((x) => x.slotKey === s.key);
               return o && (
@@ -425,17 +458,41 @@ export function Configurator(p: ConfiguratorProps) {
             </ul>
           )}
           <Savings f={shownFinance} lang={lang} bd={bd} settings={cat.settings} />
-          {mode === "sales" && p.discountMaxPct !== undefined && <DiscountBox value={discount} onChange={setDiscount} maxPct={p.discountMaxPct} total={shown.total + (shown.discount?.amount ?? 0)} />}
+          {mode === "sales" && p.discountMaxPct !== undefined && <DiscountBox value={asked ?? discount} onChange={onDiscount} maxPct={p.discountMaxPct} total={shown.total + (shown.discount?.amount ?? 0)} needsApproval={!!p.discountNeedsApproval} pending={asked ? asked.amount : p.discountPending ?? null} />}
           <div className="sticky bottom-0 mt-6 -mx-4">{priceBar}</div>
-          <label className="mt-4 flex items-start gap-2 text-sm text-ink">
-            <input type="checkbox" checked={confirmTick} onChange={(e) => setConfirmTick(e.target.checked)} className="mt-1 h-5 w-5" />{t(lang, "review.confirmText")}
-          </label>
+          {mode === "customer" && (
+            <label className="mt-4 flex items-start gap-2 text-sm text-ink">
+              <input type="checkbox" checked={confirmTick} onChange={(e) => setConfirmTick(e.target.checked)} className="mt-1 h-5 w-5" />{t(lang, "review.confirmText")}
+            </label>
+          )}
+          {mode === "sales" && <p className="mt-4 rounded-xl bg-brand-50 px-3 py-2.5 text-sm text-ink ring-1 ring-brand-500/20">{t(lang, p.quote.submitted ? "review.staffSubmitted" : "review.staffNote")}</p>}
+          {mode === "customer" && p.quote.submitted && <p className="mt-4 rounded-xl bg-brand-50 px-3 py-2.5 text-sm text-ink ring-1 ring-brand-500/20">{t(lang, "review.alreadySent")}</p>}
           {error && <p className="mt-2 text-sm font-semibold text-alert-600" role="alert">{error}</p>}
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" onClick={() => setStep("config")} className="btn bg-slate-100 text-ink">← {t(lang, "review.back")}</button>
-            <button type="button" onClick={save} disabled={saving === "saving"} className="btn bg-white text-ink ring-1 ring-slate-200">{saving === "saved" ? `✓ ${t(lang, "review.saved")}` : t(lang, "review.save")}</button>
-            <button type="button" onClick={finalize} disabled={!confirmTick || !shown.valid || saving === "saving"} className="btn btn-primary ml-auto">{t(lang, "review.finalize")}</button>
+            <button type="button" onClick={save} disabled={saving === "saving"} className="btn bg-white text-ink ring-1 ring-slate-200">{saving === "saved" && !shared ? `✓ ${t(lang, "review.saved")}` : t(lang, "review.save")}</button>
+            {mode === "customer"
+              ? <button type="button" onClick={finalize} disabled={!confirmTick || !shown.valid || saving === "saving"} className="btn btn-primary ml-auto">{t(lang, "review.finalize")}</button>
+              : <>
+                  {p.api.share && <button type="button" onClick={() => saveAndShare("WHATSAPP")} disabled={saving === "saving"} className="btn ml-auto bg-money-500 text-white">{t(lang, "review.sendWa")}</button>}
+                  {p.api.share && <button type="button" onClick={() => saveAndShare()} disabled={saving === "saving"} className="btn btn-primary">{t(lang, "review.saveShare")}</button>}
+                  {p.quote.submitted && (
+                    <button type="button" onClick={finalize} disabled={!shown.valid || saving === "saving" || !!p.discountPending || asked !== undefined}
+                      title={p.discountPending || asked !== undefined ? t(lang, "review.discountWait") : undefined} className="btn w-full bg-money-600 text-white disabled:opacity-50">✓ {t(lang, "review.approve")}</button>
+                  )}
+                </>}
           </div>
+          {shared && (
+            <div className="mt-4 space-y-2 rounded-xl bg-white p-3 text-sm ring-1 ring-slate-200">
+              <p className="font-semibold text-money-600">✓ {t(lang, shared.sent ? "review.sentWa" : "review.linkReady")}</p>
+              <div className="flex gap-2">
+                <input readOnly value={shared.link} onFocus={(e) => e.target.select()} aria-label={t(lang, "review.link")} className="h-9 min-w-0 flex-1 rounded-lg bg-slate-50 px-2 ring-1 ring-slate-200" />
+                <button type="button" onClick={() => navigator.clipboard?.writeText(shared.link)} className="btn bg-white px-3 py-1 ring-1 ring-slate-200">{t(lang, "review.copy")}</button>
+              </div>
+              <a href={shared.whatsappUrl} target="_blank" rel="noopener noreferrer" className="btn bg-money-500 px-3 py-1.5 text-white">{t(lang, "review.openWa")}</a>
+              <p className="text-xs text-muted">{t(lang, "review.linkHelp")}</p>
+            </div>
+          )}
         </div>
         {popup}
       </Shell>
@@ -467,7 +524,7 @@ export function Configurator(p: ConfiguratorProps) {
               <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}
                 pitLabels={[t(lang, "pit.dc"), t(lang, "pit.ac"), t(lang, "pit.la")]}
                 structureUrl={(cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey)?.modelUrl}
-                cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, "scene.person")} heightLabel={heightLabel} tour={tour}
+                cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, sheetRoof && layout.walkways.length ? "scene.cleaner" : "scene.person")} heightLabel={heightLabel} tour={tour}
                 laLabel={shown.la?.metres ? t(lang, "scene.laExt", { m: mft(shown.la.metres, lang) }, { bengaliDigits: bd }) : undefined} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
               {focus && <button type="button" onClick={() => setFocus(null)} className="btn absolute left-3 top-3 bg-white/90 px-3 py-1.5 text-xs text-ink shadow">← {t(lang, "comp.back")}</button>}
             </div>
@@ -538,7 +595,7 @@ function Savings({ f, lang, bd, settings }: { f: FinanceView; lang: Lang; bd: bo
   );
 }
 
-function DiscountBox({ value, onChange, maxPct, total }: { value: { amount: number; reason: string } | null; onChange: (v: { amount: number; reason: string } | null) => void; maxPct: number; total: number }) {
+function DiscountBox({ value, onChange, maxPct, total, needsApproval, pending }: { value: { amount: number; reason: string } | null; onChange: (v: { amount: number; reason: string } | null) => void; maxPct: number; total: number; needsApproval: boolean; pending: number | null }) {
   const [amount, setAmount] = useState(String(value?.amount ?? ""));
   const [reason, setReason] = useState(value?.reason ?? "");
   const max = Math.floor((total * maxPct) / 100);
@@ -547,10 +604,12 @@ function DiscountBox({ value, onChange, maxPct, total }: { value: { amount: numb
   return (
     <div className="card mt-4 grid gap-2 p-4 text-sm">
       <div className="font-bold text-ink">Discount <span className="font-normal text-muted">(staff only · up to {maxPct}% ≈ {inr(max)} · reason is logged)</span></div>
+      {needsApproval && <p className="text-xs text-sun-600">A discount needs an admin&apos;s approval. It is not in the price — or the customer&apos;s quotation — until an admin approves it.</p>}
+      {pending ? <p className="rounded-lg bg-sun-50 px-2 py-1 text-xs font-semibold text-sun-600">⏳ {inr(pending)} waiting for admin approval{needsApproval ? " (saved with the quote)" : ""}</p> : null}
       <div className="flex gap-2">
         <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="₹" className="h-10 w-28 rounded-xl px-3 ring-1 ring-slate-200" aria-label="Discount amount" />
         <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason" className="h-10 flex-1 rounded-xl px-3 ring-1 ring-slate-200" aria-label="Discount reason" />
-        <button type="button" onClick={apply} disabled={Number(amount) > 0 && reason.trim().length < 3} className="btn bg-slate-100 text-ink">Apply</button>
+        <button type="button" onClick={apply} disabled={Number(amount) > 0 && reason.trim().length < 3} className="btn bg-slate-100 text-ink">{needsApproval ? "Ask approval" : "Apply"}</button>
       </div>
     </div>
   );

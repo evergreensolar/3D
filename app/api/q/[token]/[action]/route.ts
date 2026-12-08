@@ -1,9 +1,9 @@
-// Customer link API: otp · verify · access-code · price · save · finalize · pdf.
+// Customer link API: otp · verify · access-code · price · save · submit (send to sales) · pdf.
 // The customer can only reach the quote their link + verified mobile number point to.
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { clientMeta } from "@/lib/request";
-import { finalizeQuote, keepStaffFields, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
+import { submitQuote, keepStaffFields, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
 import { hasQuoteSession, sendQuoteOtp, startQuoteSession, verifyAccessCode, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
@@ -50,9 +50,11 @@ export async function POST(req: Request, ctx: Ctx) {
         const r = await saveVersion(q.id, b.selection, { type: "CUSTOMER" }, { req: meta });
         return json({ ok: true, versionNo: r.version.versionNo, unchanged: r.unchanged, priced: r.priced });
       }
+      // The customer checks it and sends it to sales ("finalize" kept for old pages); sales approve it.
+      case "submit":
       case "finalize": {
-        const r = await finalizeQuote(q.id, { type: "CUSTOMER" }, meta);
-        return json({ ok: true, versionNo: r.version.versionNo });
+        const r = await submitQuote(q.id, meta);
+        return json({ ok: true, versionNo: r.versionNo, submitted: true });
       }
       default: return fail(404, "Unknown action");
     }

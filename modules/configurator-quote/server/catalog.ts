@@ -227,10 +227,28 @@ export async function seedPremierDefault(client: PrismaClient | typeof db = db) 
   return true;
 }
 
+/** One-time: the walkway is offered on sheet roofs only (tin / asbestos); on RCC it is hidden. Other admin edits
+ *  to the option's rules are kept. */
+export async function seedTinOnlyWalkway(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-walkway-tin-only" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const rows = await client.configuratorOption.findMany({ where: { slotKey: "walkway" } });
+  for (const r of rows) {
+    if (r.key === "none") continue;
+    const rules = (r.rules && typeof r.rules === "object" ? r.rules : {}) as Record<string, unknown>;
+    const notNeeded = Array.isArray(rules.notNeededIf) ? (rules.notNeededIf as { field?: string }[]).filter((c) => c?.field !== "roofType") : rules.notNeededIf;
+    const next = { ...rules, showIf: [{ field: "roofType", op: "in", value: ["TIN_SHED", "ASBESTOS"] }], ...(notNeeded !== undefined ? { notNeededIf: notNeeded } : {}) };
+    await client.configuratorOption.update({ where: { id: r.id }, data: { rules: next as Prisma.InputJsonValue } });
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), options: rows.length } as Prisma.InputJsonValue } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

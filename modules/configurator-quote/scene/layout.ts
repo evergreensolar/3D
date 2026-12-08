@@ -206,7 +206,12 @@ export function layoutScene(i: LayoutInput): SceneLayout {
     person = front >= 1.8
       ? { from: [-span, roofY, zc], to: [span, roofY, zc], under: true }
       : { from: [-span, roofY, g.zFront + 0.85], to: [span, roofY, g.zFront + 0.85], under: false };
-    if (i.walkway) walkways = [{ pos: [0, roofY + 0.04, g.zFront + 0.45], size: [arrayW, 0.05, 0.6] }];
+    // No walkway on a slab (RCC) roof: people walk on the slab itself. A raised frame on a sheet roof: nobody
+    // can step on the sheet, so the person is shown only on a walkway in front of the frame.
+    if (sloped) {
+      walkways = i.walkway ? [{ pos: [0, roofY + 0.04, g.zFront + 0.45], size: [arrayW, 0.05, 0.5] }] : [];
+      person = i.walkway ? { from: [-span, roofY + 0.07, g.zFront + 0.45], to: [span, roofY + 0.07, g.zFront + 0.45], under: false } : null;
+    }
   } else {
     // ---- rails / flush mount on a sheet roof: rows that follow the roof slope(s), laid out in the roof's own
     // frame (columns along x, rows down the slope along z) and turned to the facing
@@ -254,6 +259,14 @@ export function layoutScene(i: LayoutInput): SceneLayout {
       const [x, z] = world(0, zl);
       return { pos: [x, surf(zl) + 0.08, z] as Vec3, size: (swap ? [0.5, 0.05, arrayW] : [arrayW, 0.05, 0.5]) as Vec3 };
     }) : [];
+    // With a walkway, a person walks along it to clean the panels; without one nobody can step on the sheet.
+    if (i.walkway && walkways.length) {
+      const zl = rowZ(0) + (PANEL_L / 2 + 0.45);
+      const span = Math.max(0.5, arrayW / 2 - 0.4);
+      const [fx, fz] = world(-span, zl), [tx, tz] = world(span, zl);
+      const y = surf(zl) + 0.11;
+      person = { from: [fx, y, fz], to: [tx, y, tz], under: false };
+    }
   }
 
   const side = w / 2 + 0.06;
@@ -299,7 +312,9 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   const anchors: Record<string, Anchor> = {
     panels: look(arrayCenter, Math.max(7, w * 0.8), [0.3, 1, 1]),
     structure: structView,
-    walkway: look([0, roofY + 0.1, walkways[0]?.pos[2] ?? z0], 5, [0.4, 1, 0.8]),
+    walkway: walkways[0]
+      ? { ...look([walkways[0].pos[0], walkways[0].pos[1] + 0.6, walkways[0].pos[2]], Math.max(10, arrayW * 1.3 + 6), [0.8, 0.8, 1.2]), tag: [walkways[0].pos[0] + Math.min(2.5, arrayW / 3), walkways[0].pos[1] + 0.9, walkways[0].pos[2] + 0.6] }
+      : look([0, roofY + 0.1, z0], Math.max(9, w * 0.8), [0.5, 0.9, 1]),
     inverter: look(inverter, 3.5, [1, 0.2, 0.4]),
     acdb_dcdb: look(acdb, 3.2, [1, 0.2, 0.2]),
     // from outside and above the east wall: the conduit crossing the parapet and running down to the DCDB

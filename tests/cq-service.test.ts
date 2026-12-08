@@ -83,10 +83,17 @@ test("discounts: only staff, only within the role limit, reason stored", async (
   if (!dbOk) return t.skip("no database");
   const q = await newQuote();
   await assert.rejects(mods.q.saveVersion(q.id, { requestedKw: 3, choices: {} }, salesActor(), { discount: { amount: 20000, reason: "too much" } }), (e: { code?: string }) => e.code === "DISCOUNT_LIMIT");
+  // A salesperson's discount waits for admin approval: not in the price until then.
   const ok = await mods.q.saveVersion(q.id, { requestedKw: 3, choices: {} }, salesActor(), { discount: { amount: 2000, reason: "Loyal customer" } });
-  assert.equal(ok.version.discount, 2000);
-  assert.equal(ok.version.discountReason, "Loyal customer");
-  // ADMIN limit (15%) allows more.
+  assert.equal(ok.version.discount, 0, "not applied before admin approval");
+  const pend = await fresh(q.id);
+  assert.equal((pend.discountRequest as { amount: number }).amount, 2000);
+  await assert.rejects(mods.q.approveDiscount(q.id, salesActor()), (e: { code?: string }) => e.code === "FORBIDDEN", "sales cannot approve");
+  const appr = await mods.q.approveDiscount(q.id, { type: "SALES", user: admin });
+  assert.equal(appr.version.discount, 2000);
+  assert.match(appr.version.discountReason ?? "", /Loyal customer/);
+  assert.equal((await fresh(q.id)).discountRequest, null);
+  // ADMIN limit (15%) allows more, and an admin's own discount applies at once.
   const big = await mods.q.saveVersion(q.id, { requestedKw: 3, choices: {} }, { type: "SALES", user: admin }, { discount: { amount: 20000, reason: "Manager approval" } });
   assert.equal(big.version.discount, 20000);
   // Customer edits keep the staff discount, never change it.
@@ -108,7 +115,12 @@ test("finalize: recomputed on the server, immutable, double-submit safe", async 
   if (!dbOk) return t.skip("no database");
   const q = await newQuote();
   await mods.q.saveVersion(q.id, { requestedKw: 3, choices: { panels: "waaree620" } }, { type: "CUSTOMER" });
-  const results = await Promise.allSettled([mods.q.finalizeQuote(q.id, { type: "CUSTOMER" }), mods.q.finalizeQuote(q.id, { type: "CUSTOMER" })]);
+  // Sales cannot approve before the customer sends it; a customer cannot approve at all.
+  await assert.rejects(mods.q.finalizeQuote(q.id, salesActor()), (e: { code?: string }) => e.code === "NOT_SUBMITTED");
+  await assert.rejects(mods.q.finalizeQuote(q.id, { type: "CUSTOMER" }), (e: { code?: string }) => e.code === "SALES_ONLY");
+  await mods.q.submitQuote(q.id);
+  assert.equal((await fresh(q.id)).status, "SUBMITTED");
+  const results = await Promise.allSettled([mods.q.finalizeQuote(q.id, salesActor()), mods.q.finalizeQuote(q.id, salesActor())]);
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, "exactly one finalize wins");
   const f = await fresh(q.id);
   assert.equal(f.status, "FINALIZED");
@@ -208,7 +220,24 @@ test("customer edit → CUSTOMER_EDITED; a cancelled quote cannot be finalized",
   assert.equal((await fresh(q.id)).status, "CUSTOMER_EDITED");
   await mods.q.cancelQuote(q.id, salesActor(), "Customer chose another vendor");
   assert.equal((await fresh(q.id)).status, "CANCELLED");
-  await assert.rejects(mods.q.finalizeQuote(q.id, { type: "CUSTOMER" }));
+  await assert.rejects(mods.q.finalizeQuote(q.id, salesActor()));
+  await assert.rejects(mods.q.submitQuote(q.id));
+});
+
+test("a customer change after sending it to sales needs sending again; a pending discount blocks approval", async (t) => {
+  if (!dbOk) return t.skip("no database");
+  const q = await newQuote();
+  await mods.q.submitQuote(q.id);
+  await mods.q.saveVersion(q.id, { requestedKw: 4, choices: {} }, { type: "CUSTOMER" });
+  const e = await fresh(q.id);
+  assert.equal(e.status, "CUSTOMER_EDITED");
+  assert.equal(e.submittedAt, null);
+  await mods.q.submitQuote(q.id);
+  await mods.q.saveVersion(q.id, { requestedKw: 4, choices: {} }, salesActor(), { discount: { amount: 1000, reason: "Festival" } });
+  await assert.rejects(mods.q.finalizeQuote(q.id, salesActor()), (x: { code?: string }) => x.code === "DISCOUNT_PENDING");
+  await mods.q.rejectDiscount(q.id, { type: "SALES", user: admin }, "no");
+  await mods.q.finalizeQuote(q.id, salesActor());
+  assert.equal((await fresh(q.id)).status, "FINALIZED");
 });
 
 test("structure designs: seeded into older catalogues; 7 panels are priced and stored with the 10-panel design", async (t) => {
@@ -221,6 +250,7 @@ test("structure designs: seeded into older catalogues; 7 panels are priced and s
   const r6 = six.priced.result, r7 = seven.priced.result;
   assert.equal(r7.structure?.maxPanels, 10);
   assert.equal((r7.lines.find((l) => l.slotKey === "structure")!.amount) - (r6.lines.find((l) => l.slotKey === "structure")!.amount), r7.structure!.cost - r6.structure!.cost);
+  await mods.q.submitQuote(q.id);
   await mods.q.finalizeQuote(q.id, salesActor());
   const f = await fresh(q.id);
   const snap = f.currentVersion!.catalogSnapshot as { structureDesign?: { key: string; maxPanels: number } };

@@ -103,3 +103,17 @@ No other table holds data that depends on these (the back-relations are virtual 
 | Included materials | `engine.includedMaterials` (Catalogue → Included materials). Shown to customers instead of per-metre rates. |
 | Library | Hiding / deleting / adding panels or inverters in the Library re-syncs the quotation options. Base packages use Premier Energies 550 Wp (migration `2026-12-premier-550-default`). |
 | Structure GLB | Attach a `.glb` to a structure design; `GET /api/cq/structure-model?design=KEY` serves it (only .glb) and the 3D view shows it instead of the drawn structure. |
+
+
+## Approval flow, walkway and LA (December 2026)
+
+| What | How it works |
+|---|---|
+| Who makes a quotation | Staff (from an enquiry or New 3D quote) or the customer themselves at `/quote` (name + mobile → their link; OTP before anything is shown; per-IP and per-mobile limits; an open quote with an active link for the same mobile is reused). Setting `selfServeEnabled` (default on). |
+| Editing | Staff from the team page and the customer from their OTP link work on the same quotation, as often as they like. Every save is a version. |
+| Customer | Checks it and presses **Send to sales for approval** → status `SUBMITTED`. Their PDF says **PRE-APPROVAL QUOTATION · NOT FINAL** (banner + watermark) until sales approve. A later change by the customer takes it back to `CUSTOMER_EDITED` (they send it again). Customers can never give or change a discount. |
+| Sales | **Approve quotation (final)** appears only once the customer has sent it (`SUBMITTED` → `FINALIZED`); the customer is told on WhatsApp. Staff can never approve a quote the customer has not sent; a customer can never approve. |
+| Staff discount | Within the role limit, with a reason. From a role that is not a price editor (default: not ADMIN) it is stored as `discountRequest` and is **not in the price** until an admin presses **Approve discount** (or Reject) on the quote page; admins are emailed. Approval is blocked while a discount waits. Removing / lowering a discount needs no approval. |
+| Walkway | Tin / asbestos sheet roofs only: a wizard question (Yes / No). With it, the 3D shows a GI walkway with a person walking on it to clean the panels; without it nobody is shown on the sheet. Hidden on RCC (option rule `showIf roofType in TIN`, migration `2026-12-walkway-tin-only`). |
+| LA extender | Never on a sheet roof: no question, no cost (the arrester is clamped to the shed frame). |
+| Migration | `prisma/migrations/20261208100000_quote_approval` (status `SUBMITTED`, `submittedAt`, `discountRequest`). Run `npm run db:deploy` after uploading. |

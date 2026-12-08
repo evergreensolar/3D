@@ -36,16 +36,35 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((res) => doc.on("end", () => res(Buffer.concat(chunks))));
   const W = doc.page.width - 80;
+  // Until sales approve it, every page says it is a pre-approval quotation (not final).
+  const approved = !!v.finalizedAt;
+  const watermark = () => {
+    if (approved) return;
+    const { width: pw, height: ph } = doc.page;
+    doc.save();
+    doc.rotate(-35, { origin: [pw / 2, ph / 2] });
+    doc.font("Helvetica-Bold").fontSize(54).fillColor("#c2410c").fillOpacity(0.07).text("PRE-APPROVAL QUOTATION", 0, ph / 2 - 30, { width: pw, align: "center", lineBreak: false });
+    doc.restore();
+    doc.fillOpacity(1);
+  };
+  watermark();
+  doc.on("pageAdded", watermark);
 
   // ---- header band
   doc.rect(0, 0, doc.page.width, 92).fill(NAVY);
   doc.fillColor("#fff").font("Helvetica-Bold").fontSize(20).text(safe(s.branding.companyName), 40, 26);
   doc.font("Helvetica").fontSize(9).fillColor("#c3cfea").text(safe([s.branding.phone, s.branding.email, s.branding.website].filter(Boolean).join("  |  ")), 40, 52);
   if (s.branding.gstin) doc.text(`GSTIN ${safe(s.branding.gstin)}`, 40, 65);
-  doc.font("Helvetica-Bold").fontSize(14).fillColor(AMBER).text("SOLAR QUOTATION", 300, 26, { width: W - 260, align: "right" });
-  doc.font("Helvetica").fontSize(9).fillColor("#fff").text(`${q.code}  ·  Version ${v.versionNo}${v.finalizedAt ? "  ·  FINALIZED" : ""}`, 300, 46, { width: W - 260, align: "right" });
+  doc.font("Helvetica-Bold").fontSize(14).fillColor(AMBER).text(approved ? "SOLAR QUOTATION" : "PRE-APPROVAL QUOTATION", 240, 26, { width: W - 200, align: "right" });
+  doc.font("Helvetica").fontSize(9).fillColor("#fff").text(`${q.code}  ·  Version ${v.versionNo}${approved ? "  ·  APPROVED" : "  ·  NOT FINAL"}`, 300, 46, { width: W - 260, align: "right" });
   doc.text(`Date ${formatIST(v.createdAt, { dateStyle: "medium" })}`, 300, 59, { width: W - 260, align: "right" });
   if (q.validUntil) doc.text(`Valid until ${formatIST(q.validUntil, { dateStyle: "medium" })}`, 300, 72, { width: W - 260, align: "right" });
+
+  // ---- pre-approval notice
+  if (!approved) {
+    doc.rect(0, 92, doc.page.width, 15).fill("#fff7ed");
+    doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#c2410c").text("Pre-approval quotation template - not final. It becomes final only when Evergreen Solar's sales team approves it; prices and discounts may change until then.", 40, 96, { width: W, align: "center", lineBreak: false });
+  }
 
   // ---- customer + QR
   let y = 112;
@@ -85,6 +104,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
   for (const slot of [...snap.slots].sort((a, b) => a.sort - b.sort)) {
     const opt = optionOf(slot.key);
     if (!opt) continue;
+    if (slot.key === "walkway" && !["TIN_SHED", "ASBESTOS"].includes(String(r.roofType ?? ""))) continue; // sheet roofs only
     const line = r.lines.find((l) => l.slotKey === slot.key);
     const brand = o.brands.find((b) => b.key === opt.brandKey)?.name;
     const desc = [opt.name.en, brand && !opt.name.en.includes(brand) ? brand : null].filter(Boolean).join(" · ");

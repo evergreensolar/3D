@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { diffResults, type PriceResult } from "@/modules/configurator-quote/engine";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
-import { discountLimit, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
+import { canEditPrices, discountLimit, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
 import { baselineResult, canAccessQuote, clientCatalog, initialPriced, quoteInfo } from "@/modules/configurator-quote/server/view";
 import { refreshExpiry } from "@/modules/configurator-quote/server/quotes";
 import { Configurator } from "@/modules/configurator-quote/ui/Configurator";
@@ -40,7 +40,9 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
         initial={initialPriced(full, q, q.currentVersion!)}
         baseline={await baselineResult(id)}
         discountMaxPct={discountLimit(full.settings, user.role)}
-        api={{ price: `/api/cq/quotes/${id}/price`, save: `/api/cq/quotes/${id}/save`, finalize: `/api/cq/quotes/${id}/finalize`, pdf: `/api/cq/quotes/${id}/pdf` }}
+        discountNeedsApproval={!canEditPrices(full.settings, user.role)}
+        discountPending={(q.discountRequest as { amount: number } | null)?.amount ?? null}
+        api={{ price: `/api/cq/quotes/${id}/price`, save: `/api/cq/quotes/${id}/save`, finalize: `/api/cq/quotes/${id}/finalize`, share: `/api/cq/quotes/${id}/share`, pdf: `/api/cq/quotes/${id}/pdf` }}
       />
       <QuotePanel
         quote={{
@@ -48,6 +50,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
           viewCount: q.viewCount, lastViewedAt: q.lastViewedAt?.toISOString() ?? null, sharedAt: q.sharedAt?.toISOString() ?? null,
           shareActive: !!q.shareTokenHash && !!q.shareExpiresAt && q.shareExpiresAt > new Date(), address: q.address ?? "", siteInfo: (q.siteInfo ?? {}) as Record<string, string | number | null>,
           project: q.project, owner: q.createdBy.name, accessCodeEnabled: full.settings.accessCodeEnabled,
+          submittedAt: q.submittedAt?.toISOString() ?? null, canApproveDiscount: canEditPrices(full.settings, user.role),
+          discountRequest: (q.discountRequest as { amount: number; reason: string; byName: string; at: string } | null) ?? null,
         }}
         versions={versions.map((v, i) => {
           const prev = versions[i + 1];

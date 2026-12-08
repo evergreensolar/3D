@@ -13,6 +13,8 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
   const [err, setErr] = useState<string | null>(null);
   const [dev, setDev] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // prefill the mobile typed on the self-start page (kept in this tab only, never in the URL)
+  useEffect(() => { try { const m = sessionStorage.getItem("evg_self_mobile"); if (m) { setMobile(m); sessionStorage.removeItem("evg_self_mobile"); } } catch {} }, []);
   useEffect(() => { if (wait <= 0) return; const id = setTimeout(() => setWait(wait - 1), 1000); return () => clearTimeout(id); }, [wait]);
 
   const call = async (action: string, body: unknown) => {

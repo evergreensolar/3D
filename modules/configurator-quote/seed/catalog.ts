@@ -286,8 +286,10 @@ export const SEED_OPTIONS: CatalogOption[] = [
     terms: [{ type: "PER_PANEL", rate: 2500, label: t("GI grating and supports per panel", "প্রতি প্যানেলে জিআই গ্রেটিং ও সাপোর্ট") }],
     benefit: t("Safe cleaning and service — clean panels give 10–20 % more", "নিরাপদ পরিষ্কার ও সার্ভিস — পরিষ্কার প্যানেলে ১০–২০% বেশি"),
     rules: {
+      // Only on a tin / asbestos sheet roof: on an RCC roof people walk on the slab, so no walkway is offered.
+      showIf: [{ field: "roofType", op: "in", value: TIN }],
       recommendIf: [{ any: [{ field: "roofType", op: "in", value: TIN }, { field: "answers.walkway", op: "eq", value: "YES" }] }],
-      notNeededIf: [{ field: "answers.walkway", op: "eq", value: "NO" }, { field: "roofType", op: "eq", value: "RCC" }],
+      notNeededIf: [{ field: "answers.walkway", op: "eq", value: "NO" }],
     },
     why: t("You can clean and service the panels safely without stepping on the roof sheet.", "ছাদের শিটে পা না দিয়ে নিরাপদে প্যানেল পরিষ্কার ও সার্ভিস করা যায়।"),
     erpMaterials: [{ code: "WALK-GI", name: "GI walkway (per panel)", qty: 1, per: "PANEL" }],

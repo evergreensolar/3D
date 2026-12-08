@@ -579,9 +579,42 @@ function Structure({ l, focus, blink, url, structureUrl, personUrl, heightLabel,
         <Fallback fallback={procedural}><Suspense fallback={procedural}><StructureGlb url={structureUrl} at={[0, l.table.roofY, l.table.zc]} /></Suspense></Fallback>
       ) : l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : <Panels list={l.panels} focus={focus} blink={blink} url={url} />}
       {l.person && <Walker from={l.person.from} to={l.person.to} label={personLabel} url={personUrl} />}
-      {l.walkways.map((wk, i) => (
-        <mesh key={`w${i}`} position={wk.pos} receiveShadow><boxGeometry args={wk.size} /><Glow slot="walkway" focus={focus} blink={blink} color="#a8b0b9" metalness={0.6} roughness={0.5} /></mesh>
-      ))}
+      {l.walkways.map((wk, i) => <Walkway key={`w${i}`} pos={wk.pos} size={wk.size} focus={focus} blink={blink} />)}
+    </group>
+  );
+}
+
+/** GI walkway on a sheet roof: two side runners with cross treads (a grating you can stand on) on short posts. */
+function Walkway({ pos, size, focus, blink }: { pos: Vec3; size: Vec3; focus: string | null; blink: string[] }) {
+  const alongX = size[0] >= size[2];
+  const len = alongX ? size[0] : size[2], wid = alongX ? size[2] : size[0];
+  const treads = Math.max(2, Math.floor(len / 0.2));
+  const rail = (o: number) => (
+    <mesh position={alongX ? [0, 0, o] : [o, 0, 0]} castShadow receiveShadow>
+      <boxGeometry args={alongX ? [len, 0.05, 0.04] : [0.04, 0.05, len]} />
+      <Glow slot="walkway" focus={focus} blink={blink} color="#9aa3ad" metalness={0.7} roughness={0.45} />
+    </mesh>
+  );
+  return (
+    <group position={pos}>
+      {rail(-wid / 2)}{rail(wid / 2)}
+      {Array.from({ length: treads }, (_, k) => {
+        const t = -len / 2 + (k + 0.5) * (len / treads);
+        return (
+          <mesh key={k} position={alongX ? [t, 0.02, 0] : [0, 0.02, t]} receiveShadow>
+            <boxGeometry args={alongX ? [0.05, 0.015, wid] : [wid, 0.015, 0.05]} />
+            <Glow slot="walkway" focus={focus} blink={blink} color="#b8c0c8" metalness={0.7} roughness={0.4} />
+          </mesh>
+        );
+      })}
+      {Array.from({ length: Math.max(2, Math.ceil(len / 1.2) + 1) }, (_, k, ) => {
+        const t = -len / 2 + (k * len) / Math.max(1, Math.ceil(len / 1.2));
+        return [-1, 1].map((sd) => (
+          <mesh key={`${k}${sd}`} position={alongX ? [t, -0.07, (sd * wid) / 2] : [(sd * wid) / 2, -0.07, t]}>
+            <boxGeometry args={[0.04, 0.1, 0.04]} /><meshStandardMaterial color="#8a939c" metalness={0.6} roughness={0.5} />
+          </mesh>
+        ));
+      })}
     </group>
   );
 }

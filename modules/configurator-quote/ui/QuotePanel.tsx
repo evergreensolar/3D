@@ -12,6 +12,7 @@ interface Props {
     id: string; code: string; status: Quote3DStatus; customerName: string; customerMobile: string; erpInquiryId: string | null;
     viewCount: number; lastViewedAt: string | null; sharedAt: string | null; shareActive: boolean; address: string;
     siteInfo: Record<string, string | number | null>; project: { id: string; code: string } | null; owner: string; accessCodeEnabled: boolean;
+    submittedAt: string | null; canApproveDiscount: boolean; discountRequest: { amount: number; reason: string; byName: string; at: string } | null;
   };
   versions: { versionNo: number; at: string; total: number; kw: number; by: string; finalized: boolean; note: string | null; discount: number; discountReason: string | null; changes: { text: string; delta: number }[] }[];
   events: { id: string; type: string; actor: string; at: string; meta: Record<string, unknown> | null }[];
@@ -46,6 +47,20 @@ export function QuotePanel({ quote: q, versions, events }: Props) {
         <div className="flex items-center gap-2"><h2 className="text-base font-bold text-ink">{q.code}</h2><span className={`chip ${QUOTE_STATUS_STYLE[q.status]}`}>{QUOTE_STATUS_LABEL[q.status]}</span></div>
         <p className="text-sm text-muted">{q.customerName} · {q.customerMobile}{q.erpInquiryId ? ` · Inquiry ${q.erpInquiryId}` : ""} · owner {q.owner}</p>
         <p className="text-sm">👁 {q.viewCount ? `Opened ${q.viewCount}× · last ${q.lastViewedAt ? when(q.lastViewedAt) : ""}` : "Not opened yet"}</p>
+        {q.status === "SUBMITTED" && <p className="rounded-xl bg-brand-50 px-3 py-2 text-sm text-ink ring-1 ring-brand-500/20">📨 The customer sent this to sales{q.submittedAt ? ` on ${when(q.submittedAt)}` : ""}. Review it above and press <b>Approve quotation</b> — only then is it final.</p>}
+        {q.discountRequest && (
+          <div className="space-y-2 rounded-xl bg-sun-50 p-3 text-sm ring-1 ring-sun-100">
+            <div className="font-bold text-sun-600">Discount waiting for admin approval</div>
+            <p>₹{q.discountRequest.amount.toLocaleString("en-IN")} asked by {q.discountRequest.byName} · {when(q.discountRequest.at)}<br /><span className="text-muted">Reason: {q.discountRequest.reason}</span></p>
+            <p className="text-xs text-muted">It is not in the price (or the customer&apos;s quotation) until an admin approves it.</p>
+            {q.canApproveDiscount && !locked && (
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-primary px-3 py-1.5 text-xs" onClick={async () => { if (await call("discount-approve")) { setMsg("Discount approved and applied"); router.refresh(); } }}>Approve discount</button>
+                <button type="button" className="btn bg-white px-3 py-1.5 text-xs text-alert-600 ring-1 ring-slate-200" onClick={async () => { const reason = prompt("Reason for rejecting (optional)") ?? ""; if (await call("discount-reject", { reason })) { setMsg("Discount rejected"); router.refresh(); } }}>Reject</button>
+              </div>
+            )}
+          </div>
+        )}
         {q.project && <a href={`/team/projects/${q.project.id}`} className="text-sm font-semibold text-brand-600 underline">Design project {q.project.code} →</a>}
         {q.status !== "CANCELLED" && (
           <div className="space-y-2 rounded-2xl bg-slate-50 p-3">

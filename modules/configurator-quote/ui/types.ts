@@ -22,6 +22,8 @@ export interface QuoteInfo {
   validUntil: string | null;
   expired: boolean;
   locked: boolean;
+  /** The customer sent it to sales; waiting for the salesperson's approval. */
+  submitted?: boolean;
   language: "bn" | "en";
   versionNo: number;
 }
@@ -29,6 +31,8 @@ export interface QuoteInfo {
 export interface ServerPriced { result: PriceResult; finance: FinanceView; selection: Selection }
 
 export interface ConfiguratorApi {
+  /** Staff only: POST { send? } → { link, qr, whatsappUrl } — the customer's link (created if there is none). */
+  share?: string;
   /** POST { selection, discount? } → ServerPriced (no save). */
   price: string;
   /** POST { selection, discount?, note? } → { versionNo, priced } */

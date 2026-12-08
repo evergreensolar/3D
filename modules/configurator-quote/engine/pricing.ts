@@ -316,6 +316,10 @@ export function laExtension(cat: Catalog, sel: Selection, structureKey: string |
     if (d?.laExtensionM != null) return Math.max(0, d.laExtensionM);
     return Math.max(0, Number(findOption(cat, "structure", optKey)?.spec.laExtensionM ?? 0));
   };
+  // A sheet roof (tin / asbestos) needs no extender: the arrester is clamped to the shed's own frame.
+  if (["TIN_SHED", "ASBESTOS"].includes(String(sel.roofType ?? ""))) {
+    return { neededM: 0, metres: 0, units: 0, unitM, rate, mandatory: false, amount: 0, override: false, note: sel.laNote?.trim() ? sel.laNote.trim().slice(0, 300) : null };
+  }
   const neededM = r2(needOf(structureKey, designKey));
   const override = sel.laExtensionM != null && Number.isFinite(sel.laExtensionM);
   // High-rise recommends an extender (on by default) but the customer may decline it — the arrester can stand

@@ -42,7 +42,7 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
 export function quoteInfo(q: Quote3D, v: Quote3DVersion | null): QuoteInfo {
   return {
     id: q.id, code: q.code, status: q.status, customerName: q.customerName, validUntil: q.validUntil?.toISOString() ?? null,
-    expired: q.status === "EXPIRED", locked: LOCKED.includes(q.status), language: q.language === "en" ? "en" : "bn", versionNo: v?.versionNo ?? 0,
+    expired: q.status === "EXPIRED", locked: LOCKED.includes(q.status), submitted: q.status === "SUBMITTED", language: q.language === "en" ? "en" : "bn", versionNo: v?.versionNo ?? 0,
   };
 }
 

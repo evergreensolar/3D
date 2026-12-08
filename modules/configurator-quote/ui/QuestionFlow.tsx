@@ -17,6 +17,7 @@ export const REQUIRED_STEPS = [
   { slot: "inverter", q: "rq.inverter" },
   { slot: "structure", q: "rq.structure" },
   { slot: "tier", q: "rq.tier" },
+  { slot: "walkway", q: "rq.walkway" },
   { slot: "hardware", q: "rq.hardware" },
   { slot: "la", q: "rq.la" },
   { slot: "la_ext", q: "rq.laExt" },
@@ -36,7 +37,9 @@ export function requiredSteps(data: ClientCatalog, result: PriceResult) {
     if (!data.catalog.slots.some((x) => x.key === slot)) return false;
     if (result.lines.find((l) => l.slotKey === slot)?.locked) return false;
     if (s.slot === "tier") return hasTierChoice(result);
-    return s.slot !== "la_ext" || !!result.la;
+    // Walkway: a question on sheet roofs only. LA extender: not on sheet roofs (the arrester sits on the shed frame).
+    if (s.slot === "walkway") return TIN.includes(String(result.roofType ?? ""));
+    return s.slot !== "la_ext" || (!!result.la && !TIN.includes(String(result.roofType ?? "")));
   });
 }
 export const isAnswered = (sel: Selection, slot: string) => sel.answers?.[flag(slot)] === true;
@@ -132,7 +135,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
                   className="flex w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-left ring-1 ring-slate-200 hover:ring-slate-300">
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-money-500 text-[11px] font-bold text-white">✓</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">{s.slot === "la_ext" ? t(lang, "la.title") : tx(lang, slot.name)}</span>
+                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">{s.slot === "la_ext" ? t(lang, "la.title") : s.slot === "roof" ? t(lang, "roof.label") : s.slot === "tier" ? t(lang, "tier.label") : tx(lang, slot.name)}</span>
                     <span className="block truncate text-[13px] font-semibold text-ink">{summaryOf(s.slot)}</span>
                   </span>
                   <Amt v={amountOf(s.slot)} />
@@ -151,6 +154,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
               <div className="mt-3">
                 {s.slot === "building" && <FloorsQuestion data={data} result={result} selection={selection} lang={lang} bd={bd} onChange={onChange} />}
                 {s.slot === "roof" ? <RoofQuestion data={data} selection={selection} lang={lang} onChange={onChange} />
+                  : s.slot === "walkway" ? <WalkwayQuestion data={data} result={result} selection={selection} lang={lang} bd={bd} onChange={onChange} />
                   : s.slot === "tier" ? <TierQuestion result={result} selection={selection} lang={lang} bd={bd} onChange={onChange} />
                   : s.slot === "la_ext"
                   ? <LaExtenderQuestion result={result} selection={selection} lang={lang} bd={bd} staff={staff} onChange={onChange} />
@@ -237,7 +241,8 @@ function RoofQuestion({ data, selection, lang, onChange }: { data: ClientCatalog
     const sheetMounts = ["tin_rail", "flush"];
     if (rt === "TIN_SHED" && !sheetMounts.includes(cur ?? "") && has("tin_rail")) choices.structure = "tin_rail";
     if (rt === "RCC" && sheetMounts.includes(cur ?? "")) delete choices.structure;
-    onChange({ ...selection, roofType: rt, choices, answers: { ...(selection.answers ?? {}), roofType: rt, ...(rt === "RCC" ? { roofFacing: null } : {}) } });
+    if (rt === "RCC") delete choices.walkway; // no walkway on a slab roof
+    onChange({ ...selection, roofType: rt, choices, answers: { ...(selection.answers ?? {}), roofType: rt, ...(rt === "RCC" ? { roofFacing: null, walkway: null, rq_walkway: null } : {}) } });
   };
   const setFacing = (f: string) => onChange({ ...selection, answers: { ...(selection.answers ?? {}), roofFacing: f } });
   return (
@@ -284,6 +289,37 @@ function TierQuestion({ result, selection, lang, bd, onChange }: { result: Price
     </div>
   );
 }
+/** Sheet roofs only: a GI walkway along the rows lets a person walk over the shed to clean the panels;
+ *  without it nobody can step on the sheet. The price comes from the walkway slot's own option. */
+function WalkwayQuestion({ data, result, selection, lang, bd, onChange }: { data: ClientCatalog; result: PriceResult; selection: Selection; lang: Lang; bd: boolean; onChange: (s: Selection) => void }) {
+  const opts = data.catalog.options.filter((o) => o.slotKey === "walkway" && result.optionStatus.walkway?.[o.key] !== "HIDDEN" && result.optionStatus.walkway?.[o.key] !== "INCOMPATIBLE");
+  const yes = opts.find((o) => o.key !== "none");
+  const no = opts.find((o) => o.key === "none");
+  if (!yes || !no) return null;
+  const cur = result.choices.walkway;
+  const set = (key: string, v: "YES" | "NO") => onChange({ ...selection, choices: { ...selection.choices, walkway: key }, answers: { ...(selection.answers ?? {}), walkway: v } });
+  const delta = (key: string) => { try { return price(data.catalog, { ...selection, choices: { ...selection.choices, walkway: key } }).total - result.total; } catch { return 0; } };
+  return (
+    <div className="space-y-2">
+      <Choice on={cur === yes.key} onClick={() => set(yes.key, "YES")} title={t(lang, "walk.yes")} sub={t(lang, "walk.yesSub")}
+        right={cur === yes.key ? "✓" : inrSigned(delta(yes.key), { bengaliDigits: bd })} icon={<WalkIcon walk />} />
+      <Choice on={cur !== yes.key} onClick={() => set(no.key, "NO")} title={t(lang, "walk.no")} sub={t(lang, "walk.noSub")}
+        right={cur !== yes.key ? "✓" : inrSigned(delta(no.key), { bengaliDigits: bd })} icon={<WalkIcon walk={false} />} />
+    </div>
+  );
+}
+function WalkIcon({ walk }: { walk: boolean }) {
+  return (
+    <svg viewBox="0 0 48 32" className={`h-8 w-12 shrink-0 ${walk ? "text-brand-600" : "text-slate-400"}`} aria-hidden>
+      <path d="M2 28 L24 18 L46 28" fill="none" stroke="currentColor" strokeWidth={2} />
+      {walk && <rect x={10} y={21.5} width={28} height={2} rx={1} fill="currentColor" />}
+      <circle cx={24} cy={4} r={2.2} fill="currentColor" />
+      <path d="M24 6.5 V13 M24 13 L21 18 M24 13 L27 18 M24 8.5 L20.5 11.5 M24 8.5 L27.5 11.5" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" fill="none" />
+      {!walk && <path d="M14 2 L34 20 M34 2 L14 20" stroke="#dc2626" strokeWidth={2} strokeLinecap="round" />}
+    </svg>
+  );
+}
+
 function TierIcon({ n }: { n: number }) {
   return (
     <svg viewBox="0 0 48 32" className="h-8 w-12 shrink-0 text-brand-600" aria-hidden>

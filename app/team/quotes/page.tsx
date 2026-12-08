@@ -35,6 +35,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
         sentence={<>Fixed package + upgrades, shown in 3D. {count("CUSTOMER_EDITED") ? <b className="font-semibold text-sun-600">{count("CUSTOMER_EDITED")} changed by the customer.</b> : null} {count("FINALIZED") ? <b className="font-semibold text-money-600">{count("FINALIZED")} accepted.</b> : null}</>}
         right={<div className="flex gap-2">
           {canEditPrices(settings, user.role) && <Link href="/team/quotes/admin" className="btn bg-white text-ink ring-1 ring-slate-200">Prices &amp; rules</Link>}
+          <Link href="/quote" target="_blank" title="Customers can start their own quotation here (OTP-verified); it appears in this list" className="btn bg-white text-ink ring-1 ring-slate-200">Customer self-quote page ↗</Link>
           <Link href="/team/quotes/new" className="btn btn-primary">+ New 3D quote</Link>
         </div>}
       />

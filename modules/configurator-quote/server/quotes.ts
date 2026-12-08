@@ -2,7 +2,7 @@
 // Every price stored here is computed on the server by the engine from the selection alone.
 import { createHash, randomBytes } from "node:crypto";
 import QRCode from "qrcode";
-import type { Prisma, Quote3D, Quote3DStatus, Role, User } from "@prisma/client";
+import { Prisma, type Quote3D, type Quote3DStatus, type Role, type User } from "@prisma/client";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { encryptKey, decryptKey } from "@/lib/ai/settings";
@@ -11,7 +11,7 @@ import { normaliseMobile } from "@/lib/validation";
 import { formatIST } from "@/lib/time";
 import { price, financeFor, findOption, recommend, applyPreset, type PriceResult, type Selection, type Catalog, type FinanceView } from "../engine";
 import { loadCatalog, type FullCatalog } from "./catalog";
-import { discountLimit, type CqSettings } from "./settings";
+import { canEditPrices, discountLimit, type CqSettings } from "./settings";
 import { selectionSchema } from "./schema";
 import { quoteMessages } from "./messages";
 
@@ -161,28 +161,54 @@ export async function saveVersion(quoteId: string, rawSelection: unknown, actor:
   if (quote.status === "EXPIRED" && actor.type === "CUSTOMER") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
   const full = await loadCatalog();
 
-  // Discount: staff only, within the role limit (% of the undiscounted total). Customers keep the current discount.
-  let discount: { amount: number; reason: string } | null = null;
+  // Discount: staff only, within the role limit (% of the undiscounted total), and only in the price once an
+  // admin (a price-editor role) has approved it. A salesperson's new discount is stored as a request and the
+  // price keeps the last approved discount; removing or lowering it needs no approval. Customers can never
+  // give or change a discount: they keep the approved one.
   const prev = quote.currentVersion;
+  const approved = prev && prev.discount > 0 ? { amount: prev.discount, reason: prev.discountReason ?? "" } : null;
+  let discount = approved;
+  let request: DiscountRequest | null | undefined; // undefined: leave the stored request as it is
   if (actor.type === "SALES" && o.discount !== undefined) {
-    discount = o.discount && o.discount.amount > 0 ? o.discount : null;
-  } else if (prev && prev.discount > 0) {
-    discount = { amount: prev.discount, reason: prev.discountReason ?? "" };
+    const asked = o.discount && o.discount.amount > 0 ? { amount: Math.round(o.discount.amount), reason: o.discount.reason.trim() } : null;
+    const same = (asked?.amount ?? 0) === (approved?.amount ?? 0) && (!asked || asked.reason === approved?.reason);
+    if (same) {
+      // unchanged: keep the approved discount and any request waiting for approval
+    } else if (canApproveDiscounts(full.settings, actor.user.role)) {
+      discount = asked; request = null;
+    } else if (!asked || (approved && asked.amount < approved.amount)) {
+      discount = asked; // removing or lowering needs no approval
+    } else {
+      request = { amount: asked.amount, reason: asked.reason, byId: actor.user.id, byName: actor.user.name, at: new Date().toISOString() };
+    }
   }
-  const priced = priceOnServer(full, actor.type === "SALES" ? rawSelection : keepStaffFields(rawSelection, prev?.selection), discount);
-  if (discount && actor.type === "SALES") checkDiscount(full.settings, actor.user.role, priced, discount.amount);
+  const selectionIn = actor.type === "SALES" ? rawSelection : keepStaffFields(rawSelection, prev?.selection);
+  const priced = priceOnServer(full, selectionIn, discount);
+  if (actor.type === "SALES" && o.discount && o.discount.amount > 0) {
+    // the role limit applies to what was asked, approved or not
+    const gross = priced.result.total + (priced.result.discount?.amount ?? 0);
+    checkDiscount(full.settings, actor.user.role, { ...priced, result: { ...priced.result, total: gross - o.discount.amount } }, o.discount.amount);
+  }
+  if (request !== undefined) {
+    await db.quote3D.update({ where: { id: quoteId }, data: { discountRequest: request === null ? Prisma.DbNull : (request as unknown as Prisma.InputJsonValue) } });
+    if (request) {
+      await logQuoteEvent(quoteId, "DISCOUNT_REQUESTED", actor, { amount: request.amount, reason: request.reason }, o.req);
+      await notifyApprovers(quote, request).catch(() => {});
+    }
+  }
 
   if (prev && stable(prev.selection) === stable(priced.selection) && prev.discount === (priced.result.discount?.amount ?? 0) && prev.totalPrice === priced.result.tax.inclusive) {
     return { quote, version: prev, priced, unchanged: true as const };
   }
   const nextNo = ((await db.quote3DVersion.aggregate({ where: { quoteId }, _max: { versionNo: true } }))._max.versionNo ?? 0) + 1;
+  // A customer change after sending it to sales takes it back to "edited" (they send it again).
   const status: Quote3DStatus = actor.type === "CUSTOMER" ? "CUSTOMER_EDITED" : quote.status === "EXPIRED" ? "DRAFT" : quote.status;
   const version = await db.$transaction(async (tx) => {
     const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, o.note) });
     // Guarded: if a finalize/cancel landed in between, this save must not reopen the quote.
     const moved = await tx.quote3D.updateMany({
       where: { id: quoteId, status: { notIn: LOCKED } },
-      data: { currentVersionId: v.id, status, ...(quote!.status === "EXPIRED" && actor.type === "SALES" ? { validUntil: validUntilFrom(full.settings) } : {}) },
+      data: { currentVersionId: v.id, status, ...(actor.type === "CUSTOMER" ? { submittedAt: null } : {}), ...(quote!.status === "EXPIRED" && actor.type === "SALES" ? { validUntil: validUntilFrom(full.settings) } : {}) },
     });
     if (moved.count !== 1) throw new QuoteError(409, "This quotation is locked", "LOCKED");
     return v;
@@ -202,11 +228,16 @@ export function checkDiscount(s: CqSettings, role: Role, p: Priced, amount: numb
 
 /** Recomputes the price on the server from the current selection and locks it as an immutable final version. */
 export async function finalizeQuote(quoteId: string, actor: Actor, req?: { ip?: string; userAgent?: string }) {
+  // Approval is the salesperson's, and only for a quotation the customer has checked and sent to sales
+  // (SUBMITTED). A customer only sends it; staff never approve one the customer has not sent.
+  if (actor.type !== "SALES") throw new QuoteError(403, "The customer sends the quotation to sales; our sales team approves it.", "SALES_ONLY");
   let quote = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true, createdBy: true } });
   if (!quote || !quote.currentVersion) throw new QuoteError(404, "Quote not found");
   quote = await refreshExpiry(quote);
   if (LOCKED.includes(quote.status)) throw new QuoteError(409, "This quotation is already finalized", "LOCKED");
   if (quote.status === "EXPIRED") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
+  if (quote.status !== "SUBMITTED") throw new QuoteError(409, "The customer has not sent this quotation to sales yet. Send them the link; they check it and send it.", "NOT_SUBMITTED");
+  if (quote.discountRequest) throw new QuoteError(409, "A discount is waiting for admin approval. Approve or reject it first.", "DISCOUNT_PENDING");
   const full = await loadCatalog();
   const cur = quote.currentVersion!;
   const priced = priceOnServer(full, cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null);
@@ -214,26 +245,83 @@ export async function finalizeQuote(quoteId: string, actor: Actor, req?: { ip?: 
   const nextNo = cur.versionNo + 1;
   const finalized = await db.$transaction(async (tx) => {
     // Guard against a double submit: only one finalize can move the status.
-    const moved = await tx.quote3D.updateMany({ where: { id: quoteId, status: { notIn: LOCKED } }, data: { status: "FINALIZED", finalizedAt: new Date(), finalizedBy: actorLabel(actor) } });
+    const moved = await tx.quote3D.updateMany({ where: { id: quoteId, status: "SUBMITTED" }, data: { status: "FINALIZED", finalizedAt: new Date(), finalizedBy: actorLabel(actor) } });
     if (moved.count !== 1) throw new QuoteError(409, "This quotation is already finalized", "LOCKED");
-    const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, "Finalized", true) });
+    const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, "Approved by sales", true) });
     await tx.quote3D.update({ where: { id: quoteId }, data: { currentVersionId: v.id } });
     return v;
   });
   await logQuoteEvent(quoteId, "FINALIZED", actor, { versionNo: nextNo, total: priced.result.tax.inclusive, priceChanged: priced.result.tax.inclusive !== cur.totalPrice }, req);
 
-  // Notify: salesperson (in-app event above + email), customer (WhatsApp/SMS), ERP (webhook).
+  // Notify: customer (WhatsApp) that sales approved it, ERP (webhook).
   const lang = quote.language === "en" ? "en" : "bn";
   await dispatch({ template: "quote_finalized", rendered: quoteMessages.finalizedForCustomer(quote, { code: quote.code, total: priced.result.tax.inclusive, lang }), channels: ["WHATSAPP"], to: { mobile: quote.customerMobile } }).catch(() => {});
-  if (actor.type === "CUSTOMER" && quote.createdBy.email && !quote.createdBy.email.endsWith(".invalid")) {
-    await dispatch({
-      template: "quote_finalized_sales", channels: ["EMAIL"], to: { email: quote.createdBy.email },
-      rendered: quoteMessages.finalizedForSales({ name: quote.createdBy.name, customer: quote.customerName, code: quote.code, total: priced.result.tax.inclusive, link: `${env.appUrl}/team/quotes/${quote.id}` }),
-    }).catch(() => {});
-  }
   const { queueQuoteWebhook } = await import("./erp");
   await queueQuoteWebhook(quoteId, "quote.finalized").catch((e) => console.error("[cq] webhook", e));
   return { version: finalized, priced };
+}
+
+// ------------------------------------------------------------------ customer sends it to sales
+
+export type DiscountRequest = { amount: number; reason: string; byId: string; byName: string; at: string };
+export const canApproveDiscounts = (s: CqSettings, role: Role) => canEditPrices(s, role);
+
+/** The customer has checked the quotation and sends it to sales (a pre-approval quotation until sales approve). */
+export async function submitQuote(quoteId: string, req?: { ip?: string; userAgent?: string }) {
+  let quote = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true, createdBy: true } });
+  if (!quote || !quote.currentVersion) throw new QuoteError(404, "Quote not found");
+  quote = await refreshExpiry(quote);
+  if (LOCKED.includes(quote.status)) throw new QuoteError(409, "This quotation is already approved", "LOCKED");
+  if (quote.status === "EXPIRED") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
+  const full = await loadCatalog();
+  const cur = quote.currentVersion!;
+  const priced = priceOnServer(full, cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null);
+  if (!priced.result.valid) throw new QuoteError(422, "Please fix the highlighted problems before sending.", "INVALID");
+  const moved = await db.quote3D.updateMany({ where: { id: quoteId, status: { notIn: [...LOCKED, "EXPIRED"] } }, data: { status: "SUBMITTED", submittedAt: new Date() } });
+  if (moved.count !== 1) throw new QuoteError(409, "This quotation is locked", "LOCKED");
+  await logQuoteEvent(quoteId, "SUBMITTED", "customer", { versionNo: cur.versionNo, total: priced.result.tax.inclusive }, req);
+  if (quote.createdBy.email && !quote.createdBy.email.endsWith(".invalid")) {
+    await dispatch({
+      template: "quote_submitted_sales", channels: ["EMAIL"], to: { email: quote.createdBy.email },
+      rendered: quoteMessages.submittedForSales({ name: quote.createdBy.name, customer: quote.customerName, code: quote.code, total: priced.result.tax.inclusive, link: `${env.appUrl}/team/quotes/${quote.id}` }),
+    }).catch(() => {});
+  }
+  return { versionNo: cur.versionNo };
+}
+
+/** Admin approves the pending staff discount: it goes into the price as a new version. */
+export async function approveDiscount(quoteId: string, actor: Actor & { type: "SALES" }, req?: { ip?: string; userAgent?: string }) {
+  const full = await loadCatalog();
+  if (!canApproveDiscounts(full.settings, actor.user.role)) throw new QuoteError(403, "Only an admin can approve a discount.", "FORBIDDEN");
+  const q = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true } });
+  if (!q?.currentVersion) throw new QuoteError(404, "Quote not found");
+  const r = q.discountRequest as DiscountRequest | null;
+  if (!r) throw new QuoteError(409, "There is no discount waiting for approval.");
+  const saved = await saveVersion(quoteId, q.currentVersion.selection, actor, { discount: { amount: r.amount, reason: `${r.reason} (asked by ${r.byName}, approved by ${actor.user.name})`.slice(0, 300) }, note: "Discount approved", req });
+  await logQuoteEvent(quoteId, "DISCOUNT_APPROVED", actor, { amount: r.amount, askedBy: r.byName }, req);
+  return saved;
+}
+
+export async function rejectDiscount(quoteId: string, actor: Actor & { type: "SALES" }, reason: string) {
+  const full = await loadCatalog();
+  if (!canApproveDiscounts(full.settings, actor.user.role)) throw new QuoteError(403, "Only an admin can reject a discount.", "FORBIDDEN");
+  const q = await db.quote3D.findUnique({ where: { id: quoteId } });
+  const r = q?.discountRequest as DiscountRequest | null;
+  if (!r) throw new QuoteError(409, "There is no discount waiting for approval.");
+  await db.quote3D.update({ where: { id: quoteId }, data: { discountRequest: Prisma.DbNull } });
+  await logQuoteEvent(quoteId, "DISCOUNT_REJECTED", actor, { amount: r.amount, askedBy: r.byName, reason });
+}
+
+async function notifyApprovers(q: Pick<Quote3D, "id" | "code" | "customerName">, r: DiscountRequest) {
+  const s = (await loadCatalog()).settings;
+  const admins = await db.user.findMany({ where: { active: true, role: { in: s.priceEditorRoles } }, select: { email: true, name: true } });
+  for (const a of admins) {
+    if (!a.email || a.email.endsWith(".invalid")) continue;
+    await dispatch({
+      template: "quote_discount_request", channels: ["EMAIL"], to: { email: a.email },
+      rendered: quoteMessages.discountRequest({ name: a.name, by: r.byName, customer: q.customerName, code: q.code, amount: r.amount, reason: r.reason, link: `${env.appUrl}/team/quotes/${q.id}` }),
+    }).catch(() => {});
+  }
 }
 
 // ------------------------------------------------------------------ share links

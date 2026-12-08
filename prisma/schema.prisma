@@ -797,6 +797,7 @@ enum Quote3DStatus {
   DRAFT
   SHARED
   CUSTOMER_EDITED
+  SUBMITTED // the customer checked it and sent it to sales; sales approve it (→ FINALIZED)
   FINALIZED
   CONVERTED_TO_PROJECT
   EXPIRED
@@ -840,7 +841,11 @@ model Quote3D {
   otpLockedUntil  DateTime?
   validUntil      DateTime?
   finalizedAt     DateTime?
-  finalizedBy     String? // "customer" | "user:<id>"
+  finalizedBy     String? // "user:<id>" — the salesperson who approved it
+  // The customer sent it to sales (pre-approval); cleared when they change it again.
+  submittedAt     DateTime?
+  // A staff discount waiting for admin approval: { amount, reason, byId, byName, at }. Not in the price until approved.
+  discountRequest Json?
   projectId       String?   @unique
   project         Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
   viewCount       Int       @default(0)

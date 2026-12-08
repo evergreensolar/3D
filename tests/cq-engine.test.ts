@@ -161,12 +161,12 @@ test("roof type rules: low-rise is not allowed on a tin shed and is replaced; hi
   assert.ok(forced.warnings.some((w) => w.code === "OPTION_RESET" && w.slotKey === "structure"));
 });
 
-test("walkway ≈ ₹15,000 at 3 kW (per panel), cheaper with fewer panels, same on RCC and tin shed", () => {
+test("walkway ≈ ₹15,000 at 3 kW (per panel) on a tin shed, cheaper with fewer panels, none on RCC", () => {
   const rcc = price(cat, sel({ roofType: "RCC", choices: { walkway: "walkway" } }));
   const tin = price(cat, sel({ roofType: "TIN_SHED", choices: { walkway: "walkway" } }));
-  assert.equal(line(rcc, "walkway").amount, 15000);
+  assert.equal(line(rcc, "walkway").amount, 0);
   assert.equal(line(tin, "walkway").amount, 15000);
-  assert.equal(line(price(cat, sel({ requestedKw: 2, choices: { walkway: "walkway" } })), "walkway").amount, 10000);
+  assert.equal(line(price(cat, sel({ requestedKw: 2, roofType: "TIN_SHED", choices: { walkway: "walkway" } })), "walkway").amount, 10000);
 });
 
 test("each floor above G+1 adds ₹15,000 (₹13,200 work + 4 m × ₹450 cable)", () => {
@@ -468,4 +468,16 @@ test("push selling: the cheapest one-tap upgrades that unlock a gift", async () 
   // insurance always includes SS nuts & bolts
   const ins = upgradesFor(cat, s0, r0, r0.offers.find((o) => o.key === "insurance")!, null);
   for (const u of ins) assert.equal(u.selection.choices.hardware, "ss");
+});
+
+test("sheet roof: no LA extender and a walkway only there", () => {
+  const tin = price(cat, sel({ roofType: "TIN_SHED", choices: { structure: "highrise", walkway: "walkway" }, answers: { laExtender: true } }));
+  assert.equal(tin.la!.units, 0, "no extender on a tin shed");
+  assert.equal(tin.la!.amount, 0);
+  assert.equal(tin.choices.walkway, "walkway", "walkway can be added on a tin shed");
+  assert.ok((tin.lines.find((l) => l.slotKey === "walkway")?.amount ?? 0) > 0);
+  const rcc = price(cat, sel({ roofType: "RCC", choices: { walkway: "walkway" } }));
+  assert.equal(rcc.optionStatus.walkway.walkway, "HIDDEN", "no walkway on RCC");
+  assert.equal(rcc.choices.walkway, "none");
+  assert.equal(rcc.lines.find((l) => l.slotKey === "walkway")?.amount ?? 0, 0);
 });

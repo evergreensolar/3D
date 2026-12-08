@@ -92,8 +92,7 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((it) => (
             <li key={it.id} className={`card overflow-hidden ${it.active ? "" : "opacity-50"}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {it.thumbUrl && <img src={it.thumbUrl} alt="" className="aspect-[3/2] w-full object-cover" />}
+              <Thumb url={it.thumbUrl} panels={it.panelCount} />
               <div className="p-3 text-sm">
                 <div className="font-semibold">{it.name}</div>
                 <div className="text-xs text-slate-500">{it.panelCount} × {it.wp} Wp = {((it.panelCount * it.wp) / 1000).toFixed(2)} kWp · {fmtLen(it.w, "ft")} × {fmtLen(it.d, "ft")}</div>
@@ -103,6 +102,28 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+/** Structure preview; when the picture is missing or cannot be loaded, a clean drawing instead of a broken image. */
+function Thumb({ url, panels }: { url?: string; panels: number }) {
+  const [bad, setBad] = useState(!url);
+  if (!bad && url) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={url} alt="" onError={() => setBad(true)} className="aspect-[3/2] w-full bg-slate-50 object-cover" />;
+  }
+  const n = Math.max(1, Math.min(12, panels));
+  const cols = Math.min(n, 6), rows = Math.ceil(n / cols);
+  return (
+    <div className="flex aspect-[3/2] w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-sky-50 to-slate-100 text-slate-400">
+      <svg viewBox="0 0 120 60" className="h-20 w-40" aria-hidden>
+        {Array.from({ length: n }, (_, i) => (
+          <rect key={i} x={10 + (i % cols) * 17} y={8 + Math.floor(i / cols) * 22} width={15} height={20} rx={1.5} fill="#1e3a8a" opacity={0.75} />
+        ))}
+        <line x1={6} y1={10 + rows * 22} x2={114} y2={10 + rows * 22} stroke="#64748b" strokeWidth={2} />
+      </svg>
+      <span className="text-[11px] font-semibold">No preview picture</span>
     </div>
   );
 }

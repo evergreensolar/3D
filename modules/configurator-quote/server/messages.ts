@@ -44,6 +44,20 @@ export const quoteMessages = {
   },
 
   /** Staff (salesperson): addressed by name. */
+  submittedForSales(v: { name: string; customer: string; code: string; total: number; link: string }): Rendered {
+    return {
+      subject: `${v.customer} sent quotation ${v.code} for approval`,
+      text: `Dear ${v.name}, ${v.customer} checked quotation ${v.code} (${inr(v.total)}) and sent it to you. Please review and approve: ${v.link} ${SIGN_EN}`,
+      params: [v.name, v.customer, v.code, inr(v.total), v.link],
+    };
+  },
+  discountRequest(v: { name: string; by: string; customer: string; code: string; amount: number; reason: string; link: string }): Rendered {
+    return {
+      subject: `Discount approval: ${inr(v.amount)} on ${v.code}`,
+      text: `Dear ${v.name}, ${v.by} asks for a discount of ${inr(v.amount)} on quotation ${v.code} (${v.customer}). Reason: ${v.reason}. Approve or reject: ${v.link} ${SIGN_EN}`,
+      params: [v.name, v.by, v.code, inr(v.amount), v.link],
+    };
+  },
   finalizedForSales(v: { name: string; customer: string; code: string; total: number; link: string }): Rendered {
     return {
       subject: `${v.customer} accepted quotation ${v.code}`,
