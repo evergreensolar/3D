@@ -5,6 +5,8 @@ import { getTeamUser } from "@/lib/auth/session";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 import { listEquipment } from "@/lib/engineering/store";
 
+import { scheduleLibraryResync } from "@/modules/configurator-quote/server/library-sync";
+
 export const runtime = "nodejs";
 
 export async function GET(req: Request) {
@@ -26,6 +28,7 @@ export async function POST(req: Request) {
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid data" }, { status: 400 });
   const { kind, spec } = p.data;
   const row = await db.equipment.create({ data: { kind, make: spec.make, model: spec.model, rating: kind === "module" ? spec.wp : (spec as { acKw: number }).acKw * 1000, spec } });
+  scheduleLibraryResync();
   return NextResponse.json({ ok: true, id: row.id });
 }
 
@@ -36,5 +39,6 @@ export async function DELETE(req: Request) {
   const kind = new URL(req.url).searchParams.get("kind");
   if (kind !== "module" && kind !== "inverter") return NextResponse.json({ error: "Say which list: kind=module or kind=inverter" }, { status: 400 });
   const r = await db.equipment.deleteMany({ where: { kind } });
+  scheduleLibraryResync();
   return NextResponse.json({ ok: true, deleted: r.count });
 }

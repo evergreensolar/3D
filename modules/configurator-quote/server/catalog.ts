@@ -212,10 +212,22 @@ export async function seedLibraryOptions(client: PrismaClient | typeof db = db) 
   return true;
 }
 
+/** One-time: the base packages use Premier Energies 550 Wp (after the Library sync). */
+export async function seedPremierDefault(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-premier-550-default" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorRule.findUnique({ where: { type_key: { type: "MIGRATION", key: "2026-12-library-panels-inverters" } } }))) return false;
+  const { setPreferredPanelDefault } = await import("./library-sync");
+  const key = await setPreferredPanelDefault(client);
+  if (!key) return false;
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), panels: key } as Prisma.InputJsonValue } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

@@ -38,3 +38,19 @@ test("Library sync: a re-sync keeps keys and prices an admin set", () => {
   assert.ok(!again.placeholders.includes(`${same.slotKey}:${same.key}`));
   assert.equal(again.upsert.length, first.upsert.length);
 });
+
+test("Library sync: hiding a panel in the Library removes its option and points defaults at Premier 550", () => {
+  const first = planLibrarySync(input);
+  // the old default lands on Premier Energies 550 Wp (DCR)
+  const def = first.upsert.find((o) => o.key === first.remap.panels.mono550)!;
+  assert.equal(def.brandKey, "premier");
+  assert.equal(def.spec.wp, 550);
+  // hide a Waaree 550 in the Library → its option goes, anything using it moves to a 550 Wp Premier panel
+  const waaree = first.upsert.find((o) => o.slotKey === "panels" && o.brandKey === "waaree" && o.spec.wp === 550)!;
+  const fewer = modules.filter((m) => m.id !== waaree.spec.equipmentId);
+  const again = planLibrarySync({ ...input, modules: fewer, options: [...SEED_CATALOG.options.filter((o) => o.slotKey !== "panels" && o.slotKey !== "inverter"), ...first.upsert] });
+  assert.ok(again.remove.some((r) => r.key === waaree.key));
+  const to = again.upsert.find((o) => o.key === again.remap.panels[waaree.key])!;
+  assert.equal(to.spec.wp, 550);
+  assert.equal(again.upsert.filter((o) => o.slotKey === "panels").length, fewer.length);
+});

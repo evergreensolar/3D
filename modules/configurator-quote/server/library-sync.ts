@@ -17,6 +17,9 @@ const round100 = (n: number) => Math.max(0, Math.round(n / 100) * 100);
 const rateOf = (o: CatalogOption) => Number(o.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")?.rate ?? NaN);
 const num = (v: unknown) => Number(v ?? NaN);
 
+/** Brand the base packages are built on (Premier Energies 550 Wp); preferred when an option has to be replaced. */
+export const PREFERRED_PANEL_BRAND = "premier";
+
 /** Families of the old inverter options → the Library make they stand for (for prices and remapping). */
 const OLD_FAMILY_MAKE: Record<string, string> = { std: "PV Blink", premium: "Growatt", microtek: "Microtek", solis: "Solis", sungrow: "Sungrow", huawei: "Huawei", hybrid: "PV Blink" };
 
@@ -130,20 +133,24 @@ export function planLibrarySync(o: {
     };
   });
 
-  // ---- old → new, so packages, presets and rules keep pointing at a real option
+  // ---- old → new, so packages, presets and rules keep pointing at a real option (legacy options, and Library
+  // items that were hidden or deleted in the Library since the last sync)
+  const keepKeys = new Set([...panels, ...inverters].map((x) => `${x.slotKey}:${x.key}`));
+  const gone = old.filter((x) => !keepKeys.has(`${x.slotKey}:${x.key}`));
   const remap: LibraryPlan["remap"] = { panels: {}, inverter: {} };
-  for (const x of legacy.filter((y) => y.slotKey === "panels")) {
+  for (const x of gone.filter((y) => y.slotKey === "panels")) {
     const wp = num(x.spec.wp);
-    const bk = x.brandKey ?? "waaree";
+    const bk = x.brandKey ?? PREFERRED_PANEL_BRAND;
     const cand = [...panels].sort((a, b) =>
       Math.abs(num(a.spec.wp) - wp) - Math.abs(num(b.spec.wp) - wp)
       || Number(b.spec.dcr === x.spec.dcr) - Number(a.spec.dcr === x.spec.dcr)
       || Number(b.brandKey === bk) - Number(a.brandKey === bk)
-      || Number(b.brandKey === "waaree") - Number(a.brandKey === "waaree")
+      || Number(b.brandKey === PREFERRED_PANEL_BRAND) - Number(a.brandKey === PREFERRED_PANEL_BRAND)
+      || Number(/perc/i.test(String(b.spec.tech))) - Number(/perc/i.test(String(a.spec.tech)))
       || a.key.localeCompare(b.key));
     if (cand[0]) remap.panels[x.key] = cand[0].key;
   }
-  for (const x of legacy.filter((y) => y.slotKey === "inverter")) {
+  for (const x of gone.filter((y) => y.slotKey === "inverter")) {
     const kw = num(x.spec.acKw), ph = num(x.spec.phase);
     const make = norm(makeOf(x));
     const pool = inverters.filter((i) => norm(o.brands.find((b) => b.key === i.brandKey)?.name ?? newBrands.find((b) => b.key === i.brandKey)?.name ?? "") === make);
@@ -155,8 +162,7 @@ export function planLibrarySync(o: {
     if (best) remap.inverter[x.key] = best.key;
   }
 
-  const keep = new Set([...panels, ...inverters].map((x) => `${x.slotKey}:${x.key}`));
-  const remove = old.filter((x) => !keep.has(`${x.slotKey}:${x.key}`)).map((x) => ({ slotKey: x.slotKey, key: x.key }));
+  const remove = gone.map((x) => ({ slotKey: x.slotKey, key: x.key }));
   return { upsert: [...panels, ...inverters], remove, remap, brands: newBrands, placeholders };
 }
 
@@ -209,4 +215,39 @@ export async function syncFromLibrary(client: PrismaClient | typeof db = db) {
     }
   }, { timeout: 60_000 });
   return { ok: true as const, panels: modules.length, inverters: inverters.length, removed: plan.remove.length, placeholders: plan.placeholders.length, newBrands: plan.brands.map((b) => b.name) };
+}
+
+/** The Premier Energies 550 Wp (DCR) panel option, the base packages' default (null when the Library has none). */
+export async function preferredPanelKey(client: PrismaClient | typeof db = db): Promise<string | null> {
+  const rows = await client.configuratorOption.findMany({ where: { slotKey: "panels", brandKey: PREFERRED_PANEL_BRAND, equipmentId: { not: null } }, select: { key: true, spec: true } });
+  const wp = (r: { spec: unknown }) => Number((r.spec as { wp?: number }).wp);
+  const pick = rows.filter((r) => wp(r) === 550).sort((a, b) => Number(/perc/i.test(String((b.spec as { tech?: string }).tech))) - Number(/perc/i.test(String((a.spec as { tech?: string }).tech))))[0]
+    ?? rows.sort((a, b) => Math.abs(wp(a) - 550) - Math.abs(wp(b) - 550))[0];
+  return pick?.key ?? null;
+}
+
+/** Points every configurable package's default panel at Premier Energies 550 Wp. */
+export async function setPreferredPanelDefault(client: PrismaClient | typeof db = db) {
+  const key = await preferredPanelKey(client);
+  if (!key) return null;
+  for (const p of await client.configuratorPackage.findMany({ where: { type: { not: "FIXED_KIT" } } })) {
+    const d = (p.defaults ?? {}) as Record<string, string>;
+    if (d.panels !== key) await client.configuratorPackage.update({ where: { id: p.id }, data: { defaults: { ...d, panels: key } as Prisma.InputJsonValue } });
+  }
+  return key;
+}
+
+// ---- the Library is the one list: changing it re-syncs the quotation (debounced, after the first sync)
+const gs = globalThis as unknown as { __cqResync?: ReturnType<typeof setTimeout> };
+export function scheduleLibraryResync(delayMs = 1500) {
+  if (gs.__cqResync) clearTimeout(gs.__cqResync);
+  gs.__cqResync = setTimeout(() => {
+    gs.__cqResync = undefined;
+    void (async () => {
+      const linked = await db.configuratorRule.findUnique({ where: { type_key: { type: "MIGRATION", key: "2026-12-library-panels-inverters" } } });
+      if (!linked) return;
+      const r = await syncFromLibrary();
+      if (!r.ok) console.warn("[cq] library re-sync skipped:", r.error);
+    })().catch((e) => console.error("[cq] library re-sync failed", e));
+  }, delayMs);
 }

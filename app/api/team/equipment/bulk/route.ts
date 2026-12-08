@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 
+import { scheduleLibraryResync } from "@/modules/configurator-quote/server/library-sync";
+
 export const runtime = "nodejs";
 
 const body = z.object({ items: z.array(z.object({ kind: z.enum(["module", "inverter"]), spec: z.unknown() })).min(1).max(500) });
@@ -33,6 +35,7 @@ export async function POST(req: Request) {
     if (id) { await db.equipment.update({ where: { id }, data }); results.push({ make: spec.make, model: spec.model, status: "updated" }); }
     else { const row = await db.equipment.create({ data: { kind: it.kind, ...data } }); byKey.set(k, row.id); results.push({ make: spec.make, model: spec.model, status: "added" }); }
   }
+  scheduleLibraryResync();
   return NextResponse.json({
     ok: true, results,
     added: results.filter((r) => r.status === "added").length,

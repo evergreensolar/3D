@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 
+import { scheduleLibraryResync } from "@/modules/configurator-quote/server/library-sync";
+
 export const runtime = "nodejs";
 
 const body = z.object({ active: z.boolean().optional(), spec: z.unknown().optional() });
@@ -26,6 +28,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ eid: s
     Object.assign(data, { spec: s.data, make: spec.make, model: spec.model, rating: row.kind === "module" ? spec.wp! : spec.acKw! * 1000, seeded: false });
   }
   await db.equipment.update({ where: { id: eid }, data });
+  scheduleLibraryResync();
   return NextResponse.json({ ok: true });
 }
 
@@ -35,5 +38,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ eid:
   if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only an admin or the design head can edit the equipment list" }, { status: 403 });
   const { eid } = await params;
   const r = await db.equipment.deleteMany({ where: { id: eid } });
+  scheduleLibraryResync();
   return r.count ? NextResponse.json({ ok: true }) : NextResponse.json({ error: "Not found" }, { status: 404 });
 }
