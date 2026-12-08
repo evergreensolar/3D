@@ -400,7 +400,7 @@ test("inverter brands: the engine sizes the inverter inside the chosen brand", (
   for (const b of ["pvblink", "microtek", "growatt", "solis", "sungrow", "huawei"]) assert.ok(brands.has(b), b);
 });
 
-test("LA: copper included, brass +3,500; high-rise must have a 3 m extender at 2,500; staff adds whole pieces", () => {
+test("LA: copper included, brass +3,500; high-rise gets a 3 m extender by default at 2,500; staff adds whole pieces", () => {
   const low = price(cat, sel());
   assert.deepEqual([low.la.neededM, low.la.units, low.la.amount, low.la.mandatory], [0, 0, 0, false]);
   assert.equal(line(price(cat, sel({ choices: { la: "brass" } })), "la").amount, 3500);
@@ -413,8 +413,9 @@ test("LA: copper included, brass +3,500; high-rise must have a 3 m extender at 2
   const site = price(cat, sel({ choices: { structure: "highrise" }, laExtensionM: 4, laNote: "Mast on the stair room" }));
   assert.deepEqual([site.la.units, site.la.metres, site.la.amount, site.la.override, site.la.note], [2, 6, 5000, true, "Mast on the stair room"]);
   assert.equal(site.total - hr.total, 2500);
-  // the compulsory extender cannot be removed by staff on high-rise
-  assert.equal(price(cat, sel({ choices: { structure: "highrise" }, laExtensionM: 0 })).la.units, 1);
+  // high-rise: the customer may decline (LA on the stair room); staff may also set 0 after the survey
+  assert.equal(price(cat, sel({ choices: { structure: "highrise" }, answers: { laExtender: false } })).la.units, 0);
+  assert.equal(price(cat, sel({ choices: { structure: "highrise" }, laExtensionM: 0 })).la.units, 0);
   // the customer can ask for one where it is not compulsory; on high-rise it changes nothing
   assert.equal(price(cat, sel({ answers: { laExtender: true } })).la.amount, 2500);
   assert.equal(price(cat, sel({ choices: { structure: "highrise" }, answers: { laExtender: true } })).la.units, 1);

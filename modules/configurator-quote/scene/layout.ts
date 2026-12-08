@@ -5,7 +5,13 @@ import type { PriceResult } from "../engine/types";
 
 export type Vec3 = [number, number, number];
 
-export interface PanelBox { pos: Vec3; tiltDeg: number; w: number; h: number }
+export interface PanelBox { pos: Vec3; tiltDeg: number; w: number; h: number; /** Turn about the vertical (0 = faces south / +z). */ yawDeg?: number }
+/** Which way a sheet roof slopes: one slope facing S/N/E/W, or two slopes (EW: east + west, NS: north + south). */
+export type RoofFacing = "S" | "N" | "E" | "W" | "EW" | "NS";
+export const ROOF_FACINGS: RoofFacing[] = ["S", "N", "EW", "E", "W", "NS"];
+const FACING_YAW: Record<RoofFacing, number> = { S: 0, N: 180, E: 90, W: -90, EW: 90, NS: 0 };
+/** A sheet roof: slopes (yaw of the "down" side, 0 = south), pitch, eave height, the roof's size along its own axes. */
+export interface SheetRoof { facing: RoofFacing; gable: boolean; yawDeg: number; pitchDeg: number; eaveY: number; rise: number; lw: number; ld: number }
 export interface Leg { pos: Vec3; height: number }
 export interface Anchor { target: Vec3; camera: Vec3; tag: Vec3 }
 /** One steel member between two points (square GI section of `size` metres). */
@@ -29,7 +35,7 @@ export interface TableSpec {
 }
 
 export interface SceneLayout {
-  house: { w: number; d: number; h: number; floorH: number; storeys: number; parapet: number; sloped: boolean };
+  house: { w: number; d: number; h: number; floorH: number; storeys: number; parapet: number; sloped: boolean; roof: SheetRoof | null };
   panels: PanelBox[];
   legs: Leg[];
   /** Raised structure as a table (null: rails / flush mount on a sheet roof). */
@@ -61,6 +67,8 @@ export interface LayoutInput {
   designPanels?: number | null;
   /** Lightning-arrester mast extension, metres. */
   laExtensionM?: number;
+  /** Sheet roof: which way it slopes (default south). */
+  facing?: RoofFacing | null;
 }
 
 export const PANEL_W = 1.13; // portrait width (east–west)
@@ -165,7 +173,8 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   const rear = i.structure?.heightRearM ?? 1.5;
   const flushish = rear < 0.5;
   const h = storeys * floorH;
-  const roofY = h + (sloped ? 0.6 : 0);
+  let roofY = h + (sloped ? 0.6 : 0);
+  let roof: SheetRoof | null = null;
   const panels: PanelBox[] = [];
   const legs: Leg[] = [];
   let table: TableSpec | null = null;
@@ -199,25 +208,52 @@ export function layoutScene(i: LayoutInput): SceneLayout {
       : { from: [-span, roofY, g.zFront + 0.85], to: [span, roofY, g.zFront + 0.85], under: false };
     if (i.walkway) walkways = [{ pos: [0, roofY + 0.04, g.zFront + 0.45], size: [arrayW, 0.05, 0.6] }];
   } else {
-    // ---- rails / flush mount on a sheet roof: rows that follow the roof
-    const cols = i.tiers && i.tiers > 0 ? Math.max(1, Math.ceil(i.panelCount / i.tiers)) : Math.max(3, Math.min(8, Math.ceil(Math.sqrt(i.panelCount * 2))));
+    // ---- rails / flush mount on a sheet roof: rows that follow the roof slope(s), laid out in the roof's own
+    // frame (columns along x, rows down the slope along z) and turned to the facing
+    const facing: RoofFacing = sloped ? (i.facing ?? "S") : "S";
+    const gable = sloped && (facing === "EW" || facing === "NS");
+    const pitchDeg = sloped ? 10 : 0;
+    const tp = Math.tan((pitchDeg * Math.PI) / 180);
+    const cols = i.tiers && i.tiers > 0 ? Math.max(1, Math.ceil(i.panelCount / i.tiers)) : Math.max(3, Math.min(8, Math.ceil(Math.sqrt(i.panelCount * (gable ? 1 : 2)))));
     const rows = Math.max(1, Math.ceil(i.panelCount / cols));
-    const tiltDeg = sloped ? 0 : 5;
+    const rowsA = gable ? Math.ceil(rows / 2) : rows; // rows on the first slope (gable: the rest on the other)
     const rowPitch = PANEL_L + 0.05 + (i.walkway ? 0.6 : 0);
     arrayW = cols * (PANEL_W + 0.03);
-    w = Math.max(8, arrayW + 3);
-    d = Math.max(7, rows * rowPitch + 2.5);
-    midH = Math.max(0.12, (front + rear) / 2);
-    x0 = -arrayW / 2 + PANEL_W / 2;
-    z0 = -((rows - 1) * rowPitch) / 2;
-    arrayDepth = rows * rowPitch;
+    const lw = Math.max(8, arrayW + 3);
+    const ld = gable ? Math.max(7, 2 * rowsA * rowPitch + 2.5) : Math.max(7, rows * rowPitch + 2.5);
+    const yawDeg = FACING_YAW[facing];
+    const yaw = (yawDeg * Math.PI) / 180;
+    const swap = Math.abs(Math.sin(yaw)) > 0.5;
+    w = swap ? ld : lw; d = swap ? lw : ld;
+    const eaveY = h + 0.1;
+    const rise = sloped ? (gable ? ld / 2 : ld) * tp : 0;
+    if (sloped) { roof = { facing, gable, yawDeg, pitchDeg, eaveY, rise, lw, ld }; roofY = eaveY + rise / 2; }
+    midH = 0.12;
+    const world = (xl: number, zl: number): [number, number] => [xl * Math.cos(yaw) + zl * Math.sin(yaw), -xl * Math.sin(yaw) + zl * Math.cos(yaw)];
+    // height of the roof surface at local z (single slope: high at -z; gable: ridge at z = 0)
+    const surf = (zl: number) => (sloped ? eaveY + (gable ? ld / 2 - Math.abs(zl) : ld / 2 - zl) * tp : roofY);
+    // local z of row r (gable: rows from the ridge outwards, alternate faces)
+    const rowZ = (r: number) => {
+      if (!gable) return -((rows - 1) * rowPitch) / 2 + r * rowPitch;
+      const k = r < rowsA ? r : r - rowsA, sgn = r < rowsA ? 1 : -1;
+      return sgn * (0.5 + PANEL_L / 2 + k * rowPitch);
+    };
+    const tiltDeg = sloped ? pitchDeg : 5;
     for (let n = 0; n < i.panelCount; n++) {
       const r = Math.floor(n / cols), c = n % cols;
-      panels.push({ pos: [x0 + c * (PANEL_W + 0.03), roofY + midH, z0 + r * rowPitch], tiltDeg, w: PANEL_W, h: PANEL_L });
+      const xl = -arrayW / 2 + PANEL_W / 2 + c * (PANEL_W + 0.03), zl = rowZ(r);
+      const [x, z] = world(xl, zl);
+      const back = gable && zl < 0; // the far slope of a gable faces the other way
+      panels.push({ pos: [x, surf(zl) + midH, z], tiltDeg, w: PANEL_W, h: PANEL_L, yawDeg: yawDeg + (back ? 180 : 0) });
     }
-    walkways = i.walkway ? Array.from({ length: rows }, (_, r) => ({
-      pos: [0, roofY + 0.08, z0 + r * rowPitch + PANEL_L / 2 + 0.45] as Vec3, size: [arrayW, 0.05, 0.5] as Vec3,
-    })) : [];
+    x0 = panels[0]?.pos[0] ?? 0;
+    z0 = panels[0]?.pos[2] ?? 0;
+    arrayDepth = rows * rowPitch;
+    walkways = i.walkway ? Array.from({ length: rows }, (_, r) => {
+      const zl = rowZ(r) + (gable && r >= rowsA ? -1 : 1) * (PANEL_L / 2 + 0.45);
+      const [x, z] = world(0, zl);
+      return { pos: [x, surf(zl) + 0.08, z] as Vec3, size: (swap ? [0.5, 0.05, arrayW] : [arrayW, 0.05, 0.5]) as Vec3 };
+    }) : [];
   }
 
   const side = w / 2 + 0.06;
@@ -258,7 +294,7 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   void arrayDepth;
   const size = Math.max(w, d, h);
   return {
-    house: { w, d, h, floorH, storeys, parapet: sloped ? 0 : 0.9, sloped },
+    house: { w, d, h, floorH, storeys, parapet: sloped ? 0 : 0.9, sloped, roof },
     panels, legs, table, person, walkways, inverter, boxes: { acdb, dcdb, meter }, cable, cableLabel: [side + 0.3, h / 2, -0.3], earthPits,
     la: { base: laBase, height: laH, extensionM: laExt }, anchors,
     // Looks down onto the roof so the panels and their hotspot tags are in view, with the whole house below.

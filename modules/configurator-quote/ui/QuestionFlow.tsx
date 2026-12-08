@@ -1,7 +1,8 @@
 "use client";
 // The right-hand panel as a guided wizard: one question at a time. Answered questions fold into a short
 // summary line above (tap to change); questions not reached yet are not shown; below sits only the price.
-// Order: building height → panels → inverter → structure → nuts & bolts → lightning arrester type → LA extender → earthing.
+// Order: building height → roof (RCC / tin shed + which way it slopes) → panels → inverter → structure (low / high
+// rise, or the sheet-roof mount) → single / double tier → nuts & bolts → lightning arrester → LA extender → earthing.
 // The answers are kept in the selection (answers.rq_<step>) so a saved quote reopens where it was.
 import { useState } from "react";
 import { findOption, inr, inrSigned, price, toBengaliDigits, type PriceResult, type Selection } from "../engine";
@@ -11,16 +12,22 @@ import type { ClientCatalog } from "./types";
 
 export const REQUIRED_STEPS = [
   { slot: "building", q: "rq.building" },
+  { slot: "roof", q: "rq.roof" },
   { slot: "panels", q: "rq.panels" },
   { slot: "inverter", q: "rq.inverter" },
   { slot: "structure", q: "rq.structure" },
+  { slot: "tier", q: "rq.tier" },
   { slot: "hardware", q: "rq.hardware" },
   { slot: "la", q: "rq.la" },
   { slot: "la_ext", q: "rq.laExt" },
   { slot: "earthing", q: "rq.earthing" },
 ] as const;
 /** Steps that are not a catalogue slot of their own → the slot they belong to (3D focus, locks). */
-export const STEP_SLOT: Record<string, string> = { la_ext: "la" };
+export const STEP_SLOT: Record<string, string> = { la_ext: "la", roof: "building", tier: "structure" };
+const TIN = ["TIN_SHED", "ASBESTOS"];
+export const isSheetRoof = (sel: Selection) => TIN.includes(String(sel.roofType ?? ""));
+/** Single vs double tier is a question only where the structure has designs of both kinds for this panel count. */
+const hasTierChoice = (r: PriceResult) => !!r.structure && r.structure.alternatives.some((a) => a.tiers !== r.structure!.tiers);
 
 const flag = (slot: string) => `rq_${slot}`;
 export function requiredSteps(data: ClientCatalog, result: PriceResult) {
@@ -28,6 +35,7 @@ export function requiredSteps(data: ClientCatalog, result: PriceResult) {
     const slot = STEP_SLOT[s.slot] ?? s.slot;
     if (!data.catalog.slots.some((x) => x.key === slot)) return false;
     if (result.lines.find((l) => l.slotKey === slot)?.locked) return false;
+    if (s.slot === "tier") return hasTierChoice(result);
     return s.slot !== "la_ext" || !!result.la;
   });
 }
@@ -73,9 +81,11 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
     const o = findOption(data.catalog, slot, result.choices[slot]);
     if (step === "panels") return `${tx(lang, o?.name)} × ${N(result.panelCount)}`;
     if (step === "inverter") return `${data.brands.find((b) => b.key === o?.brandKey)?.name ?? tx(lang, o?.name)} · ${N(result.inverter?.acKw ?? 0)} kW`;
+    if (step === "roof") return selection.roofType ? `${t(lang, `roof.${selection.roofType}` as "roof.RCC")}${isSheetRoof(selection) && selection.answers?.roofFacing ? ` · ${t(lang, `facing.${selection.answers.roofFacing}` as "facing.S")}` : ""}` : "—";
+    if (step === "tier") return result.structure ? t(lang, result.structure.tiers === 1 ? "str.tier1" : "str.tierN", { n: result.structure.tiers }, { bengaliDigits: bd }) : "—";
     if (step === "building") return `${floorName(result.floors, lang, bd)} · ${tx(lang, o?.name)}`;
     if (step === "la_ext") return la?.units ? `${N(la.units)} × ${M(la.unitM)}${la.mandatory ? ` · ${t(lang, "laq.compulsory")}` : ""}` : t(lang, "la.noShort");
-    if (step === "structure") return `${tx(lang, o?.name)}${result.structure ? ` · ${t(lang, result.structure.tiers === 1 ? "str.tier1" : "str.tierN", { n: result.structure.tiers }, { bengaliDigits: bd })}` : ""}${spaceShort ? ` · ${spaceShort}` : ""}`;
+    if (step === "structure") return `${tx(lang, o?.name)}${spaceShort ? ` · ${spaceShort}` : ""}`;
     return tx(lang, o?.name);
   };
   const amountOf = (step: string) => {
@@ -84,6 +94,11 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
       try { return result.total - price(data.catalog, { ...selection, floors: null }).total; } catch { return 0; }
     }
     if (step === "la_ext") return la?.amount ?? 0;
+    if (step === "roof") return 0;
+    if (step === "tier") { // against the band's default design
+      const st = result.structure; if (!st) return 0;
+      try { const b = price(data.catalog, { ...selection, structureTiers: null }).structure; return b ? st.cost - b.cost : 0; } catch { return 0; }
+    }
     return result.lines.find((l) => l.slotKey === step)?.amount ?? 0;
   };
   const Amt = ({ v }: { v: number }) => (
@@ -132,16 +147,18 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
                 <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-600">{t(lang, "rq.step", { n: i + 1, of: steps.length }, { bengaliDigits: bd })}</span>
                 <Amt v={amountOf(s.slot)} />
               </div>
-              <h3 className="mt-2 text-base font-bold leading-snug text-ink">{t(lang, s.q)}</h3>
+              <h3 className="mt-2 text-base font-bold leading-snug text-ink">{t(lang, s.slot === "structure" && isSheetRoof(selection) ? "rq.structureTin" : s.q)}</h3>
               <div className="mt-3">
                 {s.slot === "building" && <FloorsQuestion data={data} result={result} selection={selection} lang={lang} bd={bd} onChange={onChange} />}
-                {s.slot === "la_ext"
+                {s.slot === "roof" ? <RoofQuestion data={data} selection={selection} lang={lang} onChange={onChange} />
+                  : s.slot === "tier" ? <TierQuestion result={result} selection={selection} lang={lang} bd={bd} onChange={onChange} />
+                  : s.slot === "la_ext"
                   ? <LaExtenderQuestion result={result} selection={selection} lang={lang} bd={bd} staff={staff} onChange={onChange} />
                   : <SlotSheet embedded staff={staff} slotKey={s.slot} data={data} selection={selection} result={result} lang={lang} locked={readOnly} onChange={onChange} onClose={() => onOpen(null)} bd={bd} spaceText={spaceText} />}
               </div>
               <div className="mt-4 flex gap-2">
                 {i > 0 && <button type="button" onClick={() => back(i)} className="btn h-11 bg-white px-4 ring-1 ring-slate-200">← {t(lang, "rq.back")}</button>}
-                <button type="button" onClick={() => confirm(s.slot, i)} className="btn btn-primary h-11 flex-1">
+                <button type="button" onClick={() => confirm(s.slot, i)} disabled={s.slot === "roof" && (!selection.roofType || (isSheetRoof(selection) && !selection.answers?.roofFacing))} className="btn btn-primary h-11 flex-1 disabled:opacity-50">
                   {pending <= 1 && !steps.slice(i + 1).some((x) => !isAnswered(selection, x.slot)) ? t(lang, "rq.confirmLast") : t(lang, "rq.confirm")} →
                 </button>
               </div>
@@ -160,18 +177,111 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
 }
 
 /** "Do you need an LA extender?" — one 3 m piece; compulsory on high-rise. Staff may enter the site's metres. */
-function LaExtenderQuestion({ result, selection, lang, bd, staff, onChange }: { result: PriceResult; selection: Selection; lang: Lang; bd: boolean; staff: boolean; onChange: (s: Selection) => void }) {
+const Choice = ({ on, title, sub, right, onClick, icon }: { on: boolean; title: string; sub?: string; right?: string; onClick: () => void; icon?: React.ReactNode }) => (
+  <button type="button" aria-pressed={on} onClick={onClick}
+    className={`w-full rounded-2xl p-3.5 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>
+    <div className="flex items-center gap-3">
+      {icon ?? <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2 ${on ? "bg-brand-600 ring-brand-600" : "ring-slate-300"}`}>{on && <i className="h-1.5 w-1.5 rounded-full bg-white" />}</span>}
+      <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">{title}</span>{sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}</span>
+      {right && <span className={`num shrink-0 text-sm font-bold ${on ? "text-brand-600" : "text-ink"}`}>{right}</span>}
+    </div>
+  </button>
+);
+
+/** Small roof pictogram: flat RCC with parapet, or a sheet roof sloping the given way (seen from the south). */
+function RoofIcon({ kind }: { kind: string }) {
+  const p = { fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinejoin: "round" as const };
+  return (
+    <svg viewBox="0 0 48 32" className="h-8 w-12 shrink-0 text-brand-600" aria-hidden>
+      {kind === "RCC" ? <><path d="M6 12h36v16H6z" {...p} /><path d="M4 12V8h40v4" {...p} /></>
+        : kind === "EW" ? <><path d="M8 16h32v12H8z" {...p} /><path d="M4 18 24 5l20 13" {...p} /></>
+        : kind === "NS" ? <><path d="M8 14h32v14H8z" {...p} /><path d="M4 14h40M8 14l4-8h24l4 8" {...p} /></>
+        : kind === "E" ? <><path d="M8 12h32v16H8z" {...p} /><path d="M6 6l38 8" {...p} /></>
+        : kind === "W" ? <><path d="M8 12h32v16H8z" {...p} /><path d="M4 14 42 6" {...p} /></>
+        : kind === "N" ? <><path d="M8 12h32v16H8z" {...p} /><path d="M4 14h40M6 14l2-6h32l2 6" {...p} opacity={0.5} /></>
+        : <><path d="M8 12h32v16H8z" {...p} /><path d="M4 12h40M6 12l2-6h32l2 6" {...p} /></>}
+    </svg>
+  );
+}
+
+const FACINGS = ["S", "N", "EW", "E", "W", "NS"] as const;
+function RoofQuestion({ data, selection, lang, onChange }: { data: ClientCatalog; selection: Selection; lang: Lang; onChange: (s: Selection) => void }) {
+  const tin = isSheetRoof(selection);
+  const has = (k: string) => data.catalog.options.some((o) => o.slotKey === "structure" && o.key === k);
+  const setRoof = (rt: "RCC" | "TIN_SHED") => {
+    const choices = { ...selection.choices };
+    const cur = choices.structure;
+    const sheetMounts = ["tin_rail", "flush"];
+    if (rt === "TIN_SHED" && !sheetMounts.includes(cur ?? "") && has("tin_rail")) choices.structure = "tin_rail";
+    if (rt === "RCC" && sheetMounts.includes(cur ?? "")) delete choices.structure;
+    onChange({ ...selection, roofType: rt, choices, answers: { ...(selection.answers ?? {}), roofType: rt, ...(rt === "RCC" ? { roofFacing: null } : {}) } });
+  };
+  const setFacing = (f: string) => onChange({ ...selection, answers: { ...(selection.answers ?? {}), roofFacing: f } });
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Choice on={selection.roofType === "RCC"} title={t(lang, "roof.RCC")} sub={t(lang, "roof.RCCSub")} onClick={() => setRoof("RCC")} icon={<RoofIcon kind="RCC" />} />
+        <Choice on={tin} title={t(lang, "roof.TIN_SHED")} sub={t(lang, "roof.TINSub")} onClick={() => setRoof("TIN_SHED")} icon={<RoofIcon kind="S" />} />
+      </div>
+      {tin && (
+        <div className="rounded-2xl bg-slate-50 p-3">
+          <p className="text-sm font-bold text-ink">{t(lang, "rq.facing")}</p>
+          <p className="mt-0.5 text-xs text-muted">{t(lang, "rq.facingSub")}</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {FACINGS.map((f) => {
+              const on = selection.answers?.roofFacing === f;
+              return (
+                <button key={f} type="button" aria-pressed={on} onClick={() => setFacing(f)}
+                  className={`flex flex-col items-center gap-1 rounded-xl p-2 text-center text-xs font-semibold ring-1 ${on ? "bg-brand-50 text-brand-700 ring-2 ring-brand-500" : "bg-white text-ink ring-slate-200 hover:ring-slate-300"}`}>
+                  <RoofIcon kind={f} />{t(lang, `facing.${f}` as "facing.S")}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TierQuestion({ result, selection, lang, bd, onChange }: { result: PriceResult; selection: Selection; lang: Lang; bd: boolean; onChange: (s: Selection) => void }) {
+  const st = result.structure;
+  if (!st) return null;
+  const all = [{ designKey: st.designKey, tiers: st.tiers, maxPanels: st.maxPanels, cost: st.cost }, ...st.alternatives]
+    .filter((d, k, arr) => arr.findIndex((x) => x.tiers === d.tiers) === k).sort((a, b) => a.tiers - b.tiers);
+  return (
+    <div className="space-y-2">
+      {all.map((d) => (
+        <Choice key={d.designKey} on={d.tiers === st.tiers} onClick={() => onChange({ ...selection, structureTiers: d.tiers })}
+          title={t(lang, d.tiers === 1 ? "str.tier1" : "str.tierN", { n: d.tiers }, { bengaliDigits: bd })}
+          sub={t(lang, d.tiers === 1 ? "tier.oneSub" : "tier.twoSub")}
+          right={d.tiers === st.tiers ? "✓" : inrSigned(d.cost - st.cost, { bengaliDigits: bd })}
+          icon={<TierIcon n={d.tiers} />} />
+      ))}
+    </div>
+  );
+}
+function TierIcon({ n }: { n: number }) {
+  return (
+    <svg viewBox="0 0 48 32" className="h-8 w-12 shrink-0 text-brand-600" aria-hidden>
+      {Array.from({ length: n === 1 ? 4 : 3 }, (_, c) => Array.from({ length: Math.min(n, 2) }, (_, r) => (
+        <rect key={`${c}${r}`} x={4 + c * (n === 1 ? 10.5 : 14)} y={n === 1 ? 10 : 4 + r * 13} width={n === 1 ? 9 : 12} height={n === 1 ? 14 : 11} rx={1} fill="currentColor" opacity={0.85} />
+      )))}
+    </svg>
+  );
+}
+
+function LaExtenderQuestion({ result, selection, lang, bd, onChange }: { result: PriceResult; selection: Selection; lang: Lang; bd: boolean; staff?: boolean; onChange: (s: Selection) => void }) {
   const la = result.la;
-  const [m, setM] = useState(selection.laExtensionM != null ? String(selection.laExtensionM) : "");
-  const [note, setNote] = useState(selection.laNote ?? "");
   if (!la) return null;
   const N = (n: number) => (bd ? toBengaliDigits(String(n)) : String(n));
   const piece = mft(la.unitM, lang);
   const want = la.units > 0;
-  const set = (v: boolean) => onChange({ ...selection, answers: { ...(selection.answers ?? {}), laExtender: v } });
-  const card = (on: boolean, title: string, sub: string, price: string, onClick?: () => void, disabled = false) => (
-    <button type="button" aria-pressed={on} disabled={disabled} onClick={onClick}
-      className={`w-full rounded-2xl p-3.5 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"} ${disabled && !on ? "opacity-50" : ""}`}>
+  // a choice clears any earlier staff metres so the two cards always do what they say
+  const set = (v: boolean) => onChange({ ...selection, laExtensionM: null, answers: { ...(selection.answers ?? {}), laExtender: v } });
+  const card = (on: boolean, title: string, sub: string, price: string, onClick: () => void) => (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={`w-full rounded-2xl p-3.5 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>
       <div className="flex items-start gap-2">
         <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2 ${on ? "bg-brand-600 ring-brand-600" : "ring-slate-300"}`}>{on && <i className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
         <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-xs text-muted">{sub}</span></span>
@@ -179,29 +289,13 @@ function LaExtenderQuestion({ result, selection, lang, bd, staff, onChange }: { 
       </div>
     </button>
   );
-  const apply = () => {
-    const v = m.trim() === "" ? null : Math.max(0, Math.min(30, Number(m.replace(",", "."))));
-    onChange({ ...selection, laExtensionM: v != null && Number.isFinite(v) ? v : null, laNote: note.trim() || null });
-  };
   return (
     <div className="space-y-2">
       {la.mandatory && <p className="rounded-xl bg-energy-50 px-3 py-2 text-[13px] font-semibold text-energy-600">⚡ {t(lang, "la.needed", { m: piece }, { bengaliDigits: bd })}</p>}
-      {card(!want, t(lang, "laq.no"), t(lang, "laq.noSub"), t(lang, "comp.included"), () => set(false), la.mandatory || la.override)}
+      {card(!want, t(lang, "laq.no"), t(lang, "laq.noSub"), t(lang, "comp.included"), () => set(false))}
       {card(want, la.units > 1 ? t(lang, "laq.many", { n: N(la.units), m: piece }) : t(lang, "laq.yes", { m: piece }), t(lang, la.mandatory ? "laq.yesHighrise" : "laq.yesSub"),
-        `+${inr(Math.max(la.units, 1) * la.rate, { bengaliDigits: bd })}`, () => set(true), la.override)}
+        `+${inr(Math.max(la.units, 1) * la.rate, { bengaliDigits: bd })}`, () => set(true))}
       {la.note && <p className="text-xs text-muted">📝 {la.note}</p>}
-      {staff && (
-        <div className="mt-2 rounded-xl bg-slate-50 p-2.5">
-          <div className="text-xs font-semibold text-muted">{t(lang, "la.staff")}</div>
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            <input inputMode="decimal" value={m} onChange={(e) => setM(e.target.value)} placeholder={N(la.metres)} aria-label={t(lang, "la.metres")} className="h-9 w-20 rounded-lg bg-white px-2 text-sm ring-1 ring-slate-200" />
-            <span className="self-center text-xs text-muted">{t(lang, "la.metres")}</span>
-            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder={t(lang, "la.note")} aria-label={t(lang, "la.note")} className="h-9 min-w-[10rem] flex-1 rounded-lg bg-white px-2 text-sm ring-1 ring-slate-200" />
-            <button type="button" onClick={apply} className="btn h-9 bg-ink px-3 text-xs text-white">{t(lang, "la.apply")}</button>
-          </div>
-          {la.override && <button type="button" onClick={() => { setM(""); onChange({ ...selection, laExtensionM: null }); }} className="mt-1 text-xs font-semibold text-energy-600 underline">{t(lang, "la.reset")}</button>}
-        </div>
-      )}
     </div>
   );
 }

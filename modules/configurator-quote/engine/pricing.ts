@@ -305,8 +305,8 @@ export function offerStatus(rules: OfferRule[], total: number, choices: Record<s
 }
 
 /** LA extender the selected structure needs (design, else option spec), the staff entry, and the ₹ above the base
- *  package. Extenders come in whole pieces (default 3 m, ₹2,500); a structure that needs one (high-rise) always gets
- *  at least that — staff can add more for the site but never fewer. */
+ *  package. Extenders come in whole pieces (default 3 m, ₹2,500); a structure that needs one (high-rise) gets one by
+ *  default, but the customer may decline it (LA on the stair room); staff set exact metres after the survey. */
 export function laExtension(cat: Catalog, sel: Selection, structureKey: string | undefined, designKey: string | null, baselineKey: string | undefined, baselinePanels: number): LaExtension {
   const unitM = Math.max(0.5, cat.settings.laExtenderLengthM ?? 3);
   const rate = Math.max(0, cat.settings.laExtenderPrice ?? 2500);
@@ -318,13 +318,15 @@ export function laExtension(cat: Catalog, sel: Selection, structureKey: string |
   };
   const neededM = r2(needOf(structureKey, designKey));
   const override = sel.laExtensionM != null && Number.isFinite(sel.laExtensionM);
-  // The customer may ask for an extender where none is compulsory (answers.laExtender); staff set exact metres.
-  const asked = sel.answers?.laExtender === true ? unitM : 0;
-  const wantM = override ? Math.max(neededM, clamp(Number(sel.laExtensionM), 0, 30)) : Math.max(neededM, asked);
+  // High-rise recommends an extender (on by default) but the customer may decline it — the arrester can stand
+  // on the stair room instead (answers.laExtender === false). Anywhere else they may ask for one. Staff metres
+  // (site survey) win over both.
+  const said = sel.answers?.laExtender;
+  const wantM = override ? clamp(Number(sel.laExtensionM), 0, 30) : said === false ? 0 : said === true ? Math.max(neededM, unitM) : neededM;
   const units = pieces(wantM);
   const baseDesign = pickDesign(designsFor(cat, baselineKey), baselinePanels);
   const baseUnits = pieces(needOf(baselineKey, baseDesign?.designKey ?? null));
-  return { neededM, metres: r2(units * unitM), units, unitM, rate, mandatory: neededM > 0, amount: roundRupee((units - baseUnits) * rate), override, note: sel.laNote?.trim() ? sel.laNote.trim().slice(0, 300) : null };
+  return { neededM, metres: r2(units * unitM), units, unitM, rate, mandatory: neededM > 0, amount: roundRupee(Math.max(0, units - baseUnits) * rate), override, note: sel.laNote?.trim() ? sel.laNote.trim().slice(0, 300) : null };
 }
 
 /** Quantity facts for the "How is this price calculated?" explainer (steel weight, legs, cable metres). */

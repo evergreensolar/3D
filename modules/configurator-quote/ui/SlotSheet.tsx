@@ -111,7 +111,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
         )}
 
         {slot.kind === "PANEL" && !slotLocked && !embedded && <PanelStructureHint result={result} selection={selection} data={data} lang={lang} bd={bd} />}
-        {result.structure && current && result.structure.optionKey === current.key && (
+        {result.structure && current && result.structure.optionKey === current.key && !embedded && (
           <StructureBox result={result} selection={selection} data={data} lang={lang} bd={bd} locked={slotLocked} onChange={onChange} />
         )}
 
@@ -412,14 +412,14 @@ function LaBox({ result, selection, lang, bd, staff, locked, onChange }: { resul
     <section className="rounded-2xl bg-white p-3.5 ring-1 ring-slate-200">
       <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">⚡ {t(lang, "la.title")}</div>
       <p className="mt-1 text-[13px] text-ink">{la.mandatory ? t(lang, "la.needed", { m: mft(la.unitM, lang) }, { bengaliDigits: bd }) : t(lang, "la.none")}</p>
-      {!la.mandatory && !la.override && !locked && (
+      {!locked && (
         <div className="mt-2">
           <div className="text-xs font-semibold text-ink">{t(lang, "la.ask")}</div>
           <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={t(lang, "la.ask")}>
             {[false, true].map((v) => {
-              const on = (selection.answers?.laExtender === true) === v;
+              const on = la.units > 0 === v;
               return (
-                <button key={String(v)} type="button" aria-pressed={on} onClick={() => onChange({ ...selection, answers: { ...(selection.answers ?? {}), laExtender: v } })}
+                <button key={String(v)} type="button" aria-pressed={on} onClick={() => onChange({ ...selection, laExtensionM: null, answers: { ...(selection.answers ?? {}), laExtender: v } })}
                   className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${on ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200 hover:ring-slate-300"}`}>
                   {v ? t(lang, "la.yes", { m: mft(la.unitM, lang), amt: inr(la.rate, { bengaliDigits: bd }) }, { bengaliDigits: bd }) : t(lang, "la.no")}
                 </button>

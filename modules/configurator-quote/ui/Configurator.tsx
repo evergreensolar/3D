@@ -10,11 +10,11 @@ import {
 } from "../engine";
 import type { Answers } from "../engine/recommend";
 import { mft, t, tx, type Lang } from "../i18n";
-import { layoutScene, roofFootprint } from "../scene/layout";
+import { layoutScene, roofFootprint, type RoofFacing } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
 import { SlotSheet } from "./SlotSheet";
 import { OfferPopup, OfferStrip } from "./Offers";
-import { QuestionFlow, REQUIRED_STEPS, STEP_SLOT, pendingCount, activeSlot } from "./QuestionFlow";
+import { QuestionFlow, REQUIRED_STEPS, STEP_SLOT, pendingCount, activeSlot, requiredSteps, isAnswered } from "./QuestionFlow";
 import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
@@ -178,7 +178,8 @@ export function Configurator(p: ConfiguratorProps) {
     panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
     panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number }, tiers: shown.structure?.tiers ?? null,
     designPanels: shown.structure?.maxPanels ?? null, laExtensionM: shown.la?.metres ?? 0,
-  }), [shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers, shown.structure?.maxPanels, shown.la?.metres]);
+    facing: (selection.answers?.roofFacing as RoofFacing | undefined) ?? null,
+  }), [selection.answers?.roofFacing, shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers, shown.structure?.maxPanels, shown.la?.metres]);
   const tour = useMemo(() => ({
     rise: t(lang, "tour.rise"), legRafter: t(lang, "tour.legRafter"), rafterPurlin: t(lang, "tour.rafterPurlin"), clamp: t(lang, "tour.clamp"),
     la: (m: number, e: number) => t(lang, e > 0 ? "tour.laExt" : "tour.la", { m: mft(m, lang), e: mft(e, lang) }, { bengaliDigits: bd }),
@@ -352,7 +353,12 @@ export function Configurator(p: ConfiguratorProps) {
     <div className="border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
       {p.quote.expired && <p className="mb-2 rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600">{t(lang, "price.expired")}</p>}
       <OfferStrip offers={offers} total={shown.total} lang={lang} bd={bd} onOpen={() => setOfferPop({ keys: offers.map((o) => o.key), celebrate: false })} />
-      {warnings.length > 0 && <ul className="mb-2 space-y-0.5 text-xs text-sun-600">{warnings.map((w, i) => <li key={i}>⚠ {t(lang, `warn.${w.code}` as "warn.ROOF_AREA", w.vars, { bengaliDigits: bd })}</li>)}</ul>}
+      {warnings.length > 0 && (
+        <details className="mb-2 text-xs text-sun-600">
+          <summary className="cursor-pointer truncate font-semibold">⚠ {t(lang, `warn.${warnings[0].code}` as "warn.ROOF_AREA", warnings[0].vars, { bengaliDigits: bd })}{warnings.length > 1 ? ` (+${N(warnings.length - 1)})` : ""}</summary>
+          <ul className="mt-1 max-h-24 space-y-0.5 overflow-y-auto">{warnings.slice(1).map((w, i) => <li key={i}>⚠ {t(lang, `warn.${w.code}` as "warn.ROOF_AREA", w.vars, { bengaliDigits: bd })}</li>)}</ul>
+        </details>
+      )}
       <div className="flex items-end gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted">{t(lang, "price.base")} {fmt(shown.basePrice)} {upgrades !== 0 && <>· {t(lang, "price.upgrades")} <span className={upgrades < 0 ? "text-money-600" : ""}>{inrSigned(upgrades, { bengaliDigits: bd })}</span></>}{shown.discount ? <> · {t(lang, "price.discount")} −{fmt(shown.discount.amount)}</> : null}</div>
@@ -436,9 +442,24 @@ export function Configurator(p: ConfiguratorProps) {
     );
   }
 
+  // The first questions (building height, roof) take the whole page; the 3D opens once they are answered.
+  const intro = !readOnly && requiredSteps(data, shown).slice(0, 2).some((s) => !isAnswered(selection, s.slot));
+  if (intro) {
+    return (
+      <Shell lang={lang} onLang={switchLang}>
+        <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-2xl flex-col">
+          {header}
+          <div className="flex-1">{flow}</div>
+          <div className="sticky bottom-0 z-20">{priceBar}</div>
+        </div>
+        {popup}
+      </Shell>
+    );
+  }
+
   return (
     <Shell lang={lang} onLang={switchLang} right={<button type="button" onClick={toggleLite} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, lite ? "lite.off" : "lite.on")}</button>}>
-      <div className="lg:grid lg:h-[calc(100dvh-56px)] lg:grid-cols-[1fr_400px]">
+      <div className="lg:grid lg:h-[calc(100dvh-56px)] lg:grid-cols-[minmax(0,1fr)_minmax(440px,42%)] 2xl:grid-cols-[minmax(0,1fr)_minmax(520px,38%)]">
         <div className="relative flex flex-col lg:h-full">
           {header}
           {!lite && (
@@ -453,12 +474,20 @@ export function Configurator(p: ConfiguratorProps) {
           <div className="pt-3 lg:hidden">{flow}</div>
           <div className="sticky bottom-0 z-20 lg:hidden">{priceBar}</div>
         </div>
-        <aside className="hidden flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
-          <div className="flex-1 overflow-y-auto">
-            {sheet ? <div className="h-full bg-white">{sheet}</div> : <div className="pt-3">{flow}</div>}
-            {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
-          </div>
-          {priceBar}
+        <aside className="hidden min-h-0 flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
+          {/* one scroll area: the sheet scrolls inside itself, the flow scrolls here; the price stays pinned below */}
+          {sheet ? (
+            <div className="flex min-h-0 flex-1 flex-col bg-white">
+              <div className="min-h-0 flex-1">{sheet}</div>
+              {mode === "sales" && <div className="max-h-[30%] shrink-0 overflow-y-auto border-t border-slate-100 p-3"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="pt-3">{flow}</div>
+              {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
+            </div>
+          )}
+          <div className="shrink-0">{priceBar}</div>
         </aside>
       </div>
       {/* mobile bottom sheet */}

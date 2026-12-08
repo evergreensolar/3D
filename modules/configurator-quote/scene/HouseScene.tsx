@@ -8,7 +8,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, Lightformer, Line, OrbitControls, PerformanceMonitor, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { buildTable, PERSON_H, type Joint, type Member, type PanelBox, type SceneLayout, type TableSpec, type Vec3 } from "./layout";
+import { buildTable, PERSON_H, type Joint, type Member, type PanelBox, type SceneLayout, type SheetRoof, type TableSpec, type Vec3 } from "./layout";
 
 export interface SceneTag { slotKey: string; label: string; badge?: string; tone?: "included" | "upgrade" | "save" | "locked" }
 
@@ -98,7 +98,7 @@ function useGlow(slot: string, focus: string | null, blink: string[], focusLevel
   return ref;
 }
 
-function Glow({ slot, focus, blink, color, focusLevel, ...rest }: { slot: string; focus: string | null; blink: string[]; color: string; metalness?: number; roughness?: number; focusLevel?: number }) {
+function Glow({ slot, focus, blink, color, focusLevel, ...rest }: { slot: string; focus: string | null; blink: string[]; color: string; metalness?: number; roughness?: number; focusLevel?: number; map?: THREE.Texture }) {
   const ref = useGlow(slot, focus, blink, focusLevel);
   return <meshStandardMaterial ref={ref} color={color} {...rest} />;
 }
@@ -136,7 +136,7 @@ function Swappable({ url, size, children }: { url?: string; size: Vec3; children
 // ------------------------------------------------------------------ the house and its components
 
 function House({ l, focus, blink }: { l: SceneLayout; focus: string | null; blink: string[] }) {
-  const { w, d, h, floorH, storeys, parapet, sloped } = l.house;
+  const { w, d, h, floorH, storeys, parapet, sloped, roof } = l.house;
   return (
     <group>
       <mesh position={[0, -0.05, 0]} receiveShadow><boxGeometry args={[w + 12, 0.1, d + 12]} /><meshStandardMaterial color={COLORS.ground} /></mesh>
@@ -151,7 +151,7 @@ function House({ l, focus, blink }: { l: SceneLayout; focus: string | null; blin
         <mesh key={`${i}-${j}`} position={[x, i * floorH + 1.6, d / 2 + 0.01]}><planeGeometry args={[1.2, 1.1]} /><meshStandardMaterial color="#8fb4d9" /></mesh>
       )))}
       <mesh position={[0, 1.05, d / 2 + 0.012]}><planeGeometry args={[1, 2.1]} /><meshStandardMaterial color="#7a5232" /></mesh>
-      {sloped ? (
+      {roof ? <SheetRoofMesh roof={roof} focus={focus} blink={blink} /> : sloped ? (
         <mesh position={[0, h + 0.3, 0]} rotation={[-0.12, 0, 0]} castShadow receiveShadow>
           <boxGeometry args={[w + 0.6, 0.06, d + 0.6]} /><meshStandardMaterial color={COLORS.tin} metalness={0.5} roughness={0.5} />
         </mesh>
@@ -164,6 +164,60 @@ function House({ l, focus, blink }: { l: SceneLayout; focus: string | null; blin
       )}
     </group>
   );
+}
+
+/** A corrugated tin roof on one slope or two (gable), with the wall gable / wedge filled under it. */
+function SheetRoofMesh({ roof, focus, blink }: { roof: SheetRoof; focus: string | null; blink: string[] }) {
+  const { gable, yawDeg, pitchDeg, eaveY, rise, lw, ld } = roof;
+  const p = (pitchDeg * Math.PI) / 180;
+  const tex = useMemo(() => corrugation(), []);
+  // wall infill under the roof: a triangle (gable) or a right-angle wedge (single slope), across the roof's depth
+  const fill = useMemo(() => {
+    const sh = new THREE.Shape();
+    const hl = ld / 2;
+    if (gable) { sh.moveTo(-hl, 0); sh.lineTo(hl, 0); sh.lineTo(0, rise); sh.closePath(); }
+    else { sh.moveTo(-hl, 0); sh.lineTo(hl, 0); sh.lineTo(-hl, rise); sh.closePath(); }
+    const g = new THREE.ExtrudeGeometry(sh, { depth: lw, bevelEnabled: false });
+    g.translate(0, 0, -lw / 2);
+    // the shape's x runs along the slope (local z), the extrusion along local x
+    g.rotateY(-Math.PI / 2);
+    return g;
+  }, [gable, ld, lw, rise]);
+  const sheetLen = (gable ? ld / 2 : ld) / Math.cos(p) + 0.4;
+  const faces = gable ? [1, -1] : [1];
+  return (
+    <group rotation={[0, (yawDeg * Math.PI) / 180, 0]}>
+      <mesh geometry={fill} position={[0, eaveY - 0.1, 0]} castShadow receiveShadow><meshStandardMaterial color={COLORS.wall} side={THREE.DoubleSide} /></mesh>
+      {faces.map((f) => {
+        const zc = gable ? f * (ld / 4) : 0;
+        const yc = eaveY + (gable ? rise / 2 : rise / 2);
+        return (
+          <mesh key={f} position={[0, yc + 0.03, zc]} rotation={new THREE.Euler(p, f > 0 ? 0 : Math.PI, 0, "YXZ")} castShadow receiveShadow>
+            <boxGeometry args={[lw + 0.5, 0.04, sheetLen]} />
+            <Glow slot="building" focus={focus} blink={blink} color={COLORS.tin} metalness={0.55} roughness={0.45} map={tex ?? undefined} />
+          </mesh>
+        );
+      })}
+      {gable && <mesh position={[0, eaveY + rise + 0.06, 0]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.07, 0.07, lw + 0.5, 8]} /><meshStandardMaterial color="#9aa3ad" metalness={0.6} roughness={0.4} /></mesh>}
+    </group>
+  );
+}
+
+// corrugated sheet look: light/dark stripes down the slope
+let corrTex: THREE.CanvasTexture | null = null;
+function corrugation() {
+  if (corrTex || typeof document === "undefined") return corrTex;
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 8;
+  const g = c.getContext("2d")!;
+  const grd = g.createLinearGradient(0, 0, 64, 0);
+  for (let k = 0; k <= 4; k++) { grd.addColorStop(k / 4, k % 2 ? "#8d97a3" : "#e4e9ef"); }
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 8);
+  corrTex = new THREE.CanvasTexture(c);
+  corrTex.wrapS = corrTex.wrapT = THREE.RepeatWrapping;
+  corrTex.repeat.set(40, 1);
+  corrTex.colorSpace = THREE.SRGBColorSpace;
+  return corrTex;
 }
 
 // ---- solar module: a cell texture (half-cut mono cells, busbars), aluminium frame, glass
@@ -194,7 +248,7 @@ function Module({ p, focus, blink, url }: { p: PanelBox; focus: string | null; b
   const tex = useMemo(() => cellTexture(), []);
   const f = 0.035; // frame width
   return (
-    <group position={p.pos} rotation={[(p.tiltDeg * Math.PI) / 180, 0, 0]}>
+    <group position={p.pos} rotation={new THREE.Euler((p.tiltDeg * Math.PI) / 180, ((p.yawDeg ?? 0) * Math.PI) / 180, 0, "YXZ")}>
       <Swappable url={url} size={[p.w, 0.035, p.h]}>
         <mesh castShadow receiveShadow><boxGeometry args={[p.w - 0.01, 0.03, p.h - 0.01]} /><Glow slot="panels" focus={focus} blink={blink} color="#1a2340" metalness={0.2} roughness={0.6} /></mesh>
         <mesh position={[0, 0.0155, 0]} rotation={[-Math.PI / 2, 0, 0]}>
