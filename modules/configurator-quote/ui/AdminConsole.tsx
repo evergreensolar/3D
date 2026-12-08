@@ -28,6 +28,7 @@ export function AdminConsole() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{ text: string; isNew: boolean } | null>(null);
   const [slotFilter, setSlotFilter] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
 
   const load = async (t = tab) => {
     setMsg(null);
@@ -37,7 +38,7 @@ export function AdminConsole() {
       else setRows((await api(t)).items);
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
-  useEffect(() => { void load(tab); setEditing(null); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(tab); setEditing(null); setPicked(new Set()); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (body: unknown, entity: Entity = tab) => {
     try {
@@ -69,6 +70,19 @@ export function AdminConsole() {
       const r = await api("library-sync", { method: "POST", body: "{}" });
       setMsg({ ok: !r.placeholders, text: `Library synced: ${r.panels} panels, ${r.inverters} inverters, ${r.removed} old options removed${r.newBrands?.length ? `, new brands: ${r.newBrands.join(", ")}` : ""}${r.placeholders ? ` · ${r.placeholders} need a real price (marked "price needed")` : ""}` });
       await load();
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+  };
+
+  const bulkAct = async (action: "deactivate" | "activate" | "delete") => {
+    const sel = shown.filter((r) => picked.has(rowId(r)));
+    if (!sel.length) return;
+    const words = { deactivate: "Deactivate", activate: "Activate", delete: "Permanently DELETE" }[action];
+    if (!confirm(`${words} ${sel.length} row(s)?${action === "delete" ? " This cannot be undone. Rows still in use (package defaults, brands with options) are skipped." : " Existing quotes keep their own prices."}`)) return;
+    try {
+      const r = await api(tab, { method: "POST", query: "?bulk=1", body: JSON.stringify({ action, rows: sel.map((x) => ({ key: x.key, ...(x.slotKey ? { slotKey: x.slotKey } : {}), ...(x.type && tab === "rules" ? { type: x.type } : {}) })) }) });
+      setPicked(new Set());
+      await load();
+      setMsg({ ok: !r.skipped?.length, text: `${words}: ${r.done} done${r.skipped?.length ? ` · skipped ${r.skipped.length}: ${r.skipped.slice(0, 6).join("; ")}` : ""}` });
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
 
@@ -106,13 +120,22 @@ export function AdminConsole() {
               {tab === "options" && <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => void syncLibrary()}>Sync panels &amp; inverters from Library</button>}
               <label className="btn cursor-pointer bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Import CSV<input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importCsv(f); e.target.value = ""; }} /></label>
             </>}
+            {picked.size > 0 && (
+              <span className="flex flex-wrap items-center gap-1 rounded-lg bg-energy-50 px-2 py-1 text-xs font-semibold text-energy-700 ring-1 ring-energy-200">
+                {picked.size} selected
+                <button type="button" className="btn bg-white px-2 py-1 text-xs ring-1 ring-slate-200" onClick={() => void bulkAct("deactivate")}>Deactivate</button>
+                <button type="button" className="btn bg-white px-2 py-1 text-xs ring-1 ring-slate-200" onClick={() => void bulkAct("activate")}>Activate</button>
+                {tab !== "slots" && <button type="button" className="btn bg-alert-600 px-2 py-1 text-xs text-white" onClick={() => void bulkAct("delete")}>Delete</button>}
+                <button type="button" className="px-1 underline" onClick={() => setPicked(new Set())}>Clear</button>
+              </span>
+            )}
             <span className="ml-auto text-xs text-muted">{shown.length} rows · changes apply to new prices immediately; finalized quotes never change.</span>
           </div>
           <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted"><tr>{COLUMNS[tab as Exclude<Entity, "settings" | "structures">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
+            <thead className="text-xs text-muted"><tr><th className="w-8 px-2 py-1"><input type="checkbox" aria-label="Select all rows" checked={shown.length > 0 && shown.every((r) => picked.has(rowId(r)))} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map(rowId)) : new Set())} /></th>{COLUMNS[tab as Exclude<Entity, "settings" | "structures">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
             <tbody>
               {shown.map((r) => (
-                <QuickRow key={`${r.type ?? ""}${r.slotKey ?? ""}:${r.key}`} row={r} entity={tab as Exclude<Entity, "settings" | "structures">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
+                <QuickRow key={rowId(r)} picked={picked.has(rowId(r))} onPick={(on) => { const n = new Set(picked); if (on) n.add(rowId(r)); else n.delete(rowId(r)); setPicked(n); }} row={r} entity={tab as Exclude<Entity, "settings" | "structures">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
               ))}
             </tbody>
           </table>
@@ -171,7 +194,9 @@ const COLUMNS: Record<Exclude<Entity, "settings" | "structures">, Col[]> = {
   ],
 };
 
-function QuickRow({ row, entity, onSave, onEdit, onDeactivate }: { row: Row; entity: Exclude<Entity, "settings" | "structures">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
+const rowId = (r: Row) => `${r.type ?? ""}|${r.slotKey ?? ""}|${r.key}`;
+
+function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }: { picked: boolean; onPick: (on: boolean) => void; row: Row; entity: Exclude<Entity, "settings" | "structures">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
   const [draft, setDraft] = useState<Row>(row);
   const [rates, setRates] = useState<number[]>(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate));
   useEffect(() => { setDraft(row); setRates(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate)); }, [row]);
@@ -179,6 +204,7 @@ function QuickRow({ row, entity, onSave, onEdit, onDeactivate }: { row: Row; ent
   const terms = (row.terms as { type: string; rate: number }[] | undefined) ?? [];
   return (
     <tr className={`border-t border-slate-100 align-top ${row.active === false ? "opacity-50" : ""}`}>
+      <td className="px-2 py-1.5"><input type="checkbox" checked={picked} onChange={(e) => onPick(e.target.checked)} aria-label={`Select ${row.key}`} /></td>
       {COLUMNS[entity].map((c) => (
         <td key={c.label} className="px-2 py-1.5">
           {c.field ? (

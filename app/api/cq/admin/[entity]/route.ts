@@ -3,7 +3,7 @@
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { canEditPrices, getSettings, saveSettings } from "@/modules/configurator-quote/server/settings";
-import { exportCsv, importCsv, list, upsert } from "@/modules/configurator-quote/server/admin";
+import { bulk, exportCsv, importCsv, list, upsert } from "@/modules/configurator-quote/server/admin";
 import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
 
 export const runtime = "nodejs";
@@ -47,6 +47,10 @@ export async function POST(req: Request, ctx: Ctx) {
       return r.ok ? json(r) : fail(400, r.error);
     }
     const body = await readJson(req, 256 * 1024);
+    if (new URL(req.url).searchParams.get("bulk") === "1") {
+      const r = await bulk(entity, body);
+      return r.ok ? json(r) : fail(400, r.error);
+    }
     if (entity === "settings") {
       const r = await saveSettings(body);
       return r.ok ? json(r) : fail(400, r.error);

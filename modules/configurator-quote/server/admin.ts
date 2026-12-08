@@ -132,6 +132,53 @@ export async function list(entity: string) {
   }
 }
 
+// ------------------------------------------------------------------ bulk actions (multi-select)
+
+const bulkSchema = z.object({
+  action: z.enum(["deactivate", "activate", "delete"]),
+  rows: z.array(z.object({ key, slotKey: key.optional(), type: z.string().max(64).optional() })).min(1).max(1000),
+});
+
+/** Deactivate / activate / delete many rows at once. Deleting skips rows still in use (a package default,
+ *  a kit's locked item, a brand with options); slots are never deleted. Old quotes keep their own snapshot. */
+export async function bulk(entity: string, input: unknown): Promise<{ ok: true; done: number; skipped: string[] } | { ok: false; error: string }> {
+  const parsed = bulkSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid request" };
+  const { action, rows } = parsed.data;
+  if (action === "delete" && entity === "slots") return { ok: false, error: "Component slots can only be deactivated" };
+  const skipped: string[] = [];
+  let done = 0;
+  const pkgs = entity === "options" || entity === "brands" ? await db.configuratorPackage.findMany({ select: { key: true, defaults: true } }) : [];
+  const usedOption = (slotKey: string, k: string) => pkgs.find((p) => (p.defaults as Record<string, string> | null)?.[slotKey] === k)?.key;
+  for (const r of rows) {
+    if (action !== "delete") {
+      const data = { active: action === "activate" };
+      const res = entity === "packages" ? await db.configuratorPackage.updateMany({ where: { key: r.key }, data })
+        : entity === "slots" ? await db.configuratorSlot.updateMany({ where: { key: r.key }, data })
+        : entity === "options" ? await db.configuratorOption.updateMany({ where: { key: r.key, slotKey: r.slotKey ?? "" }, data })
+        : entity === "rules" ? await db.configuratorRule.updateMany({ where: { key: r.key, type: r.type ?? "" }, data })
+        : entity === "brands" ? await db.configuratorBrand.updateMany({ where: { key: r.key }, data }) : null;
+      if (!res) return { ok: false, error: "Unknown entity" };
+      done += res.count;
+      continue;
+    }
+    if (entity === "options") {
+      const pk = usedOption(r.slotKey ?? "", r.key);
+      if (pk) { skipped.push(`${r.key} (default of package ${pk} — deactivate it or change the package first)`); continue; }
+      done += (await db.configuratorOption.deleteMany({ where: { key: r.key, slotKey: r.slotKey ?? "" } })).count;
+    } else if (entity === "packages") {
+      done += (await db.configuratorPackage.deleteMany({ where: { key: r.key } })).count;
+    } else if (entity === "rules") {
+      if (r.type === "MIGRATION") { skipped.push(`${r.key} (migration marker)`); continue; }
+      done += (await db.configuratorRule.deleteMany({ where: { key: r.key, type: r.type ?? "" } })).count;
+    } else if (entity === "brands") {
+      if (await db.configuratorOption.count({ where: { brandKey: r.key } })) { skipped.push(`${r.key} (has options)`); continue; }
+      done += (await db.configuratorBrand.deleteMany({ where: { key: r.key } })).count;
+    } else return { ok: false, error: "Unknown entity" };
+  }
+  return { ok: true, done, skipped };
+}
+
 // ------------------------------------------------------------------ CSV (opens in Excel)
 
 const COLS = {
