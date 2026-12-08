@@ -14,7 +14,7 @@ import { layoutScene, roofFootprint } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
 import { SlotSheet } from "./SlotSheet";
 import { OfferPopup, OfferStrip } from "./Offers";
-import { QuestionFlow, REQUIRED_STEPS, pendingCount, isAnswered } from "./QuestionFlow";
+import { QuestionFlow, REQUIRED_STEPS, STEP_SLOT, pendingCount, activeSlot } from "./QuestionFlow";
 import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
@@ -255,7 +255,7 @@ export function Configurator(p: ConfiguratorProps) {
   // ---- required questions
   const pending = pendingCount(data, selection, shown);
   const requiredSlots = new Set<string>(REQUIRED_STEPS.map((x) => x.slot));
-  const flowActive = readOnly ? null : (qOpen ?? REQUIRED_STEPS.find((x) => cat.slots.some((y) => y.key === x.slot) && !isAnswered(selection, x.slot))?.slot ?? null);
+  const flowActive = readOnly ? null : qOpen ? (STEP_SLOT[qOpen] ?? qOpen) : activeSlot(data, selection, shown);
   const select3d = (slot: string | null) => {
     if (slot && requiredSlots.has(slot) && !readOnly) { setFocus(null); setQOpen(slot); return; }
     setFocus(slot);

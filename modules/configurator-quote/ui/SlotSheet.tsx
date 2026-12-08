@@ -73,7 +73,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
 
       <div className={embedded ? "space-y-4" : "flex-1 space-y-4 overflow-y-auto px-5 py-4"}>
         {/* what's included now */}
-        {current && (
+        {current && !embedded && (
           <section className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-100">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "comp.selected")}</div>
             <div className="mt-1 flex items-center gap-2">
@@ -94,7 +94,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
             hint={`${result.dcKwp} kWp`} auto={result.panelCountAuto} autoLabel={t(lang, "comp.panels.auto")}
             onAuto={() => onChange({ ...selection, panelCount: null })} onChange={(n) => onChange({ ...selection, panelCount: n })} />
         )}
-        {slot.key === "building" && !locked && (
+        {slot.key === "building" && !locked && !embedded && (
           <Stepper label={t(lang, "comp.floors")} value={result.floors} min={0} max={10}
             format={(n) => (n === 0 ? t(lang, "comp.ground") : t(lang, "comp.floorsLabel", { n }))} hint={t(lang, "comp.cableM", { m: result.cableM })}
             onChange={(n) => onChange({ ...selection, floors: n })} />
@@ -110,7 +110,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
           </div>
         )}
 
-        {slot.kind === "PANEL" && !slotLocked && <PanelStructureHint result={result} selection={selection} data={data} lang={lang} bd={bd} />}
+        {slot.kind === "PANEL" && !slotLocked && !embedded && <PanelStructureHint result={result} selection={selection} data={data} lang={lang} bd={bd} />}
         {result.structure && current && result.structure.optionKey === current.key && (
           <StructureBox result={result} selection={selection} data={data} lang={lang} bd={bd} locked={slotLocked} onChange={onChange} />
         )}
@@ -118,7 +118,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
         {slot.kind === "INVERTER" && !slotLocked && (
           <InverterBrands data={data} selection={selection} result={result} lang={lang} bd={bd} onChange={onChange} />
         )}
-        {slot.key === "structure" && current && <HeightNote option={current} tiers={result.structure?.tiers ?? null} lang={lang} bd={bd} space={spaceText ?? null} />}
+        {slot.key === "structure" && current && !embedded && <HeightNote option={current} tiers={result.structure?.tiers ?? null} lang={lang} bd={bd} space={spaceText ?? null} />}
 
         {/* options (inverter: the sizes of the chosen brand, in manual mode only) */}
         {opts.length > 1 && (slot.kind !== "INVERTER" || manualInverter || slotLocked) && (
@@ -136,7 +136,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
                 </div>
               </div>
             )}
-            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "comp.options")}</div>
+            {!embedded && <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "comp.options")}</div>}
             <ul className="space-y-2">
               {visible.map((o) => {
                 const sel = result.choices[slotKey] === o.key;
@@ -173,10 +173,10 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
           </section>
         )}
 
-        {slot.key === "la" && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} locked={locked} onChange={onChange} />}
+        {slot.key === "la" && !embedded && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} locked={locked} onChange={onChange} />}
 
         {/* How is this price calculated? */}
-        {line && line.parts.length > 0 && (
+        {line && line.parts.length > 0 && !embedded && (
           <section className="rounded-2xl ring-1 ring-slate-200">
             <button type="button" onClick={() => setHow((h) => !h)} aria-expanded={how} className="flex w-full items-center justify-between px-3.5 py-3 text-sm font-semibold text-ink">
               {t(lang, "comp.how")}<span className="text-muted">{how ? "−" : "+"}</span>
