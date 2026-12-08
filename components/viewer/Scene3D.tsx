@@ -9,6 +9,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { DesignStage, type SunResult } from "@/lib/scene/stage";
 import type { Panel } from "@/lib/scene/panels";
+import { SatelliteGround } from "@/components/scene/SatelliteGround";
 
 export interface StageOpts {
   lat: number;
@@ -55,11 +56,13 @@ export interface Scene3DProps {
   /** Numbered comment pins on the model. */
   pins?: Pin[];
   onPinClick?: (id: string) => void;
+  /** Satellite photo on the ground (designs made in the Design Studio: origin = the site's lat/lng). */
+  ground?: { tileUrl: string } | null;
 }
 
 export interface Pin { id: string; n: number; point: Vec3; resolved: boolean; active: boolean }
 
-function StageNode({ url, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick }: Scene3DProps) {
+function StageNode({ url, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick, ground }: Scene3DProps) {
   const gltf = useLoader(GLTFLoader, url, (loader) => {
     const draco = new DRACOLoader();
     draco.setDecoderPath("/draco/");
@@ -182,7 +185,12 @@ function StageNode({ url, opts, panels, date, highlight, onSun, onReady, onHeadi
     if (hit) onPick(hit.point.toArray() as Vec3);
   };
 
-  return <primitive object={stage.group} onClick={onPick ? pick : undefined} />;
+  return (
+    <>
+      <primitive object={stage.group} onClick={onPick ? pick : undefined} />
+      {ground && <SatelliteGround lat={opts.lat} lng={opts.lng} tileUrl={ground.tileUrl} y={stage.groundY} northOffsetDeg={opts.northOffsetDeg} plain={false} />}
+    </>
+  );
 }
 
 const fmt = (m: number) => (m < 10 ? m.toFixed(2) : m.toFixed(1));

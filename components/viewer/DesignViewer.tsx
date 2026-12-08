@@ -53,6 +53,8 @@ export interface DesignViewerProps {
   heightMarks?: { a: Vec3; b: Vec3; label: string }[] | null;
   /** Bill savings from the saved tariff and consumption. */
   savings?: { inputs: FinanceInputs; result: FinanceResult } | null;
+  /** Satellite photo under the model (designs made in the Design Studio). */
+  satellite?: { tileUrl: string } | null;
 }
 
 type Tab = "sun" | "energy" | "savings" | "comments" | "summary" | "details" | "electrical";
@@ -211,6 +213,7 @@ export function DesignViewer(p: DesignViewerProps) {
               date={date}
               highlight={highlight}
               onSun={setSun}
+              ground={p.satellite ?? null}
               onReady={(i) => { setPanelCount(i.panelCount); setNormals(i.normals); setWeights(i.weights); }}
               onHeading={onHeading}
               onApi={setApi}

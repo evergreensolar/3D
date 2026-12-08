@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { mapTiles } from "@/lib/map";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
@@ -149,6 +150,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               electrical={electricalView(p, ready, addressCustomer(p))}
               savings={savings}
               heightMarks={(ready.layout as unknown as Layout | null)?.heightMarks ?? null}
+              satellite={ready.designJson ? { tileUrl: mapTiles().tileUrl } : null}
               reportUrl={`/api/team/versions/${ready.id}/report`}
             />
           ) : (

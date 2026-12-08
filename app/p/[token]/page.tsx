@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { mapTiles } from "@/lib/map";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { isConfigured } from "@/lib/config";
@@ -85,6 +86,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             modelUrl, panelsUrl,
             annotations: version.annotations as unknown as Measure[] | null,
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
+            satellite: version.designJson ? { tileUrl: mapTiles().tileUrl } : null,
             summary: version.shadingSummary as unknown as ShadingSummary | null,
             energy: version.energyEstimate as unknown as EnergyEstimate | null,
             kwp: project.systemSizeKw,

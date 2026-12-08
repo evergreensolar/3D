@@ -13,7 +13,7 @@ import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
-import { maxImageryZoom } from "@/lib/design/imagery";
+import { SatelliteGround } from "@/components/scene/SatelliteGround";
 
 // ---------------------------------------------------------------- library models (loaded once per page)
 
@@ -27,64 +27,6 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>)
   const out: LibraryModels = {};
   await Promise.all(ids.map(async (id) => { out[id] = { meta: metas[id], object: await loadTemplate(metas[id]) }; }));
   return out;
-}
-
-// ---------------------------------------------------------------- satellite ground
-
-const R = 6378137;
-const mercator = (lat: number, lng: number, z: number) => {
-  const n = 256 * 2 ** z, s = Math.sin((lat * Math.PI) / 180);
-  return { x: ((lng + 180) / 360) * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
-};
-const metersPerPixel = (lat: number, z: number) => (2 * Math.PI * R * Math.cos((lat * Math.PI) / 180)) / (256 * 2 ** z);
-
-/** Tiles of one zoom level covering ±half metres around the site (design origin = site lat/lng; +x east, +z south). */
-export function groundTiles(lat: number, lng: number, zoom: number, half: number, tileUrl: string) {
-  const mpp = metersPerPixel(lat, zoom), o = mercator(lat, lng, zoom), size = 256 * mpp;
-  const out: { key: string; url: string; x: number; z: number; size: number }[] = [];
-  for (let tx = Math.floor((o.x - half / mpp) / 256); tx <= Math.floor((o.x + half / mpp) / 256); tx++) {
-    for (let ty = Math.floor((o.y - half / mpp) / 256); ty <= Math.floor((o.y + half / mpp) / 256); ty++) {
-      out.push({ key: `${zoom}/${tx}/${ty}`, url: tileUrl.replace("{z}", String(zoom)).replace("{x}", String(tx)).replace("{y}", String(ty)), x: (tx * 256 - o.x) * mpp, z: (ty * 256 - o.y) * mpp, size });
-    }
-  }
-  return out;
-}
-
-function Tile({ url, x, z, size, y, opacity }: { url: string; x: number; z: number; size: number; y: number; opacity: number }) {
-  const [tex, setTex] = useState<THREE.Texture | null>(null);
-  useEffect(() => {
-    let live = true;
-    const l = new THREE.TextureLoader();
-    l.setCrossOrigin("anonymous");
-    l.load(url, (t) => { if (!live) { t.dispose(); return; } t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; setTex(t); }, undefined, () => { /* no imagery: plain ground stays */ });
-    return () => { live = false; };
-  }, [url]);
-  useEffect(() => () => tex?.dispose(), [tex]);
-  if (!tex) return null;
-  return (
-    <mesh rotation-x={-Math.PI / 2} position={[x + size / 2, y, z + size / 2]} receiveShadow>
-      <planeGeometry args={[size + 0.02, size + 0.02]} />
-      <meshStandardMaterial map={tex} roughness={1} metalness={0} transparent={opacity < 1} opacity={opacity} depthWrite={opacity >= 1} />
-    </mesh>
-  );
-}
-
-function SatelliteGround({ lat, lng, tileUrl, opacity }: { lat: number; lng: number; tileUrl: string; opacity: number }) {
-  // a sharp inner area (zoom 19 ≈ 0.3 m per pixel) on a wider, coarser surround
-  const [maxZ, setMaxZ] = useState<number | null>(null);
-  useEffect(() => { let on = true; maxImageryZoom(tileUrl, lat, lng).then((z) => on && setMaxZ(z)); return () => { on = false; }; }, [tileUrl, lat, lng]);
-  const inner = useMemo(() => (maxZ ? groundTiles(lat, lng, maxZ, maxZ >= 19 ? 110 : 180, tileUrl) : []), [lat, lng, tileUrl, maxZ]);
-  const outer = useMemo(() => (maxZ ? groundTiles(lat, lng, Math.min(16, maxZ - 1), 800, tileUrl) : []), [lat, lng, tileUrl, maxZ]);
-  return (
-    <group>
-      <mesh rotation-x={-Math.PI / 2} position={[0, -0.06, 0]} receiveShadow>
-        <circleGeometry args={[1600, 48]} />
-        <meshStandardMaterial color="#b9b5a6" />
-      </mesh>
-      {opacity > 0 && outer.map((t) => <Tile key={t.key} url={t.url} x={t.x} z={t.z} size={t.size} y={-0.04} opacity={opacity} />)}
-      {opacity > 0 && inner.map((t) => <Tile key={t.key} url={t.url} x={t.x} z={t.z} size={t.size} y={-0.02} opacity={opacity} />)}
-    </group>
-  );
 }
 
 // ---------------------------------------------------------------- the 3D view
