@@ -1,0 +1,74 @@
+// Models for the configurator's 3D scene that admins upload (today: "person", the 5′10″ human walking under the
+// structure). GET is public (a model only, no quote data); POST / DELETE are for price editors, same origin.
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { storage } from "@/lib/storage";
+import { canEditPrices, getSettings } from "@/modules/configurator-quote/server/settings";
+import { fail, handleError, json, requireModuleUser } from "@/modules/configurator-quote/server/http";
+
+export const runtime = "nodejs";
+
+const NAMES = ["person"] as const;
+const q = z.object({ name: z.enum(NAMES) });
+const MAX = 25 * 1024 * 1024;
+const GLB_MAGIC = 0x46546c67; // "glTF"
+
+async function entry(name: string) {
+  return db.configuratorRule.findUnique({ where: { type_key: { type: "SCENE_MODEL", key: name } } });
+}
+
+export async function GET(req: Request) {
+  const p = q.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!p.success) return fail(400, "Unknown model");
+  const r = await entry(p.data.name);
+  const f = r?.active ? (r.data as { key?: string }) : null;
+  if (!f?.key) return fail(404, "No model uploaded");
+  try {
+    const body = await storage().get(f.key);
+    return new Response(new Uint8Array(body), { headers: { "content-type": "model/gltf-binary", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff" } });
+  } catch (e) { return handleError(e); }
+}
+
+async function editor(req: Request) {
+  const u = await requireModuleUser(req);
+  if (u instanceof Response) return u;
+  const origin = req.headers.get("origin");
+  if (origin && origin !== new URL(req.url).origin) return fail(403, "Cross-site request refused");
+  if (!canEditPrices(await getSettings(), u.role)) return fail(403, "Only price editors can change scene models");
+  return u;
+}
+
+export async function POST(req: Request) {
+  const u = await editor(req);
+  if (u instanceof Response) return u;
+  const p = q.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!p.success) return fail(400, "Unknown model");
+  if (Number(req.headers.get("content-length") ?? 0) > MAX) return fail(413, "File too large (max 25 MB)");
+  try {
+    const body = Buffer.from(await req.arrayBuffer());
+    if (body.length < 12 || body.length > MAX || body.readUInt32LE(0) !== GLB_MAGIC) return fail(400, "Upload a .glb file");
+    const key = `configurator/scene/${p.data.name}/${Date.now()}.glb`;
+    await storage().put(key, body, { contentType: "model/gltf-binary", downloadName: `${p.data.name}.glb` });
+    const old = await entry(p.data.name);
+    const data = { key, name: `${p.data.name}.glb`, size: body.length, uploadedAt: new Date().toISOString() } as Prisma.InputJsonValue;
+    await db.configuratorRule.upsert({ where: { type_key: { type: "SCENE_MODEL", key: p.data.name } }, create: { type: "SCENE_MODEL", key: p.data.name, sort: 0, data }, update: { data, active: true } });
+    const oldKey = (old?.data as { key?: string } | null)?.key;
+    if (oldKey) await storage().delete(oldKey).catch(() => {});
+    return json({ ok: true });
+  } catch (e) { return handleError(e); }
+}
+
+export async function DELETE(req: Request) {
+  const u = await editor(req);
+  if (u instanceof Response) return u;
+  const p = q.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!p.success) return fail(400, "Unknown model");
+  const r = await entry(p.data.name);
+  if (r) {
+    await db.configuratorRule.delete({ where: { id: r.id } });
+    const k = (r.data as { key?: string }).key;
+    if (k) await storage().delete(k).catch(() => {});
+  }
+  return json({ ok: true });
+}

@@ -279,9 +279,10 @@ export function layoutScene(i: LayoutInput): SceneLayout {
         [w / 2 - 0.12, floorY, cz], [w / 2 - 0.12, h + parapetH + 0.06, cz], [w / 2 + 0.12, h + parapetH + 0.06, cz],
         [side + 0.06, h + parapetH - 0.1, cz], [side + 0.06, dcdb[1] + 0.25, cz], [dcdb[0], dcdb[1] + 0.21, dcdb[2]],
       ];
-  const laBase: Vec3 = [-w / 2 + 0.4, roofY, -d / 2 + 0.4];
-  // pits: 1 = DC side (DCDB, panel frames), 2 = AC side (ACDB, inverter), 3 = lightning arrester (its own pit)
-  const earthPits: Vec3[] = [[side + 1.2, 0, -1.4], [side + 1.2, 0, 1.6], [-w / 2 - 1.2, 0, laBase[2]]];
+  // LA on the east-north corner of the roof, so all three earth runs come down the same (east) wall
+  const laBase: Vec3 = [w / 2 - 0.45, roofY, -d / 2 + 0.45];
+  // pits beside the east wall: 1 = DC side (DCDB, panel frames), 2 = AC side (ACDB, inverter), 3 = lightning arrester
+  const earthPits: Vec3[] = [[side + 1.1, 0, dcdb[2] - 1.0], [side + 1.1, 0, acdb[2] + 0.8], [side + 1.1, 0, laBase[2]]];
   const laExt = Math.max(0, i.laExtensionM ?? 0);
   const laH = 3 + laExt;
 
@@ -290,9 +291,10 @@ export function layoutScene(i: LayoutInput): SceneLayout {
     return { target, camera: [target[0] + (dir[0] / len) * dist, target[1] + (dir[1] / len) * dist, target[2] + (dir[2] / len) * dist], tag: [target[0], target[1] + 0.6, target[2]] };
   };
   const arrayCenter: Vec3 = [0, roofY + midH, table ? table.zc : 0];
-  // Structure: a low, side-on view at the east end, so the clear height and the person read at a glance.
+  // Structure: a wide three-quarter view from the front-east, a little above the roof, so the whole frame, its
+  // height above the roof and the person walking under / beside it read at once.
   const structView: Anchor = table
-    ? { ...look([arrayW * 0.18, roofY + Math.max(1.1, midH * 0.75), table.zc], Math.max(6.5, arrayW * 0.55 + 4), [1, 0.18, 0.75]), tag: [-arrayW / 2 - 0.3, roofY + midH + 0.9, table.zc] }
+    ? { ...look([0, roofY + Math.max(0.9, midH * 0.6), table.zc], Math.max(10, arrayW * 0.85 + arrayDepth + 6), [0.85, 0.42, 1.25]), tag: [-arrayW / 2 - 0.3, roofY + midH + 0.9, table.zc] }
     : { ...look([x0, roofY + midH / 2, z0], 4.5, [1, 0.3, 1]), tag: [x0 - 0.6, roofY + midH + 0.3, z0 + 0.8] };
   const anchors: Record<string, Anchor> = {
     panels: look(arrayCenter, Math.max(7, w * 0.8), [0.3, 1, 1]),
@@ -303,13 +305,13 @@ export function layoutScene(i: LayoutInput): SceneLayout {
     // from outside and above the east wall: the conduit crossing the parapet and running down to the DCDB
     dc_cable: { ...look([w / 2, h - 0.4, cz], Math.max(6.5, h * 0.85), [1, 0.75, 0.55]), tag: [side + 0.2, h * 0.6, cz] },
     ac_cable: { ...look(meter, 4, [0.2, 0.3, 1]), tag: [meter[0] + 0.8, meter[1] + 0.8, meter[2]] },
-    earthing: look(earthPits[1], 4, [1, 0.6, 0.6]),
-    la: { ...look([laBase[0], laBase[1] + laH / 2, laBase[2]], 4 + laH * 0.6, [-0.6, 0.4, -1]), tag: [laBase[0], laBase[1] + laH + 0.3, laBase[2]] },
+    // the east wall from outside: three pits, the runs up the wall to the DCDB, ACDB and (over the parapet) the LA
+    earthing: { ...look([side, Math.min(h * 0.45, 2.6), (earthPits[2][2] + earthPits[1][2]) / 2], Math.max(10, d * 1.25 + 3), [1, 0.42, 0.3]), tag: [side + 0.6, 1.0, earthPits[0][2]] },
+    la: { ...look([laBase[0], laBase[1] + laH / 2, laBase[2]], 4 + laH * 0.6, [0.8, 0.4, -0.9]), tag: [laBase[0], laBase[1] + laH + 0.3, laBase[2]] },
     building: { ...look([-w / 2, h / 2, d / 2], Math.max(10, h * 1.4), [-1, 0.3, 1]), tag: [-w / 2 - 0.2, h * 0.7, d / 2] },
     hardware: { ...look([x0 + 0.5, roofY + 0.2, z0 + 0.6], 3, [1, 0.6, 1]), tag: [x0 + 1.4, roofY + 0.4, z0 + 1.4] },
     net_meter: look(meter, 3.5, [0, 0.3, 1]),
   };
-  void arrayDepth;
   const size = Math.max(w, d, h);
   return {
     house: { w, d, h, floorH, storeys, parapet: sloped ? 0 : 0.9, sloped, roof },

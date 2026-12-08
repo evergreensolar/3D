@@ -38,6 +38,8 @@ export interface FullCatalog {
   recommendRules: RecommendRule[];
   brands: Brand[];
   settings: CqSettings;
+  /** Scene models uploaded by admins (e.g. "person" → its .glb file in storage). */
+  sceneModels: Record<string, { key: string; name: string; uploadedAt?: string }>;
 }
 
 /** The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot). */
@@ -59,6 +61,7 @@ export async function loadCatalog(): Promise<FullCatalog> {
     questions: rules.filter((r) => r.type === "QUESTION").map((r) => ({ ...(r.data as unknown as Question), key: r.key, sort: r.sort })),
     recommendRules: rules.filter((r) => r.type === "RECOMMEND").map((r) => ({ ...(r.data as unknown as RecommendRule), key: r.key })),
     brands: brands.map((b) => ({ key: b.key, name: b.name, logoUrl: b.logoUrl, authorisedPartner: b.authorisedPartner })),
+    sceneModels: Object.fromEntries(rules.filter((r) => r.type === "SCENE_MODEL").map((r) => [r.key, r.data as { key: string; name: string; uploadedAt?: string }])),
   };
 }
 

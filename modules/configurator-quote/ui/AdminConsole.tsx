@@ -297,6 +297,32 @@ function IncludedEditor({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | 
   );
 }
 
+/** The person walking under the structure in 3D: upload a realistic human (.glb, standing ~1.78 m; a "walk"
+ *  animation in the file is played). Without one, the drawn person is used. */
+function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
+  const [has, setHas] = useState<boolean | null>(null);
+  useEffect(() => { fetch("/api/cq/scene-model?name=person", { method: "HEAD" }).then((r) => setHas(r.ok)).catch(() => setHas(false)); }, []);
+  const up = async (f: File) => {
+    const r = await fetch("/api/cq/scene-model?name=person", { method: "POST", body: f });
+    const j = await r.json().catch(() => ({}));
+    onMsg(r.ok ? { ok: true, text: "Person model uploaded — it walks in the 3D view now" } : { ok: false, text: j.error ?? "Upload failed" });
+    if (r.ok) setHas(true);
+  };
+  const del = async () => {
+    if (!confirm("Remove the uploaded person? The drawn person is shown instead.")) return;
+    const r = await fetch("/api/cq/scene-model?name=person", { method: "DELETE" });
+    if (r.ok) { setHas(false); onMsg({ ok: true, text: "Removed" }); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-sm">
+      <span className="font-semibold text-ink">3D person (scale figure):</span>
+      <span className="text-muted">{has ? "your uploaded model" : "the drawn person"} · upload a realistic human as .glb (1.78 m tall; a walk animation in the file is used)</span>
+      <label className="btn cursor-pointer bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200">Upload .glb<input type="file" accept=".glb,model/gltf-binary" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(f); e.target.value = ""; }} /></label>
+      {has && <button type="button" className="text-xs text-alert-600 underline" onClick={() => void del()}>Remove</button>}
+    </div>
+  );
+}
+
 function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
   const [rows, setRows] = useState<DesignRow[]>([]);
   const [edit, setEdit] = useState<Record<string, Partial<DesignRow["data"]>>>({});
@@ -336,6 +362,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
         to each band; sales staff can download them from the quote. Two designs may share a band (single tier vs 2 tiers): the lower <i>sort</i> is the default
         and the customer can switch.
       </p>
+      <PersonModel onMsg={onMsg} />
       <div className="flex gap-2">
         <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setJson(JSON.stringify(NEW_DESIGN(), null, 2))}>+ Add design</button>
       </div>

@@ -8,6 +8,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, Lightformer, Line, OrbitControls, PerformanceMonitor, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { SkeletonUtils } from "three-stdlib";
 import { buildTable, PERSON_H, type Joint, type Member, type PanelBox, type SceneLayout, type SheetRoof, type TableSpec, type Vec3 } from "./layout";
 
 export interface SceneTag { slotKey: string; label: string; badge?: string; tone?: "included" | "upgrade" | "save" | "locked" }
@@ -414,57 +415,140 @@ function Table({ spec, focus, blink, url, heightLabel, lengthLabel, hi, replay }
 }
 
 /** A 5′10″ (1.78 m) person walking back and forth: under a high-rise, beside a low-rise. */
-function Walker({ from, to, label }: { from: Vec3; to: Vec3; label?: string }) {
-  const body = useRef<THREE.Group>(null);
-  const legL = useRef<THREE.Group>(null), legR = useRef<THREE.Group>(null), armL = useRef<THREE.Group>(null), armR = useRef<THREE.Group>(null);
+/** Walk path: there and back along a line at ~0.85 m/s; returns position, heading and gait phase. */
+function useWalk(from: Vec3, to: Vec3) {
   const a = useMemo(() => new THREE.Vector3(...from), [from]);
   const b = useMemo(() => new THREE.Vector3(...to), [to]);
-  const len = a.distanceTo(b);
+  return (t: number, body: THREE.Object3D) => {
+    const len = a.distanceTo(b), speed = 0.85;
+    const u = len > 0 ? (t * speed) % (2 * len) : 0;
+    const fwd = u < len;
+    body.position.lerpVectors(a, b, fwd ? u / len : 2 - u / len);
+    body.rotation.y = Math.atan2(b.x - a.x, b.z - a.z) + (fwd ? 0 : Math.PI);
+    return t * speed * 4.2; // gait phase (rad)
+  };
+}
+
+/** An uploaded human (.glb): scaled to 1.78 m, standing on the roof, its walk clip played if it has one. */
+function PersonGlb({ url, from, to }: { url: string; from: Vec3; to: Vec3 }) {
+  const gltf = useGLTF(url);
+  const body = useRef<THREE.Group>(null);
+  const walk = useWalk(from, to);
+  const { obj, mixer } = useMemo(() => {
+    const o = SkeletonUtils.clone(gltf.scene);
+    const box = new THREE.Box3().setFromObject(o);
+    const size = box.getSize(new THREE.Vector3());
+    o.scale.setScalar(PERSON_H / (size.y || 1));
+    const b2 = new THREE.Box3().setFromObject(o);
+    const c = b2.getCenter(new THREE.Vector3());
+    o.position.set(-c.x, -b2.min.y, -c.z);
+    o.traverse((m) => { if ((m as THREE.Mesh).isMesh) { m.castShadow = true; (m as THREE.Mesh).frustumCulled = false; } });
+    const mx = new THREE.AnimationMixer(o);
+    const clip = gltf.animations.find((k) => /walk/i.test(k.name)) ?? gltf.animations[0];
+    if (clip) mx.clipAction(clip).play();
+    return { obj: o, mixer: mx };
+  }, [gltf]);
+  useFrame(({ clock }, dt) => { mixer.update(dt); if (body.current) walk(clock.elapsedTime, body.current); });
+  return <group ref={body}><primitive object={obj} /></group>;
+}
+
+/**
+ * The drawn 5′10″ person: proportioned body (pelvis, tapered torso, shoulders), thighs and shins with knees that
+ * bend in the stride, upper arms and forearms with elbows, hands, a face with nose and ears, hair, shirt and trousers.
+ */
+function Walker({ from, to, label, url }: { from: Vec3; to: Vec3; label?: string; url?: string }) {
+  const H = PERSON_H;
+  const lab = label ? (
+    <Html position={[0, H + 0.25, 0]} center zIndexRange={[15, 0]}>
+      <span className="pointer-events-none whitespace-nowrap rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-ink shadow">{label}</span>
+    </Html>
+  ) : null;
+  const drawn = <DrawnPerson from={from} to={to}>{lab}</DrawnPerson>;
+  if (!url) return drawn;
+  return (
+    <Fallback fallback={drawn}>
+      <Suspense fallback={drawn}><PersonGlb url={url} from={from} to={to} /><LabelFollower from={from} to={to}>{lab}</LabelFollower></Suspense>
+    </Fallback>
+  );
+}
+function LabelFollower({ from, to, children }: { from: Vec3; to: Vec3; children: ReactNode }) {
+  const g = useRef<THREE.Group>(null);
+  const walk = useWalk(from, to);
+  useFrame(({ clock }) => { if (g.current) walk(clock.elapsedTime, g.current); });
+  return <group ref={g}>{children}</group>;
+}
+
+function DrawnPerson({ from, to, children }: { from: Vec3; to: Vec3; children?: ReactNode }) {
+  const body = useRef<THREE.Group>(null), hips = useRef<THREE.Group>(null);
+  const thigh = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)], shin = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)];
+  const upper = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)], fore = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)];
+  const walk = useWalk(from, to);
+  const H = PERSON_H;
+  const hip = H * 0.52, knee = H * 0.285, shoulder = H * 0.815;
+  const thighL = hip - knee, shinL = knee - 0.07, upperL = 0.3, foreL = 0.27;
   useFrame(({ clock }) => {
     if (!body.current) return;
-    const speed = 0.85; // m/s
-    const t = len > 0 ? (clock.elapsedTime * speed) % (2 * len) : 0;
-    const fwd = t < len;
-    const s = fwd ? t / len : 2 - t / len;
-    body.current.position.lerpVectors(a, b, s);
-    body.current.rotation.y = Math.atan2(b.x - a.x, b.z - a.z) + (fwd ? 0 : Math.PI);
-    const ph = clock.elapsedTime * speed * 4.2;
-    const sw = Math.sin(ph) * 0.45;
-    body.current.position.y = a.y + Math.abs(Math.cos(ph)) * 0.025;
-    if (legL.current) legL.current.rotation.x = sw;
-    if (legR.current) legR.current.rotation.x = -sw;
-    if (armL.current) armL.current.rotation.x = -sw * 0.8;
-    if (armR.current) armR.current.rotation.x = sw * 0.8;
+    const ph = walk(clock.elapsedTime, body.current);
+    for (let i = 0; i < 2; i++) {
+      const p = ph + i * Math.PI;
+      const sw = Math.sin(p);
+      const th = thigh[i].current, sh = shin[i].current, up = upper[i].current, fo = fore[i].current;
+      if (th) th.rotation.x = -sw * 0.42;
+      if (sh) sh.rotation.x = Math.max(0, Math.cos(p + 0.6)) * 0.75; // knee bends on the swing
+      if (up) up.rotation.x = sw * 0.38;
+      if (fo) fo.rotation.x = -0.25 - Math.max(0, sw) * 0.35; // elbows a little bent
+    }
+    body.current.position.y = from[1] + Math.abs(Math.cos(ph)) * 0.022;
+    if (hips.current) hips.current.rotation.y = Math.sin(ph) * 0.08;
   });
-  const H = PERSON_H; // proportions of a 1.78 m adult
-  const skin = "#b9805c", shirt = "#3f6fa3", trousers = "#2b313c", shoe = "#1f2329", hair = "#22170f";
-  const hip = H * 0.53, shoulder = H * 0.82;
+  const skin = "#a8714f", shirt = "#e9edf2", shirtShade = "#c9d1da", trousers = "#3a4250", shoe = "#2a211b", hair = "#1b130d", belt = "#3b2a1e";
+  const torso = useMemo(() => {
+    // tapered torso from the waist (y=0) to the shoulders, slightly flattened front–back
+    const pts = [[0.145, 0], [0.155, 0.08], [0.15, 0.16], [0.165, 0.26], [0.18, 0.33], [0.175, shoulder - hip - 0.05], [0.12, shoulder - hip + 0.01], [0.05, shoulder - hip + 0.03]]
+      .map(([r, y]) => new THREE.Vector2(r, y));
+    const g = new THREE.LatheGeometry(pts, 20);
+    g.scale(1, 1, 0.68);
+    return g;
+  }, [hip, shoulder]);
   return (
     <group ref={body} position={from}>
-      {/* legs (pivot at the hip) */}
-      {[[legL, -0.1], [legR, 0.1]].map(([ref, x], i) => (
-        <group key={i} ref={ref as React.RefObject<THREE.Group>} position={[x as number, hip, 0]}>
-          <mesh position={[0, -hip / 2 + 0.05, 0]} castShadow><capsuleGeometry args={[0.068, hip - 0.2, 4, 10]} /><meshStandardMaterial color={trousers} roughness={0.85} /></mesh>
-          <mesh position={[0, -hip + 0.045, 0.05]} castShadow><boxGeometry args={[0.11, 0.08, 0.27]} /><meshStandardMaterial color={shoe} roughness={0.6} /></mesh>
+      {/* pelvis and legs */}
+      <group ref={hips} position={[0, hip, 0]}>
+        <mesh castShadow scale={[1, 0.75, 0.7]}><sphereGeometry args={[0.16, 18, 12]} /><meshStandardMaterial color={trousers} roughness={0.9} /></mesh>
+        <mesh position={[0, 0.06, 0]} scale={[1, 1, 0.7]}><cylinderGeometry args={[0.152, 0.152, 0.04, 20]} /><meshStandardMaterial color={belt} roughness={0.5} /></mesh>
+        {[-1, 1].map((sd, i) => (
+          <group key={i} ref={thigh[i]} position={[sd * 0.09, -0.02, 0]}>
+            <mesh position={[0, -thighL / 2, 0]} castShadow><capsuleGeometry args={[0.068, thighL - 0.1, 6, 12]} /><meshStandardMaterial color={trousers} roughness={0.9} /></mesh>
+            <group ref={shin[i]} position={[0, -thighL, 0]}>
+              <mesh position={[0, -shinL / 2, 0]} castShadow><capsuleGeometry args={[0.052, shinL - 0.08, 6, 12]} /><meshStandardMaterial color={trousers} roughness={0.9} /></mesh>
+              <mesh position={[0, -shinL - 0.02, 0.045]} castShadow scale={[1, 0.65, 1]}><capsuleGeometry args={[0.048, 0.16, 6, 10]} /><meshStandardMaterial color={shoe} roughness={0.55} /></mesh>
+            </group>
+          </group>
+        ))}
+      </group>
+      {/* torso (shirt), collar, neck, head */}
+      <mesh position={[0, hip + 0.05, 0]} geometry={torso} castShadow><meshStandardMaterial color={shirt} roughness={0.85} /></mesh>
+      <mesh position={[0, shoulder + 0.0, 0.0]} scale={[1, 1, 0.8]}><torusGeometry args={[0.058, 0.014, 6, 16]} /><meshStandardMaterial color={shirtShade} roughness={0.8} /></mesh>
+      <mesh position={[0, shoulder + 0.05, 0]}><cylinderGeometry args={[0.047, 0.052, 0.11, 12]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
+      <group position={[0, H - 0.12, 0.005]}>
+        <mesh castShadow scale={[0.92, 1.12, 1]}><sphereGeometry args={[0.1, 24, 18]} /><meshStandardMaterial color={skin} roughness={0.6} /></mesh>
+        <mesh position={[0, 0.03, -0.012]} scale={[0.96, 1.0, 1.04]}><sphereGeometry args={[0.104, 24, 18, 0, Math.PI * 2, 0, Math.PI / 2.05]} /><meshStandardMaterial color={hair} roughness={0.95} /></mesh>
+        <mesh position={[0, -0.005, 0.1]} rotation={[Math.PI / 2, 0, 0]}><coneGeometry args={[0.014, 0.035, 8]} /><meshStandardMaterial color={skin} roughness={0.6} /></mesh>
+        {[-1, 1].map((sd) => <mesh key={sd} position={[sd * 0.093, 0, 0]} scale={[0.4, 1, 0.7]}><sphereGeometry args={[0.025, 10, 8]} /><meshStandardMaterial color={skin} /></mesh>)}
+        {[-1, 1].map((sd) => <mesh key={`e${sd}`} position={[sd * 0.034, 0.02, 0.088]}><sphereGeometry args={[0.009, 8, 6]} /><meshStandardMaterial color="#1f1712" /></mesh>)}
+      </group>
+      {/* arms: shoulder → elbow → wrist, hands */}
+      {[-1, 1].map((sd, i) => (
+        <group key={i} ref={upper[i]} position={[sd * 0.2, shoulder - 0.03, 0]}>
+          <mesh castShadow><sphereGeometry args={[0.058, 12, 10]} /><meshStandardMaterial color={shirt} roughness={0.85} /></mesh>
+          <mesh position={[sd * 0.01, -upperL / 2, 0]} castShadow><capsuleGeometry args={[0.046, upperL - 0.08, 6, 10]} /><meshStandardMaterial color={shirt} roughness={0.85} /></mesh>
+          <group ref={fore[i]} position={[sd * 0.012, -upperL, 0]}>
+            <mesh position={[0, -foreL / 2, 0]} castShadow><capsuleGeometry args={[0.036, foreL - 0.07, 6, 10]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
+            <mesh position={[0, -foreL - 0.03, 0.005]} scale={[0.55, 1, 0.85]} castShadow><sphereGeometry args={[0.05, 12, 10]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
+          </group>
         </group>
       ))}
-      {/* torso, neck, head */}
-      <mesh position={[0, (hip + shoulder) / 2 + 0.02, 0]} castShadow><capsuleGeometry args={[0.17, shoulder - hip - 0.2, 4, 12]} /><meshStandardMaterial color={shirt} roughness={0.8} /></mesh>
-      <mesh position={[0, shoulder + 0.05, 0]}><cylinderGeometry args={[0.05, 0.055, 0.1, 10]} /><meshStandardMaterial color={skin} roughness={0.7} /></mesh>
-      <mesh position={[0, H - 0.115, 0]} castShadow><sphereGeometry args={[0.105, 20, 16]} /><meshStandardMaterial color={skin} roughness={0.65} /></mesh>
-      <mesh position={[0, H - 0.085, -0.015]}><sphereGeometry args={[0.108, 20, 16, 0, Math.PI * 2, 0, Math.PI / 2.1]} /><meshStandardMaterial color={hair} roughness={0.9} /></mesh>
-      {/* arms (pivot at the shoulder) */}
-      {[[armL, -0.23], [armR, 0.23]].map(([ref, x], i) => (
-        <group key={i} ref={ref as React.RefObject<THREE.Group>} position={[x as number, shoulder - 0.02, 0]}>
-          <mesh position={[0, -0.3, 0]} castShadow><capsuleGeometry args={[0.048, 0.5, 4, 8]} /><meshStandardMaterial color={shirt} roughness={0.8} /></mesh>
-          <mesh position={[0, -0.62, 0]}><sphereGeometry args={[0.045, 10, 8]} /><meshStandardMaterial color={skin} /></mesh>
-        </group>
-      ))}
-      {label && (
-        <Html position={[0, H + 0.25, 0]} center zIndexRange={[15, 0]}>
-          <span className="pointer-events-none whitespace-nowrap rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-ink shadow">{label}</span>
-        </Html>
-      )}
+      {children}
     </group>
   );
 }
@@ -487,14 +571,14 @@ function StructureGlb({ url, at }: { url: string; at: Vec3 }) {
   return <primitive object={obj} position={at} />;
 }
 
-function Structure({ l, focus, blink, url, structureUrl, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number; structureUrl?: string }) {
+function Structure({ l, focus, blink, url, structureUrl, personUrl, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; personUrl?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number; structureUrl?: string }) {
   const procedural = l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : null;
   return (
     <group>
       {structureUrl && l.table ? (
         <Fallback fallback={procedural}><Suspense fallback={procedural}><StructureGlb url={structureUrl} at={[0, l.table.roofY, l.table.zc]} /></Suspense></Fallback>
       ) : l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : <Panels list={l.panels} focus={focus} blink={blink} url={url} />}
-      {l.person && <Walker from={l.person.from} to={l.person.to} label={personLabel} />}
+      {l.person && <Walker from={l.person.from} to={l.person.to} label={personLabel} url={personUrl} />}
       {l.walkways.map((wk, i) => (
         <mesh key={`w${i}`} position={wk.pos} receiveShadow><boxGeometry args={wk.size} /><Glow slot="walkway" focus={focus} blink={blink} color="#a8b0b9" metalness={0.6} roughness={0.5} /></mesh>
       ))}
@@ -530,22 +614,61 @@ function Clamps({ points, r }: { points: Vec3[]; r: number }) {
   return <>{at.map((p, i) => <mesh key={i} position={p}><sphereGeometry args={[r * 1.35, 8, 6]} /><meshStandardMaterial color="#9ca3af" metalness={0.6} roughness={0.4} /></mesh>)}</>;
 }
 
-/** GI earthing strip (25 × 3 mm flat, galvanised) along a path. */
+// matte hot-dip galvanised look: mottled grey "spangle"
+let galvTex: THREE.CanvasTexture | null = null;
+function galvanised() {
+  if (galvTex || typeof document === "undefined") return galvTex;
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#b9bec3"; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 260; i++) {
+    const v = 160 + Math.floor(Math.random() * 60);
+    g.fillStyle = `rgba(${v},${v + 3},${v + 6},0.55)`;
+    g.beginPath(); g.ellipse(Math.random() * 128, Math.random() * 128, 3 + Math.random() * 9, 2 + Math.random() * 6, Math.random() * 3, 0, Math.PI * 2); g.fill();
+  }
+  galvTex = new THREE.CanvasTexture(c);
+  galvTex.wrapS = galvTex.wrapT = THREE.RepeatWrapping;
+  galvTex.colorSpace = THREE.SRGBColorSpace;
+  return galvTex;
+}
+
+/**
+ * GI earthing strip, 25 × 3 mm, galvanised, with its pre-drilled holes: lies flat on the ground / roof and flat
+ * against the wall (vertical runs), screwed to the wall with a clamp about every 60 cm, rounded at the bends.
+ */
 function Strip({ points, glow }: { points: Vec3[]; glow: { slot: string; focus: string | null; blink: string[] } }) {
+  const tex = useMemo(() => galvanised(), []);
+  const segs = useMemo(() => points.slice(1).map((q, i) => {
+    const a = new THREE.Vector3(...points[i]), b = new THREE.Vector3(...q);
+    const dir = b.clone().sub(a); const len = dir.length(); dir.normalize();
+    // flat face: against the (east) wall on vertical runs, facing up on flat runs
+    const n = Math.abs(dir.y) > 0.7 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const wdt = new THREE.Vector3().crossVectors(dir, n).normalize();
+    const nn = new THREE.Vector3().crossVectors(wdt, dir).normalize();
+    const m = new THREE.Matrix4().makeBasis(wdt, dir, nn);
+    const quat = new THREE.Quaternion().setFromRotationMatrix(m);
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    const along = (k: number) => a.clone().addScaledVector(dir, k).addScaledVector(nn, 0.0021);
+    const holes = Array.from({ length: Math.max(0, Math.floor(len / 0.5)) }, (_, k) => along(0.25 + k * 0.5));
+    const clamps = Math.abs(dir.y) > 0.7 ? Array.from({ length: Math.max(1, Math.floor(len / 0.6)) }, (_, k) => along(0.3 + k * 0.6)) : [];
+    return { len, quat, mid, holes, clamps };
+  }), [points]);
   return (
     <>
-      {points.slice(1).map((q, i) => {
-        const a = new THREE.Vector3(...points[i]), b = new THREE.Vector3(...q);
-        const len = a.distanceTo(b);
-        const mid = a.clone().add(b).multiplyScalar(0.5);
-        const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-        return (
-          <mesh key={i} position={mid.toArray()} quaternion={quat} castShadow>
-            <boxGeometry args={[0.025, len + 0.02, 0.004]} />
-            <Glow slot={glow.slot} focus={glow.focus} blink={glow.blink} color="#a9b1ba" metalness={0.85} roughness={0.35} />
+      {segs.map((sg, i) => (
+        <group key={i}>
+          <mesh position={sg.mid.toArray()} quaternion={sg.quat} castShadow receiveShadow>
+            <boxGeometry args={[0.025, sg.len + 0.015, 0.003]} />
+            <meshStandardMaterial color="#c3c8cd" metalness={0.45} roughness={0.62} map={tex ?? undefined} />
           </mesh>
-        );
-      })}
+          {sg.holes.map((h, k) => <mesh key={`h${k}`} position={h.toArray()} quaternion={sg.quat}><cylinderGeometry args={[0.0045, 0.0045, 0.0012, 10]} /><meshStandardMaterial color="#3f4448" /></mesh>)}
+          {sg.clamps.map((h, k) => (
+            <mesh key={`c${k}`} position={h.toArray()} quaternion={sg.quat}><boxGeometry args={[0.036, 0.018, 0.008]} /><meshStandardMaterial color="#9aa1a8" metalness={0.6} roughness={0.4} /></mesh>
+          ))}
+        </group>
+      ))}
+      {/* rounded bends */}
+      {points.slice(1, -1).map((p, i) => <mesh key={`b${i}`} position={p}><sphereGeometry args={[0.014, 10, 8]} /><meshStandardMaterial color="#c3c8cd" metalness={0.45} roughness={0.62} /></mesh>)}
     </>
   );
 }
@@ -569,20 +692,26 @@ function Equipment({ l, look, focus, blink, models, laLabel, pitLabels }: { l: S
   const copper = !!look.copperEarthing;
   const gEarth = { slot: "earthing", focus, blink };
   const dcOn = focus === "dc_cable" || blink.includes("dc_cable");
-  const side = l.house.w / 2 + 0.03; // outside face of the east wall
+  const { w, h, parapet } = l.house;
+  const wall = w / 2 + 0.004; // strips lie on the outside face of the east wall
+  const top = h + parapet + 0.004; // over the parapet coping (sheet roof: the eave)
   const [p1, p2, p3] = l.earthPits;
-  // earth conductors: from each box down the wall in a PVC pipe, then buried (just below the ground) to the pit
-  const wallRun = (box: Vec3, pit: Vec3): { pipe: Vec3[]; ground: Vec3[] } => ({
-    pipe: [[box[0], box[1] - 0.2, box[2] + 0.1], [side + 0.02, box[1] - 0.25, box[2] + 0.1], [side + 0.02, 0.3, box[2] + 0.1]],
-    ground: [[side + 0.02, 0.3, box[2] + 0.1], [side + 0.02, 0.02, box[2] + 0.1], [pit[0] + 0.16, 0.02, box[2] + 0.1], [pit[0] + 0.16, 0.02, pit[2]], [pit[0] + 0.16, 0.2, pit[2]]],
-  });
-  const dc = wallRun(l.boxes.dcdb, p1), ac = wallRun(l.boxes.acdb, p2);
-  const laDown: Vec3[] = [[l.la.base[0], l.la.base[1] + 0.1, l.la.base[2]], [-l.house.w / 2 - 0.04, l.la.base[1] + 0.1, l.la.base[2]], [-l.house.w / 2 - 0.04, 0.3, l.la.base[2]]];
-  const laGround: Vec3[] = [[-l.house.w / 2 - 0.04, 0.3, l.la.base[2]], [-l.house.w / 2 - 0.04, 0.02, l.la.base[2]], [p3[0] + 0.16, 0.02, p3[2]], [p3[0] + 0.16, 0.2, p3[2]]];
-  const conductor = (pts: Vec3[], k: string) => copper
-    ? <Pipe key={k} points={pts} r={0.006} color="#4d7c0f" roughness={0.5} glow={gEarth} /> /* green-yellow PVC-insulated copper */
-    : <Strip key={k} points={pts} glow={gEarth} />;
-  const pvc = (pts: Vec3[], k: string) => <group key={k}><Pipe points={pts} r={0.016} color="#d6d3d1" roughness={0.7} /><Clamps points={pts} r={0.016} /></group>;
+  const dcdb = l.boxes.dcdb, acdb = l.boxes.acdb, la = l.la.base;
+  const clampAt = (p: Vec3): Vec3 => [p[0] - 0.16, 0.12, p[2]]; // the electrode clamp in the pit
+  // GI: three separate strips, each pit → its own point
+  const giDc: Vec3[] = [clampAt(p1), [p1[0] - 0.16, 0.012, p1[2]], [wall, 0.012, p1[2]], [wall, 0.012, dcdb[2] + 0.1], [wall, dcdb[1] - 0.2, dcdb[2] + 0.1]];
+  const giAc: Vec3[] = [clampAt(p2), [p2[0] - 0.16, 0.012, p2[2]], [wall, 0.012, p2[2]], [wall, 0.012, acdb[2] + 0.1], [wall, acdb[1] - 0.2, acdb[2] + 0.1]];
+  const giLa: Vec3[] = [clampAt(p3), [p3[0] - 0.16, 0.012, p3[2]], [wall, 0.012, p3[2]], [wall, top - 0.02, p3[2]], [w / 2 - 0.12, top, la[2]], [w / 2 - 0.12, h + 0.01, la[2]], [la[0] + 0.12, h + 0.01, la[2]], [la[0] + 0.12, la[1] + 0.05, la[2]]];
+  // copper: each pit's cable in its own buried pipe to one junction box on the wall, then up together in one pipe,
+  // branching to the DCDB and ACDB, and on up over the parapet to the LA
+  const jz = (dcdb[2] + acdb[2]) / 2, pw = w / 2 + 0.035, man = Math.min(dcdb[1], acdb[1]) - 0.38;
+  const J: Vec3 = [pw, 0.4, jz];
+  const feeds: Vec3[][] = [p1, p2, p3].map((p, i) => [clampAt(p), [p[0] - 0.16, 0.03, p[2]], [pw + 0.05, 0.03, p[2]], [pw + 0.05, 0.03, jz + (i - 1) * 0.05], [pw, 0.32, jz + (i - 1) * 0.05]]);
+  const trunk: Vec3[] = [J, [pw, man, jz]];
+  const manifold: Vec3[] = [[pw, man, dcdb[2] + 0.1], [pw, man, acdb[2] + 0.1]];
+  const risers: Vec3[][] = [[[pw, man, dcdb[2] + 0.1], [pw, dcdb[1] - 0.2, dcdb[2] + 0.1]], [[pw, man, acdb[2] + 0.1], [pw, acdb[1] - 0.2, acdb[2] + 0.1]]];
+  const laPipe: Vec3[] = [[pw, man, dcdb[2] + 0.1], [pw, man, la[2]], [pw, top - 0.03, la[2]], [w / 2 - 0.12, top + 0.03, la[2]], [w / 2 - 0.12, h + 0.04, la[2]], [la[0] + 0.12, h + 0.04, la[2]], [la[0] + 0.12, la[1] + 0.05, la[2]]];
+  const pvc = (pts: Vec3[], k: string, r = 0.016) => <group key={k}><Pipe points={pts} r={r} color="#d6d3d1" roughness={0.7} /><Clamps points={pts} r={r} /></group>;
   return (
     <group>
       {/* string inverter: white body, heat-sink fins, display and DC isolator */}
@@ -611,9 +740,16 @@ function Equipment({ l, look, focus, blink, models, laLabel, pitLabels }: { l: S
       <Pipe points={[l.inverter, l.boxes.acdb, [l.boxes.acdb[0], 0.4, l.boxes.acdb[2]], [l.boxes.meter[0], 0.4, l.boxes.meter[2] - 0.02], l.boxes.meter]}
         r={0.014} color={focus === "ac_cable" ? COLORS.highlight : look.armouredAc ? "#57534e" : "#9ca3af"} roughness={0.65} />
 
-      {/* earthing: each box → its own pit; LA → its own pit */}
-      {pvc(dc.pipe, "dcp")}{pvc(ac.pipe, "acp")}{pvc(laDown, "lap")}
-      {conductor(dc.ground, "dcg")}{conductor(ac.ground, "acg")}{conductor(laGround, "lag")}
+      {/* earthing: pit 1 → DCDB, pit 2 → ACDB, pit 3 → lightning arrester */}
+      {copper ? (
+        <>
+          {feeds.map((f, i) => <group key={i}><Pipe points={f.slice(1)} r={0.011} color="#a8a29e" roughness={0.8} /><Pipe points={f.slice(0, 2)} r={0.005} color="#65a30d" roughness={0.5} /></group>)}
+          <mesh position={J}><boxGeometry args={[0.07, 0.16, 0.2]} /><meshStandardMaterial color="#e7e5e4" roughness={0.6} /></mesh>
+          {pvc(trunk, "trunk", 0.024)}{pvc(manifold, "man", 0.02)}{risers.map((r, i) => pvc(r, `r${i}`))}{pvc(laPipe, "la")}
+        </>
+      ) : (
+        <><Strip points={giDc} glow={gEarth} /><Strip points={giAc} glow={gEarth} /><Strip points={giLa} glow={gEarth} /></>
+      )}
       <EarthPit p={p1} label={focus === "earthing" ? pitLabels?.[0] : undefined} copper={copper} glow={gEarth} />
       <EarthPit p={p2} label={focus === "earthing" ? pitLabels?.[1] : undefined} copper={copper} glow={gEarth} />
       <EarthPit p={p3} label={focus === "earthing" || focus === "la" ? pitLabels?.[2] : undefined} copper={copper} glow={gEarth} />
@@ -664,7 +800,8 @@ function Tags({ l, tags, focus, blink, onSelect }: { l: SceneLayout; tags: Scene
 
 // ------------------------------------------------------------------ guided structure tour
 
-const TOUR_STEPS = ["rise", "legRafter", "rafterPurlin", "clamp", "la"] as const;
+// Close-ups of the joints belong to the nuts & bolts question; the structure / tier questions stay wide.
+const TOUR_STEPS = ["legRafter", "rafterPurlin", "clamp"] as const;
 type TourStep = (typeof TOUR_STEPS)[number];
 const TOUR_MS = 4500;
 
@@ -682,12 +819,11 @@ function tourPlan(l: SceneLayout) {
   const corner: Vec3 = [Math.max(-g.arrayW / 2, Math.min(g.arrayW / 2, l.la.base[0])), panelTop, g.zRear];
   const laMid: Vec3 = [(l.la.base[0] + corner[0]) / 2, panelTop + (tip - panelTop) * 0.35, (l.la.base[2] + corner[2]) / 2];
   const span = Math.max(3.5, tip - panelTop, Math.hypot(l.la.base[0] - corner[0], l.la.base[2] - corner[2]));
+  void laMid; void span;
   const views: Record<TourStep, { camera: Vec3; target: Vec3; caption: Vec3 }> = {
-    rise: { ...l.anchors.structure, caption: [0, g.yRear + 0.9, g.zRear] },
     legRafter: { target: lr.pos, camera: add(lr.pos, [1.4, 0.1, 2.0]), caption: add(lr.pos, [0, 0.38, 0]) },
     rafterPurlin: { target: rp.pos, camera: add(rp.pos, [1.2, -0.7, 1.6]), caption: add(rp.pos, [0, -0.32, 0.1]) },
     clamp: { target: cl.pos, camera: add(cl.pos, [0.7, 1.3, 1.6]), caption: add(cl.pos, [0, 0.3, 0]) },
-    la: { target: laMid, camera: add(laMid, [span * 1.1, span * 0.35, span * 1.5]), caption: [l.la.base[0] + 0.6, tip + 0.4, l.la.base[2]] },
   };
   return { views, panelTop, tip, corner };
 }
@@ -715,7 +851,7 @@ export default function HouseScene(p: HouseSceneProps) {
   const [dpr, setDpr] = useState(1.5);
   const [shadows, setShadows] = useState(true);
   const plan = useMemo(() => tourPlan(p.layout), [p.layout]);
-  const touring = !!p.tour && !!plan && p.focus === "structure";
+  const touring = !!p.tour && !!plan && p.focus === "hardware";
   const [step, setStep] = useState(0);
   const [replay, setReplay] = useState(0);
   const paused = useRef(false);
@@ -724,10 +860,12 @@ export default function HouseScene(p: HouseSceneProps) {
     if (!touring) return;
     paused.current = false;
     setStep(0);
-    setReplay((r) => r + 1);
     const id = setInterval(() => { if (!paused.current) setStep((s) => (s + 1) % TOUR_STEPS.length); }, TOUR_MS);
     return () => clearInterval(id);
   }, [touring, tableFront]);
+  // structure / tier questions: a wide view where the frame rises from the roof to its real height
+  const structureFocus = p.focus === "structure";
+  useEffect(() => { if (structureFocus) setReplay((r) => r + 1); }, [structureFocus, tableFront]);
   const stepKey: TourStep | null = touring ? TOUR_STEPS[step] : null;
   const view = useMemo(() => {
     if (stepKey && plan) return plan.views[stepKey];
@@ -735,7 +873,7 @@ export default function HouseScene(p: HouseSceneProps) {
   }, [p.focus, p.layout, stepKey, plan]);
   const hi: Joint["kind"] | null = stepKey === "legRafter" || stepKey === "rafterPurlin" || stepKey === "clamp" ? stepKey : null;
   const laAbove = plan ? Math.round((plan.tip - plan.panelTop) * 10) / 10 : 0;
-  const caption = stepKey && p.tour ? (stepKey === "la" ? null : p.tour[stepKey]) : null;
+  const caption = stepKey && p.tour ? p.tour[stepKey] : null;
   const { w, d, h } = p.layout.house;
   // Low-end phones: start with a lower pixel ratio and no shadows.
   useEffect(() => {
@@ -766,8 +904,8 @@ export default function HouseScene(p: HouseSceneProps) {
       <directionalLight position={[w * 0.8, h * 2 + 10, d * 1.6]} intensity={2.2} color="#fff6e8" castShadow={shadows} shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02}
         shadow-camera-left={-w} shadow-camera-right={w} shadow-camera-top={d + h} shadow-camera-bottom={-d - h} />
       <House l={p.layout} focus={p.focus} blink={p.blink} />
-      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
-      {plan && p.tour && (stepKey === "la" || p.focus === "la") && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}
+      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} personUrl={p.models?.["scene:person"]} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
+      {plan && p.tour && p.focus === "la" && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}
       <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} laLabel={p.laLabel} pitLabels={p.pitLabels} />
       <Html position={p.layout.cableLabel} center zIndexRange={[10, 0]}>
         <span className="pointer-events-none whitespace-nowrap rounded-md bg-ink/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">{p.cableLabel}</span>
@@ -780,7 +918,7 @@ export default function HouseScene(p: HouseSceneProps) {
       <div className="pointer-events-none absolute inset-x-0 top-14 flex justify-center sm:top-3 px-3" aria-live="polite">
         <div className="flex items-center gap-2 rounded-full bg-ink/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur">
           <span className="flex gap-1">{TOUR_STEPS.map((k, i) => <span key={k} className={`h-1.5 w-1.5 rounded-full ${i === step ? "bg-sun-400" : "bg-white/40"}`} />)}</span>
-          <span>{stepKey === "la" ? p.tour.la(laAbove, p.layout.la.extensionM) : caption}</span>
+          <span>{caption}</span>
         </div>
       </div>
     )}
