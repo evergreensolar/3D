@@ -5,10 +5,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
 
-type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures";
+type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
 type Row = Record<string, unknown> & { key?: string };
 const TABS: { id: Entity; label: string }[] = [
-  { id: "packages", label: "Packages & kW tiers" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "slots", label: "Component slots" },
+  { id: "packages", label: "Packages & kW tiers" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" }, { id: "slots", label: "Component slots" },
   { id: "rules", label: "Assistant rules" }, { id: "brands", label: "Brands" }, { id: "settings", label: "Settings" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
@@ -32,7 +32,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
-    if (t === "structures") return;
+    if (t === "structures" || t === "included") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items);
@@ -96,7 +96,7 @@ export function AdminConsole() {
       </nav>
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "settings" ? (
+      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,
@@ -114,7 +114,7 @@ export function AdminConsole() {
                 <option value="">All slots</option>{slots.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             )}
-            <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setEditing({ text: JSON.stringify(TEMPLATE[tab as Exclude<Entity, "settings" | "structures">], null, 2), isNew: true })}>+ Add</button>
+            <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setEditing({ text: JSON.stringify(TEMPLATE[tab as Exclude<Entity, "settings" | "structures" | "included">], null, 2), isNew: true })}>+ Add</button>
             {(tab === "packages" || tab === "options") && <>
               <a href={`/api/cq/admin/${tab}?format=csv`} className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Export CSV</a>
               {tab === "options" && <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => void syncLibrary()}>Sync panels &amp; inverters from Library</button>}
@@ -132,10 +132,10 @@ export function AdminConsole() {
             <span className="ml-auto text-xs text-muted">{shown.length} rows · changes apply to new prices immediately; finalized quotes never change.</span>
           </div>
           <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted"><tr><th className="w-8 px-2 py-1"><input type="checkbox" aria-label="Select all rows" checked={shown.length > 0 && shown.every((r) => picked.has(rowId(r)))} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map(rowId)) : new Set())} /></th>{COLUMNS[tab as Exclude<Entity, "settings" | "structures">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
+            <thead className="text-xs text-muted"><tr><th className="w-8 px-2 py-1"><input type="checkbox" aria-label="Select all rows" checked={shown.length > 0 && shown.every((r) => picked.has(rowId(r)))} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map(rowId)) : new Set())} /></th>{COLUMNS[tab as Exclude<Entity, "settings" | "structures" | "included">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
             <tbody>
               {shown.map((r) => (
-                <QuickRow key={rowId(r)} picked={picked.has(rowId(r))} onPick={(on) => { const n = new Set(picked); if (on) n.add(rowId(r)); else n.delete(rowId(r)); setPicked(n); }} row={r} entity={tab as Exclude<Entity, "settings" | "structures">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
+                <QuickRow key={rowId(r)} picked={picked.has(rowId(r))} onPick={(on) => { const n = new Set(picked); if (on) n.add(rowId(r)); else n.delete(rowId(r)); setPicked(n); }} row={r} entity={tab as Exclude<Entity, "settings" | "structures" | "included">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
               ))}
             </tbody>
           </table>
@@ -166,7 +166,7 @@ export function AdminConsole() {
 
 type Col = { label: string; get: (r: Row) => string; field?: string; numeric?: boolean };
 const termRate = (r: Row) => ((r.terms as { type: string; rate: number }[] | undefined) ?? []).map((t) => `${t.type} ${inr(t.rate)}`).join(" + ") || "—";
-const COLUMNS: Record<Exclude<Entity, "settings" | "structures">, Col[]> = {
+const COLUMNS: Record<Exclude<Entity, "settings" | "structures" | "included">, Col[]> = {
   packages: [
     { label: "Key", get: (r) => String(r.key) }, { label: "Type", get: (r) => String(r.type) },
     { label: "Name (EN)", get: (r) => String(r.nameEn), field: "nameEn" }, { label: "নাম (BN)", get: (r) => String(r.nameBn), field: "nameBn" },
@@ -196,7 +196,7 @@ const COLUMNS: Record<Exclude<Entity, "settings" | "structures">, Col[]> = {
 
 const rowId = (r: Row) => `${r.type ?? ""}|${r.slotKey ?? ""}|${r.key}`;
 
-function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }: { picked: boolean; onPick: (on: boolean) => void; row: Row; entity: Exclude<Entity, "settings" | "structures">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
+function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }: { picked: boolean; onPick: (on: boolean) => void; row: Row; entity: Exclude<Entity, "settings" | "structures" | "included">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
   const [draft, setDraft] = useState<Row>(row);
   const [rates, setRates] = useState<number[]>(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate));
   useEffect(() => { setDraft(row); setRates(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate)); }, [row]);
@@ -232,7 +232,7 @@ function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }:
   );
 }
 
-const TEMPLATE: Record<Exclude<Entity, "settings" | "structures">, Row> = {
+const TEMPLATE: Record<Exclude<Entity, "settings" | "structures" | "included">, Row> = {
   packages: { key: "pkg-9", type: "CONFIGURABLE", nameEn: "9 kW package", nameBn: "৯ কিলোওয়াট প্যাকেজ", kwTier: 9, basePrice: 450000, defaults: {}, baselinePanelCount: 17, includedFloors: 1, includedCableM: 30, extraPanelRate: 1500, lockedSlots: [], sort: 9, active: true },
   options: { slotKey: "panels", key: "new-panel", nameEn: "New panel", nameBn: "নতুন প্যানেল", spec: { wp: 550 }, terms: [{ type: "PER_PANEL", rate: 10000 }], warrantyEn: "", warrantyBn: "", sort: 10, active: true },
   slots: { key: "new_slot", kind: "CHOICE", nameEn: "New component", nameBn: "নতুন উপকরণ", modelKey: "box", badges: [], sort: 99, active: true },
@@ -247,6 +247,55 @@ type DesignRow = { key: string; sort: number; active: boolean; data: { optionKey
 
 const NEW_DESIGN = (): DesignRow => ({ key: "lowrise-12p-2t", sort: 0, active: true, data: { optionKey: "lowrise", minPanels: 11, maxPanels: 12, tiers: 2, cost: 36000,
   name: { en: "Low-rise structure for up to 12 panels (2 tiers)", bn: "লো-রাইজ স্ট্রাকচার, ১২টি প্যানেল পর্যন্ত (২ টায়ার)" }, layout: { en: "2 rows × 6 panels, east–west", bn: "২ সারি × ৬টি প্যানেল, পূর্ব–পশ্চিম" } } });
+
+/** The list of what the base price includes (up to G+1), with makes — shown to customers instead of per-metre rates. */
+type Mat = { name: { en: string; bn: string }; detail: { en: string; bn: string } };
+function IncludedEditor({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
+  const [all, setAll] = useState<Record<string, unknown> | null>(null);
+  const [list, setList] = useState<Mat[]>([]);
+  useEffect(() => {
+    api("settings").then((s) => { setAll(s); setList(((s.engine as { includedMaterials?: Mat[] })?.includedMaterials ?? []).map((m) => ({ ...m }))); })
+      .catch((e) => onMsg({ ok: false, text: (e as Error).message }));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (i: number, part: "name" | "detail", lang: "en" | "bn", v: string) =>
+    setList(list.map((m, j) => (j === i ? { ...m, [part]: { ...m[part], [lang]: v } } : m)));
+  const move = (i: number, d: number) => { const n = [...list]; const [x] = n.splice(i, 1); n.splice(Math.max(0, Math.min(n.length, i + d)), 0, x); setList(n); };
+  const save = async () => {
+    if (!all) return;
+    try {
+      await api("settings", { method: "POST", body: JSON.stringify({ ...all, engine: { ...(all.engine as object), includedMaterials: list.filter((m) => m.name.en.trim() || m.name.bn.trim()) } }) });
+      onMsg({ ok: true, text: "Saved — customers see the new list on their next price check" });
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
+  };
+  const inp = "h-8 w-full rounded-lg bg-white px-2 text-sm ring-1 ring-slate-200";
+  return (
+    <div className="card space-y-3 overflow-x-auto p-4">
+      <p className="text-sm text-muted">What the base price includes for a building up to G+1 — material and make (DC cable, AC cable, conduit, ACDB/DCDB, earthing …). Customers see this list instead of per-metre rates.</p>
+      <table className="w-full text-left text-sm">
+        <thead className="text-xs text-muted"><tr><th className="px-1 py-1">Item (EN)</th><th className="px-1">আইটেম (BN)</th><th className="px-1">Make / detail (EN)</th><th className="px-1">বিবরণ (BN)</th><th /></tr></thead>
+        <tbody>
+          {list.map((m, i) => (
+            <tr key={i} className="border-t border-slate-100 align-top">
+              <td className="w-40 px-1 py-1.5"><input aria-label={`Item ${i + 1} EN`} className={inp} value={m.name.en} onChange={(e) => set(i, "name", "en", e.target.value)} /></td>
+              <td className="w-40 px-1 py-1.5"><input aria-label={`Item ${i + 1} BN`} className={inp} value={m.name.bn} onChange={(e) => set(i, "name", "bn", e.target.value)} /></td>
+              <td className="px-1 py-1.5"><input aria-label={`Detail ${i + 1} EN`} className={inp} value={m.detail.en} onChange={(e) => set(i, "detail", "en", e.target.value)} /></td>
+              <td className="px-1 py-1.5"><input aria-label={`Detail ${i + 1} BN`} className={inp} value={m.detail.bn} onChange={(e) => set(i, "detail", "bn", e.target.value)} /></td>
+              <td className="whitespace-nowrap px-1 py-1.5 text-xs">
+                <button type="button" className="px-1" onClick={() => move(i, -1)} aria-label="Move up">↑</button>
+                <button type="button" className="px-1" onClick={() => move(i, 1)} aria-label="Move down">↓</button>
+                <button type="button" className="px-1 text-alert-600 underline" onClick={() => setList(list.filter((_, j) => j !== i))}>Remove</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex gap-2">
+        <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setList([...list, { name: { en: "", bn: "" }, detail: { en: "", bn: "" } }])}>+ Add item</button>
+        <button type="button" className="btn btn-primary px-4 py-2 text-sm" onClick={() => void save()} disabled={!all}>Save list</button>
+      </div>
+    </div>
+  );
+}
 
 function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
   const [rows, setRows] = useState<DesignRow[]>([]);

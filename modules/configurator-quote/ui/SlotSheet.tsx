@@ -176,7 +176,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
         {slot.key === "la" && !embedded && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} locked={locked} onChange={onChange} />}
 
         {/* How is this price calculated? */}
-        {line && line.parts.length > 0 && !embedded && (
+        {line && line.parts.length > 0 && line.amount !== 0 && !embedded && (
           <section className="rounded-2xl ring-1 ring-slate-200">
             <button type="button" onClick={() => setHow((h) => !h)} aria-expanded={how} className="flex w-full items-center justify-between px-3.5 py-3 text-sm font-semibold text-ink">
               {t(lang, "comp.how")}<span className="text-muted">{how ? "−" : "+"}</span>

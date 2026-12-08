@@ -9,11 +9,22 @@
 //   Tin-shed rail    : (2,250 − 3,000) × 6 → −₹4,500
 //   Walkway          : 2,500 × 6 panels → ₹15,000 (≈ ₹5,000 per kW)
 //   Each floor > G+1 : 13,200 building work + 4 m × (₹200 DC + ₹250 AC) cable → ₹15,000
-import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, EngineSettings, Preset, StructureDesign, Text2 } from "../engine/types";
+import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, EngineSettings, IncludedMaterial, Preset, StructureDesign, Text2 } from "../engine/types";
 import type { Question, RecommendRule } from "../engine/recommend";
 import { toBengaliDigits } from "../engine/format";
 
 const t = (en: string, bn: string): Text2 => ({ en, bn });
+
+/** What the base price includes for a building up to G+1 (admins edit this list: Catalogue → Included materials). */
+export const DEFAULT_INCLUDED: IncludedMaterial[] = [
+  { name: t("DC cable", "ডিসি তার"), detail: t("Polycab / Finolex 4 sq mm solar DC cable, UV-resistant, panels to inverter", "পলিক্যাব / ফিনোলেক্স ৪ বর্গ মিমি সোলার ডিসি তার, ইউভি-প্রতিরোধী, প্যানেল থেকে ইনভার্টার") },
+  { name: t("AC cable", "এসি তার"), detail: t("Polycab / Havells 4 sq mm copper, inverter to the meter", "পলিক্যাব / হ্যাভেলস ৪ বর্গ মিমি তামার তার, ইনভার্টার থেকে মিটার") },
+  { name: t("Conduit", "কন্ডুইট পাইপ"), detail: t("PVC conduit / UPVC pipe along the wall, clamps every metre", "দেওয়ালে পিভিসি কন্ডুইট / ইউপিভিসি পাইপ, প্রতি মিটারে ক্ল্যাম্প") },
+  { name: t("ACDB & DCDB", "এসিডিবি ও ডিসিডিবি"), detail: t("IP65 boxes with MCB, fuses and surge protection (SPD)", "এমসিবি, ফিউজ ও সার্জ প্রোটেকশন (এসপিডি) সহ IP65 বাক্স") },
+  { name: t("Earthing", "আর্থিং"), detail: t("3 earth pits with chemical electrodes and covers", "কেমিক্যাল ইলেক্ট্রোড ও ঢাকনা সহ ৩টি আর্থ পিট") },
+  { name: t("Lightning arrester", "বজ্র নিরোধক"), detail: t("Copper-bonded LA with its own earth pit", "নিজস্ব আর্থ পিট সহ কপার বন্ডেড এলএ") },
+  { name: t("Connectors & fixings", "কানেক্টর ও ফিটিং"), detail: t("MC4 connectors, UV cable ties, GI nuts & bolts", "এমসি৪ কানেক্টর, ইউভি কেবল টাই, জিআই নাট-বোল্ট") },
+];
 
 export const SEED_SETTINGS: EngineSettings = {
   minKw: 1,
@@ -50,6 +61,7 @@ export const SEED_SETTINGS: EngineSettings = {
   // PLACEHOLDER: GI pipe + fixing per metre of lightning-arrester mast extension.
   laExtenderLengthM: 3,
   laExtenderPrice: 2500,
+  includedMaterials: DEFAULT_INCLUDED,
 };
 
 // ------------------------------------------------------------------ slots

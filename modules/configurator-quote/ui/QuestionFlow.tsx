@@ -155,6 +155,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
                   : s.slot === "la_ext"
                   ? <LaExtenderQuestion result={result} selection={selection} lang={lang} bd={bd} staff={staff} onChange={onChange} />
                   : <SlotSheet embedded staff={staff} slotKey={s.slot} data={data} selection={selection} result={result} lang={lang} locked={readOnly} onChange={onChange} onClose={() => onOpen(null)} bd={bd} spaceText={spaceText} />}
+                {s.slot === "building" && <div className="mt-3"><IncludedMaterials data={data} lang={lang} /></div>}
               </div>
               <div className="mt-4 flex gap-2">
                 {i > 0 && <button type="button" onClick={() => back(i)} className="btn h-11 bg-white px-4 ring-1 ring-slate-200">← {t(lang, "rq.back")}</button>}
@@ -168,6 +169,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
       </ol>
       {(pending === 0 || readOnly) && !active ? (
         <div className="pt-2">
+          <div className="mb-3"><IncludedMaterials data={data} lang={lang} /></div>
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{t(lang, "rq.others")}</p>
           {others}
         </div>
@@ -177,6 +179,27 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
 }
 
 /** "Do you need an LA extender?" — one 3 m piece; compulsory on high-rise. Staff may enter the site's metres. */
+/** What the base price includes (up to G+1), with the make — admins edit the list. */
+export function IncludedMaterials({ data, lang, open = false }: { data: ClientCatalog; lang: Lang; open?: boolean }) {
+  const list = data.catalog.settings.includedMaterials ?? [];
+  if (!list.length) return null;
+  return (
+    <details open={open} className="group rounded-2xl bg-money-50/60 p-3 ring-1 ring-money-500/20">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-ink">
+        <span>✓ {t(lang, "inc.title")}</span><span className="text-xs font-semibold text-money-600 group-open:hidden">{t(lang, "inc.show")}</span>
+      </summary>
+      <ul className="mt-2 space-y-1.5">
+        {list.map((m, i) => (
+          <li key={i} className="flex gap-2 text-[13px]">
+            <span className="mt-0.5 text-money-600">✓</span>
+            <span><b className="text-ink">{tx(lang, m.name)}</b> <span className="text-muted">— {tx(lang, m.detail)}</span></span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 const Choice = ({ on, title, sub, right, onClick, icon }: { on: boolean; title: string; sub?: string; right?: string; onClick: () => void; icon?: React.ReactNode }) => (
   <button type="button" aria-pressed={on} onClick={onClick}
     className={`w-full rounded-2xl p-3.5 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>

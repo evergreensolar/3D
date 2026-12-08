@@ -113,6 +113,8 @@ const S = {
   "rq.hardware": { en: "Our price includes GI nuts & bolts — upgrade to stainless steel (SS)?", bn: "আমাদের দামে জিআই নাট-বোল্ট ধরা আছে — স্টেইনলেস স্টিলে (এসএস) আপগ্রেড করবেন?" },
   "rq.la": { en: "Lightning arrester: copper-bonded (included) or brass?", bn: "বজ্র নিরোধক: কপার বন্ডেড (দামের মধ্যে) না ব্রাস (পিতল)?" },
   "rq.laExt": { en: "Do you need an LA extender?", bn: "এলএ এক্সটেন্ডার লাগবে?" },
+  "inc.title": { en: "Included in the price (up to G+1)", bn: "দামের মধ্যে যা আছে (G+1 পর্যন্ত)" },
+  "inc.show": { en: "See list", bn: "তালিকা দেখুন" },
   "rq.roof": { en: "What kind of roof is it?", bn: "ছাদ কেমন?" },
   "rq.facing": { en: "Which way does the tin roof slope?", bn: "টিনের চাল কোন দিকে ঢালু?" },
   "rq.facingSub": { en: "The side the rain runs off towards. Panels lie on that slope.", bn: "যে দিকে বৃষ্টির জল গড়িয়ে নামে। প্যানেল সেই ঢালে বসবে।" },

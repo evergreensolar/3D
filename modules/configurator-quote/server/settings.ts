@@ -66,6 +66,7 @@ export const engineSettingsSchema = z.object({
   sizingStepKw: z.coerce.number().min(0.1).max(5),
   laExtenderLengthM: z.coerce.number().min(0.5).max(10).optional(),
   laExtenderPrice: z.coerce.number().min(0).max(100000).optional(),
+  includedMaterials: z.array(z.object({ name: text2, detail: text2 })).max(40).optional(),
   offers: z.array(z.object({
     key: z.string().regex(/^[a-z0-9_-]{1,40}$/), gift: text2, note: text2.optional(), minTotal: z.coerce.number().min(0).max(100000000),
     requires: z.array(z.object({ slotKey: z.string().max(60), optionKey: z.string().max(60) })).max(10).optional(),

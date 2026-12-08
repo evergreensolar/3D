@@ -175,7 +175,11 @@ export interface EngineSettings {
   laExtenderLengthM?: number;
   /** ₹ per LA extender piece. Default 2500. Raised (high-rise) structures must have one. */
   laExtenderPrice?: number;
+  /** What the base price includes (up to G+1): material and make, shown to the customer instead of per-metre rates. */
+  includedMaterials?: IncludedMaterial[];
 }
+
+export interface IncludedMaterial { name: Text2; detail: Text2 }
 
 /** A file attached to a structure design (the .BEN analysis file, a drawing PDF/DWG, a photo…). */
 export interface DesignFile { name: string; key: string; size: number; uploadedAt: string }
