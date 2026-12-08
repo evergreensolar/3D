@@ -23,7 +23,10 @@ async function api(entity: Entity | "library-sync", init?: RequestInit & { query
 
 export function AdminConsole() {
   const [tab, setTab] = useState<Entity>("packages");
-  const [rows, setRows] = useState<Row[]>([]);
+  // rows are kept with the tab they belong to, so a tab switch never draws the old rows with the new columns
+  const [loaded, setLoaded] = useState<{ tab: Entity; rows: Row[] }>({ tab: "packages", rows: [] });
+  const rows = loaded.tab === tab ? loaded.rows : [];
+  const setRows = (r: Row[], t: Entity = tab) => setLoaded({ tab: t, rows: Array.isArray(r) ? r : [] });
   const [settings, setSettings] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{ text: string; isNew: boolean } | null>(null);
@@ -35,7 +38,7 @@ export function AdminConsole() {
     if (t === "structures" || t === "included") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
-      else setRows((await api(t)).items);
+      else setRows((await api(t)).items, t);
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
   useEffect(() => { void load(tab); setEditing(null); setPicked(new Set()); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -186,13 +189,16 @@ const COLUMNS: Record<Exclude<Entity, "settings" | "structures" | "included">, C
   ],
   rules: [
     { label: "Type", get: (r) => String(r.type) }, { label: "Key", get: (r) => String(r.key) },
-    { label: "Summary", get: (r) => JSON.stringify(r.data).slice(0, 90) }, { label: "Sort", get: (r) => String(r.sort), field: "sort", numeric: true },
+    { label: "Summary", get: (r) => (JSON.stringify(r.data ?? null) ?? "").slice(0, 90) }, { label: "Sort", get: (r) => String(r.sort), field: "sort", numeric: true },
   ],
   brands: [
     { label: "Key", get: (r) => String(r.key) }, { label: "Name", get: (r) => String(r.name), field: "name" },
     { label: "Authorised partner", get: (r) => (r.authorisedPartner ? "yes" : "no") },
   ],
 };
+
+/** One odd row must never take the whole page down. */
+const safeCell = (c: Col, r: Row) => { try { return c.get(r); } catch { return "—"; } };
 
 const rowId = (r: Row) => `${r.type ?? ""}|${r.slotKey ?? ""}|${r.key}`;
 
@@ -219,7 +225,7 @@ function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }:
                 </label>
               )) : <span className="text-xs text-muted">included / info</span>}
             </div>
-          ) : <span className="text-xs">{c.get(row)}</span>}
+          ) : <span className="text-xs">{safeCell(c, row)}</span>}
         </td>
       ))}
       <td className="whitespace-nowrap px-2 py-1.5 text-right">
