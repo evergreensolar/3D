@@ -92,3 +92,14 @@ No other table holds data that depends on these (the back-relations are virtual 
 | Panels & inverters from the Design Portal Library | `server/library-sync.ts` | Every `Equipment` module/inverter becomes an option (`spec.equipmentId`); old seed panels/inverters are removed and packages, presets and rules are pointed at the nearest Library item. Kit-locked items stay. Prices: an option keeps the admin's price on re-sync; a new one takes the old matching price, else a placeholder (`spec.pricePlaceholder`, shown as "⚠ price needed" in Admin → Options). Runs once by migration (marker `2026-12-library-panels-inverters`); re-run any time with Admin → Options → "Sync panels & inverters from Library" (`POST /api/cq/admin/library-sync`) |
 | Question order | `ui/QuestionFlow.tsx` `REQUIRED_STEPS` | One question at a time (answered ones fold into a summary line above, later ones are hidden, only the price shows below): building height (G … G+4, G+5+; G+1 is in the base, each floor above adds building work + cable) and roof access → panels (brand, then size) → inverter → structure → nuts & bolts (GI / SS) → lightning arrester (copper-bonded included / brass +₹3,500) → LA extender yes/no (one 3 m piece; compulsory on high-rise) → earthing (GI strip / copper cable) |
 | Reliance kit | package `reliance-kit-3.6` | ₹1,90,000, 5 × 720 Wp, locked panels/inverter/ACDB |
+
+## December 2026 additions
+
+| Area | What changed |
+|---|---|
+| Question order | building height → roof (RCC / tin shed + slope: S, N, E–W, E, W, N–S) → panels → inverter → structure (low/high rise, or the sheet-roof mount) → single/double tier (only when both designs exist) → nuts & bolts → LA → LA extender → earthing. The first two questions take the whole page. |
+| LA extender | Two choices only. High-rise defaults to one, but "No" is allowed (LA on the stair room). |
+| Admin bulk | `POST /api/cq/admin/{entity}?bulk=1` with `{action: "deactivate"|"activate"|"delete", rows:[{key, slotKey?, type?}]}`. Delete skips package defaults, brands with options and migration markers; slots are deactivate-only. |
+| Included materials | `engine.includedMaterials` (Catalogue → Included materials). Shown to customers instead of per-metre rates. |
+| Library | Hiding / deleting / adding panels or inverters in the Library re-syncs the quotation options. Base packages use Premier Energies 550 Wp (migration `2026-12-premier-550-default`). |
+| Structure GLB | Attach a `.glb` to a structure design; `GET /api/cq/structure-model?design=KEY` serves it (only .glb) and the 3D view shows it instead of the drawn structure. |
