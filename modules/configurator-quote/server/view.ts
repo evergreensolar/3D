@@ -23,7 +23,11 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
       options: full.catalog.options.map((o) => ({ ...o, erpMaterials: undefined, ...(strip ? { coach: undefined } : {}) })),
       packages: full.catalog.packages.map((p) => ({ ...p, erpMaterials: undefined })),
       // Engineering files are for staff only (downloaded through an authenticated route).
-      structureDesigns: (full.catalog.structureDesigns ?? []).map((d) => (strip ? { ...d, files: undefined, steelKg: undefined } : d)),
+      structureDesigns: (full.catalog.structureDesigns ?? []).map((d) => {
+        const glb = (d.files ?? []).filter((f) => /\.glb$/i.test(f.name)).pop();
+        const withModel = glb ? { ...d, modelUrl: `/api/cq/structure-model?design=${encodeURIComponent(d.key)}&v=${encodeURIComponent(glb.key.slice(-24))}` } : d;
+        return strip ? { ...withModel, files: undefined, steelKg: undefined } : withModel;
+      }),
     },
     brands: full.brands,
     offering: full.settings.offering,

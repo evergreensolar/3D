@@ -29,6 +29,8 @@ export interface HouseSceneProps {
   onSelect: (slotKey: string | null) => void;
   /** modelKey → GLB URL replacing the placeholder (panels: one module, instanced on every panel position). */
   models?: Partial<Record<string, string>>;
+  /** Uploaded 3D model of the chosen structure design (replaces the drawn structure and panels). */
+  structureUrl?: string;
   cableLabel: string;
   /** Scale labels: the person ("5′10″ person") and the clear height under the panels ("2.4 m clear"). */
   personLabel?: string;
@@ -463,10 +465,31 @@ function Walker({ from, to, label }: { from: Vec3; to: Vec3; label?: string }) {
   );
 }
 
-function Structure({ l, focus, blink, url, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number }) {
+/** An uploaded structure design (.glb, metres or millimetres), standing on the roof where the table would be. */
+function StructureGlb({ url, at }: { url: string; at: Vec3 }) {
+  const { scene } = useGLTF(url);
+  const obj = useMemo(() => {
+    const o = scene.clone(true);
+    const s = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+    if (Math.max(s.x, s.y, s.z) > 100) o.scale.setScalar(0.001); // drawn in millimetres
+    const b = new THREE.Box3().setFromObject(o);
+    const c = b.getCenter(new THREE.Vector3());
+    o.position.set(-c.x, -b.min.y, -c.z);
+    o.traverse((m) => { if ((m as THREE.Mesh).isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    const g = new THREE.Group();
+    g.add(o);
+    return g;
+  }, [scene]);
+  return <primitive object={obj} position={at} />;
+}
+
+function Structure({ l, focus, blink, url, structureUrl, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number; structureUrl?: string }) {
+  const procedural = l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : null;
   return (
     <group>
-      {l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : <Panels list={l.panels} focus={focus} blink={blink} url={url} />}
+      {structureUrl && l.table ? (
+        <Fallback fallback={procedural}><Suspense fallback={procedural}><StructureGlb url={structureUrl} at={[0, l.table.roofY, l.table.zc]} /></Suspense></Fallback>
+      ) : l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : <Panels list={l.panels} focus={focus} blink={blink} url={url} />}
       {l.person && <Walker from={l.person.from} to={l.person.to} label={personLabel} />}
       {l.walkways.map((wk, i) => (
         <mesh key={`w${i}`} position={wk.pos} receiveShadow><boxGeometry args={wk.size} /><Glow slot="walkway" focus={focus} blink={blink} color="#a8b0b9" metalness={0.6} roughness={0.5} /></mesh>
@@ -648,7 +671,7 @@ export default function HouseScene(p: HouseSceneProps) {
       <directionalLight position={[w * 0.8, h * 2 + 10, d * 1.6]} intensity={2.2} color="#fff6e8" castShadow={shadows} shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02}
         shadow-camera-left={-w} shadow-camera-right={w} shadow-camera-top={d + h} shadow-camera-bottom={-d - h} />
       <House l={p.layout} focus={p.focus} blink={p.blink} />
-      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
+      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
       {plan && p.tour && (stepKey === "la" || p.focus === "la") && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}
       <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} laLabel={p.laLabel} />
       <Html position={p.layout.cableLabel} center zIndexRange={[10, 0]}>

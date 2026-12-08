@@ -204,6 +204,8 @@ export interface StructureDesign {
   /** Steel weight of the whole structure (for the facts line), optional. */
   steelKg?: number;
   files?: DesignFile[];
+  /** 3D model of this design (set for the browser when a .glb file is attached). */
+  modelUrl?: string;
   sort?: number;
   /** Lightning-arrester extension this design needs, metres (overrides the option's spec.laExtensionM). */
   laExtensionM?: number;

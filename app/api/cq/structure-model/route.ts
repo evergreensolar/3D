@@ -1,0 +1,26 @@
+// 3D model (.glb) of a structure design, for the configurator's 3D view (customers and staff). Only .glb files are
+// served here, and only as a model; the engineering files (.BEN, drawings) stay behind /api/cq/structure-files.
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { storage } from "@/lib/storage";
+import { fail, handleError } from "@/modules/configurator-quote/server/http";
+
+export const runtime = "nodejs";
+
+const q = z.object({ design: z.string().regex(/^[a-z0-9_.-]{1,80}$/i) });
+
+export async function GET(req: Request) {
+  const p = q.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!p.success) return fail(400, "Bad design key");
+  const rule = await db.configuratorRule.findUnique({ where: { type_key: { type: "STRUCTURE_DESIGN", key: p.data.design } } });
+  if (!rule?.active) return fail(404, "Not found");
+  const files = ((rule.data as { files?: { name: string; key: string }[] } | null)?.files ?? []).filter((f) => /\.glb$/i.test(f.name));
+  const f = files[files.length - 1];
+  if (!f) return fail(404, "No 3D model");
+  try {
+    const body = await storage().get(f.key);
+    return new Response(new Uint8Array(body), {
+      headers: { "content-type": "model/gltf-binary", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff" },
+    });
+  } catch (e) { return handleError(e); }
+}

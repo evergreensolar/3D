@@ -368,7 +368,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
                           <button type="button" aria-label={`Remove ${f.name}`} className="text-alert-600" onClick={() => void removeFile(r, f.key)}>✕</button>
                         </div>
                       ))}
-                      <label className="mt-1 inline-block cursor-pointer font-semibold text-energy-600 underline">Upload .BEN / drawing
+                      <label className="mt-1 inline-block cursor-pointer font-semibold text-energy-600 underline">Upload .BEN / drawing / 3D .glb
                         <input type="file" className="sr-only" onChange={(x) => { const f = x.target.files?.[0]; if (f) void upload(r, f); x.target.value = ""; }} />
                       </label>
                     </td>

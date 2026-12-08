@@ -465,6 +465,7 @@ export function Configurator(p: ConfiguratorProps) {
           {!lite && (
             <div className="relative h-[52dvh] min-h-[300px] lg:h-auto lg:flex-1">
               <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}
+                structureUrl={(cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey)?.modelUrl}
                 cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, "scene.person")} heightLabel={heightLabel} tour={tour}
                 laLabel={shown.la?.metres ? t(lang, "scene.laExt", { m: mft(shown.la.metres, lang) }, { bengaliDigits: bd }) : undefined} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
               {focus && <button type="button" onClick={() => setFocus(null)} className="btn absolute left-3 top-3 bg-white/90 px-3 py-1.5 text-xs text-ink shadow">← {t(lang, "comp.back")}</button>}
