@@ -7,6 +7,7 @@ import { blockCorners, blockIssues, libraryModules, obstacleCorners, paramPanels
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
+import { maxImageryZoom } from "@/lib/design/imagery";
 
 const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" } as const;
 
@@ -104,8 +105,10 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   }, [cam, size]);
   const toS = (p: Pt): Pt => [size.w / 2 + (p[0] - cam.cx) * cam.scale, size.h / 2 + (p[1] - cam.cz) * cam.scale];
 
-  // satellite tiles
-  const zoom = Math.max(15, Math.min(19, Math.round(Math.log2((2 * Math.PI * R * Math.cos((d.site.lat * Math.PI) / 180) * cam.scale) / 256))));
+  // satellite tiles (never deeper than the imagery that exists here; deeper zoom enlarges the last level)
+  const [maxZ, setMaxZ] = useState(19);
+  useEffect(() => { let on = true; maxImageryZoom(tileUrl, d.site.lat, d.site.lng).then((z) => on && setMaxZ(z)); return () => { on = false; }; }, [tileUrl, d.site.lat, d.site.lng]);
+  const zoom = Math.max(15, Math.min(maxZ, Math.round(Math.log2((2 * Math.PI * R * Math.cos((d.site.lat * Math.PI) / 180) * cam.scale) / 256))));
   const mpp = metersPerPixel(d.site.lat, zoom);
   const origin = mercator(d.site.lat, d.site.lng, zoom);
   const tiles: { key: string; url: string; left: number; top: number; px: number }[] = [];

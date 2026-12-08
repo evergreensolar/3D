@@ -13,6 +13,7 @@ import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
+import { maxImageryZoom } from "@/lib/design/imagery";
 
 // ---------------------------------------------------------------- library models (loaded once per page)
 
@@ -70,8 +71,10 @@ function Tile({ url, x, z, size, y, opacity }: { url: string; x: number; z: numb
 
 function SatelliteGround({ lat, lng, tileUrl, opacity }: { lat: number; lng: number; tileUrl: string; opacity: number }) {
   // a sharp inner area (zoom 19 ≈ 0.3 m per pixel) on a wider, coarser surround
-  const inner = useMemo(() => groundTiles(lat, lng, 19, 110, tileUrl), [lat, lng, tileUrl]);
-  const outer = useMemo(() => groundTiles(lat, lng, 16, 800, tileUrl), [lat, lng, tileUrl]);
+  const [maxZ, setMaxZ] = useState<number | null>(null);
+  useEffect(() => { let on = true; maxImageryZoom(tileUrl, lat, lng).then((z) => on && setMaxZ(z)); return () => { on = false; }; }, [tileUrl, lat, lng]);
+  const inner = useMemo(() => (maxZ ? groundTiles(lat, lng, maxZ, maxZ >= 19 ? 110 : 180, tileUrl) : []), [lat, lng, tileUrl, maxZ]);
+  const outer = useMemo(() => (maxZ ? groundTiles(lat, lng, Math.min(16, maxZ - 1), 800, tileUrl) : []), [lat, lng, tileUrl, maxZ]);
   return (
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.06, 0]} receiveShadow>
@@ -157,7 +160,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     <div className="relative h-full w-full">
       <Canvas key={`${frame.current.c.x.toFixed(1)},${frame.current.c.z.toFixed(1)},${frame.current.r.toFixed(1)},${fitN}`} shadows camera={{ fov: 45, position: [c.x + r * 1.6, c.y + r * 1.5, c.z + r * 2.3], near: 0.1, far: 5000 }} style={{ touchAction: "none" }}>
         <color attach="background" args={[sun.up ? "#a5c8ec" : "#1e293b"]} />
-        <fog attach="fog" args={[sun.up ? "#cfe0f2" : "#1e293b", r * 8, 2400]} />
+        <fog attach="fog" args={[sun.up ? "#cfe0f2" : "#1e293b", r * 20, 4000]} />
         <hemisphereLight args={["#dbeafe", "#7c705a", sun.up ? 0.75 : 0.25]} />
         <directionalLight position={lightPos} intensity={sun.up ? 2.4 : 0.05} castShadow
           shadow-mapSize={[2048, 2048]} shadow-camera-left={-reach} shadow-camera-right={reach} shadow-camera-top={reach} shadow-camera-bottom={-reach} shadow-camera-near={0.5} shadow-camera-far={r * 10} shadow-bias={-0.0004} />
