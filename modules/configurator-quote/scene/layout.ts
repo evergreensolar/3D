@@ -261,10 +261,27 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   const acdb: Vec3 = [side, 1.6, 1.5];
   const dcdb: Vec3 = [side, 1.6, -0.3];
   const meter: Vec3 = [-w / 4, 1.5, d / 2 + 0.06];
-  const edge: Vec3 = [arrayW / 2, roofY + midH, z0];
-  const cable: Vec3[] = [edge, [side, roofY + 0.1, z0], [side, roofY + 0.1, -0.3], [side, 2.0, -0.3], [dcdb[0], dcdb[1] + 0.3, dcdb[2]]];
-  const earthPits: Vec3[] = [[side + 1.2, 0, -1.5], [side + 1.2, 0, 0.8], [side + 1.2, 0, 2.6]];
+  // DC cable in a conduit: down from the array to the roof, along the roof to the east parapet, up its inner face,
+  // over the coping (never through the wall), down the outside wall to the DCDB. A sheet roof has no parapet:
+  // the conduit runs down the roof to the eave and over it.
+  const parapetH = sloped ? 0 : 0.9;
+  const cz = -0.3; // where the run goes down the wall (beside the DCDB)
+  const ax = Math.min(arrayW / 2 + 0.15, w / 2 - 0.45);
+  const floorY = h + 0.04;
+  const cable: Vec3[] = roof
+    ? (() => {
+        const p0: Vec3 = [x0, (panels[0]?.pos[1] ?? roofY) - 0.06, z0];
+        const eave: Vec3 = [w / 2 + 0.08, h + 0.12, cz];
+        return [p0, [w / 2 - 0.3, Math.max(h + 0.15, p0[1] - 0.1), cz], eave, [side, h - 0.1, cz], [side, dcdb[1] + 0.25, cz], [dcdb[0], dcdb[1] + 0.21, dcdb[2]]];
+      })()
+    : [
+        [ax, roofY + Math.max(0.3, midH - 0.1), z0], [ax, floorY, z0], [w / 2 - 0.3, floorY, z0], [w / 2 - 0.3, floorY, cz],
+        [w / 2 - 0.12, floorY, cz], [w / 2 - 0.12, h + parapetH + 0.06, cz], [w / 2 + 0.12, h + parapetH + 0.06, cz],
+        [side + 0.06, h + parapetH - 0.1, cz], [side + 0.06, dcdb[1] + 0.25, cz], [dcdb[0], dcdb[1] + 0.21, dcdb[2]],
+      ];
   const laBase: Vec3 = [-w / 2 + 0.4, roofY, -d / 2 + 0.4];
+  // pits: 1 = DC side (DCDB, panel frames), 2 = AC side (ACDB, inverter), 3 = lightning arrester (its own pit)
+  const earthPits: Vec3[] = [[side + 1.2, 0, -1.4], [side + 1.2, 0, 1.6], [-w / 2 - 1.2, 0, laBase[2]]];
   const laExt = Math.max(0, i.laExtensionM ?? 0);
   const laH = 3 + laExt;
 
@@ -283,7 +300,8 @@ export function layoutScene(i: LayoutInput): SceneLayout {
     walkway: look([0, roofY + 0.1, walkways[0]?.pos[2] ?? z0], 5, [0.4, 1, 0.8]),
     inverter: look(inverter, 3.5, [1, 0.2, 0.4]),
     acdb_dcdb: look(acdb, 3.2, [1, 0.2, 0.2]),
-    dc_cable: { ...look([side, h * 0.6, -0.3], Math.max(6, h * 0.9), [1, 0.1, 0.3]), tag: [side + 0.2, h * 0.6, -0.3] },
+    // from outside and above the east wall: the conduit crossing the parapet and running down to the DCDB
+    dc_cable: { ...look([w / 2, h - 0.4, cz], Math.max(6.5, h * 0.85), [1, 0.75, 0.55]), tag: [side + 0.2, h * 0.6, cz] },
     ac_cable: { ...look(meter, 4, [0.2, 0.3, 1]), tag: [meter[0] + 0.8, meter[1] + 0.8, meter[2]] },
     earthing: look(earthPits[1], 4, [1, 0.6, 0.6]),
     la: { ...look([laBase[0], laBase[1] + laH / 2, laBase[2]], 4 + laH * 0.6, [-0.6, 0.4, -1]), tag: [laBase[0], laBase[1] + laH + 0.3, laBase[2]] },

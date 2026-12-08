@@ -16,6 +16,8 @@ export interface SceneLook {
   /** Earthing material, lightning arrester type and structure colour follow the selected options. */
   copperEarthing: boolean;
   eseLa: boolean;
+  /** Brass lightning arrester (else copper-bonded). */
+  brassLa?: boolean;
   premiumBoxes: boolean;
   armouredAc: boolean;
 }
@@ -37,6 +39,8 @@ export interface HouseSceneProps {
   heightLabel?: (m: number) => string;
   /** Formats a length (metres and feet) for the roof-space dimensions of the structure. */
   lengthLabel?: (m: number) => string;
+  /** Labels of the three earth pits (DC / AC / lightning arrester), shown when earthing is in focus. */
+  pitLabels?: [string, string, string];
   /** Shown beside the lightning-arrester mast when it is extended. */
   laLabel?: string;
   /** Captions of the guided structure tour (runs while the structure is focused). Omit to turn the tour off. */
@@ -498,45 +502,136 @@ function Structure({ l, focus, blink, url, structureUrl, heightLabel, lengthLabe
   );
 }
 
-function Equipment({ l, look, focus, blink, models, laLabel }: { l: SceneLayout; look: SceneLook; focus: string | null; blink: string[]; models?: HouseSceneProps["models"]; laLabel?: string }) {
-  const earth = look.copperEarthing ? COLORS.copper : COLORS.gi;
+/** A pipe / conduit / round cable along straight runs (bends are the corners of the path). */
+function Pipe({ points, r, color, metalness = 0.1, roughness = 0.6, glow }: { points: Vec3[]; r: number; color: string; metalness?: number; roughness?: number; glow?: { slot: string; focus: string | null; blink: string[] } }) {
+  const geo = useMemo(() => {
+    const path = new THREE.CurvePath<THREE.Vector3>();
+    for (let i = 1; i < points.length; i++) path.add(new THREE.LineCurve3(new THREE.Vector3(...points[i - 1]), new THREE.Vector3(...points[i])));
+    return new THREE.TubeGeometry(path, Math.max(16, points.length * 24), r, 10, false);
+  }, [points, r]);
+  return (
+    <mesh geometry={geo} castShadow>
+      {glow ? <Glow slot={glow.slot} focus={glow.focus} blink={glow.blink} color={color} metalness={metalness} roughness={roughness} /> : <meshStandardMaterial color={color} metalness={metalness} roughness={roughness} />}
+    </mesh>
+  );
+}
+
+/** Saddle clamps on a conduit, about every metre. */
+function Clamps({ points, r }: { points: Vec3[]; r: number }) {
+  const at = useMemo(() => {
+    const out: Vec3[] = [];
+    for (let i = 1; i < points.length; i++) {
+      const a = new THREE.Vector3(...points[i - 1]), b = new THREE.Vector3(...points[i]);
+      const n = Math.floor(a.distanceTo(b));
+      for (let k = 1; k <= n; k++) out.push(a.clone().lerp(b, k / (n + 1)).toArray() as Vec3);
+    }
+    return out;
+  }, [points]);
+  return <>{at.map((p, i) => <mesh key={i} position={p}><sphereGeometry args={[r * 1.35, 8, 6]} /><meshStandardMaterial color="#9ca3af" metalness={0.6} roughness={0.4} /></mesh>)}</>;
+}
+
+/** GI earthing strip (25 × 3 mm flat, galvanised) along a path. */
+function Strip({ points, glow }: { points: Vec3[]; glow: { slot: string; focus: string | null; blink: string[] } }) {
+  return (
+    <>
+      {points.slice(1).map((q, i) => {
+        const a = new THREE.Vector3(...points[i]), b = new THREE.Vector3(...q);
+        const len = a.distanceTo(b);
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+        return (
+          <mesh key={i} position={mid.toArray()} quaternion={quat} castShadow>
+            <boxGeometry args={[0.025, len + 0.02, 0.004]} />
+            <Glow slot={glow.slot} focus={glow.focus} blink={glow.blink} color="#a9b1ba" metalness={0.85} roughness={0.35} />
+          </mesh>
+        );
+      })}
+    </>
+  );
+}
+
+/** Earth pit: a small brick chamber with a cast-iron cover, the electrode head and its clamp. */
+function EarthPit({ p, label, copper, glow }: { p: Vec3; label?: string; copper: boolean; glow: { slot: string; focus: string | null; blink: string[] } }) {
+  return (
+    <group position={p}>
+      <mesh position={[0, 0.05, 0]} castShadow receiveShadow><boxGeometry args={[0.45, 0.1, 0.45]} /><meshStandardMaterial color="#9c8f84" roughness={0.95} /></mesh>
+      <mesh position={[0, 0.105, 0]}><boxGeometry args={[0.34, 0.012, 0.34]} /><Glow slot={glow.slot} focus={glow.focus} blink={glow.blink} color="#3f3f46" metalness={0.5} roughness={0.6} /></mesh>
+      <mesh position={[0, 0.112, 0]}><boxGeometry args={[0.14, 0.004, 0.03]} /><meshStandardMaterial color="#52525b" /></mesh>
+      {/* electrode head and clamp, seen through the open side */}
+      <mesh position={[0.16, 0.17, 0]}><cylinderGeometry args={[0.022, 0.022, 0.14, 12]} /><meshStandardMaterial color={copper ? "#b87333" : "#a9b1ba"} metalness={0.85} roughness={0.3} /></mesh>
+      <mesh position={[0.16, 0.2, 0]}><boxGeometry args={[0.06, 0.03, 0.05]} /><meshStandardMaterial color="#9ca3af" metalness={0.7} roughness={0.35} /></mesh>
+      {label && <TextSprite text={label} position={[0, 0.3, 0.45]} height={0.02} bg="#14202b" fg="#ffffff" />}
+    </group>
+  );
+}
+
+function Equipment({ l, look, focus, blink, models, laLabel, pitLabels }: { l: SceneLayout; look: SceneLook; focus: string | null; blink: string[]; models?: HouseSceneProps["models"]; laLabel?: string; pitLabels?: [string, string, string] }) {
+  const copper = !!look.copperEarthing;
+  const gEarth = { slot: "earthing", focus, blink };
+  const dcOn = focus === "dc_cable" || blink.includes("dc_cable");
+  const side = l.house.w / 2 + 0.03; // outside face of the east wall
+  const [p1, p2, p3] = l.earthPits;
+  // earth conductors: from each box down the wall in a PVC pipe, then buried (just below the ground) to the pit
+  const wallRun = (box: Vec3, pit: Vec3): { pipe: Vec3[]; ground: Vec3[] } => ({
+    pipe: [[box[0], box[1] - 0.2, box[2] + 0.1], [side + 0.02, box[1] - 0.25, box[2] + 0.1], [side + 0.02, 0.3, box[2] + 0.1]],
+    ground: [[side + 0.02, 0.3, box[2] + 0.1], [side + 0.02, 0.02, box[2] + 0.1], [pit[0] + 0.16, 0.02, box[2] + 0.1], [pit[0] + 0.16, 0.02, pit[2]], [pit[0] + 0.16, 0.2, pit[2]]],
+  });
+  const dc = wallRun(l.boxes.dcdb, p1), ac = wallRun(l.boxes.acdb, p2);
+  const laDown: Vec3[] = [[l.la.base[0], l.la.base[1] + 0.1, l.la.base[2]], [-l.house.w / 2 - 0.04, l.la.base[1] + 0.1, l.la.base[2]], [-l.house.w / 2 - 0.04, 0.3, l.la.base[2]]];
+  const laGround: Vec3[] = [[-l.house.w / 2 - 0.04, 0.3, l.la.base[2]], [-l.house.w / 2 - 0.04, 0.02, l.la.base[2]], [p3[0] + 0.16, 0.02, p3[2]], [p3[0] + 0.16, 0.2, p3[2]]];
+  const conductor = (pts: Vec3[], k: string) => copper
+    ? <Pipe key={k} points={pts} r={0.006} color="#4d7c0f" roughness={0.5} glow={gEarth} /> /* green-yellow PVC-insulated copper */
+    : <Strip key={k} points={pts} glow={gEarth} />;
+  const pvc = (pts: Vec3[], k: string) => <group key={k}><Pipe points={pts} r={0.016} color="#d6d3d1" roughness={0.7} /><Clamps points={pts} r={0.016} /></group>;
   return (
     <group>
+      {/* string inverter: white body, heat-sink fins, display and DC isolator */}
       <group position={l.inverter}>
         <Swappable url={models?.inverter} size={[0.18, 0.6, 0.45]}>
-          <mesh castShadow><boxGeometry args={[0.18, 0.6, 0.45]} /><Glow slot="inverter" focus={focus} blink={blink} color="#f8fafc" /></mesh>
-          <mesh position={[0.091, 0.15, 0]}><planeGeometry args={[0.001, 0.001]} /></mesh>
+          <mesh castShadow><boxGeometry args={[0.16, 0.6, 0.45]} /><Glow slot="inverter" focus={focus} blink={blink} color="#f8fafc" roughness={0.4} /></mesh>
+          {Array.from({ length: 7 }, (_, i) => <mesh key={i} position={[-0.09, -0.24 + i * 0.08, 0]}><boxGeometry args={[0.03, 0.012, 0.42]} /><meshStandardMaterial color="#cbd5e1" metalness={0.6} roughness={0.4} /></mesh>)}
+          <mesh position={[0.081, 0.14, 0]} rotation={[0, Math.PI / 2, 0]}><planeGeometry args={[0.16, 0.07]} /><meshStandardMaterial color="#0f172a" emissive="#1d4ed8" emissiveIntensity={0.35} /></mesh>
+          <mesh position={[0.081, 0.05, 0.12]} rotation={[0, Math.PI / 2, 0]}><circleGeometry args={[0.012, 16]} /><meshStandardMaterial color="#22c55e" emissive="#22c55e" emissiveIntensity={0.8} /></mesh>
+          <mesh position={[0.09, -0.2, -0.12]}><boxGeometry args={[0.03, 0.08, 0.08]} /><meshStandardMaterial color="#dc2626" /></mesh>
         </Swappable>
       </group>
-      <mesh position={l.boxes.acdb}><boxGeometry args={[0.14, 0.4, 0.3]} /><Glow slot="acdb_dcdb" focus={focus} blink={blink} color={look.premiumBoxes ? "#334155" : "#cbd5e1"} /></mesh>
-      <mesh position={l.boxes.dcdb}><boxGeometry args={[0.14, 0.4, 0.3]} /><Glow slot="acdb_dcdb" focus={focus} blink={blink} color={look.premiumBoxes ? "#334155" : "#cbd5e1"} /></mesh>
-      <mesh position={l.boxes.meter}><boxGeometry args={[0.35, 0.45, 0.12]} /><Glow slot="net_meter" focus={focus} blink={blink} color="#e2e8f0" /></mesh>
-      <Line points={l.cable} color={focus === "dc_cable" || blink.includes("dc_cable") ? COLORS.highlight : COLORS.cable} lineWidth={focus === "dc_cable" ? 4 : 2.5} />
-      <Line points={[l.inverter, l.boxes.acdb, [l.boxes.acdb[0], 0.4, l.boxes.acdb[2]], [l.boxes.meter[0], 0.4, l.boxes.meter[2] - 0.02], l.boxes.meter]}
-        color={focus === "ac_cable" ? COLORS.highlight : look.armouredAc ? "#57534e" : COLORS.ac} lineWidth={focus === "ac_cable" ? 4 : 2.5} />
-      {l.earthPits.map((p, i) => (
-        <group key={i} position={p}>
-          <mesh position={[0, 0.06, 0]}><cylinderGeometry args={[0.25, 0.25, 0.12, 16]} /><Glow slot="earthing" focus={focus} blink={blink} color="#78716c" /></mesh>
-          <mesh position={[0, 0.25, 0]}><cylinderGeometry args={[0.03, 0.03, 0.5, 8]} /><meshStandardMaterial color={earth} metalness={0.8} roughness={0.3} /></mesh>
+      {[l.boxes.acdb, l.boxes.dcdb].map((bx, i) => (
+        <group key={i} position={bx}>
+          <mesh castShadow><boxGeometry args={[0.14, 0.4, 0.3]} /><Glow slot="acdb_dcdb" focus={focus} blink={blink} color={look.premiumBoxes ? "#334155" : "#e2e8f0"} roughness={0.5} /></mesh>
+          <mesh position={[0.071, 0.04, 0]} rotation={[0, Math.PI / 2, 0]}><planeGeometry args={[0.22, 0.24]} /><meshStandardMaterial color="#93c5fd" transparent opacity={0.45} /></mesh>
+          <TextSprite text={i === 0 ? "ACDB" : "DCDB"} position={[0.09, 0.26, 0]} height={0.022} />
         </group>
       ))}
-      <Line points={[[l.earthPits[0][0], 0.15, l.earthPits[0][2]], [l.boxes.dcdb[0], 0.15, l.boxes.dcdb[2]], [l.boxes.dcdb[0], l.boxes.dcdb[1], l.boxes.dcdb[2]]]} color={earth} lineWidth={focus === "earthing" ? 4 : 2} />
-      <Line points={[[l.earthPits[2][0], 0.15, l.earthPits[2][2]], [l.boxes.acdb[0], 0.15, l.boxes.acdb[2]], [l.boxes.acdb[0], l.boxes.acdb[1], l.boxes.acdb[2]]]} color={earth} lineWidth={focus === "earthing" ? 4 : 2} />
+      <mesh position={l.boxes.meter}><boxGeometry args={[0.35, 0.45, 0.12]} /><Glow slot="net_meter" focus={focus} blink={blink} color="#e2e8f0" /></mesh>
+
+      {/* DC cable inside a conduit: over the parapet and down the wall */}
+      <Pipe points={l.cable} r={0.017} color={dcOn ? COLORS.highlight : "#9ca3af"} roughness={0.65} />
+      <Clamps points={l.cable} r={0.017} />
+      {/* AC: inverter → ACDB → meter, in a conduit low on the wall */}
+      <Pipe points={[l.inverter, l.boxes.acdb, [l.boxes.acdb[0], 0.4, l.boxes.acdb[2]], [l.boxes.meter[0], 0.4, l.boxes.meter[2] - 0.02], l.boxes.meter]}
+        r={0.014} color={focus === "ac_cable" ? COLORS.highlight : look.armouredAc ? "#57534e" : "#9ca3af"} roughness={0.65} />
+
+      {/* earthing: each box → its own pit; LA → its own pit */}
+      {pvc(dc.pipe, "dcp")}{pvc(ac.pipe, "acp")}{pvc(laDown, "lap")}
+      {conductor(dc.ground, "dcg")}{conductor(ac.ground, "acg")}{conductor(laGround, "lag")}
+      <EarthPit p={p1} label={focus === "earthing" ? pitLabels?.[0] : undefined} copper={copper} glow={gEarth} />
+      <EarthPit p={p2} label={focus === "earthing" ? pitLabels?.[1] : undefined} copper={copper} glow={gEarth} />
+      <EarthPit p={p3} label={focus === "earthing" || focus === "la" ? pitLabels?.[2] : undefined} copper={copper} glow={gEarth} />
+
       <group position={l.la.base}>
-        <mesh position={[0, l.la.height / 2, 0]} castShadow><cylinderGeometry args={[0.025, 0.04, l.la.height, 8]} /><Glow slot="la" focus={focus} blink={blink} color={look.copperEarthing ? COLORS.copper : COLORS.gi} metalness={0.8} roughness={0.3} /></mesh>
+        <mesh position={[0, 0.06, 0]}><cylinderGeometry args={[0.12, 0.14, 0.12, 16]} /><meshStandardMaterial color="#a8a29e" roughness={0.9} /></mesh>
+        <mesh position={[0, l.la.height / 2, 0]} castShadow><cylinderGeometry args={[0.022, 0.03, l.la.height, 12]} /><Glow slot="la" focus={focus} blink={blink} color={look.brassLa ? "#b5a642" : "#b87333"} metalness={0.85} roughness={0.3} /></mesh>
         {look.eseLa
           ? <mesh position={[0, l.la.height + 0.15, 0]}><sphereGeometry args={[0.14, 16, 12]} /><Glow slot="la" focus={focus} blink={blink} color="#e5e7eb" metalness={0.9} roughness={0.2} /></mesh>
-          : <mesh position={[0, l.la.height + 0.12, 0]}><coneGeometry args={[0.06, 0.25, 8]} /><Glow slot="la" focus={focus} blink={blink} color={COLORS.gi} metalness={0.8} /></mesh>}
+          : <mesh position={[0, l.la.height + 0.12, 0]}><coneGeometry args={[0.035, 0.25, 12]} /><Glow slot="la" focus={focus} blink={blink} color={look.brassLa ? "#b5a642" : "#b87333"} metalness={0.85} /></mesh>}
         {l.la.extensionM > 0 && (
           <>
             {/* the extension: a coupler and a contrasting band on the added length */}
-            <mesh position={[0, l.la.height - l.la.extensionM, 0]}><cylinderGeometry args={[0.055, 0.055, 0.12, 12]} /><meshStandardMaterial color="#f5a300" metalness={0.5} roughness={0.4} /></mesh>
+            <mesh position={[0, l.la.height - l.la.extensionM, 0]}><cylinderGeometry args={[0.05, 0.05, 0.12, 12]} /><meshStandardMaterial color="#a8a29e" metalness={0.6} roughness={0.4} /></mesh>
             {laLabel && <TextSprite text={laLabel} position={[0.75, l.la.height - l.la.extensionM / 2, 0]} />}
           </>
         )}
       </group>
-      <Line points={[[l.la.base[0], l.la.base[1] + 0.1, l.la.base[2]], [-l.house.w / 2 - 0.05, l.la.base[1], l.la.base[2]], [-l.house.w / 2 - 0.05, 0.15, l.la.base[2]], [l.earthPits[0][0], 0.15, -l.house.d / 2 - 0.5]]}
-        color={earth} lineWidth={1.5} dashed dashSize={0.3} gapSize={0.15} />
     </group>
   );
 }
@@ -673,7 +768,7 @@ export default function HouseScene(p: HouseSceneProps) {
       <House l={p.layout} focus={p.focus} blink={p.blink} />
       <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
       {plan && p.tour && (stepKey === "la" || p.focus === "la") && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}
-      <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} laLabel={p.laLabel} />
+      <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} laLabel={p.laLabel} pitLabels={p.pitLabels} />
       <Html position={p.layout.cableLabel} center zIndexRange={[10, 0]}>
         <span className="pointer-events-none whitespace-nowrap rounded-md bg-ink/80 px-1.5 py-0.5 text-[10px] font-semibold text-white">{p.cableLabel}</span>
       </Html>

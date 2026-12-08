@@ -200,7 +200,7 @@ export function Configurator(p: ConfiguratorProps) {
       tone: l?.locked ? "locked" : amt > 0 ? "upgrade" : amt < 0 ? "save" : "included",
     };
   }), [cat.slots, layout.anchors, shown.lines, lang, bd]);
-  const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured" };
+  const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", brassLa: shown.choices.la === "brass", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured" };
 
   // ---- actions
   const submitCapacity = () => {
@@ -465,6 +465,7 @@ export function Configurator(p: ConfiguratorProps) {
           {!lite && (
             <div className="relative h-[52dvh] min-h-[300px] lg:h-auto lg:flex-1">
               <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}
+                pitLabels={[t(lang, "pit.dc"), t(lang, "pit.ac"), t(lang, "pit.la")]}
                 structureUrl={(cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey)?.modelUrl}
                 cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, "scene.person")} heightLabel={heightLabel} tour={tour}
                 laLabel={shown.la?.metres ? t(lang, "scene.laExt", { m: mft(shown.la.metres, lang) }, { bengaliDigits: bd }) : undefined} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
