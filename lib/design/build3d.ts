@@ -106,6 +106,7 @@ function addParamBlock(parent: THREE.Group, d: Design, b: ParamBlock, M: Record<
   const rise = g.slope * Math.sin(tilt);
   const block = new THREE.Group();
   block.name = `Structure_${b.rows}x${b.cols}`;
+  block.userData.blockId = b.id;
   for (const p of paramPanels(b)) {
     if (p.removed) continue;
     const base = roofTopAt(d, p.center);
@@ -157,6 +158,7 @@ function addLibraryBlock(parent: THREE.Group, d: Design, b: LibraryBlock, lib: L
     inner.position.set(-meta.cx, -meta.minY, -meta.cz);
     const outer = new THREE.Group();
     outer.name = meta.name.replace(/\s+/g, "_");
+    outer.userData.blockId = b.id;
     outer.add(inner);
     outer.position.set(c.x, roofTopAt(d, [c.x, c.z]), c.z);
     outer.rotation.y = -b.rot * D2R;

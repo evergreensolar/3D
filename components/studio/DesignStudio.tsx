@@ -3,38 +3,28 @@
 // ft-in or m, flat or sloped roof), obstructions, structures (adjustable rows × columns, or ready-made
 // structures from the admin library — drag & drop, move, rotate, duplicate, ± panels), inverter,
 // live 3D, then save as a design version processed like an uploaded SketchUp model.
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import * as THREE from "three";
-import { Canvas } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
 import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, migrateDesign, polygonArea } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
-import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
+import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen } from "@/lib/design/units";
-import { loadModel } from "@/lib/scene/load";
-import { prepareModel } from "@/lib/scene/stage";
 import { PlanView, type Selection, type Tool } from "./PlanView";
+import { Preview3D, libraryFor } from "./Scene3D";
 
 type Tab = "roof" | "structures" | "obstacles" | "inverter";
+/** The design steps, in order (left rail, "Next"). */
+const STEPS: { tab: Tab; label: string; icon: string; hint: string }[] = [
+  { tab: "roof", label: "Roof", icon: "⌂", hint: "Draw the roof: a rectangle, walk the edges, or trace it on the satellite photo. Set floors and parapet." },
+  { tab: "obstacles", label: "Objects", icon: "◍", hint: "Add everything that casts shade: water tanks, stair room (mumty), trees, neighbouring buildings. Drag to place, resize in the panel." },
+  { tab: "structures", label: "Panel layout", icon: "▦", hint: "Fill the roof automatically or drop structures. Drag to move; select a structure and click a panel to remove it." },
+  { tab: "inverter", label: "Inverter", icon: "⚡", hint: "Choose the inverter and check the DC/AC ratio, then save the design." },
+];
 const DIRS = [["N", 0], ["NE", 45], ["E", 90], ["SE", 135], ["S", 180], ["SW", 225], ["W", 270], ["NW", 315]] as const;
-
-// library models are loaded once per page
-const libCache = new Map<string, Promise<THREE.Object3D>>();
-function loadTemplate(t: TemplateMeta) {
-  if (!libCache.has(t.id)) libCache.set(t.id, loadModel(t.modelUrl!, "GLB").then((o) => { prepareModel(o); return o; }));
-  return libCache.get(t.id)!;
-}
-async function libraryFor(d: Design, metas: Record<string, TemplateMeta>): Promise<LibraryModels> {
-  const ids = [...new Set(d.blocks.filter((b) => b.kind === "library").map((b) => (b as { templateId: string }).templateId))].filter((id) => metas[id]);
-  const out: LibraryModels = {};
-  await Promise.all(ids.map(async (id) => { out[id] = { meta: metas[id], object: await loadTemplate(metas[id]) }; }));
-  return out;
-}
 
 export interface StudioModule { id: string; make: string; model: string; wp: number; tech: string; lengthMm: number; widthMm: number; dcr: boolean }
 export interface StudioInverter { id: string; make: string; model: string; acKw: number; phase: number; mpptCount: number }
@@ -54,7 +44,9 @@ export function DesignStudio(p: {
   });
   const [tool, setTool] = useState<Tool>("select");
   const [tab, setTab] = useState<Tab>(() => ((p.initial as Design | null)?.building?.outline?.length ? "structures" : "roof"));
-  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [view, setView] = useState<"split" | "2d" | "3d">("2d");
+  // wide screens open with the plan and the 3D side by side
+  useEffect(() => { if (window.innerWidth >= 1100) setView("split"); }, []);
   const [sel, setSel] = useState<Selection>(null);
   const [snap, setSnap] = useState(true);
   const [satellite, setSatellite] = useState(1);
@@ -82,7 +74,11 @@ export function DesignStudio(p: {
     setSel({ kind: last.kind, id: last.kind === "block" ? last.b.id : last.o.id });
   };
   const stats = designStats(d, metas);
-  const warnings = d.blocks.filter((b) => blockIssues(d, b, metas).length).length;
+  const badIds = useMemo(() => new Set(d.blocks.filter((b) => blockIssues(d, b, metas).length).map((b) => b.id)), [d, metas]);
+  const warnings = badIds.size;
+  const stepIdx = STEPS.findIndex((s) => s.tab === tab);
+  const nextStep = STEPS[stepIdx + 1];
+  const roofDone = d.building.outline.length >= 3;
   const selBlock = sel?.kind === "block" ? d.blocks.find((b) => b.id === sel.id) ?? null : null;
   const selObstacle = sel?.kind === "obstacle" ? d.obstacles.find((o) => o.id === sel.id) ?? null : null;
   const setBlock = (id: string, patch: Partial<ParamBlock> & Record<string, unknown>) => update((x) => { x.blocks = x.blocks.map((b) => (b.id === id ? ({ ...b, ...patch } as Block) : b)); return x; });
@@ -108,7 +104,7 @@ export function DesignStudio(p: {
       if (tool === "outline" && !mod) return; // the plan handles typed lengths while drawing
       if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (mod && k === "y") { e.preventDefault(); redo(); return; }
-      if (!mod && (k === "2" || k === "3")) { setView(k === "2" ? "2d" : "3d"); return; }
+      if (!mod && (k === "2" || k === "3")) { setView((v) => (v === (k === "2" ? "2d" : "3d") ? "split" : k === "2" ? "2d" : "3d")); return; }
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
       const it = getItem(d, sel);
       if (mod && k === "c" && it) { clip.current = it; return; }
@@ -138,6 +134,7 @@ export function DesignStudio(p: {
 
   async function save() {
     if (!stats.panels) { setError("Place at least one structure with panels first."); return; }
+    if (warnings && !confirm(`${warnings} structure(s) are outside the roof or on an obstruction (shown in red). Save anyway?`)) return;
     setError(null);
     try {
       setSaving("Building the 3D model…");
@@ -172,22 +169,40 @@ export function DesignStudio(p: {
     measure: "Click two points to measure. Click again to start a new measurement.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} />;
+  const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
-      <div className="relative min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
-        {view === "2d"
-          ? <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} />
-          : <Preview3D d={d} metas={metas} />}
-        <div className="absolute left-3 top-3 z-10 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5">
-          {(["2d", "3d"] as const).map((v) => (
-            <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "2d" ? "Plan" : "3D view"}</button>
+      {/* step rail */}
+      <nav className="hidden w-[76px] shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-white py-3 lg:flex" aria-label="Design steps">
+        {STEPS.map((s, i) => {
+          const on = s.tab === tab, done = i < stepIdx;
+          return (
+            <button key={s.tab} onClick={() => setTab(s.tab)} aria-current={on ? "step" : undefined}
+              className={`flex w-[64px] flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-semibold leading-tight ${on ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-slate-50"}`}>
+              <span className={`flex h-9 w-9 items-center justify-center rounded-full text-base ${on ? "bg-brand-600 text-white" : done ? "bg-green-500 text-white" : "bg-slate-100 text-slate-600"}`}>{done ? "✓" : s.icon}</span>
+              {s.label}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
+        {show3d && (
+          <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
+            <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d} />
+          </div>
+        )}
+        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}</div>}
+        <div className={`absolute top-3 z-10 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"}`}>
+          {(["split", "2d", "3d"] as const).map((v) => (
+            <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}
           <span className="mx-1 w-px bg-slate-200" />
           <button onClick={undo} title="Undo (Ctrl+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↶</button>
           <button onClick={redo} title="Redo (Ctrl+Shift+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↷</button>
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
-          {view === "2d" && (
+          {show2d && (
             <>
               <span className="mx-1 w-px bg-slate-200" />
               <button onClick={() => setTool(tool === "measure" ? "select" : "measure")} className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tool === "measure" ? "bg-pink-600 text-white" : "text-slate-700"}`}>📏 Measure</button>
@@ -197,13 +212,26 @@ export function DesignStudio(p: {
             </>
           )}
         </div>
-        {view === "2d" && hint && (
-          <div className="absolute left-1/2 top-14 z-10 max-w-[90%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
-            {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
+        {show2d && (
+          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+            {hint ? (
+              <div className="pointer-events-auto max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
+                {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
+              </div>
+            ) : (
+              <div className="max-w-[95%] rounded-xl bg-white/95 px-3 py-2 text-xs text-slate-700 shadow ring-1 ring-black/5">
+                <b className="text-brand-700">Step {stepIdx + 1} · {STEPS[stepIdx]?.label}:</b> {STEPS[stepIdx]?.hint}
+              </div>
+            )}
+          </div>
+        )}
+        {warnings > 0 && (
+          <div className={`pointer-events-none absolute bottom-8 z-10 flex justify-center px-3 ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+            <div className="rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white shadow">⚠ {warnings} structure(s) overlap an obstruction or go beyond the roof (red). Move or resize them to continue.</div>
           </div>
         )}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
-        {view === "2d" && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
+        {show2d && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
       </div>
 
       <aside className="flex max-h-[45vh] w-full flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-[400px] lg:border-l lg:border-t-0">
@@ -216,25 +244,36 @@ export function DesignStudio(p: {
             <Stat label="Warnings" value={String(warnings)} bad={warnings > 0} />
           </div>
         </div>
-        <div className="flex border-b border-slate-200 px-1 text-xs sm:text-sm">
-          {([["roof", "Roof"], ["structures", "Structures"], ["obstacles", "Obstructions"], ["inverter", "Inverter"]] as [Tab, string][]).map(([t, l]) => (
-            <button key={t} onClick={() => setTab(t)} className={`-mb-px flex-1 border-b-2 px-1 py-2.5 font-semibold ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500"}`}>{l}</button>
+        <div className="flex border-b border-slate-200 px-1 text-xs sm:text-sm lg:hidden">
+          {STEPS.map((s, i) => (
+            <button key={s.tab} onClick={() => setTab(s.tab)} className={`-mb-px flex-1 border-b-2 px-1 py-2.5 font-semibold ${tab === s.tab ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500"}`}>{i + 1}. {s.label}</button>
           ))}
         </div>
+        <div className="hidden items-center justify-between border-b border-slate-200 px-4 py-2.5 lg:flex">
+          <span className="text-sm font-bold text-slate-900">{STEPS[stepIdx]?.label} settings</span>
+          <span className="text-xs text-slate-500">Step {stepIdx + 1} of {STEPS.length}</span>
+        </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
-          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} snap={snap} setSnap={setSnap} />}
+          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView((v) => (v === "3d" ? "2d" : v)); }} snap={snap} setSnap={setSnap} />}
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
-              tool={tool} setTool={(t) => { setTool(t); setView("2d"); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
+              tool={tool} setTool={(t) => { setTool(t); setView((v) => (v === "3d" ? "2d" : v)); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
               tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
-          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView("2d"); }}
+          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView((v) => (v === "3d" ? "2d" : v)); }}
             tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
         <div className="border-t border-slate-100 p-3">
           {error && <p className="mb-2 rounded-lg bg-red-50 p-2 text-xs text-red-700">{error}</p>}
           {warnings > 0 && <p className="mb-2 text-xs text-red-700">⚠ {warnings} structure(s) outside the roof or on an obstruction.</p>}
+          {nextStep && (
+            <button className="btn-secondary mb-2 w-full py-2.5" disabled={(tab === "roof" && !roofDone) || (tab === "structures" && warnings > 0)}
+              title={tab === "roof" && !roofDone ? "Draw the roof first" : tab === "structures" && warnings > 0 ? "Fix the structures shown in red first" : undefined}
+              onClick={() => { setTool("select"); setTab(nextStep.tab); }}>
+              Next: {nextStep.label} →
+            </button>
+          )}
           <button className="btn-primary w-full py-3" disabled={!!saving} onClick={save}>{saving ?? `Save design (${stats.panels} panels, ${stats.kwp.toFixed(2)} kWp)`}</button>
         </div>
       </aside>
@@ -666,33 +705,6 @@ function InverterTab({ d, update, kwp, inverters }: { d: Design; update: (fn: (x
         </p>
       )}
     </>
-  );
-}
-
-// ---------------------------------------------------------------- 3D preview
-
-function Preview3D({ d, metas }: { d: Design; metas: Record<string, TemplateMeta> }) {
-  const [lib, setLib] = useState<LibraryModels | null>(null);
-  useEffect(() => { let live = true; libraryFor(d, metas).then((l) => live && setLib(l)).catch(() => live && setLib({})); return () => { live = false; }; }, [d, metas]);
-  const scene = useMemo(() => (lib ? buildDesignScene(d, lib) : null), [d, lib]);
-  if (!scene) return <div className="flex h-full items-center justify-center text-sm text-slate-600">Loading structures…</div>;
-  const box = new THREE.Box3().setFromObject(scene);
-  const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
-  const r = box.isEmpty() ? 20 : Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);
-  return (
-    <Canvas shadows camera={{ fov: 45, position: [c.x + r * 1.5, c.y + r * 1.4, c.z + r * 1.9], near: 0.1, far: r * 40 }} style={{ touchAction: "none" }}>
-      <color attach="background" args={["#a5c8ec"]} />
-      <hemisphereLight args={["#dbeafe", "#7c705a", 0.9]} />
-      <directionalLight position={[c.x + r, c.y + r * 2, c.z + r]} intensity={2.2} castShadow />
-      <Suspense fallback={null}>
-        <primitive object={scene} />
-        <mesh rotation-x={-Math.PI / 2} position={[c.x, -0.01, c.z]} receiveShadow>
-          <circleGeometry args={[r * 4, 48]} />
-          <meshStandardMaterial color="#cfc8b8" />
-        </mesh>
-      </Suspense>
-      <OrbitControls makeDefault target={[c.x, c.y * 0.6, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} />
-    </Canvas>
   );
 }
 
