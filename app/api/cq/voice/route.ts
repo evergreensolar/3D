@@ -25,11 +25,15 @@ async function save(key: string, data: VoiceRuleData) {
 }
 const params = (req: Request) => Object.fromEntries(new URL(req.url).searchParams);
 
-/** MP3: an ID3 tag or an MPEG audio frame header at the start. */
-function isMp3(b: Buffer) {
-  if (b.length < 4) return false;
-  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return true;
-  return b[0] === 0xff && (b[1] & 0xe0) === 0xe0;
+/** The audio type from the file's first bytes: mp3 (ID3 tag or frame header), or a browser recording (webm, ogg,
+ *  mp4/m4a). Anything else is refused. */
+function audioType(b: Buffer): { type: string; ext: string } | null {
+  if (b.length < 12) return null;
+  if ((b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return { type: "audio/mpeg", ext: "mp3" };
+  if (b.readUInt32BE(0) === 0x1a45dfa3) return { type: "audio/webm", ext: "webm" };
+  if (b.toString("latin1", 0, 4) === "OggS") return { type: "audio/ogg", ext: "ogg" };
+  if (b.toString("latin1", 4, 8) === "ftyp") return { type: "audio/mp4", ext: "m4a" };
+  return null;
 }
 
 export async function GET(req: Request) {
@@ -39,7 +43,7 @@ export async function GET(req: Request) {
   if (!f?.key) return fail(404, "No recording uploaded");
   try {
     const body = await storage().get(f.key);
-    return new Response(new Uint8Array(body), { headers: { "content-type": "audio/mpeg", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });
+    return new Response(new Uint8Array(body), { headers: { "content-type": f.type ?? "audio/mpeg", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });
   } catch (e) { return handleError(e); }
 }
 
@@ -61,13 +65,14 @@ export async function POST(req: Request) {
   if (Number(req.headers.get("content-length") ?? 0) > MAX) return fail(413, "File too large (max 3 MB)");
   try {
     const body = Buffer.from(await req.arrayBuffer());
-    if (body.length > MAX || !isMp3(body)) return fail(400, "Upload an .mp3 file");
+    const kind = body.length <= MAX ? audioType(body) : null;
+    if (!kind) return fail(400, "Upload an audio file (.mp3, or a recording made here)");
     const at = new Date().toISOString();
-    const key = `configurator/voice/${p.data.lang}/${p.data.key}-${Date.now()}.mp3`;
-    await storage().put(key, body, { contentType: "audio/mpeg", downloadName: `${p.data.key}.mp3` });
+    const key = `configurator/voice/${p.data.lang}/${p.data.key}-${Date.now()}.${kind.ext}`;
+    await storage().put(key, body, { contentType: kind.type, downloadName: `${p.data.key}.${kind.ext}` });
     const old = ((await entry(p.data.key))?.data ?? {}) as VoiceRuleData;
     const oldKey = old.files?.[p.data.lang]?.key;
-    await save(p.data.key, { ...old, files: { ...old.files, [p.data.lang]: { key, at } } });
+    await save(p.data.key, { ...old, files: { ...old.files, [p.data.lang]: { key, at, type: kind.type } } });
     if (oldKey) await storage().delete(oldKey).catch(() => {});
     return json({ ok: true, at });
   } catch (e) { return handleError(e); }

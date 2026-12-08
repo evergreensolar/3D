@@ -14,8 +14,9 @@ export type VoiceOverrides = NonNullable<ClientCatalog["voice"]>;
 interface VoiceApi {
   on: boolean;
   toggle: () => void;
-  /** Plays the clips one after another (a new call stops what was playing). */
-  play: (keys: string | null | undefined | (string | null | undefined)[]) => void;
+  /** Plays the clips one after another (a new call stops what was playing). With `onTap`, only right after the
+   *  person tapped something — so a price update or an automatic choice never cuts a clip short. */
+  play: (keys: string | null | undefined | (string | null | undefined)[], o?: { onTap?: boolean }) => void;
   stop: () => void;
   caption: string | null;
   setLang: (l: Lang) => void;
@@ -46,6 +47,7 @@ export function VoiceProvider({ staff, overrides, children }: { staff: boolean; 
   const audio = useRef<HTMLAudioElement | null>(null);
   const queue = useRef<string[]>([]);
   const tapped = useRef(false);
+  const lastTap = useRef(0);
   const pending = useRef<string[] | null>(null);
   const langRef = useRef(lang);
   langRef.current = lang;
@@ -91,7 +93,8 @@ export function VoiceProvider({ staff, overrides, children }: { staff: boolean; 
     a.play().catch(() => {});
   }, []);
 
-  const play = useCallback((keys: string | null | undefined | (string | null | undefined)[]) => {
+  const play = useCallback((keys: string | null | undefined | (string | null | undefined)[], o?: { onTap?: boolean }) => {
+    if (o?.onTap && Date.now() - lastTap.current > 1500) return;
     const list = (Array.isArray(keys) ? keys : [keys]).filter((k): k is string => !!k && !!VOICE_SCRIPTS[k]);
     if (!list.length) return;
     if (!onRef.current) return;
@@ -104,6 +107,7 @@ export function VoiceProvider({ staff, overrides, children }: { staff: boolean; 
   // The first tap anywhere unlocks sound; the latest clip asked for before it then plays.
   useEffect(() => {
     const unlock = () => {
+      lastTap.current = Date.now();
       if (tapped.current) return;
       tapped.current = true;
       const p = pending.current; pending.current = null;

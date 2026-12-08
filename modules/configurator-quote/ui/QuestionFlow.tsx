@@ -97,7 +97,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
       voice.play([first ? "intro" : null, questionKey(active, sheet)]);
     } else if (clip !== h.clip) {
       h.clip = clip;
-      voice.play(clip);
+      voice.play(clip, { onTap: true });
     }
   }, [active, clip]); // eslint-disable-line react-hooks/exhaustive-deps
 

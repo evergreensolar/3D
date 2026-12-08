@@ -326,7 +326,25 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
     audio.current.src = clipUrl(key, lang, ov);
     audio.current.play().catch(() => onMsg({ ok: false, text: "This clip could not be played" }));
   };
-  const up = async (key: string, f: File) => {
+  const [rec, setRec] = useState<{ key: string; r: MediaRecorder } | null>(null);
+  const record = async (key: string) => {
+    if (rec) { rec.r.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const r = new MediaRecorder(stream);
+      const parts: Blob[] = [];
+      r.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+      r.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRec(null);
+        const blob = new Blob(parts, { type: r.mimeType || "audio/webm" });
+        if (blob.size > 2000) void up(key, blob);
+      };
+      r.start();
+      setRec({ key, r });
+    } catch { onMsg({ ok: false, text: "Microphone not available — allow the microphone for this site, or upload an .mp3" }); }
+  };
+  const up = async (key: string, f: Blob) => {
     const r = await fetch(`/api/cq/voice?key=${encodeURIComponent(key)}&lang=${lang}`, { method: "POST", body: f });
     const j = await r.json().catch(() => ({}));
     onMsg(r.ok ? { ok: true, text: `Your recording is used for “${key}” (${lang})` } : { ok: false, text: j.error ?? "Upload failed" });
@@ -348,7 +366,8 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
     <div className="space-y-3">
       <div className="rounded-xl bg-slate-50 p-3 text-sm text-muted">
         The customer hears these when a question opens (<b>q.*</b>), when they pick an option (<b>o.*</b>) and on the review page
-        (<b>u.*</b> = upgrade reminders). To use your own voice, record the words below (a phone recording is fine), save as .mp3 and upload it here.
+        (<b>u.*</b> = upgrade reminders). For the most natural voice, record your own: press 🎙 Record, read the words below calmly, then Stop & save
+        (or upload an .mp3, e.g. from a phone).
         Changing a caption changes only the text shown — upload a new recording for the voice to match.
         Built-in voices: SYSPIN (IISc / ARTPARK), licence CC BY 4.0.
       </div>
@@ -368,6 +387,8 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
                 {cap && <span className="chip bg-sun-50 text-sun-600 ring-sun-500/30">caption changed</span>}
                 <span className="ml-auto flex items-center gap-2">
                   <button type="button" onClick={() => hear(k)} className="btn bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">▶ Play</button>
+                  <button type="button" onClick={() => void record(k)} disabled={!!rec && rec.key !== k}
+                    className={`btn px-2.5 py-1 text-xs ring-1 ${rec?.key === k ? "bg-alert-600 text-white ring-alert-600" : "bg-white ring-slate-200"}`}>{rec?.key === k ? "■ Stop & save" : "🎙 Record"}</button>
                   <label className="btn cursor-pointer bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">Upload .mp3<input type="file" accept=".mp3,audio/mpeg" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(k, f); e.target.value = ""; }} /></label>
                   {own && <button type="button" onClick={() => void del(k)} className="text-xs text-alert-600 underline">Remove recording</button>}
                 </span>
