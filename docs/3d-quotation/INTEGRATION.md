@@ -117,3 +117,24 @@ No other table holds data that depends on these (the back-relations are virtual 
 | Walkway | Tin / asbestos sheet roofs only: a wizard question (Yes / No). With it, the 3D shows a GI walkway with a person walking on it to clean the panels; without it nobody is shown on the sheet. Hidden on RCC (option rule `showIf roofType in TIN`, migration `2026-12-walkway-tin-only`). |
 | LA extender | Never on a sheet roof: no question, no cost (the arrester is clamped to the shed frame). |
 | Migration | `prisma/migrations/20261208100000_quote_approval` (status `SUBMITTED`, `submittedAt`, `discountRequest`). Run `npm run db:deploy` after uploading. |
+
+## Voice guide and upgrade suggestions (December 2026)
+
+- **What the customer hears.** A calm female voice (Bengali or English, following the chosen language) speaks when
+  each question opens and when an option is chosen, with the words shown as a caption. On basic choices it explains
+  what the upgrade brings (inverter brand, SS nuts & bolts, high-rise frame, walkway on tin sheds, ESE arrester,
+  copper earthing, 6 mm² DC cable, armoured AC cable, premium boxes). The building question and panels are not pushed.
+- **Review page.** "Recommended upgrades" lists every add-on still on its basic choice, with its price difference and
+  a one-tap *Add* (inverter: *See brands* goes back to that question); the voice reads the reminders first.
+- **On/off.** 🔊 in the top bar; on by default for customers, off for staff; remembered on the device. Sound starts
+  only after the first tap (browser rule).
+- **Words.** `modules/configurator-quote/voice/scripts.ts` (`en`/`bn` captions; `sayEn`/`sayBn` = what the voice reads,
+  numbers spelled out). Upgrade targets: `UPSELL` and `ECONOMY_INVERTERS` in the same file.
+- **Audio files.** Static mp3 in `public/cq-voice/<lang>/<key>.mp3`, made offline and free with
+  `scripts/voice/generate.py` (SYSPIN VITS voices, IISc / ARTPARK, licence **CC BY 4.0** — keep the credit). After
+  editing a line: `npx tsx scripts/voice/export-lines.ts > lines.json` then
+  `python -I scripts/voice/generate.py lines.json <models folder> public/cq-voice` (only changed lines are redone).
+- **Your own recordings.** Prices & rules → *Voice guide*: play each clip, upload your own .mp3 per language (max 3 MB,
+  price editors only, stored like scene models), or change the caption text. Remove the recording to go back.
+- **Brands turned off** in *Brands* now also take that brand's products out of the customer's choices (a package's
+  own default stays so the base price does not move).

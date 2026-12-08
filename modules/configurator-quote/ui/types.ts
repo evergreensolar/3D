@@ -12,7 +12,11 @@ export interface ClientCatalog {
   coach: boolean;
   /** modelKey → GLB URL (first option of the slot that has one). */
   models: Record<string, string>;
+  /** Voice guide changes by admins: own recordings (version tag per language) and caption text. */
+  voice?: Record<string, VoiceOverride>;
 }
+
+export interface VoiceOverride { files?: { en?: string; bn?: string }; caption?: { en?: string; bn?: string } }
 
 export interface QuoteInfo {
   id: string;

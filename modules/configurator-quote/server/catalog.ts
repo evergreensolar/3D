@@ -1,5 +1,7 @@
 // Loads the admin-edited catalogue from the database into the engine's plain-data Catalog, and seeds the
 // illustrative data the first time the module is used (no script needed on Hostinger).
+export type { VoiceRuleData } from "../voice/override";
+import { voiceOverrideOf, type VoiceOverride } from "../voice/override";
 import type { ConfiguratorOption, ConfiguratorPackage, ConfiguratorSlot, Prisma, PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Preset, StructureDesign, Text2 } from "../engine/types";
@@ -40,19 +42,27 @@ export interface FullCatalog {
   settings: CqSettings;
   /** Scene models uploaded by admins (e.g. "person" → its .glb file in storage). */
   sceneModels: Record<string, { key: string; name: string; uploadedAt?: string }>;
+  /** Voice guide changes (rule type VOICE, key = clip key): own recordings and caption text. */
+  voice: Record<string, VoiceOverride>;
 }
 
 /** The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot). */
 export async function loadCatalog(): Promise<FullCatalog> {
   await ensureSeeded();
-  const [settings, slots, options, packages, rules, brands] = await Promise.all([
+  const [settings, slots, allOptions, packages, rules, allBrands] = await Promise.all([
     getSettings(),
     db.configuratorSlot.findMany({ where: { active: true }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
     db.configuratorOption.findMany({ where: { active: true, slot: { active: true } }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
     db.configuratorPackage.findMany({ where: { active: true }, orderBy: [{ kwTier: "asc" }, { sort: "asc" }] }),
     db.configuratorRule.findMany({ where: { active: true }, orderBy: [{ sort: "asc" }, { key: "asc" }] }),
-    db.configuratorBrand.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
+    db.configuratorBrand.findMany({ orderBy: { name: "asc" } }),
   ]);
+  // A brand turned off in Brands takes its products out of the choices too (a package's own default stays, so the
+  // base price does not move; it is shown without the brand chip).
+  const offBrands = new Set(allBrands.filter((b) => !b.active).map((b) => b.key));
+  const defaultKeys = new Set(packages.flatMap((p) => Object.values((p.defaults ?? {}) as Record<string, string>)));
+  const options = allOptions.filter((o) => !o.brandKey || !offBrands.has(o.brandKey) || defaultKeys.has(o.key));
+  const brands = allBrands.filter((b) => b.active);
   const structureDesigns: StructureDesign[] = rules.filter((r) => r.type === "STRUCTURE_DESIGN").map((r) => ({ ...(r.data as unknown as StructureDesign), key: r.key, sort: r.sort }));
   const presets: Preset[] = rules.filter((r) => r.type === "PRESET").map((r) => ({ ...(r.data as unknown as Preset), key: r.key, sort: r.sort }));
   return {
@@ -62,6 +72,7 @@ export async function loadCatalog(): Promise<FullCatalog> {
     recommendRules: rules.filter((r) => r.type === "RECOMMEND").map((r) => ({ ...(r.data as unknown as RecommendRule), key: r.key })),
     brands: brands.map((b) => ({ key: b.key, name: b.name, logoUrl: b.logoUrl, authorisedPartner: b.authorisedPartner })),
     sceneModels: Object.fromEntries(rules.filter((r) => r.type === "SCENE_MODEL").map((r) => [r.key, r.data as { key: string; name: string; uploadedAt?: string }])),
+    voice: Object.fromEntries(rules.filter((r) => r.type === "VOICE").map((r) => [r.key, voiceOverrideOf(r.data)])),
   };
 }
 

@@ -4,11 +4,13 @@
 // Order: building height → roof (RCC / tin shed + which way it slopes) → panels → inverter → structure (low / high
 // rise, or the sheet-roof mount) → single / double tier → nuts & bolts → lightning arrester → LA extender → earthing.
 // The answers are kept in the selection (answers.rq_<step>) so a saved quote reopens where it was.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { findOption, inr, inrSigned, price, toBengaliDigits, type PriceResult, type Selection } from "../engine";
 import { mft, t, tx, type Lang } from "../i18n";
 import { SlotSheet } from "./SlotSheet";
 import type { ClientCatalog } from "./types";
+import { optionKey, questionKey } from "../voice/scripts";
+import { useVoice } from "./voice";
 
 export const REQUIRED_STEPS = [
   { slot: "building", q: "rq.building" },
@@ -71,6 +73,33 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
   const M = (m: number) => (bd ? toBengaliDigits(mft(m, lang)) : mft(m, lang));
   const la = result.la;
   const laLine = result.lines.find((l) => l.slotKey === "la")?.amount ?? 0;
+
+  // ---- voice guide: the question when it opens, then a word on each choice made in it
+  const voice = useVoice();
+  const sheet = isSheetRoof(selection);
+  const clipOf = (step: string | null): string | null => {
+    if (!step) return null;
+    if (step === "roof") return selection.roofType ? `o.roof.${sheet ? "TIN_SHED" : "RCC"}` : null;
+    if (step === "tier") return result.structure ? `o.tier.${result.structure.tiers === 1 ? 1 : 2}` : null;
+    if (step === "la_ext") return result.la ? `o.la_ext.${result.la.units > 0 ? "yes" : "no"}` : null;
+    const o = findOption(data.catalog, step, result.choices[step]);
+    return o ? optionKey(step, o.key, o.spec, data.brands.find((b) => b.key === o.brandKey)?.name) : null;
+  };
+  const clip = clipOf(active);
+  const heard = useRef<{ step: string | null; clip: string | null; intro: boolean }>({ step: null, clip: null, intro: false });
+  useEffect(() => {
+    const h = heard.current;
+    if (readOnly || !active) { h.step = active; return; }
+    if (h.step !== active) {
+      const first = !h.intro && answered === 0;
+      h.intro = true;
+      h.step = active; h.clip = clip;
+      voice.play([first ? "intro" : null, questionKey(active, sheet)]);
+    } else if (clip !== h.clip) {
+      h.clip = clip;
+      voice.play(clip);
+    }
+  }, [active, clip]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const confirm = (slot: string, i: number) => {
     onChange({ ...selection, answers: { ...(selection.answers ?? {}), [flag(slot)]: true } });

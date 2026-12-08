@@ -19,6 +19,8 @@ import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
 import { useRouter } from "next/navigation";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
+import { VoiceProvider, VoiceToggle, useVoice } from "./voice";
+import { upsells } from "../voice/upsell";
 
 const HouseScene = dynamic(() => import("../scene/HouseScene"), {
   ssr: false,
@@ -57,6 +59,10 @@ export interface ConfiguratorProps {
 }
 
 export function Configurator(p: ConfiguratorProps) {
+  return <VoiceProvider staff={p.mode === "sales"} overrides={p.data.voice}><ConfiguratorMain {...p} /></VoiceProvider>;
+}
+
+function ConfiguratorMain(p: ConfiguratorProps) {
   const { data, mode } = p;
   const cat = data.catalog;
   const [lang, setLang] = useState<Lang>(p.quote.language);
@@ -96,6 +102,8 @@ export function Configurator(p: ConfiguratorProps) {
     if (!webglOk()) { setLite(true); setToast(t(lang, "err.webgl")); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const voice = useVoice();
+  useEffect(() => { voice.setLang(lang); }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const switchLang = () => { const l = lang === "bn" ? "en" : "bn"; setLang(l); try { localStorage.setItem("cq-lang", l); } catch {} };
   const toggleLite = () => { setLite((v) => { try { localStorage.setItem("cq-lite", v ? "0" : "1"); } catch {} return !v; }); };
 
@@ -294,6 +302,19 @@ export function Configurator(p: ConfiguratorProps) {
     setFocus(slot);
   };
 
+  // ---- voice guide on the review: the upgrades still open, then what to do
+  const ups = useMemo(() => (step === "review" && !readOnly ? upsells(cat, selection, shown, (k) => data.brands.find((b) => b.key === k)?.name) : []),
+    [step, readOnly, cat, selection, shown, data.brands]);
+  useEffect(() => {
+    if (step !== "review" || readOnly) return;
+    voice.play(ups.length ? ["u.intro", ...ups.slice(0, 3).map((u) => `u.${u.slot}`), "review"] : ["review"]);
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
+  const takeUpsell = (slot: string, to: string | null) => {
+    if (!to) { setStep("config"); setQOpen("inverter"); return; }
+    change({ ...selection, choices: { ...selection.choices, [slot]: to } });
+    voice.play(`o.${slot === "dc_cable" ? "dc_cable.6" : `${slot}.${to}`}`);
+  };
+
   // ------------------------------------------------------------------ render
   if (step === "capacity") {
     return (
@@ -445,6 +466,28 @@ export function Configurator(p: ConfiguratorProps) {
               );
             })}
           </div>
+          {ups.length > 0 && (
+            <div className="cq-upsell mt-4 rounded-2xl bg-gradient-to-br from-sun-50 to-money-50 p-4 ring-1 ring-sun-500/30">
+              <h2 className="text-sm font-bold text-ink">⭐ {t(lang, "ups.title")}</h2>
+              <p className="text-xs text-muted">{t(lang, "ups.sub")}</p>
+              <ul className="mt-2 space-y-2">
+                {ups.map((u) => {
+                  const s = cat.slots.find((x) => x.key === u.slot);
+                  const to = u.to ? findOption(cat, u.slot, u.to) : null;
+                  return (
+                    <li key={u.slot} className="flex items-center gap-3 rounded-xl bg-white px-3 py-2.5 text-sm ring-1 ring-slate-200">
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">{tx(lang, s?.name)}</span>
+                        <span className="block font-semibold text-ink">{to ? tx(lang, to.name) : t(lang, "ups.inverter")}</span>
+                      </span>
+                      {u.delta != null && <span className="num shrink-0 text-xs font-bold text-ink">{inrSigned(u.delta, { bengaliDigits: bd })}</span>}
+                      <button type="button" onClick={() => takeUpsell(u.slot, u.to)} className="btn shrink-0 bg-money-600 px-3 py-1.5 text-xs text-white">{u.to ? `+ ${t(lang, "ups.add")}` : `${t(lang, "ups.see")} →`}</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           <h2 className="mt-6 text-sm font-bold text-ink">{t(lang, "review.changes")}</h2>
           {changes.length === 0 ? <p className="text-sm text-muted">{t(lang, "review.noChanges")}</p> : (
             <ul className="mt-2 space-y-1 text-sm">
@@ -570,7 +613,7 @@ function Shell({ lang, onLang, right, children }: { lang: Lang; onLang: () => vo
     <div className="min-h-[100dvh]">
       <div className="flex h-14 items-center gap-2 border-b border-slate-200 bg-white/80 px-4 backdrop-blur">
         <span className="text-sm font-bold text-ink">☀ Evergreen Solar</span>
-        <div className="ml-auto flex items-center gap-2">{right}<button type="button" onClick={onLang} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button></div>
+        <div className="ml-auto flex items-center gap-2">{right}<VoiceToggle lang={lang} /><button type="button" onClick={onLang} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button></div>
       </div>
       {children}
     </div>

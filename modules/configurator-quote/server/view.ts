@@ -36,6 +36,7 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
     recommendRules: full.recommendRules,
     coach: !strip,
     models,
+    voice: full.voice,
   };
 }
 

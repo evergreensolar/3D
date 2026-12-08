@@ -34,9 +34,9 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   const manualInverter = slot?.kind === "INVERTER" && selection.inverterMode === "MANUAL";
   const family = (o?: CatalogOption) => String(o?.spec.family ?? o?.key ?? "");
   // Panels: pick a brand first, then a size of that brand (the Library has 150+ panels).
-  const panelBrands = useMemo(() => slot?.kind === "PANEL" ? [...new Set(opts.filter((o) => statuses[o.key] !== "HIDDEN").map((o) => o.brandKey ?? ""))] : [], [opts, slot?.kind, statuses]);
+  const panelBrands = useMemo(() => slot?.kind === "PANEL" ? [...new Set(opts.filter((o) => statuses[o.key] !== "HIDDEN").map((o) => o.brandKey ?? ""))].filter((k) => !k || data.brands.some((b) => b.key === k)) : [], [opts, slot?.kind, statuses, data.brands]);
   const [panelBrand, setPanelBrand] = useState<string | null>(null);
-  const shownBrand = panelBrand ?? current?.brandKey ?? panelBrands[0] ?? "";
+  const shownBrand = panelBrand ?? (panelBrands.includes(current?.brandKey ?? "") ? current?.brandKey ?? "" : panelBrands[0] ?? "");
   const visible = useMemo(() => opts.filter((o) => statuses[o.key] !== "HIDDEN"
     && (slot?.kind !== "INVERTER" || slotLocked || family(o) === family(current))
     && (slot?.kind !== "PANEL" || panelBrands.length < 2 || (o.brandKey ?? "") === shownBrand)), // eslint-disable-line react-hooks/exhaustive-deps

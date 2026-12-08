@@ -2,14 +2,19 @@
 // Price editor console for the 3D quotation: packages (kW tiers), slots, options (prices + EN/BN texts + rules),
 // guided-assistant rules (questions, recommendations, presets), brands and module settings. Quick fields for the
 // common edits; every row also has a full JSON editor validated on the server. CSV export/import for price tables.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { VOICE_SCRIPTS } from "../voice/scripts";
+import { voiceOverrideOf } from "../voice/override";
+import { clipUrl } from "./voice";
+import type { VoiceOverride } from "./types";
 import { inr } from "../engine/format";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
+type Tab = Entity | "voice";
 type Row = Record<string, unknown> & { key?: string };
-const TABS: { id: Entity; label: string }[] = [
+const TABS: { id: Tab; label: string }[] = [
   { id: "packages", label: "Packages & kW tiers" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" }, { id: "slots", label: "Component slots" },
-  { id: "rules", label: "Assistant rules" }, { id: "brands", label: "Brands" }, { id: "settings", label: "Settings" },
+  { id: "rules", label: "Assistant rules" }, { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" }, { id: "settings", label: "Settings" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
 const clean = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
@@ -22,11 +27,11 @@ async function api(entity: Entity | "library-sync", init?: RequestInit & { query
 }
 
 export function AdminConsole() {
-  const [tab, setTab] = useState<Entity>("packages");
+  const [tab, setTab] = useState<Tab>("packages");
   // rows are kept with the tab they belong to, so a tab switch never draws the old rows with the new columns
-  const [loaded, setLoaded] = useState<{ tab: Entity; rows: Row[] }>({ tab: "packages", rows: [] });
+  const [loaded, setLoaded] = useState<{ tab: Tab; rows: Row[] }>({ tab: "packages", rows: [] });
   const rows = loaded.tab === tab ? loaded.rows : [];
-  const setRows = (r: Row[], t: Entity = tab) => setLoaded({ tab: t, rows: Array.isArray(r) ? r : [] });
+  const setRows = (r: Row[], t: Tab = tab) => setLoaded({ tab: t, rows: Array.isArray(r) ? r : [] });
   const [settings, setSettings] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{ text: string; isNew: boolean } | null>(null);
@@ -35,7 +40,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
-    if (t === "structures" || t === "included") return;
+    if (t === "structures" || t === "included" || t === "voice") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items, t);
@@ -43,7 +48,7 @@ export function AdminConsole() {
   };
   useEffect(() => { void load(tab); setEditing(null); setPicked(new Set()); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = async (body: unknown, entity: Entity = tab) => {
+  const save = async (body: unknown, entity: Entity = tab as Entity) => {
     try {
       const r = await api(entity, { method: "POST", body: JSON.stringify(body) });
       setMsg(r.warning ? { ok: false, text: `Saved, but: ${r.warning}` } : { ok: true, text: "Saved" });
@@ -56,7 +61,7 @@ export function AdminConsole() {
     const q = new URLSearchParams({ key: String(r.key) });
     if (tab === "options") q.set("slotKey", String(r.slotKey));
     if (tab === "rules") q.set("type", String(r.type));
-    try { await api(tab, { method: "DELETE", query: `?${q}` }); await load(); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+    try { await api(tab as Entity, { method: "DELETE", query: `?${q}` }); await load(); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
   const importCsv = async (file: File) => {
     const text = await file.text();
@@ -82,7 +87,7 @@ export function AdminConsole() {
     const words = { deactivate: "Deactivate", activate: "Activate", delete: "Permanently DELETE" }[action];
     if (!confirm(`${words} ${sel.length} row(s)?${action === "delete" ? " This cannot be undone. Rows still in use (package defaults, brands with options) are skipped." : " Existing quotes keep their own prices."}`)) return;
     try {
-      const r = await api(tab, { method: "POST", query: "?bulk=1", body: JSON.stringify({ action, rows: sel.map((x) => ({ key: x.key, ...(x.slotKey ? { slotKey: x.slotKey } : {}), ...(x.type && tab === "rules" ? { type: x.type } : {}) })) }) });
+      const r = await api(tab as Entity, { method: "POST", query: "?bulk=1", body: JSON.stringify({ action, rows: sel.map((x) => ({ key: x.key, ...(x.slotKey ? { slotKey: x.slotKey } : {}), ...(x.type && tab === "rules" ? { type: x.type } : {}) })) }) });
       setPicked(new Set());
       await load();
       setMsg({ ok: !r.skipped?.length, text: `${words}: ${r.done} done${r.skipped?.length ? ` · skipped ${r.skipped.length}: ${r.skipped.slice(0, 6).join("; ")}` : ""}` });
@@ -99,7 +104,7 @@ export function AdminConsole() {
       </nav>
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "settings" ? (
+      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,
@@ -169,7 +174,7 @@ export function AdminConsole() {
 
 type Col = { label: string; get: (r: Row) => string; field?: string; numeric?: boolean };
 const termRate = (r: Row) => ((r.terms as { type: string; rate: number }[] | undefined) ?? []).map((t) => `${t.type} ${inr(t.rate)}`).join(" + ") || "—";
-const COLUMNS: Record<Exclude<Entity, "settings" | "structures" | "included">, Col[]> = {
+const COLUMNS: Record<Exclude<Entity, "settings" | "structures" | "included" | "voice">, Col[]> = {
   packages: [
     { label: "Key", get: (r) => String(r.key) }, { label: "Type", get: (r) => String(r.type) },
     { label: "Name (EN)", get: (r) => String(r.nameEn), field: "nameEn" }, { label: "নাম (BN)", get: (r) => String(r.nameBn), field: "nameBn" },
@@ -238,7 +243,7 @@ function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }:
   );
 }
 
-const TEMPLATE: Record<Exclude<Entity, "settings" | "structures" | "included">, Row> = {
+const TEMPLATE: Record<Exclude<Entity, "settings" | "structures" | "included" | "voice">, Row> = {
   packages: { key: "pkg-9", type: "CONFIGURABLE", nameEn: "9 kW package", nameBn: "৯ কিলোওয়াট প্যাকেজ", kwTier: 9, basePrice: 450000, defaults: {}, baselinePanelCount: 17, includedFloors: 1, includedCableM: 30, extraPanelRate: 1500, lockedSlots: [], sort: 9, active: true },
   options: { slotKey: "panels", key: "new-panel", nameEn: "New panel", nameBn: "নতুন প্যানেল", spec: { wp: 550 }, terms: [{ type: "PER_PANEL", rate: 10000 }], warrantyEn: "", warrantyBn: "", sort: 10, active: true },
   slots: { key: "new_slot", kind: "CHOICE", nameEn: "New component", nameBn: "নতুন উপকরণ", modelKey: "box", badges: [], sort: 99, active: true },
@@ -299,6 +304,89 @@ function IncludedEditor({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | 
         <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setList([...list, { name: { en: "", bn: "" }, detail: { en: "", bn: "" } }])}>+ Add item</button>
         <button type="button" className="btn btn-primary px-4 py-2 text-sm" onClick={() => void save()} disabled={!all}>Save list</button>
       </div>
+    </div>
+  );
+}
+
+/** Voice guide: every clip with its words; play it, upload your own recording (.mp3) per language, or change the
+ *  caption. Built-in clips: SYSPIN voices (IISc / ARTPARK), CC BY 4.0. */
+function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
+  const [ov, setOv] = useState<Record<string, VoiceOverride>>({});
+  const [lang, setLang] = useState<"bn" | "en">("bn");
+  const [filter, setFilter] = useState("");
+  const [edit, setEdit] = useState<Record<string, string>>({});
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const load = async () => {
+    const items = ((await api("rules")).items ?? []) as { type: string; key: string; data: unknown }[];
+    setOv(Object.fromEntries(items.filter((r) => r.type === "VOICE").map((r) => [r.key, voiceOverrideOf(r.data)])));
+  };
+  useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const hear = (key: string) => {
+    if (!audio.current) audio.current = new Audio();
+    audio.current.src = clipUrl(key, lang, ov);
+    audio.current.play().catch(() => onMsg({ ok: false, text: "This clip could not be played" }));
+  };
+  const up = async (key: string, f: File) => {
+    const r = await fetch(`/api/cq/voice?key=${encodeURIComponent(key)}&lang=${lang}`, { method: "POST", body: f });
+    const j = await r.json().catch(() => ({}));
+    onMsg(r.ok ? { ok: true, text: `Your recording is used for “${key}” (${lang})` } : { ok: false, text: j.error ?? "Upload failed" });
+    if (r.ok) await load();
+  };
+  const del = async (key: string) => {
+    if (!confirm("Remove your recording? The built-in clip plays again.")) return;
+    const r = await fetch(`/api/cq/voice?key=${encodeURIComponent(key)}&lang=${lang}`, { method: "DELETE" });
+    if (r.ok) { onMsg({ ok: true, text: "Removed" }); await load(); }
+  };
+  const saveCaption = async (key: string) => {
+    const r = await fetch("/api/cq/voice", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, [lang]: edit[key] ?? "" }) });
+    const j = await r.json().catch(() => ({}));
+    onMsg(r.ok ? { ok: true, text: "Caption saved" } : { ok: false, text: j.error ?? "Save failed" });
+    if (r.ok) { setEdit((e) => { const n = { ...e }; delete n[key]; return n; }); await load(); }
+  };
+  const keys = Object.keys(VOICE_SCRIPTS).filter((k) => !filter || k.includes(filter) || VOICE_SCRIPTS[k][lang].toLowerCase().includes(filter.toLowerCase()));
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl bg-slate-50 p-3 text-sm text-muted">
+        The customer hears these when a question opens (<b>q.*</b>), when they pick an option (<b>o.*</b>) and on the review page
+        (<b>u.*</b> = upgrade reminders). To use your own voice, record the words below (a phone recording is fine), save as .mp3 and upload it here.
+        Changing a caption changes only the text shown — upload a new recording for the voice to match.
+        Built-in voices: SYSPIN (IISc / ARTPARK), licence CC BY 4.0.
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {(["bn", "en"] as const).map((l) => <button key={l} type="button" onClick={() => setLang(l)} className={`btn px-3 py-1.5 text-xs ring-1 ${lang === l ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200"}`}>{l === "bn" ? "বাংলা" : "English"}</button>)}
+        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search clips" className="h-9 rounded-lg px-3 text-sm ring-1 ring-slate-200" />
+      </div>
+      <ul className="divide-y divide-slate-100 rounded-xl bg-white ring-1 ring-slate-200">
+        {keys.map((k) => {
+          const own = !!ov[k]?.files?.[lang];
+          const cap = ov[k]?.caption?.[lang];
+          return (
+            <li key={k} className="space-y-1.5 p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="text-xs font-bold text-ink">{k}</code>
+                {own && <span className="chip bg-money-50 text-money-600 ring-money-500/30">your recording</span>}
+                {cap && <span className="chip bg-sun-50 text-sun-600 ring-sun-500/30">caption changed</span>}
+                <span className="ml-auto flex items-center gap-2">
+                  <button type="button" onClick={() => hear(k)} className="btn bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">▶ Play</button>
+                  <label className="btn cursor-pointer bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">Upload .mp3<input type="file" accept=".mp3,audio/mpeg" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(k, f); e.target.value = ""; }} /></label>
+                  {own && <button type="button" onClick={() => void del(k)} className="text-xs text-alert-600 underline">Remove recording</button>}
+                </span>
+              </div>
+              {edit[k] !== undefined ? (
+                <div className="flex gap-2">
+                  <textarea value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} rows={3} maxLength={600} className="min-w-0 flex-1 rounded-lg p-2 text-sm ring-1 ring-slate-200" />
+                  <div className="flex flex-col gap-1">
+                    <button type="button" onClick={() => void saveCaption(k)} className="btn btn-primary px-3 py-1 text-xs">Save</button>
+                    <button type="button" onClick={() => setEdit((e) => { const n = { ...e }; delete n[k]; return n; })} className="btn bg-slate-100 px-3 py-1 text-xs">Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[13px] text-ink">{cap ?? VOICE_SCRIPTS[k][lang]} <button type="button" onClick={() => setEdit({ ...edit, [k]: cap ?? VOICE_SCRIPTS[k][lang] })} className="text-xs font-semibold text-brand-600 underline">edit text</button></p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

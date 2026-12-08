@@ -1,0 +1,258 @@
+{
+ "intro": {
+  "bn": "94b70477c8ac",
+  "en": "68e13f46cb38"
+ },
+ "o.ac_cable.ac_armoured": {
+  "bn": "b3c376bfb53e",
+  "en": "1e6fa8f5a551"
+ },
+ "o.ac_cable.ac_std": {
+  "bn": "d86861463627",
+  "en": "bda871db323e"
+ },
+ "o.acdb_dcdb.premium": {
+  "bn": "7f8c9ccad23d",
+  "en": "0ad88af45396"
+ },
+ "o.acdb_dcdb.std": {
+  "bn": "f773053bc3aa",
+  "en": "874850af9d2a"
+ },
+ "o.building.no_stairs": {
+  "bn": "b6c824631f21",
+  "en": "9d5e4d899da2"
+ },
+ "o.building.stairs": {
+  "bn": "d4d61a2f2b4c",
+  "en": "919d1898f71c"
+ },
+ "o.dc_cable.4": {
+  "bn": "c4c296a9ca65",
+  "en": "b21e57b8f0cf"
+ },
+ "o.dc_cable.6": {
+  "bn": "3720f0db3136",
+  "en": "3e5fc6beed15"
+ },
+ "o.earthing.copper": {
+  "bn": "4ac484abd5a8",
+  "en": "77978cf456ff"
+ },
+ "o.earthing.gi": {
+  "bn": "044ecd3b92c2",
+  "en": "bc21f0525549"
+ },
+ "o.hardware.included": {
+  "bn": "ee771d9e66d0",
+  "en": "9fa60c56b85f"
+ },
+ "o.hardware.ss": {
+  "bn": "1e6b1de08ba3",
+  "en": "6a2f58b21235"
+ },
+ "o.inverter.any": {
+  "bn": "bfa79458c377",
+  "en": "30d52f4e2cc3"
+ },
+ "o.inverter.growatt": {
+  "bn": "c110af483381",
+  "en": "24136365cef8"
+ },
+ "o.inverter.huawei": {
+  "bn": "b98c29212b13",
+  "en": "1e04fec3f509"
+ },
+ "o.inverter.microtek": {
+  "bn": "e55648707539",
+  "en": "bdb8b52f6612"
+ },
+ "o.inverter.pvblink": {
+  "bn": "06cb7512386d",
+  "en": "4f172995678e"
+ },
+ "o.inverter.reliance": {
+  "bn": "b27a7add09ee",
+  "en": "3cc0472c68d4"
+ },
+ "o.inverter.solis": {
+  "bn": "c8a3d6276e0c",
+  "en": "868bb6ba95ad"
+ },
+ "o.inverter.sungrow": {
+  "bn": "a586caebb222",
+  "en": "114ef704f90b"
+ },
+ "o.la.brass": {
+  "bn": "d4232e33ce81",
+  "en": "e7f7f18060f0"
+ },
+ "o.la.ese": {
+  "bn": "2c019cd66b6b",
+  "en": "c2855e8f556e"
+ },
+ "o.la.std": {
+  "bn": "33be467e625a",
+  "en": "d4f9cd7a7b0f"
+ },
+ "o.la_ext.no": {
+  "bn": "0c425be8bc58",
+  "en": "1ce929b03ab9"
+ },
+ "o.la_ext.yes": {
+  "bn": "79c50552ee3a",
+  "en": "d8951bdee94c"
+ },
+ "o.panels.any": {
+  "bn": "42d7bdbc8f62",
+  "en": "f0fbedd93a53"
+ },
+ "o.panels.hjt": {
+  "bn": "9aa2edf839c7",
+  "en": "21818218b356"
+ },
+ "o.panels.kit": {
+  "bn": "e4acfd68c350",
+  "en": "ad3a0ecb731a"
+ },
+ "o.panels.perc": {
+  "bn": "8cadd1eae888",
+  "en": "bd173d647512"
+ },
+ "o.panels.topcon": {
+  "bn": "90ce5c178e1b",
+  "en": "92e4947953fd"
+ },
+ "o.roof.RCC": {
+  "bn": "c73a926f6914",
+  "en": "1c133cd70ea4"
+ },
+ "o.roof.TIN_SHED": {
+  "bn": "37a585c4ccd1",
+  "en": "ee368623b983"
+ },
+ "o.structure.flush": {
+  "bn": "2c623ffa5760",
+  "en": "b9c9abbb1f52"
+ },
+ "o.structure.highrise": {
+  "bn": "e59c8eb5cd01",
+  "en": "29fef2f5d14a"
+ },
+ "o.structure.lowrise": {
+  "bn": "ab34bfe16e8c",
+  "en": "33a5ce8c3255"
+ },
+ "o.structure.tin_rail": {
+  "bn": "0cf5db105db2",
+  "en": "e90e82f1b390"
+ },
+ "o.tier.1": {
+  "bn": "f9e5fd73e86f",
+  "en": "c7a5a595256d"
+ },
+ "o.tier.2": {
+  "bn": "1148b7aa92e6",
+  "en": "be5c2205ee7b"
+ },
+ "o.walkway.none": {
+  "bn": "48986cec4774",
+  "en": "3cc7500e2a4a"
+ },
+ "o.walkway.walkway": {
+  "bn": "a8b9ec3092db",
+  "en": "d0e5d888b6d0"
+ },
+ "q.building": {
+  "bn": "42cb5da92ff6",
+  "en": "db4c70f50aad"
+ },
+ "q.earthing": {
+  "bn": "c6b0096d8d8b",
+  "en": "be7fafe1cc4b"
+ },
+ "q.hardware": {
+  "bn": "a5c2afd86ee0",
+  "en": "d301d8044058"
+ },
+ "q.inverter": {
+  "bn": "9e1deba81299",
+  "en": "f3f8f3e0edee"
+ },
+ "q.la": {
+  "bn": "b771358e67e9",
+  "en": "e7738735ada7"
+ },
+ "q.la_ext": {
+  "bn": "0bdd77d90fb9",
+  "en": "36316c28d148"
+ },
+ "q.panels": {
+  "bn": "c11ca6e7173f",
+  "en": "aa1a612987b5"
+ },
+ "q.roof": {
+  "bn": "759996127857",
+  "en": "d194ef121637"
+ },
+ "q.structure": {
+  "bn": "e4f50b1bdb4f",
+  "en": "921f56194211"
+ },
+ "q.structureTin": {
+  "bn": "8b7e4bb6ec35",
+  "en": "721801ecfba1"
+ },
+ "q.tier": {
+  "bn": "1a0c7c4a06da",
+  "en": "94d502f33eb2"
+ },
+ "q.walkway": {
+  "bn": "16924a38747d",
+  "en": "0ce8e90d2dc5"
+ },
+ "review": {
+  "bn": "dfe4f3f8762b",
+  "en": "8f0be7c21b97"
+ },
+ "u.ac_cable": {
+  "bn": "31b5080db47f",
+  "en": "a19b0105c718"
+ },
+ "u.acdb_dcdb": {
+  "bn": "d34a5c54ee58",
+  "en": "b31ec2e9cd96"
+ },
+ "u.dc_cable": {
+  "bn": "777ff337bad6",
+  "en": "d3f80976e719"
+ },
+ "u.earthing": {
+  "bn": "27d87a0bfd44",
+  "en": "c76e169bb597"
+ },
+ "u.hardware": {
+  "bn": "3b9d55f9d817",
+  "en": "ac835c6bd522"
+ },
+ "u.intro": {
+  "bn": "4453029f5995",
+  "en": "636696ca69c0"
+ },
+ "u.inverter": {
+  "bn": "ddb6d5dce666",
+  "en": "a6929f84a4d3"
+ },
+ "u.la": {
+  "bn": "b386e9ff1f61",
+  "en": "0040bcfdbd21"
+ },
+ "u.structure": {
+  "bn": "3c4283ff0e98",
+  "en": "23dd0bd27652"
+ },
+ "u.walkway": {
+  "bn": "fd52b8bed67f",
+  "en": "db3673789479"
+ }
+}
