@@ -207,6 +207,13 @@ const hybInv = (acKw: number, phase: 1 | 3, unit: number) =>
 const SIZES: [number, 1 | 3, number][] = [[1, 1, 15000], [2, 1, 22000], [3, 1, 28000], [3.6, 1, 29000], [4, 1, 32000], [5, 1, 38000], [6, 3, 48000], [8, 3, 60000], [10, 3, 70000]];
 const range = (f: (kw: number, ph: 1 | 3, unit: number) => CatalogOption, premium: number, from = 2) => SIZES.filter(([kw]) => kw >= from).map(([kw, ph, u]) => f(kw, ph, u + premium * (kw <= 5 ? 1 : 1.5)));
 
+/** Per extra floor above the included ones (G+1): the AC cable and the conduit pipe run one floor further.
+ *  Rates are set by the admin in "Question prices" (0 until then). */
+export const FLOOR_ITEMS = [
+  { type: "PER_FLOOR" as const, rate: 0, label: t("Aluminium armoured AC cable per extra floor", "প্রতি বাড়তি তলায় অ্যালুমিনিয়াম আর্মার্ড এসি তার") },
+  { type: "PER_FLOOR" as const, rate: 0, label: t("Conduit pipe per extra floor", "প্রতি বাড়তি তলায় কন্ডুইট পাইপ") },
+];
+
 export const SEED_OPTIONS: CatalogOption[] = [
   // panels — DELTA_VS_BASELINE_SKU: (unit × count) − (baseline unit × baseline count)
   panel("mono550", t("Mono bifacial 550 Wp (DCR)", "মনো বাইফেসিয়াল ৫৫০ ওয়াট (DCR)"), 550, 10000, { sort: 10 }),
@@ -298,13 +305,13 @@ export const SEED_OPTIONS: CatalogOption[] = [
   // building work — PER_FLOOR above the included G+1
   {
     key: "stairs", slotKey: "building", sort: 10, name: t("Roof reachable by stairs", "সিঁড়ি দিয়ে ছাদে ওঠা যায়"), spec: {},
-    terms: [{ type: "PER_FLOOR", rate: 13200, label: t("Lifting, conduit and labour per extra floor", "প্রতি বাড়তি তলায় তোলা, কন্ডুইট ও মজুরি") }],
+    terms: [{ type: "PER_FLOOR", rate: 13200, label: t("Lifting and labour per extra floor", "প্রতি বাড়তি তলায় তোলা ও মজুরি") }, ...FLOOR_ITEMS],
     erpMaterials: [{ code: "LAB-EXTRA-FLOOR", name: "Extra floor labour", qty: 1, per: "FLOOR", uom: "job" }],
   },
   {
     key: "no_stairs", slotKey: "building", sort: 20, name: t("No stairs (ladder / roof opening)", "সিঁড়ি নেই (মই / ছাদের খোলা)"), spec: {},
     terms: [
-      { type: "PER_FLOOR", rate: 13200, label: t("Lifting, conduit and labour per extra floor", "প্রতি বাড়তি তলায় তোলা, কন্ডুইট ও মজুরি") },
+      { type: "PER_FLOOR", rate: 13200, label: t("Lifting and labour per extra floor", "প্রতি বাড়তি তলায় তোলা ও মজুরি") }, ...FLOOR_ITEMS,
       { type: "FIXED", rate: 3000, label: t("Rope lifting / scaffold", "দড়িতে তোলা / ভারা") },
     ],
     rules: { recommendIf: [{ field: "answers.roofAccess", op: "in", value: ["OPENING", "NONE"] }] },
@@ -325,7 +332,7 @@ export const SEED_OPTIONS: CatalogOption[] = [
     erpMaterials: [{ code: "CBL-DC-6", name: "Solar DC cable 6 sq mm", qty: 2, per: "METRE", uom: "m" }],
   },
   {
-    key: "ac_std", slotKey: "ac_cable", sort: 10, name: t("4 sq mm copper AC cable", "৪ বর্গ মিমি তামার এসি তার"), spec: {},
+    key: "ac_std", slotKey: "ac_cable", sort: 10, name: t("Aluminium armoured AC cable (with conduit pipe)", "অ্যালুমিনিয়াম আর্মার্ড এসি তার (কন্ডুইট পাইপ সহ)"), spec: {},
     terms: [{ type: "PER_METRE", rate: 250, label: t("AC cable per metre of run", "প্রতি মিটার পথে এসি তার") }],
     erpMaterials: [{ code: "CBL-AC-4", name: "AC copper cable 4 sq mm", qty: 1, per: "METRE", uom: "m" }],
   },

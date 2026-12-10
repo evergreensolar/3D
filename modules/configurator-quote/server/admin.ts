@@ -62,6 +62,12 @@ export const structureDesignData = z.object({
   layout: text2.optional(),
   steelKg: z.coerce.number().min(0).max(100000).optional(),
   files: z.array(designFile).max(20).default([]),
+  laExtensionM: z.coerce.number().min(0).max(30).optional(),
+  kitKey: key.optional(),
+  footprintWM: z.coerce.number().min(0).max(200).optional(),
+  footprintDM: z.coerce.number().min(0).max(200).optional(),
+  heightFrontM: z.coerce.number().min(0).max(20).optional(),
+  heightRearM: z.coerce.number().min(0).max(20).optional(),
 }).refine((d) => d.maxPanels >= d.minPanels, { message: "maxPanels must be at least minPanels", path: ["maxPanels"] });
 export const brandInput = z.object({ key, name: z.string().min(1).max(120), logoUrl: z.string().max(1000).nullable().optional(), authorisedPartner: z.boolean().default(false), active: z.boolean().default(true) });
 
@@ -106,6 +112,7 @@ export async function upsert(entity: string, input: unknown): Promise<{ ok: true
       if (d.type === "STRUCTURE_DESIGN") {
         const parsed = structureDesignData.parse(d.data);
         if (!(await db.configuratorOption.count({ where: { slotKey: "structure", key: parsed.optionKey } }))) return { ok: false, error: `Unknown structure option ${parsed.optionKey}` };
+        if (parsed.kitKey && !(await db.configuratorPackage.count({ where: { key: parsed.kitKey, type: "FIXED_KIT" } }))) return { ok: false, error: `Unknown kit ${parsed.kitKey}` };
         // Files are attached through the upload endpoint only; keep the stored list.
         const prev = await db.configuratorRule.findUnique({ where: { type_key: { type: d.type, key: d.key } } });
         d.data = { ...parsed, files: ((prev?.data as { files?: unknown[] } | null)?.files ?? []) };

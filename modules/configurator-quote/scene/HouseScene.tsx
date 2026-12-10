@@ -288,6 +288,38 @@ function SparePlace({ p }: { p: PanelBox }) {
 
 // ---- GI steel members (square hollow sections between two points)
 const UP = new THREE.Vector3(0, 1, 0);
+// Real GI sections, not plain boxes: square hollow tube for legs / braces / ties (open ends visible), lipped
+// C-channel for rafters and purlins, a base plate with anchor bolts. Hot-dip galvanised finish (spangle map,
+// metallic, a little rough) lit by the scene's environment. Geometry is cached per section and length.
+const secCache = new Map<string, THREE.BufferGeometry>();
+function sectionGeo(kind: Member["kind"], size: number, len: number) {
+  const k = `${kind}|${size.toFixed(3)}|${len.toFixed(2)}`;
+  const hit = secCache.get(k);
+  if (hit) return hit;
+  const h = size / 2, t = Math.max(0.002, size * 0.06);
+  const shape = new THREE.Shape();
+  if (kind === "rafter" || kind === "purlin") {
+    // lipped C: web along x, flanges along y, small lips turned in
+    const b = size * 0.62, lip = size * 0.22;
+    shape.moveTo(-h, -b / 2); shape.lineTo(h, -b / 2); shape.lineTo(h, -b / 2 + lip); shape.lineTo(h - t, -b / 2 + lip); shape.lineTo(h - t, -b / 2 + t);
+    shape.lineTo(-h + t, -b / 2 + t); shape.lineTo(-h + t, b / 2 - t); shape.lineTo(h - t, b / 2 - t); shape.lineTo(h - t, b / 2 - lip); shape.lineTo(h, b / 2 - lip);
+    shape.lineTo(h, b / 2); shape.lineTo(-h, b / 2); shape.lineTo(-h, -b / 2);
+  } else {
+    shape.moveTo(-h, -h); shape.lineTo(h, -h); shape.lineTo(h, h); shape.lineTo(-h, h); shape.lineTo(-h, -h);
+    const hole = new THREE.Path();
+    hole.moveTo(-h + t, -h + t); hole.lineTo(-h + t, h - t); hole.lineTo(h - t, h - t); hole.lineTo(h - t, -h + t); hole.lineTo(-h + t, -h + t);
+    shape.holes.push(hole);
+  }
+  const g = new THREE.ExtrudeGeometry(shape, { depth: len, bevelEnabled: false, steps: 1 });
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, 0, 0);
+  g.computeBoundingBox();
+  const y0 = g.boundingBox!.min.y, y1 = g.boundingBox!.max.y;
+  g.translate(0, -(y0 + y1) / 2, 0);
+  g.computeVertexNormals();
+  secCache.set(k, g);
+  return g;
+}
 function Steel({ m, focus, blink }: { m: Member; focus: string | null; blink: string[] }) {
   const { pos, quat, len } = useMemo(() => {
     const a = new THREE.Vector3(...m.a), b = new THREE.Vector3(...m.b);
@@ -296,13 +328,20 @@ function Steel({ m, focus, blink }: { m: Member; focus: string | null; blink: st
     const quat = new THREE.Quaternion().setFromUnitVectors(UP, dir.clone().normalize());
     return { pos: a.add(b).multiplyScalar(0.5), quat, len };
   }, [m]);
+  const tex = galvanised();
+  const geo = useMemo(() => (m.kind === "plate" ? null : sectionGeo(m.kind, m.size, len)), [m.kind, m.size, len]);
   if (m.kind === "plate") {
-    return <mesh position={pos} receiveShadow><boxGeometry args={[0.24, 0.012, 0.24]} /><meshStandardMaterial color="#8f979f" metalness={0.8} roughness={0.45} /></mesh>;
+    return (
+      <group position={pos}>
+        <mesh receiveShadow castShadow><boxGeometry args={[0.2, 0.01, 0.2]} /><meshStandardMaterial color="#a9b0b7" metalness={0.8} roughness={0.5} map={tex ?? undefined} /></mesh>
+        {/* grout pad under the plate */}
+        <mesh position={[0, -0.012, 0]} receiveShadow><boxGeometry args={[0.26, 0.02, 0.26]} /><meshStandardMaterial color="#a39d94" roughness={0.95} /></mesh>
+      </group>
+    );
   }
   return (
-    <mesh position={pos} quaternion={quat} castShadow receiveShadow>
-      <boxGeometry args={[m.size, len, m.size]} />
-      <Glow slot="structure" focus={focus} blink={blink} focusLevel={0} color={m.kind === "purlin" || m.kind === "rafter" ? "#cfd5db" : "#bfc6cd"} metalness={0.55} roughness={0.38} />
+    <mesh position={pos} quaternion={quat} geometry={geo ?? undefined} castShadow receiveShadow>
+      <Glow slot="structure" focus={focus} blink={blink} focusLevel={0} color={m.kind === "purlin" || m.kind === "rafter" ? "#d3d8dd" : "#c7cdd3"} metalness={0.82} roughness={0.42} map={tex ?? undefined} />
     </mesh>
   );
 }

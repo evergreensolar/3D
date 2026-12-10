@@ -3,8 +3,15 @@
 // A 7-panel system is therefore priced with the 10-panel design. Pure and deterministic.
 import type { Catalog, StructureDesign, StructurePick } from "./types";
 
-export const designsFor = (cat: Catalog, optionKey: string | undefined | null): StructureDesign[] =>
-  optionKey ? (cat.structureDesigns ?? []).filter((d) => d.optionKey === optionKey).sort((a, b) => a.maxPanels - b.maxPanels || (a.sort ?? 0) - (b.sort ?? 0) || a.cost - b.cost) : [];
+/** Designs of a structure option. For a fixed kit, the kit's own designs when it has any for this option;
+ *  otherwise (and always for configurable packages) the general designs, never another kit's. */
+export function designsFor(cat: Catalog, optionKey: string | undefined | null, kitKey?: string | null): StructureDesign[] {
+  if (!optionKey) return [];
+  const all = (cat.structureDesigns ?? []).filter((d) => d.optionKey === optionKey);
+  const own = kitKey ? all.filter((d) => d.kitKey === kitKey) : [];
+  const list = own.length ? own : all.filter((d) => !d.kitKey);
+  return list.sort((a, b) => a.maxPanels - b.maxPanels || (a.sort ?? 0) - (b.sort ?? 0) || a.cost - b.cost);
+}
 
 /**
  * The design used for `panels` panels: among the designs that cover the count, the one with the preferred
@@ -30,7 +37,8 @@ export function checkDesigns(designs: StructureDesign[]): string[] {
   for (const d of designs) {
     if (d.minPanels < 1 || d.maxPanels < d.minPanels) out.push(`${d.key}: panel range ${d.minPanels}–${d.maxPanels} is not valid`);
     if (d.cost < 0) out.push(`${d.key}: cost cannot be negative`);
-    byOpt.set(d.optionKey, [...(byOpt.get(d.optionKey) ?? []), d]);
+    const g = d.kitKey ? `${d.optionKey} (kit ${d.kitKey})` : d.optionKey;
+    byOpt.set(g, [...(byOpt.get(g) ?? []), d]);
   }
   for (const [opt, list] of byOpt) {
     // Several designs may share a band (single vs double tier); look at the distinct bands only.

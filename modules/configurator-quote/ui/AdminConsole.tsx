@@ -11,13 +11,14 @@ import dynamic from "next/dynamic";
 const GlbPreview = dynamic(() => import("@/components/viewer/GlbPreview").then((m) => m.GlbPreview), { ssr: false });
 import type { VoiceOverride } from "./types";
 import { inr } from "../engine/format";
+import { KitsAdmin, QuestionPrices } from "./AdminPricing";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
-type Tab = Entity | "voice" | "library";
+type Tab = Entity | "voice" | "library" | "questions" | "kits";
 type Row = Record<string, unknown> & { key?: string };
 const TABS: { id: Tab; label: string }[] = [
-  { id: "packages", label: "Packages & kW tiers" }, { id: "library", label: "Panels & inverters (Library)" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" }, { id: "slots", label: "Component slots" },
-  { id: "rules", label: "Assistant rules" }, { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" }, { id: "settings", label: "Settings" },
+  { id: "packages", label: "Packages & kW tiers" }, { id: "questions", label: "Question prices" }, { id: "library", label: "Panels & inverters (Library)" }, { id: "kits", label: "Kits (Reliance …)" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" },
+  { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" }, { id: "rules", label: "Assistant rules" }, { id: "slots", label: "Component slots" }, { id: "settings", label: "Settings" }, { id: "options", label: "Advanced: all options" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
 const clean = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
@@ -43,7 +44,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
-    if (t === "structures" || t === "included" || t === "voice" || t === "library") return;
+    if (t === "structures" || t === "included" || t === "voice" || t === "library" || t === "questions" || t === "kits") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items, t);
@@ -107,7 +108,7 @@ export function AdminConsole() {
       </nav>
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
+      {tab === "questions" ? <QuestionPrices onMsg={setMsg} onGo={setTab} /> : tab === "kits" ? <KitsAdmin onMsg={setMsg} onGo={setTab} /> : tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,
@@ -257,7 +258,8 @@ const TEMPLATE: Record<Exclude<Entity, "settings" | "structures" | "included" | 
 // ------------------------------------------------------------------ structure designs (panel-count bands + .BEN files)
 
 type DesignRow = { key: string; sort: number; active: boolean; data: { optionKey: string; minPanels: number; maxPanels: number; tiers: number; cost: number;
-  name: { en: string; bn: string }; layout?: { en: string; bn: string }; steelKg?: number; files?: { name: string; key: string; size: number; uploadedAt: string }[] } };
+  name: { en: string; bn: string }; layout?: { en: string; bn: string }; steelKg?: number; files?: { name: string; key: string; size: number; uploadedAt: string }[];
+  kitKey?: string; footprintWM?: number; footprintDM?: number; heightFrontM?: number; heightRearM?: number; laExtensionM?: number } };
 
 const NEW_DESIGN = (): DesignRow => ({ key: "lowrise-12p-2t", sort: 0, active: true, data: { optionKey: "lowrise", minPanels: 11, maxPanels: 12, tiers: 2, cost: 36000,
   name: { en: "Low-rise structure for up to 12 panels (2 tiers)", bn: "লো-রাইজ স্ট্রাকচার, ১২টি প্যানেল পর্যন্ত (২ টায়ার)" }, layout: { en: "2 rows × 6 panels, east–west", bn: "২ সারি × ৬টি প্যানেল, পূর্ব–পশ্চিম" } } });
@@ -584,6 +586,9 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
   const [edit, setEdit] = useState<Record<string, Partial<DesignRow["data"]>>>({});
   const [json, setJson] = useState<string | null>(null);
   const [view, setView] = useState<{ url: string; title: string } | null>(null);
+  const [kits, setKits] = useState<{ key: string; nameEn: string }[]>([]);
+  const [measuring, setMeasuring] = useState<string | null>(null);
+  useEffect(() => { void api("packages").then((r) => setKits((r.items as { key: string; nameEn: string; type: string }[]).filter((p) => p.type === "FIXED_KIT"))).catch(() => {}); }, []);
   const load = async () => setRows(((await api("rules")).items as DesignRow[] & { type: string }[]).filter((r) => (r as unknown as { type: string }).type === "STRUCTURE_DESIGN"));
   useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -597,11 +602,28 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
       return true;
     } catch (e) { onMsg({ ok: false, text: (e as Error).message }); return false; }
   };
+  /** Reads the roof space (W × D) and the front / rear heights from the design's .glb and saves them on the design. */
+  const measure = async (r: DesignRow, url: string) => {
+    setMeasuring(r.key);
+    try {
+      const [{ loadModel }, { measureObject }] = await Promise.all([import("@/lib/scene/load"), import("../scene/measure")]);
+      const m = measureObject(await loadModel(url, "GLB"));
+      if (!m) throw new Error("No geometry in this file");
+      const ok = await save(r, { footprintWM: m.widthM, footprintDM: m.depthM, heightFrontM: m.heightFrontM, heightRearM: m.heightRearM });
+      if (ok) onMsg({ ok: true, text: `${r.key}: ${m.widthM} × ${m.depthM} m on the roof · front ${m.heightFrontM} m · rear ${m.heightRearM} m above the roof${m.unit !== "m" ? ` (file was in ${m.unit})` : ""}. Check and correct if needed.` });
+    } catch (e) { onMsg({ ok: false, text: `Could not measure: ${(e as Error).message}` }); }
+    setMeasuring(null);
+  };
   const upload = async (r: DesignRow, file: File) => {
     const res = await fetch(`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
     const j = await res.json().catch(() => ({}));
     onMsg(res.ok ? { ok: true, text: `Uploaded ${file.name} to ${r.key}` } : { ok: false, text: j.error ?? "Upload failed" });
     await load();
+    // A 3D model: read its size and heights straight away.
+    if (res.ok && /\.glb$/i.test(file.name)) {
+      const key = ((j.files ?? []) as { name: string; key: string }[]).filter((x) => x.name === file.name).at(-1)?.key;
+      if (key) await measure(r, `/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(key)}`);
+    }
   };
   const removeFile = async (r: DesignRow, key: string) => {
     if (!confirm("Remove this file?")) return;
@@ -628,7 +650,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
         <div key={opt}>
           <h3 className="mb-1 text-sm font-bold text-ink">{opt}</h3>
           <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted"><tr><th className="px-2">Panels</th><th className="px-2">Tiers</th><th className="px-2">Structure cost ₹</th><th className="px-2">Sort</th><th className="px-2">Name / layout</th><th className="px-2">Design files</th><th /></tr></thead>
+            <thead className="text-xs text-muted"><tr><th className="px-2">Panels</th><th className="px-2">Tiers</th><th className="px-2">Structure cost ₹</th><th className="px-2">Sort</th><th className="px-2">Name / layout</th><th className="px-2">Roof space · height (m)</th><th className="px-2">Design files</th><th /></tr></thead>
             <tbody>
               {rows.filter((r) => r.data.optionKey === opt).sort((a, b) => a.data.minPanels - b.data.minPanels || a.sort - b.sort).map((r) => {
                 const e = edit[r.key] ?? {};
@@ -644,13 +666,24 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
                     <td className="px-2 py-1.5"><input aria-label={`Tiers ${r.key}`} value={v.tiers} onChange={(x) => set("tiers", num(x.target.value))} className="num h-8 w-12 rounded-lg px-1 text-right ring-1 ring-slate-200" /></td>
                     <td className="px-2 py-1.5"><input aria-label={`Cost ${r.key}`} value={v.cost} inputMode="numeric" onChange={(x) => set("cost", num(x.target.value))} className="num h-8 w-28 rounded-lg px-2 text-right ring-1 ring-slate-200" /></td>
                     <td className="px-2 py-1.5 text-xs">{r.sort}</td>
-                    <td className="px-2 py-1.5 text-xs">{r.data.name.en}<div className="text-muted">{r.data.layout?.en}</div></td>
+                    <td className="px-2 py-1.5 text-xs">{r.data.name.en}<div className="text-muted">{r.data.layout?.en}</div>
+                      <select aria-label={`Kit of ${r.key}`} value={v.kitKey ?? ""} onChange={(x) => setEdit({ ...edit, [r.key]: { ...e, kitKey: x.target.value || undefined } })} className="mt-1 h-7 max-w-[14rem] rounded-md bg-white px-1 text-[11px] ring-1 ring-slate-200">
+                        <option value="">All standard packages</option>
+                        {kits.map((k) => <option key={k.key} value={k.key}>Only kit: {k.nameEn}</option>)}
+                      </select>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-xs">
+                      {(["footprintWM", "footprintDM"] as const).map((f, i) => <span key={f}>{i ? " × " : ""}<input aria-label={`${f} ${r.key}`} value={v[f] ?? ""} onChange={(x) => set(f, num(x.target.value))} className="num h-7 w-12 rounded-md px-1 text-right ring-1 ring-slate-200" /></span>)}
+                      <div className="mt-1 text-muted">front <input aria-label={`Front height ${r.key}`} value={v.heightFrontM ?? ""} onChange={(x) => set("heightFrontM", num(x.target.value))} className="num h-7 w-12 rounded-md px-1 text-right ring-1 ring-slate-200" />
+                        {" "}rear <input aria-label={`Rear height ${r.key}`} value={v.heightRearM ?? ""} onChange={(x) => set("heightRearM", num(x.target.value))} className="num h-7 w-12 rounded-md px-1 text-right ring-1 ring-slate-200" /></div>
+                    </td>
                     <td className="px-2 py-1.5 text-xs">
                       {(r.data.files ?? []).map((f) => (
                         <div key={f.key} className="flex items-center gap-1">
                           <a className="font-semibold text-brand-600 underline" href={`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(f.key)}`}>{f.name}</a>
                           <span className="text-muted">{Math.max(1, Math.round(f.size / 1024))} KB</span>
                           {/\.glb$/i.test(f.name) && <button type="button" className="font-semibold text-energy-600 underline" onClick={() => setView({ url: `/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(f.key)}`, title: `${r.data.name.en} — ${f.name}` })}>👁 3D</button>}
+                          {/\.glb$/i.test(f.name) && <button type="button" disabled={measuring === r.key} className="font-semibold text-energy-600 underline" onClick={() => void measure(r, `/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(f.key)}`)}>{measuring === r.key ? "measuring…" : "📐 Read size"}</button>}
                           <button type="button" aria-label={`Remove ${f.name}`} className="text-alert-600" onClick={() => void removeFile(r, f.key)}>✕</button>
                         </div>
                       ))}

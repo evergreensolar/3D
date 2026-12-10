@@ -212,7 +212,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     let b = optionCost(baseline, { ...baseQty, skuQty: skuBase }, "included", isPanel);
     let facts = factsFor(slot, selected, actQty);
     // Structures with engineered designs are priced per design band, not per panel.
-    const selDesigns = designsFor(cat, selected?.key);
+    const selDesigns = designsFor(cat, selected?.key, kit?.key);
     if (selDesigns.length) {
       const pick = pickDesign(selDesigns, panelCount, sel.structureTiers);
       if (pick) {
@@ -225,7 +225,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
         warnings.push({ code: "STRUCTURE_NO_DESIGN", slotKey: slot.key, severity: "warn", vars: { panels: panelCount } });
       }
     }
-    const baseDesigns = designsFor(cat, baseline?.key);
+    const baseDesigns = designsFor(cat, baseline?.key, kit?.key);
     if (baseDesigns.length) {
       const bp = pickDesign(baseDesigns, pkg.baselinePanelCount);
       if (bp) {
@@ -242,7 +242,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
   // ---- 5b. lightning-arrester extension: a raised structure needs a taller LA mast. What the structure needs
   // comes from its design (else the option's spec); staff may enter the metres for the site. Priced on the "la" line.
-  const la = laExtension(cat, sel, choices.structure, structure?.designKey ?? null, pkg.defaults.structure, pkg.baselinePanelCount);
+  const la = laExtension(cat, sel, choices.structure, structure?.designKey ?? null, pkg.defaults.structure, pkg.baselinePanelCount, kit?.key);
   if (la.amount !== 0 || la.metres > 0) {
     const label = { en: `LA extender (${la.unitM} m each)`, bn: `এলএ এক্সটেন্ডার (প্রতিটি ${la.unitM} মিটার)` };
     const parts: CalcPart[] = la.units > 0 ? [{ side: "selected", type: "FIXED", qty: la.units, unit: "unit", rate: la.rate, amount: roundRupee(la.units * la.rate), label }] : [];
@@ -307,7 +307,7 @@ export function offerStatus(rules: OfferRule[], total: number, choices: Record<s
 /** LA extender the selected structure needs (design, else option spec), the staff entry, and the ₹ above the base
  *  package. Extenders come in whole pieces (default 3 m, ₹2,500); a structure that needs one (high-rise) gets one by
  *  default, but the customer may decline it (LA on the stair room); staff set exact metres after the survey. */
-export function laExtension(cat: Catalog, sel: Selection, structureKey: string | undefined, designKey: string | null, baselineKey: string | undefined, baselinePanels: number): LaExtension {
+export function laExtension(cat: Catalog, sel: Selection, structureKey: string | undefined, designKey: string | null, baselineKey: string | undefined, baselinePanels: number, kitKey?: string | null): LaExtension {
   const unitM = Math.max(0.5, cat.settings.laExtenderLengthM ?? 3);
   const rate = Math.max(0, cat.settings.laExtenderPrice ?? 2500);
   const pieces = (m: number) => (m > 0 ? Math.ceil(m / unitM - 1e-9) : 0);
@@ -328,7 +328,7 @@ export function laExtension(cat: Catalog, sel: Selection, structureKey: string |
   const said = sel.answers?.laExtender;
   const wantM = override ? clamp(Number(sel.laExtensionM), 0, 30) : said === false ? 0 : said === true ? Math.max(neededM, unitM) : neededM;
   const units = pieces(wantM);
-  const baseDesign = pickDesign(designsFor(cat, baselineKey), baselinePanels);
+  const baseDesign = pickDesign(designsFor(cat, baselineKey, kitKey), baselinePanels);
   const baseUnits = pieces(needOf(baselineKey, baseDesign?.designKey ?? null));
   return { neededM, metres: r2(units * unitM), units, unitM, rate, mandatory: neededM > 0, amount: roundRupee(Math.max(0, units - baseUnits) * rate), override, note: sel.laNote?.trim() ? sel.laNote.trim().slice(0, 300) : null };
 }

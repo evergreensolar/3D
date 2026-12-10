@@ -209,6 +209,15 @@ export interface StructureDesign {
   sort?: number;
   /** Lightning-arrester extension this design needs, metres (overrides the option's spec.laExtensionM). */
   laExtensionM?: number;
+  /** Set for a design that belongs to one fixed kit only (e.g. a Reliance kit's own structure and 3D model).
+   *  Kit designs are used for that kit and never for configurable packages. */
+  kitKey?: string;
+  /** Measured from the design's 3D model (or typed in): roof space the structure takes, metres. */
+  footprintWM?: number;
+  footprintDM?: number;
+  /** Height above the roof at the low (front) edge of the panels and at the high (rear) edge, metres. */
+  heightFrontM?: number;
+  heightRearM?: number;
 }
 
 export interface Catalog {

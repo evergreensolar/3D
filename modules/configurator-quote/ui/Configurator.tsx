@@ -199,17 +199,21 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   // The walkway is a sheet-roof (tin / asbestos) thing only: on RCC it is neither shown nor listed.
   const sheetRoof = ["TIN_SHED", "ASBESTOS"].includes(String(shown.roofType ?? ""));
   const slotShown = (k: string) => k !== "walkway" || sheetRoof;
+  // A design measured from its 3D model (admin "📐 Read size") gives the real heights and roof space.
+  const design = (cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey);
+  const designHeights = useMemo(() => (design?.heightFrontM != null && design?.heightRearM != null && design.heightRearM > 0
+    ? { heightFrontM: design.heightFrontM, heightRearM: design.heightRearM } : null), [design?.heightFrontM, design?.heightRearM]);
   const layout = useMemo(() => layoutScene({
     panelCount: shown.panelCount, floors: shown.floors, roofType: shown.roofType, walkway: sheetRoof && shown.choices.walkway !== undefined && shown.choices.walkway !== "none",
-    panelWp: shown.panelWp, structure: structure?.spec as { heightFrontM?: number; heightRearM?: number }, tiers: shown.structure?.tiers ?? null,
+    panelWp: shown.panelWp, structure: designHeights ?? (structure?.spec as { heightFrontM?: number; heightRearM?: number }), tiers: shown.structure?.tiers ?? null,
     designPanels: shown.structure?.maxPanels ?? null, laExtensionM: shown.la?.metres ?? 0,
     facing: (selection.answers?.roofFacing as RoofFacing | undefined) ?? null,
-  }), [selection.answers?.roofFacing, shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers, shown.structure?.maxPanels, shown.la?.metres]);
+  }), [selection.answers?.roofFacing, shown.panelCount, shown.floors, shown.roofType, shown.choices.walkway, shown.panelWp, structure, shown.structure?.tiers, shown.structure?.maxPanels, shown.la?.metres, designHeights]);
   const tour = useMemo(() => ({
     rise: t(lang, "tour.rise"), legRafter: t(lang, "tour.legRafter"), rafterPurlin: t(lang, "tour.rafterPurlin"), clamp: t(lang, "tour.clamp"),
     la: (m: number, e: number) => t(lang, e > 0 ? "tour.laExt" : "tour.la", { m: mft(m, lang), e: mft(e, lang) }, { bengaliDigits: bd }),
   }), [lang, bd]);
-  const space = useMemo(() => roofFootprint(layout), [layout]);
+  const space = useMemo(() => (design?.footprintWM && design?.footprintDM ? { ewM: design.footprintWM, nsM: design.footprintDM } : roofFootprint(layout)), [layout, design?.footprintWM, design?.footprintDM]);
   const spaceText = space ? t(lang, "space.value", { w: mft(space.ewM, lang), d: mft(space.nsM, lang) }, { bengaliDigits: bd }) : null;
   const spaceShort = space ? t(lang, "space.short", { w: mft(space.ewM, lang), d: mft(space.nsM, lang) }, { bengaliDigits: bd }) : null;
   const lengthLabel = useCallback((m: number) => t(lang, "scene.len", { m: mft(m, lang) }, { bengaliDigits: bd }), [lang, bd]);
@@ -369,6 +373,34 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     </div>
   );
 
+  // Fixed kits (e.g. Reliance): the customer may switch between our standard package and each kit and see each
+  // price; inside a kit its locked items (panels, inverter, ACDB/DCDB …) cannot be changed. Prices here are the
+  // browser's preview from the same engine; the server re-prices every save.
+  const kits = cat.packages.filter((x) => x.type === "FIXED_KIT").sort((a, b) => a.basePrice - b.basePrice);
+  const kitTotal = (key: string | null) => { try { return price(cat, { ...selection, packageKey: key, panelCount: key ? null : selection.panelCount }).tax[cat.settings.taxDisplay === "EXCLUSIVE" ? "exclusive" : "inclusive"]; } catch { return null; } };
+  const curKit = selection.packageKey && kits.some((k) => k.key === selection.packageKey) ? selection.packageKey : null;
+  const kitPicker = kits.length > 0 && (!readOnly || curKit) && (
+    <div className="px-4 pb-2" role="radiogroup" aria-label={t(lang, "kit.title")}>
+      <div className="mb-1 text-[11px] font-semibold text-muted">{t(lang, "kit.title")}</div>
+      <div className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
+        {[{ key: null as string | null, name: t(lang, "kit.standard"), sub: t(lang, "kit.standardSub") }, ...kits.map((k) => ({ key: k.key as string | null, name: tx(lang, k.name), sub: t(lang, "kit.sub", { panels: N(k.baselinePanelCount), kw: N(k.kwTier) }) }))].map((k) => {
+          const on = curKit === k.key;
+          const tot = on ? showTotal : kitTotal(k.key);
+          return (
+            <button key={k.key ?? "std"} type="button" role="radio" aria-checked={on} disabled={readOnly}
+              onClick={() => change({ ...selection, packageKey: k.key, panelCount: k.key ? null : selection.panelCount })}
+              className={`btn shrink-0 flex-col items-start gap-0 px-3 py-2 text-left text-xs ${on ? "bg-brand-50 text-ink ring-2 ring-brand-500" : "bg-white text-ink ring-1 ring-slate-200"}`}>
+              <span className="font-bold">{on ? "✓ " : ""}{k.name}</span>
+              <span className="text-[11px] text-muted">{k.sub}</span>
+              {tot != null && <span className="num font-bold">{fmt(tot)}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {curKit && <p className="mt-1 text-[11px] text-muted">🔒 {t(lang, "kit.lockedNote")}</p>}
+    </div>
+  );
+
   const presets = !readOnly && cat.presets.length > 0 && !(selection.packageKey && cat.packages.find((x) => x.key === selection.packageKey)?.type === "FIXED_KIT") && (
     <div className="flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none]" aria-label={t(lang, "presets.title")}>
       {[...cat.presets].sort((a, b) => a.sort - b.sort).map((pr) => (
@@ -441,7 +473,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   );
 
   const sheet = focus && (
-    <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly} onChange={change} onClose={() => setFocus(null)} bd={bd} spaceText={spaceText} />
+    <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly || !!shown.lines.find((l) => l.slotKey === focus)?.locked} onChange={change} onClose={() => setFocus(null)} bd={bd} spaceText={spaceText} />
   );
 
   const popup = offerPop && (
@@ -549,6 +581,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
       <Shell lang={lang} onLang={switchLang}>
         <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-2xl flex-col">
           {header}
+          {kitPicker}
           <div className="flex-1">{flow}</div>
           <div className="sticky bottom-0 z-20">{priceBar}</div>
         </div>
@@ -562,6 +595,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
       <div className="lg:grid lg:h-[calc(100dvh-56px)] lg:grid-cols-[minmax(0,1fr)_minmax(440px,42%)] 2xl:grid-cols-[minmax(0,1fr)_minmax(520px,38%)]">
         <div className="relative flex flex-col lg:h-full">
           {header}
+          {kitPicker}
           {!lite && (
             <div className="relative h-[52dvh] min-h-[300px] lg:h-auto lg:flex-1">
               <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}

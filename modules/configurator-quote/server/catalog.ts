@@ -8,6 +8,7 @@ import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Pr
 import type { Question, RecommendRule } from "../engine/recommend";
 import {
   SEED_BRANDS, SEED_OPTIONS, SEED_PACKAGES, SEED_PRESETS, SEED_QUESTIONS, SEED_RECOMMEND_RULES, SEED_SLOTS, SEED_STRUCTURE_DESIGNS,
+  FLOOR_ITEMS,
 } from "../seed/catalog";
 import { getSettings, type CqSettings } from "./settings";
 
@@ -308,10 +309,31 @@ export async function seedCablesSpecOnly(client: PrismaClient | typeof db = db) 
   return true;
 }
 
+/** Dec 2026: the AC cable is aluminium armoured and runs in a conduit pipe; both are included up to G+1 and each
+ *  floor above adds a per-floor amount the admin enters. Adds those two per-floor items to every building answer
+ *  (rate 0 until set), drops "conduit" from the labour item's name and renames the standard AC cable. */
+export async function seedFloorItems(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-floor-cable-pipe" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const changed: string[] = [];
+  for (const r of await client.configuratorOption.findMany({ where: { slotKey: "building" } })) {
+    type T = { type?: string; rate?: number; label?: { en?: string; bn?: string } };
+    const terms = ((r.terms ?? []) as T[]).map((t) => (t.label?.en === "Lifting, conduit and labour per extra floor" ? { ...t, label: { en: "Lifting and labour per extra floor", bn: "প্রতি বাড়তি তলায় তোলা ও মজুরি" } } : t));
+    for (const it of FLOOR_ITEMS) if (!terms.some((t) => t.label?.en === it.label.en)) terms.push(it);
+    await client.configuratorOption.update({ where: { id: r.id }, data: { terms: terms as Prisma.InputJsonValue } });
+    changed.push(r.key);
+  }
+  const ac = await client.configuratorOption.findFirst({ where: { slotKey: "ac_cable", key: "ac_std", nameEn: "4 sq mm copper AC cable" } });
+  if (ac) await client.configuratorOption.update({ where: { id: ac.id }, data: { nameEn: "Aluminium armoured AC cable (with conduit pipe)", nameBn: "অ্যালুমিনিয়াম আর্মার্ড এসি তার (কন্ডুইট পাইপ সহ)" } });
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), options: changed } as Prisma.InputJsonValue } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); await seedFloorItems(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

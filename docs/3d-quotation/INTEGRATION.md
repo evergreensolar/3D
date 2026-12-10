@@ -138,3 +138,28 @@ No other table holds data that depends on these (the back-relations are virtual 
   price editors only, stored like scene models), or change the caption text. Remove the recording to go back.
 - **Brands turned off** in *Brands* now also take that brand's products out of the customer's choices (a package's
   own default stays so the base price does not move).
+
+## Question prices, kits and measured structures (Dec 2026)
+
+- **Admin → Question prices**: every answer of every customer question (building floors, structure, walkway,
+  nuts & bolts, lightning arrester, earthing) with its price items — `₹ fixed`, `₹ per panel`, `₹ per kW`,
+  `₹ per extra floor` — editable in place, `+ Add answer` for new answers. Previews: G / G+1 … G+5 for the
+  building answers (floors included in the package price are set here for all standard packages) and the
+  extra at 1 / 3 / 5 / 10 kW for the others. LA extender price and piece length are edited in the LA section.
+  Low-/high-rise prices are the structure-design bands (link to Structure designs). Saved through the same
+  validated `/api/cq/admin/options` endpoint (price editors only). The raw table is now "Advanced: all options".
+- Migration `2026-12-floor-cable-pipe`: every building answer gets two per-floor items, *Aluminium armoured
+  AC cable per extra floor* and *Conduit pipe per extra floor* (₹0 until the admin enters them); the standard
+  AC cable is renamed "Aluminium armoured AC cable (with conduit pipe)".
+- **Admin → Kits**: fixed kits (`FIXED_KIT` packages): price, kW, panels, kit panel / inverter, which items
+  the customer cannot change (🔒), `+ Add kit`, `+ Kit panel`, `+ Kit inverter` (options shown only inside kits),
+  and "Make a kit structure design" — a structure design with `kitKey`, used only for that kit (its own .glb).
+- **Customer / sales configurator**: "Package or ready kit" chips under the header — our standard package and
+  each kit, each with its price (browser preview from the same engine; the server re-prices every save). In a
+  kit the locked questions disappear; the other questions still apply.
+- **Structure designs**: `📐 Read size` (and automatically after a .glb upload) reads the roof space W × D and
+  the front / rear height above the roof from the model (panel meshes named glass/panel/module when present;
+  mm/cm files are detected) and saves `footprintWM`, `footprintDM`, `heightFrontM`, `heightRearM` on the design.
+  The 3D scene and the "space needed" text use them. A "For kit" select ties a design to one kit.
+- 3D: GI members are drawn as real sections (square hollow tube legs / braces, lipped C-channel rafters and
+  purlins) with a hot-dip galvanised finish, base plates on grout pads.

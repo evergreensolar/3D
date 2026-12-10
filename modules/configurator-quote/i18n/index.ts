@@ -302,6 +302,11 @@ const S = {
   "lite.on": { en: "Lite mode (no 3D)", bn: "লাইট মোড (৩ডি ছাড়া)" },
   "lite.off": { en: "Show in 3D", bn: "৩ডি-তে দেখুন" },
   "presets.title": { en: "Start from", bn: "শুরু করুন" },
+  "kit.title": { en: "Package or ready kit", bn: "প্যাকেজ না রেডি কিট" },
+  "kit.standard": { en: "Our standard package", bn: "আমাদের স্ট্যান্ডার্ড প্যাকেজ" },
+  "kit.standardSub": { en: "Choose every item", bn: "প্রতিটি জিনিস নিজে বাছুন" },
+  "kit.sub": { en: "{panels} panels · {kw} kW", bn: "{panels}টি প্যানেল · {kw} কিলোওয়াট" },
+  "kit.lockedNote": { en: "In a kit the panels, inverter and ACDB/DCDB come fixed from the company. You can switch kits, and the other questions (roof, structure, walkway …) still apply.", bn: "কিটে প্যানেল, ইনভার্টার ও এসিডিবি/ডিসিডিবি কোম্পানি থেকে ঠিক করা — বদলানো যায় না। অন্য কিট বেছে নিতে পারেন, আর বাকি প্রশ্ন (ছাদ, স্ট্রাকচার, ওয়াকওয়ে …) আগের মতোই থাকবে।" },
   "err.generic": { en: "Something went wrong. Please try again.", bn: "কিছু ভুল হয়েছে। আবার চেষ্টা করুন।" },
   "err.webgl": { en: "3D is not available on this device — showing the list view.", bn: "এই ডিভাইসে ৩ডি চলছে না — তালিকা দেখানো হচ্ছে।" },
 } satisfies Record<string, Text2>;
