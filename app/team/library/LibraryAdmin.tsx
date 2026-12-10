@@ -1,10 +1,13 @@
 "use client";
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { analyzeTemplate, type AnalyzedTemplate } from "@/lib/design/analyzeTemplate";
 import { fmtLen } from "@/lib/design/units";
 
-type Item = { id: string; name: string; wp: number; panelCount: number; w: number; d: number; h: number; thumbUrl?: string; active: boolean; description: string | null };
+type Item = { id: string; name: string; wp: number; panelCount: number; w: number; d: number; h: number; thumbUrl?: string; modelUrl?: string; active: boolean; description: string | null };
+
+const GlbPreview = dynamic(() => import("@/components/viewer/GlbPreview").then((m) => m.GlbPreview), { ssr: false });
 
 export function LibraryAdmin({ items }: { items: Item[] }) {
   const router = useRouter();
@@ -15,6 +18,14 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [view, setView] = useState<Item | null>(null);
+
+  async function savePicture(it: Item, png: string) {
+    const r = await fetch(`/api/team/library/${it.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ thumb: png }) });
+    const j = await r.json().catch(() => ({}));
+    setMsg(r.ok ? { ok: true, text: `Picture saved for “${it.name}”.` } : { ok: false, text: j.error ?? "Could not save the picture" });
+    if (r.ok) { setView(null); router.refresh(); }
+  }
 
   async function choose(f: File | null) {
     setFile(f); setA(null); setMsg(null);
@@ -92,16 +103,23 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((it) => (
             <li key={it.id} className={`card overflow-hidden ${it.active ? "" : "opacity-50"}`}>
-              <Thumb url={it.thumbUrl} panels={it.panelCount} />
+              <button type="button" className="group relative block w-full" onClick={() => it.modelUrl && setView(it)} disabled={!it.modelUrl} aria-label={`3D preview of ${it.name}`}>
+                <Thumb url={it.thumbUrl} panels={it.panelCount} />
+                {it.modelUrl && <span className="absolute bottom-2 right-2 rounded-full bg-ink/80 px-2.5 py-1 text-[11px] font-semibold text-white group-hover:bg-ink">👁 3D preview</span>}
+              </button>
               <div className="p-3 text-sm">
                 <div className="font-semibold">{it.name}</div>
                 <div className="text-xs text-slate-500">{it.panelCount} × {it.wp} Wp = {((it.panelCount * it.wp) / 1000).toFixed(2)} kWp · {fmtLen(it.w, "ft")} × {fmtLen(it.d, "ft")}</div>
-                <button className="mt-2 text-xs font-semibold text-brand-700" onClick={() => toggle(it)}>{it.active ? "Hide from studio" : "Show in studio"}</button>
+                <div className="mt-2 flex gap-3">
+                  {it.modelUrl && <button className="text-xs font-semibold text-brand-700" onClick={() => setView(it)}>👁 3D preview{it.thumbUrl ? "" : " · make picture"}</button>}
+                  <button className="text-xs font-semibold text-brand-700" onClick={() => toggle(it)}>{it.active ? "Hide from studio" : "Show in studio"}</button>
+                </div>
               </div>
             </li>
           ))}
         </ul>
       </section>
+      {view?.modelUrl && <GlbPreview url={view.modelUrl} title={view.name} onClose={() => setView(null)} onPicture={(png) => savePicture(view, png)} />}
     </div>
   );
 }
@@ -123,7 +141,7 @@ function Thumb({ url, panels }: { url?: string; panels: number }) {
         ))}
         <line x1={6} y1={10 + rows * 22} x2={114} y2={10 + rows * 22} stroke="#64748b" strokeWidth={2} />
       </svg>
-      <span className="text-[11px] font-semibold">No preview picture</span>
+      <span className="text-[11px] font-semibold">No picture yet — open the 3D preview to make one</span>
     </div>
   );
 }

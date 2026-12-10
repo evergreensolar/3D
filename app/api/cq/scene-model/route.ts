@@ -19,10 +19,13 @@ async function entry(name: string) {
 }
 
 export async function GET(req: Request) {
-  const p = q.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  const sp = new URL(req.url).searchParams;
+  const p = q.safeParse({ name: sp.get("name") });
   if (!p.success) return fail(400, "Unknown model");
   const r = await entry(p.data.name);
-  const f = r?.active ? (r.data as { key?: string }) : null;
+  const f = r?.active ? (r.data as { key?: string; name?: string; size?: number; uploadedAt?: string }) : null;
+  // ?info=1: whether a model is uploaded, its file name, size and date (for the admin page)
+  if (sp.get("info") === "1") return json(f?.key ? { uploaded: true, name: f.name, size: f.size, uploadedAt: f.uploadedAt } : { uploaded: false });
   if (!f?.key) return fail(404, "No model uploaded");
   try {
     const body = await storage().get(f.key);

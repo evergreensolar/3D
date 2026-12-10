@@ -1,5 +1,7 @@
 // Admin CRUD for the catalogue (packages, slots, options, rules, brands) and CSV import/export of price tables.
 // Only roles in settings.priceEditorRoles reach these functions (checked in the route).
+import { listEquipment } from "@/lib/engineering/store";
+import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -128,6 +130,12 @@ export async function list(entity: string) {
     case "options": return db.configuratorOption.findMany({ orderBy: [{ slotKey: "asc" }, { sort: "asc" }] });
     case "rules": return db.configuratorRule.findMany({ orderBy: [{ type: "asc" }, { sort: "asc" }] });
     case "brands": return db.configuratorBrand.findMany({ orderBy: { name: "asc" } });
+    // the Library's panels and inverters (for the "Panels & inverters" tab: what is linked, what is new)
+    case "library": {
+      const [m, i] = await Promise.all([listEquipment<ModuleSpec>("module", true), listEquipment<InverterSpec>("inverter", true)]);
+      return [...m.map((x) => ({ ...x, kind: "module" })), ...i.map((x) => ({ ...x, kind: "inverter" }))]
+        .map((x) => ({ id: x.id, kind: x.kind, make: x.make, model: x.model, rating: x.rating, active: x.active }));
+    }
     default: return null;
   }
 }

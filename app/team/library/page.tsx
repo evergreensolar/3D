@@ -31,7 +31,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
           <Link key={k} href={`/team/library?tab=${k}`} className={`rounded-full px-4 py-1.5 font-semibold ${tab === k ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"}`}>{label}</Link>
         ))}
       </nav>
-      {tab === "structures" && <LibraryAdmin items={items.map(({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }) => ({ id, name, wp, panelCount, w, d, h, thumbUrl, active, description }))} />}
+      {tab === "structures" && <LibraryAdmin items={items.map(({ id, name, wp, panelCount, w, d, h, thumbUrl, modelUrl, active, description }) => ({ id, name, wp, panelCount, w, d, h, thumbUrl, modelUrl, active, description }))} />}
       {tab !== "structures" && (() => {
         const all = [...modules.map((m) => ({ ...m, kind: "module" as const })), ...inverters.map((m) => ({ ...m, kind: "inverter" as const }))];
         return tab === "modules" ? <EquipmentAdmin kind="module" items={modules} all={all} /> : <EquipmentAdmin kind="inverter" items={inverters} all={all} />;

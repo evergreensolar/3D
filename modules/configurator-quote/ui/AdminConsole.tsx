@@ -6,20 +6,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_SCRIPTS } from "../voice/scripts";
 import { voiceOverrideOf } from "../voice/override";
 import { clipUrl } from "./voice";
+import dynamic from "next/dynamic";
+
+const GlbPreview = dynamic(() => import("@/components/viewer/GlbPreview").then((m) => m.GlbPreview), { ssr: false });
 import type { VoiceOverride } from "./types";
 import { inr } from "../engine/format";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
-type Tab = Entity | "voice";
+type Tab = Entity | "voice" | "library";
 type Row = Record<string, unknown> & { key?: string };
 const TABS: { id: Tab; label: string }[] = [
-  { id: "packages", label: "Packages & kW tiers" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" }, { id: "slots", label: "Component slots" },
+  { id: "packages", label: "Packages & kW tiers" }, { id: "library", label: "Panels & inverters (Library)" }, { id: "options", label: "Options & prices" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" }, { id: "slots", label: "Component slots" },
   { id: "rules", label: "Assistant rules" }, { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" }, { id: "settings", label: "Settings" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
 const clean = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
 
-async function api(entity: Entity | "library-sync", init?: RequestInit & { query?: string }) {
+async function api(entity: Entity | "library-sync" | "library", init?: RequestInit & { query?: string }) {
   const res = await fetch(`/api/cq/admin/${entity}${init?.query ?? ""}`, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error ?? `Failed (${res.status})`);
@@ -40,7 +43,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
-    if (t === "structures" || t === "included" || t === "voice") return;
+    if (t === "structures" || t === "included" || t === "voice" || t === "library") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items, t);
@@ -104,7 +107,7 @@ export function AdminConsole() {
       </nav>
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "settings" ? (
+      {tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,
@@ -308,6 +311,134 @@ function IncludedEditor({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | 
   );
 }
 
+/** Panels and inverters straight from the Library (Library → Modules / Inverters), each with its quotation price.
+ *  Prices are edited here (₹ per panel, ₹ per inverter); "Bring in" adds Library items that are not in the quotation
+ *  yet (the same as "Sync panels & inverters from Library"). Turning a row off hides it from customers. */
+function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
+  type Opt = Row & { slotKey: string; key: string; nameEn: string; brandKey: string | null; active: boolean; terms: { type: string; rate: number; label?: unknown }[]; spec: Record<string, unknown> };
+  type Eq = { id: string; kind: "module" | "inverter"; make: string; model: string; rating: number; active: boolean };
+  const [kind, setKind] = useState<"module" | "inverter">("module");
+  const [opts, setOpts] = useState<Opt[]>([]);
+  const [lib, setLib] = useState<Eq[]>([]);
+  const [brands, setBrands] = useState<{ key: string; name: string; active: boolean }[]>([]);
+  const [q, setQ] = useState("");
+  const [onlyNeeded, setOnlyNeeded] = useState(false);
+  const [edit, setEdit] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    const [o, l, b] = await Promise.all([api("options"), api("library"), api("brands")]);
+    setOpts((o.items as Opt[]).filter((x) => x.slotKey === "panels" || x.slotKey === "inverter"));
+    setLib(l.items as Eq[]);
+    setBrands(b.items);
+  };
+  useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const slotKey = kind === "module" ? "panels" : "inverter";
+  const byEq = new Map(opts.filter((o) => o.spec?.equipmentId).map((o) => [String(o.spec.equipmentId), o]));
+  const items = lib.filter((e) => e.kind === kind);
+  const missing = lib.filter((e) => e.active && !byEq.has(e.id));
+  const rateOf = (o: Opt) => Number(o.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0);
+  const brandOf = (o?: Opt) => brands.find((b) => b.key === o?.brandKey);
+  const shown = items.filter((e) => {
+    const o = byEq.get(e.id);
+    if (onlyNeeded && !(o?.spec?.pricePlaceholder)) return false;
+    return !q || `${e.make} ${e.model}`.toLowerCase().includes(q.toLowerCase());
+  });
+  const makes = [...new Set(shown.map((e) => e.make))];
+  const other = opts.filter((o) => o.slotKey === slotKey && !o.spec?.equipmentId); // kit items etc.
+  const needed = opts.filter((o) => o.slotKey === slotKey && o.spec?.pricePlaceholder).length;
+
+  const bringIn = async () => {
+    if (!confirm("Bring the Library's panels and inverters into the quotation? New items get a placeholder price marked “price needed”; items removed from the Library leave the quotation (packages and quotes are moved to the nearest item).")) return;
+    setBusy(true);
+    try {
+      const r = await api("library-sync", { method: "POST", body: "{}" });
+      onMsg({ ok: !r.placeholders, text: `Library linked: ${r.panels} panels, ${r.inverters} inverters${r.placeholders ? ` · ${r.placeholders} need a real price (marked “price needed”)` : ""}` });
+      await load();
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
+    setBusy(false);
+  };
+  const save = async (o: Opt, patch: { rate?: number; active?: boolean }) => {
+    const { id: _i, createdAt: _c, updatedAt: _u, ...row } = o as Opt & { id?: string; createdAt?: string; updatedAt?: string };
+    const spec = { ...o.spec };
+    let terms = o.terms;
+    if (patch.rate !== undefined) {
+      delete spec.pricePlaceholder;
+      const has = terms.some((t) => t.type === "DELTA_VS_BASELINE_SKU");
+      terms = has ? terms.map((t) => (t.type === "DELTA_VS_BASELINE_SKU" ? { ...t, rate: patch.rate! } : t)) : [...terms, { type: "DELTA_VS_BASELINE_SKU", rate: patch.rate }];
+    }
+    try {
+      const r = await api("options", { method: "POST", body: JSON.stringify({ ...row, spec, terms, active: patch.active ?? o.active }) });
+      onMsg(r.warning ? { ok: false, text: `Saved, but: ${r.warning}` } : { ok: true, text: `Saved ${o.nameEn}` });
+      setEdit((e) => { const n = { ...e }; delete n[o.key]; return n; });
+      await load();
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
+  };
+
+  return (
+    <div className="card space-y-3 p-4">
+      <p className="text-sm text-muted">
+        The quotation&apos;s panels and inverters are the ones in <b>Library → Modules / Inverters</b> (same make, model and datasheet).
+        Set the selling price of each here: <b>₹ per panel</b> for modules, <b>₹ per inverter</b> for inverters (incl. GST, as in the package price;
+        the package&apos;s own panel / inverter is the base, others show the difference). Add or edit products in the Library, then press <i>Bring in</i>.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {(["module", "inverter"] as const).map((k) => (
+          <button key={k} type="button" onClick={() => setKind(k)} className={`btn px-3 py-1.5 text-xs ring-1 ${kind === k ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200"}`}>
+            {k === "module" ? "Panels (modules)" : "Inverters"} · {lib.filter((e) => e.kind === k).length}
+          </button>
+        ))}
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search make or model" className="h-9 rounded-lg px-3 text-sm ring-1 ring-slate-200" />
+        <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={onlyNeeded} onChange={(e) => setOnlyNeeded(e.target.checked)} /> only “price needed” ({needed})</label>
+        <button type="button" disabled={busy} onClick={() => void bringIn()} className="btn ml-auto bg-money-600 px-3 py-1.5 text-xs text-white disabled:opacity-50">
+          {busy ? "Linking…" : `⟳ Bring in from Library${missing.length ? ` (${missing.length} new)` : ""}`}
+        </button>
+      </div>
+      {missing.length > 0 && <p className="rounded-lg bg-sun-50 px-3 py-2 text-xs text-sun-600">{missing.length} Library item(s) are not in the quotation yet — press <b>Bring in from Library</b>.</p>}
+      {makes.length === 0 && <p className="text-sm text-muted">No {kind === "module" ? "panels" : "inverters"} in the Library{q ? " for this search" : ""}.</p>}
+      {makes.map((make) => (
+        <details key={make} open={makes.length <= 3 || !!q} className="rounded-xl ring-1 ring-slate-200">
+          <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-bold text-ink">
+            {make}
+            {(() => { const o = byEq.get(shown.find((e) => e.make === make)?.id ?? ""); const b = brandOf(o); return b && !b.active ? <span className="chip bg-slate-100 text-muted ring-slate-200">brand turned off — hidden from customers</span> : null; })()}
+            <span className="ml-auto text-xs font-normal text-muted">{shown.filter((e) => e.make === make).length} item(s)</span>
+          </summary>
+          <table className="w-full text-sm">
+            <tbody className="divide-y divide-slate-100">
+              {shown.filter((e) => e.make === make).map((e) => {
+                const o = byEq.get(e.id);
+                const v = o ? (edit[o.key] ?? String(rateOf(o))) : "";
+                return (
+                  <tr key={e.id} className={o && !o.active ? "opacity-50" : ""}>
+                    <td className="px-3 py-1.5">
+                      <div className="font-medium text-ink">{e.model}</div>
+                      <div className="text-xs text-muted">{kind === "module" ? `${e.rating} Wp` : `${(e.rating / 1000).toFixed(1)} kW`}{o ? ` · ${String(o.spec.tech ?? (o.spec.phase ? `${o.spec.phase}-phase` : ""))}` : ""}{!e.active ? " · off in Library" : ""}</div>
+                    </td>
+                    <td className="px-2 py-1.5 text-right">
+                      {o ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          {o.spec.pricePlaceholder ? <span className="chip bg-alert-50 text-alert-600 ring-alert-600/30">price needed</span> : null}
+                          ₹<input aria-label={`Price of ${e.model}`} value={v} inputMode="numeric" onChange={(x) => setEdit({ ...edit, [o.key]: x.target.value.replace(/[^0-9]/g, "") })}
+                            className="num h-8 w-28 rounded-lg px-2 text-right ring-1 ring-slate-200" />
+                          <span className="text-xs text-muted">/{kind === "module" ? "panel" : "inverter"}</span>
+                          {edit[o.key] !== undefined && <button type="button" className="btn btn-primary px-2.5 py-1 text-xs" onClick={() => void save(o, { rate: Number(edit[o.key] || 0) })}>Save</button>}
+                        </span>
+                      ) : <span className="text-xs text-muted">not in the quotation yet</span>}
+                    </td>
+                    <td className="w-28 px-2 py-1.5 text-right">
+                      {o && <button type="button" className="text-xs font-semibold text-brand-600 underline" onClick={() => void save(o, { active: !o.active })}>{o.active ? "Hide from quotes" : "Show in quotes"}</button>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </details>
+      ))}
+      {other.length > 0 && <p className="text-xs text-muted">Not from the Library (kept as they are, e.g. kit items): {other.map((o) => o.nameEn).join(", ")} — edit them in Options &amp; prices.</p>}
+    </div>
+  );
+}
+
 /** Voice guide: every clip with its words; play it, upload your own recording (.mp3) per language, or change the
  *  caption. Built-in clips: SYSPIN voices (IISc / ARTPARK), CC BY 4.0. */
 function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
@@ -415,25 +546,35 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
 /** The person walking under the structure in 3D: upload a realistic human (.glb, standing ~1.78 m; a "walk"
  *  animation in the file is played). Without one, the drawn person is used. */
 function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
-  const [has, setHas] = useState<boolean | null>(null);
-  useEffect(() => { fetch("/api/cq/scene-model?name=person", { method: "HEAD" }).then((r) => setHas(r.ok)).catch(() => setHas(false)); }, []);
+  const [info, setInfo] = useState<{ uploaded: boolean; name?: string; size?: number; uploadedAt?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState(false);
+  const load = () => fetch("/api/cq/scene-model?name=person&info=1").then((r) => r.json()).then(setInfo).catch(() => setInfo({ uploaded: false }));
+  useEffect(() => { void load(); }, []);
   const up = async (f: File) => {
+    setBusy(true);
     const r = await fetch("/api/cq/scene-model?name=person", { method: "POST", body: f });
     const j = await r.json().catch(() => ({}));
-    onMsg(r.ok ? { ok: true, text: "Person model uploaded — it walks in the 3D view now" } : { ok: false, text: j.error ?? "Upload failed" });
-    if (r.ok) setHas(true);
+    setBusy(false);
+    onMsg(r.ok ? { ok: true, text: `Person model “${f.name}” uploaded — it walks in the 3D view now` } : { ok: false, text: j.error ?? "Upload failed" });
+    await load();
   };
   const del = async () => {
     if (!confirm("Remove the uploaded person? The drawn person is shown instead.")) return;
     const r = await fetch("/api/cq/scene-model?name=person", { method: "DELETE" });
-    if (r.ok) { setHas(false); onMsg({ ok: true, text: "Removed" }); }
+    if (r.ok) { onMsg({ ok: true, text: "Removed" }); await load(); }
   };
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-sm">
       <span className="font-semibold text-ink">3D person (scale figure):</span>
-      <span className="text-muted">{has ? "your uploaded model" : "the drawn person"} · upload a realistic human as .glb (1.78 m tall; a walk animation in the file is used)</span>
-      <label className="btn cursor-pointer bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200">Upload .glb<input type="file" accept=".glb,model/gltf-binary" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(f); e.target.value = ""; }} /></label>
-      {has && <button type="button" className="text-xs text-alert-600 underline" onClick={() => void del()}>Remove</button>}
+      {info === null ? <span className="text-muted">checking…</span> : info.uploaded ? (
+        <span className="chip bg-money-50 text-money-600 ring-money-500/30">✓ Uploaded: {info.name ?? "person.glb"}{info.size ? ` · ${(info.size / 1024 / 1024).toFixed(1)} MB` : ""}{info.uploadedAt ? ` · ${new Date(info.uploadedAt).toLocaleString("en-IN")}` : ""}</span>
+      ) : <span className="chip bg-slate-100 text-muted ring-slate-200">Not uploaded — the drawn person is shown</span>}
+      <span className="text-xs text-muted">.glb, 1.78 m tall; a walk animation in the file is used</span>
+      <label className="btn cursor-pointer bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200">{busy ? "Uploading…" : info?.uploaded ? "Replace .glb" : "Upload .glb"}<input type="file" accept=".glb,model/gltf-binary" disabled={busy} className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(f); e.target.value = ""; }} /></label>
+      {info?.uploaded && <button type="button" className="btn bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200" onClick={() => setView(true)}>👁 Preview</button>}
+      {info?.uploaded && <button type="button" className="text-xs text-alert-600 underline" onClick={() => void del()}>Remove</button>}
+      {view && <GlbPreview url={`/api/cq/scene-model?name=person&v=${encodeURIComponent(info?.uploadedAt ?? "")}`} title="3D person" onClose={() => setView(false)} />}
     </div>
   );
 }
@@ -442,6 +583,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
   const [rows, setRows] = useState<DesignRow[]>([]);
   const [edit, setEdit] = useState<Record<string, Partial<DesignRow["data"]>>>({});
   const [json, setJson] = useState<string | null>(null);
+  const [view, setView] = useState<{ url: string; title: string } | null>(null);
   const load = async () => setRows(((await api("rules")).items as DesignRow[] & { type: string }[]).filter((r) => (r as unknown as { type: string }).type === "STRUCTURE_DESIGN"));
   useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -471,6 +613,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
 
   return (
     <div className="card space-y-4 p-4">
+      {view && <GlbPreview url={view.url} title={view.title} onClose={() => setView(null)} />}
       <p className="text-sm text-muted">
         One structure price per <b>panel-count band</b>, separately for each structure type. A system is priced with the smallest design that
         holds all its panels — e.g. 7 panels on low-rise use the low-rise 7–10 panel design. Attach the design files (<code>.BEN</code>, drawing PDF/DWG)
@@ -507,6 +650,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
                         <div key={f.key} className="flex items-center gap-1">
                           <a className="font-semibold text-brand-600 underline" href={`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(f.key)}`}>{f.name}</a>
                           <span className="text-muted">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                          {/\.glb$/i.test(f.name) && <button type="button" className="font-semibold text-energy-600 underline" onClick={() => setView({ url: `/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(f.key)}`, title: `${r.data.name.en} — ${f.name}` })}>👁 3D</button>}
                           <button type="button" aria-label={`Remove ${f.name}`} className="text-alert-600" onClick={() => void removeFile(r, f.key)}>✕</button>
                         </div>
                       ))}

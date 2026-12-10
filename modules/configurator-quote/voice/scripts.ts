@@ -308,16 +308,14 @@ export const VOICE_SCRIPTS: Record<string, VoiceLine> = {
 };
 
 /** Upsell targets: for each add-on, the basic choice and the upgrade the review suggests. Panels and the building
- *  are left out on purpose (the building is a fact, and panels are not pushed). Inverter is handled by brand. */
+ *  are left out on purpose (the building is a fact, and panels are not pushed). Inverter is handled by brand.
+ *  Cables and ACDB/DCDB are not sold as upgrades (shown as the make we give). */
 export const UPSELL: Record<string, { basic: string[]; upgrade: string }> = {
   structure: { basic: ["lowrise"], upgrade: "highrise" },
   hardware: { basic: ["included"], upgrade: "ss" },
   walkway: { basic: ["none"], upgrade: "walkway" },
   la: { basic: ["std"], upgrade: "ese" },
   earthing: { basic: ["gi"], upgrade: "copper" },
-  dc_cable: { basic: ["finolex4"], upgrade: "finolex6" },
-  ac_cable: { basic: ["ac_std"], upgrade: "ac_armoured" },
-  acdb_dcdb: { basic: ["std"], upgrade: "premium" },
 };
 
 /** Economy inverter brands, for which the review suggests a premium brand. */

@@ -256,10 +256,62 @@ export async function seedTinOnlyWalkway(client: PrismaClient | typeof db = db) 
   return true;
 }
 
+/** Low-rise up to 6 panels starts as double tier (2 × 3): adds that design where it is missing and puts it first;
+ *  the single-tier design stays as the other choice. Runs once; admins can reorder afterwards (Sort). */
+export async function seedLowrise6Double(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-lowrise-6p-double" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  const rows = await client.configuratorRule.findMany({ where: { type: "STRUCTURE_DESIGN" } });
+  if (!rows.length) return false;
+  const d = (r: (typeof rows)[number]) => r.data as unknown as StructureDesign;
+  const small = rows.filter((r) => d(r).optionKey === "lowrise" && d(r).minPanels <= 1 && d(r).maxPanels >= 6 && d(r).maxPanels <= 6);
+  let double = small.find((r) => d(r).tiers === 2);
+  if (!double) {
+    const seed = SEED_STRUCTURE_DESIGNS.find((x) => x.optionKey === "lowrise" && x.maxPanels === 6 && x.tiers === 2)!;
+    const single = small.find((r) => d(r).tiers === 1);
+    const { key, sort: _s, ...data } = { ...seed, cost: single ? d(single).cost : seed.cost };
+    double = await client.configuratorRule.create({ data: { type: "STRUCTURE_DESIGN", key: rows.some((r) => r.key === key) ? `${key}-${Date.now()}` : key, sort: 0, data: data as unknown as Prisma.InputJsonValue } });
+  }
+  const others = small.filter((r) => r.id !== double!.id);
+  const top = Math.min(0, ...others.map((r) => r.sort));
+  await client.configuratorRule.update({ where: { id: double.id }, data: { sort: top - 1, active: true } });
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), design: double.key } as Prisma.InputJsonValue } });
+  return true;
+}
+
+/** DC cable, AC cable and ACDB/DCDB are shown as the make and spec we give, not priced per metre: the standard
+ *  option of each loses its per-metre price (included in the package), the other options are turned off (an admin
+ *  can turn one back on). Runs once. */
+export async function seedCablesSpecOnly(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-cables-spec-only" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const slots = ["dc_cable", "ac_cable", "acdb_dcdb"];
+  const pkg = await client.configuratorPackage.findFirst({ where: { active: true, type: "CONFIGURABLE" }, orderBy: { kwTier: "asc" } });
+  const defaults = (pkg?.defaults ?? {}) as Record<string, string>;
+  const changed: string[] = [];
+  for (const slotKey of slots) {
+    const rows = await client.configuratorOption.findMany({ where: { slotKey }, orderBy: [{ sort: "asc" }] });
+    if (!rows.length) continue;
+    const std = rows.find((r) => r.key === defaults[slotKey]) ?? rows.find((r) => r.active) ?? rows[0];
+    for (const r of rows) {
+      if (r.id === std.id) {
+        const terms = ((r.terms ?? []) as { type?: string }[]).filter((t) => t.type !== "PER_METRE");
+        await client.configuratorOption.update({ where: { id: r.id }, data: { terms: terms as Prisma.InputJsonValue, active: true } });
+      } else if (r.active) {
+        await client.configuratorOption.update({ where: { id: r.id }, data: { active: false } });
+      }
+      changed.push(`${slotKey}/${r.key}`);
+    }
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), options: changed } as Prisma.InputJsonValue } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

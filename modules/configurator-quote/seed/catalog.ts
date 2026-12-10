@@ -415,7 +415,8 @@ const design = (optionKey: "lowrise" | "highrise", min: number, max: number, tie
   };
 };
 export const SEED_STRUCTURE_DESIGNS: StructureDesign[] = [
-  design("lowrise", 1, 6, 1, 18000, 6),
+  // up to 6 panels on low-rise starts as 2 tiers (2 × 3); single tier stays as the other choice
+  design("lowrise", 1, 6, 2, 18000, 3), design("lowrise", 1, 6, 1, 18000, 6, 1),
   design("lowrise", 7, 10, 2, 30000, 5), design("lowrise", 7, 10, 1, 31000, 10, 1),
   design("lowrise", 11, 14, 2, 42000, 7),
   design("lowrise", 15, 20, 2, 60000, 10),
