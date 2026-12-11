@@ -22,8 +22,9 @@ export const erpUser = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.string().trim().toLowerCase().email().max(200),
   phone: z.string().trim().max(20).nullable().optional(),
-  /** Portal role for a new user. ADMIN is never given from the ERP. */
-  role: z.enum(["SALES", "DESIGNER", "DESIGN_HEAD"]).default("SALES"),
+  /** Portal role. ADMIN is never given from the ERP. CHANNEL_PARTNER = a sales user flagged as channel partner
+   * (own quotations only, CP earnings, never in the round robin). */
+  role: z.enum(["SALES", "DESIGNER", "DESIGN_HEAD", "CHANNEL_PARTNER"]).default("SALES"),
   active: z.boolean().default(true),
   /** false = active but left out of the round robin (e.g. a manager). */
   inRotation: z.boolean().default(true),
@@ -46,7 +47,7 @@ const ROTATION = "salesRotation";
 
 /** Active salespeople in the round robin, in a fixed order. */
 export async function rotation() {
-  return db.user.findMany({ where: { role: "SALES", active: true, inRotation: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, name: true, email: true, erpUserId: true } });
+  return db.user.findMany({ where: { role: "SALES", channelPartner: false, active: true, inRotation: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, name: true, email: true, erpUserId: true } });
 }
 
 /** Pure: the next one after `lastId` (wrapping), skipping `except`. */
@@ -122,7 +123,8 @@ export async function applyErpUsers(list: ErpUser[], complete: boolean): Promise
     if (user?.role === "ADMIN") { await db.user.update({ where: { id: user.id }, data: { erpSyncedAt: now } }); continue; }
     if (user?.role === "SITE_ENGINEER") { out.skipped.push(`${u.erpUserId}: is a site engineer here`); continue; }
     const clash = await db.user.findFirst({ where: { email: u.email, NOT: { id: user?.id ?? "" } } });
-    const data = { name: u.name, phone: u.phone || null, active: u.active, inRotation: u.inRotation, erpSyncedAt: now, role: u.role as Role, ...(clash ? {} : { email: u.email }) };
+    const cp = u.role === "CHANNEL_PARTNER";
+    const data = { name: u.name, phone: u.phone || null, active: u.active, inRotation: cp ? false : u.inRotation, erpSyncedAt: now, role: (cp ? "SALES" : u.role) as Role, channelPartner: cp, ...(clash ? {} : { email: u.email }) };
     if (user) {
       await db.user.update({ where: { id: user.id }, data: { ...data, erpUserId: u.erpUserId } });
       if (user.active && !u.active) left.push(user.id);
@@ -136,10 +138,11 @@ export async function applyErpUsers(list: ErpUser[], complete: boolean): Promise
   if (complete) {
     // Everyone PVERP manages (sales and design team linked to an ERP id) and is missing from a complete list.
     // Only the roles this list covers: a list of salespeople never switches off the design team.
-    const roles = [...new Set<Role>(["SALES", ...list.map((x) => x.role as Role)])];
-    const gone = await db.user.findMany({ where: { role: { in: roles }, active: true, erpUserId: { not: null } }, select: { id: true, erpUserId: true } });
+    // Channel partners count as their own kind: a list of salespeople never switches them off either.
+    const kinds = new Set<string>(["SALES", ...list.map((x) => x.role)]);
+    const gone = await db.user.findMany({ where: { role: { in: ["SALES", "DESIGNER", "DESIGN_HEAD"] }, active: true, erpUserId: { not: null } }, select: { id: true, erpUserId: true, role: true, channelPartner: true } });
     for (const g of gone) {
-      if (seen.has(g.erpUserId!)) continue;
+      if (seen.has(g.erpUserId!) || !kinds.has(g.channelPartner ? "CHANNEL_PARTNER" : g.role)) continue;
       await db.user.update({ where: { id: g.id }, data: { active: false, erpSyncedAt: now } });
       left.push(g.id);
     }

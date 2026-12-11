@@ -246,3 +246,26 @@ falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compre
   `Origin` header (CSRF); customer APIs check the link, the OTP cookie and the origin.
 - zod validation on every endpoint; request bodies are size-capped; CSV export neutralises formulas.
 - Finalize uses a guarded status update, so a double submit or a save racing a finalize cannot reopen the quote.
+
+## Channel partners (CP)
+
+A channel partner is a sales user marked **Channel partner (CP)** (Team → role, or `role: "CHANNEL_PARTNER"` from PVERP).
+They see only the Quotes pages and their own quotations (no surveys, calendar, other projects or engineering files) and are never in the round robin.
+
+**Catalogue → Channel partner (CP)** (price editors) sets what a CP earns. Every amount is a **%** or a **₹**; the other is shown next to it for the chosen sample package:
+
+| Part | A % is of | A ₹ is |
+|---|---|---|
+| Main package (default, or per package) — profit and installation | the package price | flat |
+| Each floor above the included ones (G+2, G+3 …; the last row repeats) | that floor's extra price | for that floor |
+| Each answer (panel brand, inverter, structure, walkway, earthing …) | that answer's extra over the package (negative when cheaper) | flat ±, only when it is not the package's own answer |
+| Extra panels | their price | per extra panel |
+
+Example: 3 kW package ₹1,75,000, profit 10 % + installation ₹6,000 → the CP earns ₹23,500.
+
+**Top-up:** the CP (or an admin) may add a top-up to the customer's price, up to the admin's cap (% of the price and/or ₹). All of it is the CP's.
+It is stored on the quote (`Quote3D.cpTopUp`), folded into the package price on the server, so the customer sees one package price and never a top-up line;
+the price, PDF and ERP webhooks carry the topped-up price. Each change is logged (`CP_TOP_UP`) and saved as a new version.
+Optionally a discount on a CP's quotation comes out of the CP's profit.
+
+The CP sees a live **Channel partner earnings** card on their quotation (admins see it too). Customers never receive the plan, the earnings or the top-up.

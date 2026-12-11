@@ -11,14 +11,14 @@ import { getSettings as getQuoteSettings, isModuleEnabledFor } from "@/modules/c
 export const dynamic = "force-dynamic";
 
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
-  const user = await requireTeamUser();
+  const user = await requireTeamUser(undefined, { channelPartnerOk: true });
   const scope = await projectScope(user);
   const [byStatus, events, quoteSettings] = await Promise.all([
     db.project.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
     db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
     getQuoteSettings().catch(() => null),
   ]);
-  const items: NavItem[] = [
+  const items: NavItem[] = user.channelPartner ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : [
     { href: "/team", label: "Home", icon: "home" },
     { href: "/team/projects", label: "Projects", icon: "folder" },
     { href: "/team/surveys", label: "Surveys", icon: "clipboard" },

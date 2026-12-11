@@ -282,7 +282,7 @@ POST /api/erp/v1/sso          (signed like every call)
 ```
 
    - `user.erpUserId` is required. `name` and `email` are needed the first time a user comes (the portal creates them);
-     later the id is enough. `role`: `SALES` (default), `DESIGNER` or `DESIGN_HEAD`. The ERP can never sign anyone in as a
+     later the id is enough. `role`: `SALES` (default), `DESIGNER`, `DESIGN_HEAD` or `CHANNEL_PARTNER` (a channel partner: sees only their own quotations, never in the round robin). The ERP can never sign anyone in as a
      portal admin, nor make anyone an admin.
    - `target` (optional, one of): `quoteId` (the portal's quote id), `erpInquiryId` (opens that inquiry's newest quotation,
      or the "new quotation" form for it), `erpSurveyId` (design team: opens that survey), or `path` (a portal page under
@@ -312,6 +312,8 @@ PVERP is the master of who is an active salesperson. Two ways — use either or 
 
 - `active: false` switches the user off on the portal at once (they cannot sign in).
 - The list can hold the design team too (`role: "DESIGNER"` / `"DESIGN_HEAD"`): they then sign in from PVERP the same way.
+- Channel partners: `role: "CHANNEL_PARTNER"`. They reach only the quotation pages, see their own quotations and their CP earnings,
+  and are never in the round robin. A complete list switches off only the kinds it contains (a list of salespeople never switches off channel partners).
 - `complete: true` means "this is the whole team": a user linked to the ERP who is missing from the list is switched off —
   only for the roles the list contains (a list of salespeople never switches off designers). A complete list with no active salesperson is refused (protects against an empty export).
 - `inRotation: false` keeps an active user (e.g. a sales manager) out of the round robin.

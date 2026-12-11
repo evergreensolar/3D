@@ -32,20 +32,26 @@ export async function endTeamSession() {
 }
 
 /** Current team member, re-loaded from the DB so deactivation takes effect immediately. */
-export async function getTeamUser() {
+/** Channel partners (outside the company) reach only the quotation pages and APIs, which pass `channelPartnerOk`. */
+type TeamOpts = { channelPartnerOk?: boolean };
+
+export async function getTeamUser(o: TeamOpts = {}) {
   if (!isConfigured()) return null;
   const claims = await verifyJwt<TeamClaims>((await cookies()).get(TEAM_COOKIE)?.value);
   if (!claims || claims.typ !== "team") return null;
   const user = await db.user.findUnique({ where: { id: claims.sub } });
   // site engineers have their own session (/field) and never reach team pages or APIs
-  return user && user.active && user.role !== "SITE_ENGINEER" ? user : null;
+  if (!user || !user.active || user.role === "SITE_ENGINEER") return null;
+  if (user.channelPartner && !o.channelPartnerOk) return null;
+  return user;
 }
 
-export async function requireTeamUser(roles?: Role[]) {
+export async function requireTeamUser(roles?: Role[], o: TeamOpts = {}) {
   await cookies(); // marks the page dynamic before any redirect decision
   if (!isConfigured()) redirect("/setup");
-  const user = await getTeamUser();
+  const user = await getTeamUser({ channelPartnerOk: true });
   if (!user) redirect("/login");
+  if (user.channelPartner && !o.channelPartnerOk) redirect("/team/quotes");
   if (roles && !roles.includes(user.role)) redirect("/team?error=forbidden");
   return user;
 }

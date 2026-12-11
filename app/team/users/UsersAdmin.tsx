@@ -2,8 +2,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-type U = { id: string; name: string; email: string; phone: string | null; role: string; active: boolean; headId: string | null };
-const ROLE_LABEL: Record<string, string> = { ADMIN: "Admin", DESIGN_HEAD: "Design head / CTO", DESIGNER: "Designer", SALES: "Sales" };
+type U = { id: string; name: string; email: string; phone: string | null; role: string; active: boolean; headId: string | null; channelPartner?: boolean };
+const ROLE_LABEL: Record<string, string> = { ADMIN: "Admin", DESIGN_HEAD: "Design head / CTO", DESIGNER: "Designer", SALES: "Sales", CP: "Channel partner (CP)" };
+/** A channel partner is a sales user with the CP flag; the list shows it as its own role. */
+const roleOf = (u: U) => (u.role === "SALES" && u.channelPartner ? "CP" : u.role);
 const ENG = "SITE_ENGINEER";
 
 export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads: { id: string; name: string }[]; meId: string; isAdmin: boolean }) {
@@ -36,13 +38,13 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
                 <td className="p-3">{u.role === ENG ? <span title="Signs in with mobile + OTP at /field">{u.phone ?? "—"}</span> : u.email}</td>
                 <td className="p-3">
                   {u.role === ENG ? "Site engineer" : isAdmin ? (
-                    <select className="input w-auto py-1 text-xs" defaultValue={u.role} disabled={u.id === meId} onChange={(e) => patch(u.id, { role: e.target.value })}>
+                    <select className="input w-auto py-1 text-xs" defaultValue={roleOf(u)} disabled={u.id === meId} onChange={(e) => patch(u.id, { role: e.target.value })}>
                       {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
-                  ) : ROLE_LABEL[u.role]}
+                  ) : ROLE_LABEL[roleOf(u)]}
                 </td>
                 <td className="p-3">
-                  {u.role !== "DESIGNER" ? <span className="text-xs text-slate-400">{u.role === "DESIGN_HEAD" ? "Leads a team" : u.role === ENG ? "Own surveys, on mobile" : "Sees all projects"}</span>
+                  {u.role !== "DESIGNER" ? <span className="text-xs text-slate-400">{u.role === "DESIGN_HEAD" ? "Leads a team" : u.role === ENG ? "Own surveys, on mobile" : roleOf(u) === "CP" ? "Own quotations only" : "Sees all projects"}</span>
                     : isAdmin ? (
                       <select className="input w-auto py-1 text-xs" defaultValue={u.headId ?? ""} onChange={(e) => patch(u.id, { headId: e.target.value || null })}>
                         <option value="">No team</option>
@@ -70,7 +72,7 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
             {f.role !== ENG && <input className="input" placeholder="Email (login)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />}
             <input className="input" placeholder={f.role === ENG ? "Mobile (used to sign in)" : "Mobile (optional)"} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
             <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
-              <option value="DESIGNER">Designer</option><option value="DESIGN_HEAD">Design head / CTO</option><option value="SALES">Sales</option><option value="ADMIN">Admin</option><option value={ENG}>Site engineer (mobile sign-in)</option>
+              <option value="DESIGNER">Designer</option><option value="DESIGN_HEAD">Design head / CTO</option><option value="SALES">Sales</option><option value="CP">Channel partner (CP)</option><option value="ADMIN">Admin</option><option value={ENG}>Site engineer (mobile sign-in)</option>
             </select>
             {f.role === "DESIGNER" && (
               <select className="input" value={f.headId} onChange={(e) => setF({ ...f, headId: e.target.value })}>

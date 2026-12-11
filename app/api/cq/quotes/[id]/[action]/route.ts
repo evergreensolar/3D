@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { clientMeta } from "@/lib/request";
 import { canAccessQuote } from "@/modules/configurator-quote/server/view";
-import { approveDiscount, rejectDiscount, cancelQuote, finalizeQuote, priceOnServer, quoteLink, revokeLink, saveSiteInfo, saveVersion, shareQuote, checkDiscount, logQuoteEvent, QuoteError } from "@/modules/configurator-quote/server/quotes";
+import { approveDiscount, forQuote, rejectDiscount, cancelQuote, finalizeQuote, priceOnServer, quoteLink, revokeLink, saveSiteInfo, saveVersion, shareQuote, checkDiscount, logQuoteEvent, QuoteError } from "@/modules/configurator-quote/server/quotes";
 import { convertQuote, convertSchema } from "@/modules/configurator-quote/server/erp";
 import { newAccessCode } from "@/modules/configurator-quote/server/customer-auth";
 import { discountSchema, siteInfoSchema } from "@/modules/configurator-quote/server/schema";
@@ -11,6 +11,7 @@ import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
 import { decryptKey } from "@/lib/ai/settings";
 import { fail, handleError, json, readJson, requireModuleUser } from "@/modules/configurator-quote/server/http";
+import { setTopUp, topUpSchema } from "@/modules/configurator-quote/server/cp";
 
 export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string; action: string }> };
@@ -29,7 +30,8 @@ export async function POST(req: Request, ctx: Ctx) {
     switch (action) {
       case "price": {
         const b = pricedBody.parse(body);
-        const full = await loadCatalog();
+        const quote = await db.quote3D.findUnique({ where: { id }, select: { cpTopUp: true } });
+        const full = forQuote(await loadCatalog(), quote ?? {});
         const p = priceOnServer(full, b.selection, b.discount ?? null);
         if (b.discount) checkDiscount(full.settings, user.role, p, b.discount.amount);
         return json(p);
@@ -42,6 +44,11 @@ export async function POST(req: Request, ctx: Ctx) {
       case "finalize": {
         const r = await finalizeQuote(id, actor, meta);
         return json({ ok: true, versionNo: r.version.versionNo });
+      }
+      case "topup": {
+        const b = topUpSchema.parse(body);
+        const r = await setTopUp(id, b.amount, actor, meta, b.selection);
+        return json({ ok: true, ...r });
       }
       case "discount-approve": {
         const r = await approveDiscount(id, actor, meta);

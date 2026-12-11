@@ -22,13 +22,16 @@ export async function POST(req: Request) {
   }
   const p = z.object({
     name: z.string().trim().min(2).max(100), email: z.string().trim().toLowerCase().email(), phone: z.string().max(20).optional(),
-    role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES"]), password: z.string().min(8).max(100), headId: z.string().max(40).nullish(),
+    role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES", "CP"]), password: z.string().min(8).max(100), headId: z.string().max(40).nullish(),
   }).safeParse(raw);
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid details" }, { status: 400 });
   if (await db.user.findUnique({ where: { email: p.data.email } })) return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });
   const headId = p.data.role === "DESIGNER" && p.data.headId ? p.data.headId : null;
   if (headId && !(await db.user.count({ where: { id: headId, role: "DESIGN_HEAD" } }))) return NextResponse.json({ error: "Pick a design head for this designer" }, { status: 400 });
-  const u = await db.user.create({ data: { name: p.data.name, email: p.data.email, phone: p.data.phone, role: p.data.role, headId, passwordHash: await hashPassword(p.data.password) } });
+  // "CP" = a sales user flagged as channel partner (own quotations only, never in the round robin)
+  const cp = p.data.role === "CP";
+  const role = p.data.role === "CP" ? "SALES" : p.data.role;
+  const u = await db.user.create({ data: { name: p.data.name, email: p.data.email, phone: p.data.phone, role, headId, channelPartner: cp, ...(cp ? { inRotation: false } : {}), passwordHash: await hashPassword(p.data.password) } });
   if (u.role !== "SALES") {
     await db.weeklyAvailability.createMany({ data: [1, 2, 3, 4, 5, 6].map((weekday) => ({ userId: u.id, weekday, startMinute: 660, endMinute: 1140 })) });
   }

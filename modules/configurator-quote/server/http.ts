@@ -37,7 +37,7 @@ export function sameOrigin(req: Request): boolean {
 /** Team user with the feature flag enabled for their role. */
 export async function requireModuleUser(req?: Request): Promise<User | NextResponse> {
   if (req && req.method !== "GET" && !sameOrigin(req)) return fail(403, "Cross-site request blocked");
-  const user = await getTeamUser();
+  const user = await getTeamUser({ channelPartnerOk: true });
   if (!user) return fail(401, "Not signed in");
   if (!isModuleEnabledFor(await getSettings(), user.role)) return fail(403, "3D quotations are not enabled for your role");
   return user;

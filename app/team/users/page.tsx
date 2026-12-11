@@ -10,7 +10,7 @@ export default async function UsersPage() {
   const isAdmin = me.role === "ADMIN";
   const users = await db.user.findMany({
     where: isAdmin ? {} : { OR: [{ id: me.id }, { headId: me.id }] },
-    orderBy: [{ active: "desc" }, { name: "asc" }], select: { id: true, name: true, email: true, phone: true, role: true, active: true, headId: true },
+    orderBy: [{ active: "desc" }, { name: "asc" }], select: { id: true, name: true, email: true, phone: true, role: true, active: true, headId: true, channelPartner: true },
   });
   const heads = users.filter((u) => u.role === "DESIGN_HEAD" && u.active).map((u) => ({ id: u.id, name: u.name }));
   return (

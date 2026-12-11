@@ -29,6 +29,8 @@ model User {
   phone        String?
   passwordHash String
   role         Role     @default(DESIGNER)
+  // A channel partner (CP): a SALES user outside the company. Sees only their own quotes and projects, earns per the CP plan, may top up a price. Never in the round robin.
+  channelPartner Boolean @default(false)
   active       Boolean  @default(true)
   // [P2] booking settings
   slotMinutes  Int      @default(30)
@@ -844,6 +846,8 @@ model Quote3D {
   erpStatus     String?
   // When the current owner (createdBy) was given this lead (round robin / reassignment)
   assignedAt    DateTime?
+  // Channel partner's top-up (₹): folded into the package price the customer sees; all of it is the CP's. Only on a CP's quote.
+  cpTopUp       Int       @default(0)
 
   customerName       String
   customerSalutation Salutation @default(NONE)

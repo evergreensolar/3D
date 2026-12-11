@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { maskMobile } from "@/lib/validation";
-import { logQuoteEvent, quoteByToken } from "@/modules/configurator-quote/server/quotes";
+import { forQuote, logQuoteEvent, quoteByToken } from "@/modules/configurator-quote/server/quotes";
 import { hasQuoteSession } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { baselineResult, clientCatalog, initialPriced, quoteInfo } from "@/modules/configurator-quote/server/view";
@@ -25,7 +25,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
       </main>
     );
   }
-  const full = await loadCatalog();
+  const full = forQuote(await loadCatalog(), q);
   if (!(await hasQuoteSession(q))) {
     return <QuoteGate token={token} lang={q.language === "en" ? "en" : "bn"} maskedMobile={maskMobile(q.customerMobile)} accessCodeEnabled={full.settings.accessCodeEnabled && !!q.accessCodeHash} />;
   }

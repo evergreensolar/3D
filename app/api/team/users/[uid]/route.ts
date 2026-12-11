@@ -10,7 +10,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ uid: s
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { uid } = await params;
   if (user.role !== "ADMIN" && uid !== user.id) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  const p = z.object({ role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES"]).optional(), active: z.boolean().optional(), password: z.string().min(8).max(100).optional(), headId: z.string().max(40).nullable().optional() })
+  const p = z.object({ role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES", "CP"]).optional(), active: z.boolean().optional(), password: z.string().min(8).max(100).optional(), headId: z.string().max(40).nullable().optional() })
     .safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid" }, { status: 400 });
   if (uid === user.id && (p.data.active === false || (p.data.role && p.data.role !== "ADMIN" && user.role === "ADMIN"))) {
@@ -26,7 +26,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ uid: s
   await db.user.update({
     where: { id: uid },
     data: {
-      ...(user.role === "ADMIN" && p.data.role ? { role: p.data.role } : {}),
+      // "CP" = a sales user flagged as channel partner; any other role clears the flag
+      ...(user.role === "ADMIN" && p.data.role ? { role: p.data.role === "CP" ? "SALES" : p.data.role, channelPartner: p.data.role === "CP", ...(p.data.role === "CP" ? { inRotation: false } : {}) } : {}),
       ...(user.role === "ADMIN" && p.data.active !== undefined ? { active: p.data.active } : {}),
       ...(user.role === "ADMIN" && p.data.headId !== undefined ? { headId: p.data.headId } : {}),
       // only designers sit in a design head's team

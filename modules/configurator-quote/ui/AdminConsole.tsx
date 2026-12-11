@@ -12,12 +12,13 @@ const GlbPreview = dynamic(() => import("@/components/viewer/GlbPreview").then((
 import type { VoiceOverride } from "./types";
 import { inr } from "../engine/format";
 import { KitsAdmin, QuestionPrices } from "./AdminPricing";
+import { CpAdmin } from "./CpAdmin";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
-type Tab = Entity | "voice" | "library" | "questions" | "kits";
+type Tab = Entity | "voice" | "library" | "questions" | "kits" | "cp";
 type Row = Record<string, unknown> & { key?: string };
 const TABS: { id: Tab; label: string }[] = [
-  { id: "packages", label: "Packages & kW tiers" }, { id: "questions", label: "Question prices" }, { id: "library", label: "Panels & inverters (Library)" }, { id: "kits", label: "Kits (Reliance …)" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" },
+  { id: "packages", label: "Packages & kW tiers" }, { id: "questions", label: "Question prices" }, { id: "cp", label: "Channel partner (CP)" }, { id: "library", label: "Panels & inverters (Library)" }, { id: "kits", label: "Kits (Reliance …)" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" },
   { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" }, { id: "rules", label: "Assistant rules" }, { id: "slots", label: "Component slots" }, { id: "settings", label: "Settings" }, { id: "options", label: "Advanced: all options" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
@@ -44,7 +45,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
-    if (t === "structures" || t === "included" || t === "voice" || t === "library" || t === "questions" || t === "kits") return;
+    if (t === "structures" || t === "included" || t === "voice" || t === "library" || t === "questions" || t === "kits" || t === "cp") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items, t);
@@ -108,7 +109,7 @@ export function AdminConsole() {
       </nav>
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "questions" ? <QuestionPrices onMsg={setMsg} onGo={setTab} /> : tab === "kits" ? <KitsAdmin onMsg={setMsg} onGo={setTab} /> : tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
+      {tab === "questions" ? <QuestionPrices onMsg={setMsg} onGo={setTab} /> : tab === "cp" ? <CpAdmin onMsg={setMsg} /> : tab === "kits" ? <KitsAdmin onMsg={setMsg} onGo={setTab} /> : tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,

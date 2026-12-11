@@ -7,7 +7,8 @@ import { diffResults, type PriceResult } from "@/modules/configurator-quote/engi
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { canEditPrices, discountLimit, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
 import { baselineResult, canAccessQuote, clientCatalog, initialPriced, quoteInfo } from "@/modules/configurator-quote/server/view";
-import { refreshExpiry } from "@/modules/configurator-quote/server/quotes";
+import { forQuote, refreshExpiry } from "@/modules/configurator-quote/server/quotes";
+import { cpQuoteView } from "@/modules/configurator-quote/server/cp";
 import { Configurator } from "@/modules/configurator-quote/ui/Configurator";
 import { QuotePanel } from "@/modules/configurator-quote/ui/QuotePanel";
 
@@ -16,13 +17,16 @@ export const metadata = { title: "3D quotation" };
 
 export default async function QuoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const user = await requireTeamUser();
-  const full = await loadCatalog();
-  if (!isModuleEnabledFor(full.settings, user.role)) redirect("/team?error=forbidden");
+  const user = await requireTeamUser(undefined, { channelPartnerOk: true });
+  const all = await loadCatalog();
+  if (!isModuleEnabledFor(all.settings, user.role)) redirect("/team?error=forbidden");
   if (!(await canAccessQuote(user, id))) notFound();
-  const raw = await db.quote3D.findUnique({ where: { id }, include: { currentVersion: true, createdBy: { select: { name: true } }, project: { select: { id: true, code: true } } } });
+  const raw = await db.quote3D.findUnique({ where: { id }, include: { currentVersion: true, createdBy: { select: { id: true, name: true, channelPartner: true } }, project: { select: { id: true, code: true } } } });
   if (!raw?.currentVersion) notFound();
   const q = await refreshExpiry(raw);
+  const full = forQuote(all, q);
+  const initial = initialPriced(full, q, q.currentVersion!);
+  const cp = await cpQuoteView(user, q, initial.result, full);
   const [versions, events] = await Promise.all([
     db.quote3DVersion.findMany({ where: { quoteId: id }, orderBy: { versionNo: "desc" }, take: 50 }),
     db.quote3DEvent.findMany({ where: { quoteId: id }, orderBy: { createdAt: "desc" }, take: 100 }),
@@ -37,7 +41,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
         mode="sales"
         data={clientCatalog(full, "sales")}
         quote={quoteInfo(q, q.currentVersion)}
-        initial={initialPriced(full, q, q.currentVersion!)}
+        initial={initial}
+        cp={cp ? { plan: cp.plan, topUp: cp.topUp, maxTopUp: cp.maxTopUp, canTopUp: cp.canTopUp, topUpApi: `/api/cq/quotes/${id}/topup` } : null}
         baseline={await baselineResult(id)}
         discountMaxPct={discountLimit(full.settings, user.role)}
         discountNeedsApproval={!canEditPrices(full.settings, user.role)}

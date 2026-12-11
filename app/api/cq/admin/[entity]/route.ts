@@ -22,6 +22,11 @@ export async function GET(req: Request, ctx: Ctx) {
   if (u instanceof Response) return u;
   const { entity } = await ctx.params;
   if (entity === "settings") return json(await getSettings());
+  if (entity === "cp") {
+    const { getCpPlan, cpPreview } = await import("@/modules/configurator-quote/server/cp");
+    const { loadCatalog } = await import("@/modules/configurator-quote/server/catalog");
+    return json({ plan: await getCpPlan(), preview: cpPreview(await loadCatalog()) });
+  }
   if (new URL(req.url).searchParams.get("format") === "csv" && (entity === "packages" || entity === "options")) {
     return new Response(await exportCsv(entity), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="3d-quote-${entity}.csv"` } });
   }
@@ -50,6 +55,10 @@ export async function POST(req: Request, ctx: Ctx) {
     if (new URL(req.url).searchParams.get("bulk") === "1") {
       const r = await bulk(entity, body);
       return r.ok ? json(r) : fail(400, r.error);
+    }
+    if (entity === "cp") {
+      const { saveCpPlan } = await import("@/modules/configurator-quote/server/cp");
+      return json({ ok: true, plan: await saveCpPlan(body) });
     }
     if (entity === "settings") {
       const r = await saveSettings(body);

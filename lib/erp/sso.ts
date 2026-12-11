@@ -23,7 +23,7 @@ export const ssoRequest = z.object({
     email: z.string().trim().toLowerCase().email().max(200).optional(),
     phone: z.string().trim().max(20).optional(),
     /** Role for a user the portal does not know yet. */
-    role: z.enum(["SALES", "DESIGNER", "DESIGN_HEAD"]).default("SALES"),
+    role: z.enum(["SALES", "DESIGNER", "DESIGN_HEAD", "CHANNEL_PARTNER"]).default("SALES"),
   }),
   /** Where to land: one of these (default: the quotations list). */
   target: z.object({
@@ -63,7 +63,8 @@ export async function userForErp(u: z.infer<typeof ssoRequest>["user"]): Promise
     }
   }
   if (!u.name || !u.email) throw new SsoError(404, "Unknown user: send name and email the first time");
-  return db.user.create({ data: { name: u.name, email: u.email, phone: u.phone || null, role: u.role, erpUserId: u.erpUserId, passwordHash: await unusablePassword(), erpSyncedAt: new Date() } });
+  const cp = u.role === "CHANNEL_PARTNER";
+  return db.user.create({ data: { name: u.name, email: u.email, phone: u.phone || null, role: u.role === "CHANNEL_PARTNER" ? "SALES" : u.role, channelPartner: cp, ...(cp ? { inRotation: false } : {}), erpUserId: u.erpUserId, passwordHash: await unusablePassword(), erpSyncedAt: new Date() } });
 }
 
 /** Where the ticket lands, resolved now so the link stays short and carries nothing about the customer. */

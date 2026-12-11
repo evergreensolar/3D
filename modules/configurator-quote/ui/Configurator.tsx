@@ -17,6 +17,7 @@ import { OfferPopup, OfferStrip } from "./Offers";
 import { QuestionFlow, REQUIRED_STEPS, STEP_SLOT, pendingCount, activeSlot, requiredSteps, isAnswered } from "./QuestionFlow";
 import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
+import { CpCard, type CpProps } from "./CpCard";
 import { useRouter } from "next/navigation";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
 import { VoiceProvider, VoiceToggle, useVoice } from "./voice";
@@ -56,6 +57,8 @@ export interface ConfiguratorProps {
   /** Sales only: the amount of a discount already waiting for admin approval. */
   discountPending?: number | null;
   startWithCapacity?: boolean;
+  /** Staff only: channel partner earnings and top-up (the CP who owns the quote, and admins). */
+  cp?: CpProps | null;
 }
 
 export function Configurator(p: ConfiguratorProps) {
@@ -472,6 +475,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
       open={qOpen} onOpen={setQOpen} onChange={change} others={<>{presets}{list}</>} />
   );
 
+  const cpCard = mode === "sales" && p.cp ? <CpCard cp={p.cp} cat={cat} result={shown} selection={selection} /> : null;
+
   const sheet = focus && (
     <SlotSheet slotKey={focus} data={data} selection={selection} result={shown} lang={lang} locked={readOnly || !!shown.lines.find((l) => l.slotKey === focus)?.locked} onChange={change} onClose={() => setFocus(null)} bd={bd} spaceText={spaceText} />
   );
@@ -534,6 +539,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           )}
           <Savings f={shownFinance} lang={lang} bd={bd} settings={cat.settings} />
           {mode === "sales" && p.discountMaxPct !== undefined && <DiscountBox value={asked ?? discount} onChange={onDiscount} maxPct={p.discountMaxPct} total={shown.total + (shown.discount?.amount ?? 0)} needsApproval={!!p.discountNeedsApproval} pending={asked ? asked.amount : p.discountPending ?? null} />}
+          {cpCard}
           <div className="sticky bottom-0 mt-6 -mx-4">{priceBar}</div>
           {mode === "customer" && (
             <label className="mt-4 flex items-start gap-2 text-sm text-ink">
@@ -582,7 +588,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
         <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-2xl flex-col">
           {header}
           {kitPicker}
-          <div className="flex-1">{flow}</div>
+          <div className="flex-1">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
           <div className="sticky bottom-0 z-20">{priceBar}</div>
         </div>
         {popup}
@@ -607,7 +613,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
             </div>
           )}
           {toast && <div role="status" className="tip-in pointer-events-none absolute left-1/2 top-24 z-30 max-w-[90%] -translate-x-1/2 rounded-2xl bg-ink px-4 py-2.5 text-center text-sm font-semibold text-white shadow-lg">{toast}</div>}
-          <div className="pt-3 lg:hidden">{flow}</div>
+          <div className="pt-3 lg:hidden">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
           <div className="sticky bottom-0 z-20 lg:hidden">{priceBar}</div>
         </div>
         <aside className="hidden min-h-0 flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
@@ -620,7 +626,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="pt-3">{flow}</div>
-              {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} /></div>}
+              {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} />{cpCard}</div>}
             </div>
           )}
           <div className="shrink-0">{priceBar}</div>

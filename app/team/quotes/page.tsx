@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "3D quotations" };
 
 export default async function QuotesPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
-  const user = await requireTeamUser();
+  const user = await requireTeamUser(undefined, { channelPartnerOk: true });
   const settings = await getSettings();
   if (!isModuleEnabledFor(settings, user.role)) redirect("/team?error=forbidden");
   const { q, status } = await searchParams;

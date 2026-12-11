@@ -9,7 +9,7 @@ import { encryptKey, decryptKey } from "@/lib/ai/settings";
 import { dispatch } from "@/lib/notify";
 import { normaliseMobile } from "@/lib/validation";
 import { formatIST } from "@/lib/time";
-import { price, financeFor, findOption, recommend, applyPreset, type PriceResult, type Selection, type Catalog, type FinanceView } from "../engine";
+import { price, financeFor, findOption, recommend, applyPreset, withTopUp, type PriceResult, type Selection, type Catalog, type FinanceView } from "../engine";
 import { loadCatalog, type FullCatalog } from "./catalog";
 import { canEditPrices, discountLimit, type CqSettings } from "./settings";
 import { selectionSchema } from "./schema";
@@ -32,6 +32,11 @@ export function priceOnServer(full: Pick<FullCatalog, "catalog">, raw: unknown, 
   const tariff = typeof selection.answers?.tariff === "number" ? selection.answers.tariff : null;
   const finance = financeFor(result, full.catalog.settings, { panelIsDcr: !!panel?.spec?.dcr, tariff });
   return { result, finance, selection };
+}
+
+/** The catalogue a quote is priced with: a channel partner's top-up folded into the package price (never a line). */
+export function forQuote(full: FullCatalog, q: { cpTopUp?: number | null }): FullCatalog {
+  return q.cpTopUp ? { ...full, catalog: withTopUp(full.catalog, q.cpTopUp) } : full;
 }
 
 /** Fields only staff may set (LA extension). A customer's selection keeps the values from the last saved version. */
@@ -159,7 +164,7 @@ export async function saveVersion(quoteId: string, rawSelection: unknown, actor:
   quote = await refreshExpiry(quote);
   if (LOCKED.includes(quote.status)) throw new QuoteError(409, "This quotation is locked", "LOCKED");
   if (quote.status === "EXPIRED" && actor.type === "CUSTOMER") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
-  const full = await loadCatalog();
+  const full = forQuote(await loadCatalog(), quote);
 
   // Discount: staff only, within the role limit (% of the undiscounted total), and only in the price once an
   // admin (a price-editor role) has approved it. A salesperson's new discount is stored as a request and the
@@ -238,7 +243,7 @@ export async function finalizeQuote(quoteId: string, actor: Actor, req?: { ip?: 
   if (quote.status === "EXPIRED") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
   if (quote.status !== "SUBMITTED") throw new QuoteError(409, "The customer has not sent this quotation to sales yet. Send them the link; they check it and send it.", "NOT_SUBMITTED");
   if (quote.discountRequest) throw new QuoteError(409, "A discount is waiting for admin approval. Approve or reject it first.", "DISCOUNT_PENDING");
-  const full = await loadCatalog();
+  const full = forQuote(await loadCatalog(), quote);
   const cur = quote.currentVersion!;
   const priced = priceOnServer(full, cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null);
   if (!priced.result.valid) throw new QuoteError(422, "Please fix the highlighted problems before confirming.", "INVALID");
@@ -273,7 +278,7 @@ export async function submitQuote(quoteId: string, req?: { ip?: string; userAgen
   quote = await refreshExpiry(quote);
   if (LOCKED.includes(quote.status)) throw new QuoteError(409, "This quotation is already approved", "LOCKED");
   if (quote.status === "EXPIRED") throw new QuoteError(409, "Prices have expired. Please re-confirm with our sales team.", "EXPIRED");
-  const full = await loadCatalog();
+  const full = forQuote(await loadCatalog(), quote);
   const cur = quote.currentVersion!;
   const priced = priceOnServer(full, cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null);
   if (!priced.result.valid) throw new QuoteError(422, "Please fix the highlighted problems before sending.", "INVALID");

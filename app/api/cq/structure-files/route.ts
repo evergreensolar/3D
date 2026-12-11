@@ -17,6 +17,7 @@ async function designFile(design: string, key: string) {
 export async function GET(req: Request) {
   const u = await requireModuleUser(req);
   if (u instanceof Response) return u;
+  if (u.channelPartner) return fail(403, "Engineering files are for the company team");
   const sp = new URL(req.url).searchParams;
   const f = await designFile(sp.get("design") ?? "", sp.get("key") ?? "");
   if (!f) return fail(404, "File not found");
