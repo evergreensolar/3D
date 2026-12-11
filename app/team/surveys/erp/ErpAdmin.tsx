@@ -7,6 +7,40 @@ interface Client { id: string; name: string; prefix: string; webhookUrl: string;
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
 interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
 
+/** What PVERP calls on this portal (docs/erp-api.md). */
+const ENDPOINTS = [
+  { what: "Push a site survey", method: "POST", path: "/surveys" },
+  { what: "Add survey files", method: "POST", path: "/surveys/{erpSurveyId}/files" },
+  { what: "Survey status", method: "GET", path: "/surveys/{erpSurveyId}/status" },
+  { what: "Final design files", method: "GET", path: "/surveys/{erpSurveyId}/deliverables" },
+  { what: "Cancel a survey", method: "POST", path: "/surveys/{erpSurveyId}/cancel" },
+  { what: "Create a quotation / lead", method: "POST", path: "/quotes" },
+  { what: "Lead status and salesperson", method: "POST", path: "/inquiries/{erpInquiryId}" },
+  { what: "Sales & design team", method: "POST", path: "/users" },
+  { what: "Sign a user in (one-time link)", method: "POST", path: "/sso" },
+];
+
+function Endpoints({ baseUrl }: { baseUrl: string }) {
+  return (
+    <div className="mt-4">
+      <div className="text-[11px] font-semibold text-muted uppercase">Give PVERP these addresses</div>
+      <Secret label="API base" value={baseUrl} />
+      <table className="mt-2 w-full text-xs">
+        <tbody>
+          {ENDPOINTS.map((x) => (
+            <tr key={x.path} className="border-t border-slate-100">
+              <td className="py-1.5 pr-2 text-muted">{x.what}</td>
+              <td className="py-1.5 pr-2 font-mono font-semibold">{x.method}</td>
+              <td className="py-1.5"><code className="break-all">{baseUrl}{x.path}</code></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-1 text-[11px] text-muted">Every call sends <code>Authorization: Bearer &lt;API key&gt;</code> plus <code>X-Timestamp</code> and <code>X-Signature</code> (HMAC with the signing secret). Details: docs/erp-api.md.</p>
+    </div>
+  );
+}
+
 function Secret({ label, value }: { label: string; value: string }) {
   return (
     <div>
@@ -47,13 +81,21 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
   return (
     <div className="space-y-4">
       {shown && (
-        <div className="rounded-2xl bg-sun-50 p-4 ring-1 ring-sun-100">
-          <p className="text-sm font-semibold text-sun-600">{shown.title} — copy now. It is not shown again.</p>
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            {shown.apiKey && <Secret label="API key (Authorization: Bearer …)" value={shown.apiKey} />}
-            {shown.signingSecret && <Secret label="Signing secret (X-Signature HMAC)" value={shown.signingSecret} />}
+        // A dialog, so the one-time key is seen wherever the button was clicked on the page.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-label={shown.title}>
+          <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+            <h2 className="text-lg font-bold text-ink">{shown.title}</h2>
+            <p className="mt-1 rounded-lg bg-sun-50 px-3 py-2 text-sm font-semibold text-sun-600 ring-1 ring-sun-100">Copy now and give it to PVERP. It is not shown again (you can always issue a new one).</p>
+            <div className="mt-3 grid gap-3">
+              {shown.apiKey && <Secret label="API key (Authorization: Bearer …)" value={shown.apiKey} />}
+              {shown.signingSecret && <Secret label="Signing secret (X-Signature HMAC)" value={shown.signingSecret} />}
+            </div>
+            <Endpoints baseUrl={baseUrl} />
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => navigator.clipboard?.writeText([shown.apiKey && `API key: ${shown.apiKey}`, shown.signingSecret && `Signing secret: ${shown.signingSecret}`, `API base: ${baseUrl}`, ...ENDPOINTS.map((x) => `${x.what}: ${x.method} ${baseUrl}${x.path}`)].filter(Boolean).join("\n"))}>Copy all</button>
+              <button type="button" className="btn-primary ml-auto px-4 py-2 text-sm" onClick={() => setShown(null)}>I have saved them</button>
+            </div>
           </div>
-          <button className="btn-ghost mt-2 px-2 py-1 text-xs" onClick={() => setShown(null)}>I have saved them</button>
         </div>
       )}
       {err && <p className="rounded-lg bg-alert-50 p-2 text-sm text-alert-600">{err}</p>}
@@ -135,15 +177,20 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
 
       <form className="card flex flex-wrap items-end gap-2 p-5" onSubmit={async (e) => {
         e.preventDefault();
-        const f = new FormData(e.currentTarget);
+        const form = e.currentTarget; // React clears currentTarget after an await
+        const f = new FormData(form);
         const j = await call("/api/team/erp-clients", "POST", { name: f.get("name"), webhookUrl: f.get("webhookUrl") });
-        if (j) { setShown({ title: "New ERP connection", apiKey: j.apiKey, signingSecret: j.signingSecret }); e.currentTarget?.reset(); }
+        if (j) { setShown({ title: `New ERP connection: ${String(f.get("name"))}`, apiKey: j.apiKey, signingSecret: j.signingSecret }); form.reset(); }
       }}>
         <label className="min-w-48 flex-1"><span className="label">{clients.length ? "Add another ERP" : "Connect the ERP"}</span><input name="name" required minLength={2} placeholder="ERP name" className="input" /></label>
         <label className="min-w-64 flex-[2]"><span className="label">Webhook URL (can be added later)</span><input name="webhookUrl" placeholder="https://…" className="input" /></label>
         <button className="btn-primary" disabled={busy}>Create key</button>
       </form>
-      <p className="text-xs text-muted">API base: <code>{baseUrl}</code></p>
+      <section className="card p-5" aria-label="Addresses for PVERP">
+        <h2 className="font-bold text-ink">Addresses for PVERP</h2>
+        <p className="text-sm text-muted">Give these to the PVERP team with the API key and signing secret (shown once when you press Create key / New API key / New signing secret).</p>
+        <Endpoints baseUrl={baseUrl} />
+      </section>
 
       <section className="card overflow-x-auto p-5">
         <h2 className="font-bold text-ink">Webhook calls to the ERP</h2>
