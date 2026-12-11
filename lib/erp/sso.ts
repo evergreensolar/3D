@@ -29,6 +29,8 @@ export const ssoRequest = z.object({
   target: z.object({
     quoteId: z.string().trim().max(40).optional(),
     erpInquiryId: z.string().trim().max(64).optional(),
+    /** A survey the ERP pushed (design team): opens it in the survey queue. */
+    erpSurveyId: z.string().trim().max(64).optional(),
     /** A portal page under /team, e.g. "/team/quotes/new". */
     path: z.string().trim().max(300).optional(),
   }).default({}),
@@ -75,8 +77,13 @@ async function landing(client: ErpClient, user: User, t: z.infer<typeof ssoReque
     const q = await db.quote3D.findFirst({ where: { erpInquiryId: t.erpInquiryId, OR: [{ erpClientId: client.id }, { erpClientId: null }] }, orderBy: { createdAt: "desc" }, select: { id: true } });
     return q ? `/team/quotes/${q.id}` : `/team/quotes/new?erpInquiryId=${encodeURIComponent(t.erpInquiryId)}`;
   }
-  void user;
-  return safeNext(t.path);
+  if (t.erpSurveyId) {
+    const sv = await db.surveyRequest.findFirst({ where: { erpSurveyId: t.erpSurveyId }, select: { id: true } });
+    if (!sv) throw new SsoError(404, "Survey not found");
+    return `/team/surveys/${sv.id}`;
+  }
+  // Default landing by role: sales → quotations, design team → the dashboard (survey queue, projects).
+  return t.path ? safeNext(t.path) : user.role === "SALES" ? "/team/quotes" : "/team";
 }
 
 export async function issueTicket(client: ErpClient, body: z.infer<typeof ssoRequest>) {

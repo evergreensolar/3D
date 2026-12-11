@@ -105,7 +105,7 @@ export async function reassignOpenLeads(userId: string) {
 
 export interface SyncResult { created: number; updated: number; deactivated: number; reassigned: number; skipped: string[] }
 
-/** Applies the ERP's list of users. Admins are never changed; site engineers are never deactivated by a complete list. */
+/** Applies the ERP's list of users (sales and design team). Admins are never changed; site engineers never touched. */
 export async function applyErpUsers(list: ErpUser[], complete: boolean): Promise<SyncResult> {
   const out: SyncResult = { created: 0, updated: 0, deactivated: 0, reassigned: 0, skipped: [] };
   const now = new Date();
@@ -134,7 +134,10 @@ export async function applyErpUsers(list: ErpUser[], complete: boolean): Promise
     }
   }
   if (complete) {
-    const gone = await db.user.findMany({ where: { role: "SALES", active: true, erpUserId: { not: null } }, select: { id: true, erpUserId: true } });
+    // Everyone PVERP manages (sales and design team linked to an ERP id) and is missing from a complete list.
+    // Only the roles this list covers: a list of salespeople never switches off the design team.
+    const roles = [...new Set<Role>(["SALES", ...list.map((x) => x.role as Role)])];
+    const gone = await db.user.findMany({ where: { role: { in: roles }, active: true, erpUserId: { not: null } }, select: { id: true, erpUserId: true } });
     for (const g of gone) {
       if (seen.has(g.erpUserId!)) continue;
       await db.user.update({ where: { id: g.id }, data: { active: false, erpSyncedAt: now } });

@@ -51,6 +51,13 @@ export default async function HomePage() {
   ]);
   const withEng = new Set((await db.designVersion.findMany({ where: { status: "READY", project: scope, engineering: { not: Prisma.DbNull } }, select: { projectId: true, number: true } })).map((v) => `${v.projectId}|${v.number}`));
 
+  // Salesperson: the leads PVERP / the round robin gave them (newest first), straight from the dashboard.
+  const leads = user.role === "SALES" ? await db.quote3D.findMany({
+    where: { createdById: user.id, status: { notIn: ["CONVERTED_TO_PROJECT", "EXPIRED", "CANCELLED"] } },
+    orderBy: [{ assignedAt: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }], take: 8,
+    select: { id: true, code: true, customerName: true, status: true, erpStatus: true, erpInquiryId: true, assignedAt: true, createdAt: true, viewCount: true, currentVersion: { select: { kw: true, totalPrice: true } } },
+  }) : [];
+  const leadsOpen = user.role === "SALES" ? await db.quote3D.count({ where: { createdById: user.id, status: { notIn: ["CONVERTED_TO_PROJECT", "EXPIRED", "CANCELLED"] } } }) : 0;
   const byId = new Map(projects.map((p) => [p.id, p]));
   const count = (s: ProjectStatus) => projects.filter((p) => p.status === s).length;
   const total = projects.length;
@@ -119,6 +126,30 @@ export default async function HomePage() {
       />
 
       <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
+        {user.role === "SALES" && (
+          <section {...rv(3)} className="reveal card p-6 lg:col-span-12">
+            <CardHead icon="bell" tone="energy" title="My leads" subtitle="Enquiries given to you (website round robin or PVERP) — open one to quote" chip={<Chip tone="energy">{leadsOpen} open</Chip>} />
+            {leads.length === 0 ? <p className="mt-4 text-sm text-muted">No leads yet. New enquiries appear here as soon as they are assigned to you.</p> : (
+              <ul className="mt-4 grid gap-2 sm:grid-cols-2">
+                {leads.map((q) => {
+                  const at = q.assignedAt ?? q.createdAt;
+                  const fresh = nowMs - at.getTime() < 86400000 && q.viewCount === 0;
+                  return (
+                    <li key={q.id}><Link href={`/team/quotes/${q.id}`} className="flex items-center gap-3 rounded-2xl px-3 py-2 ring-1 ring-slate-100 transition-colors hover:bg-slate-50">
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 truncate text-sm font-semibold text-ink">{q.customerName}{fresh && <Chip tone="sun" dot>New</Chip>}</span>
+                        <span className="block truncate text-xs text-muted">{q.code}{q.erpInquiryId ? ` · PVERP ${q.erpInquiryId}` : ""}{q.currentVersion ? ` · ${q.currentVersion.kw} kW · ₹${q.currentVersion.totalPrice.toLocaleString("en-IN")}` : ""} · {q.erpStatus ? q.erpStatus.replace(/_/g, " ").toLowerCase() : q.status.replace(/_/g, " ").toLowerCase()} · {formatIST(at, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
+                      </span>
+                      <Icon name="arrow" className="h-4 w-4 text-slate-300" />
+                    </Link></li>
+                  );
+                })}
+              </ul>
+            )}
+            {leadsOpen > leads.length && <Link href="/team/quotes" className="mt-3 inline-block text-xs font-semibold text-brand-600">All {leadsOpen} leads →</Link>}
+          </section>
+        )}
+
         {/* hero */}
         <section {...rv(4)} className="reveal lg:col-span-8 lg:row-span-2">
           <HeroScene stages={stages} total={total} />

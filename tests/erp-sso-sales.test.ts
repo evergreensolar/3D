@@ -26,3 +26,4 @@ test("sign-in landing is always inside the staff area", () => {
     assert.equal(safeNext(bad as string), "/team/quotes", String(bad));
   }
 });
+

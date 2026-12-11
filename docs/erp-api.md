@@ -285,7 +285,9 @@ POST /api/erp/v1/sso          (signed like every call)
      later the id is enough. `role`: `SALES` (default), `DESIGNER` or `DESIGN_HEAD`. The ERP can never sign anyone in as a
      portal admin, nor make anyone an admin.
    - `target` (optional, one of): `quoteId` (the portal's quote id), `erpInquiryId` (opens that inquiry's newest quotation,
-     or the "new quotation" form for it), or `path` (a portal page under `/team`, e.g. `/team/quotes`). Default: the quotations list.
+     or the "new quotation" form for it), `erpSurveyId` (design team: opens that survey), or `path` (a portal page under
+     `/team`). Default: salespeople → their quotations, design team → their dashboard.
+   - Salespeople see only their own leads and quotations; their dashboard shows "My leads" (newest first).
    - Answer `201`: `{ "url": "https://<portal>/sso/Xk3…", "expiresInSec": 60 }`.
    - `403` the user is inactive on the portal (or is a site engineer); `404` unknown user without name/email; `409` the email is linked to another ERP user.
 
@@ -309,8 +311,9 @@ PVERP is the master of who is an active salesperson. Two ways — use either or 
 (`complete` is taken as `true`).
 
 - `active: false` switches the user off on the portal at once (they cannot sign in).
-- `complete: true` means "this is the whole sales team": a salesperson linked to the ERP who is missing from the list is
-  switched off. A complete list with no active salesperson is refused (protects against an empty export).
+- The list can hold the design team too (`role: "DESIGNER"` / `"DESIGN_HEAD"`): they then sign in from PVERP the same way.
+- `complete: true` means "this is the whole team": a user linked to the ERP who is missing from the list is switched off —
+  only for the roles the list contains (a list of salespeople never switches off designers). A complete list with no active salesperson is refused (protects against an empty export).
 - `inRotation: false` keeps an active user (e.g. a sales manager) out of the round robin.
 - Portal admins and site engineers are never changed by this list.
 - Answer: `{ "created": 1, "updated": 7, "deactivated": 1, "reassigned": 4, "skipped": [] }`.
