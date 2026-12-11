@@ -12,12 +12,15 @@ import { newShareToken, nextProjectCode } from "@/lib/projects";
 import { buildBom, unmappedChoices, type PriceResult } from "../engine";
 import { loadCatalog } from "./catalog";
 import { createQuote, logQuoteEvent, QuoteError, shareQuote, type Actor } from "./quotes";
+import { assignQuote, takeTurn } from "@/lib/erp/sales";
 
 const iso = (d: Date) => d.toISOString();
 
 // ------------------------------------------------------------------ outbound
 
-export async function queueQuoteWebhook(quoteId: string, event: "quote.finalized" | "quote.converted" | "quote.cancelled") {
+export type QuoteEvent = "quote.finalized" | "quote.converted" | "quote.cancelled" | "inquiry.created" | "inquiry.reassigned";
+
+export async function queueQuoteWebhook(quoteId: string, event: QuoteEvent) {
   const q = await db.quote3D.findUnique({ where: { id: quoteId } });
   if (!q) return;
   const client = q.erpClientId
@@ -25,6 +28,25 @@ export async function queueQuoteWebhook(quoteId: string, event: "quote.finalized
     : await db.erpClient.findFirst({ where: { active: true, webhookUrl: { not: null } }, orderBy: { createdAt: "asc" } });
   if (!client?.active || !client.webhookUrl) return;
   await db.quote3DDelivery.create({ data: { eventId: randomUUID(), event, erpClientId: client.id, quoteId, payload: {} } });
+}
+
+/** inquiry.created / inquiry.reassigned: a lead for PVERP's CRM — who the customer is and which salesperson has it.
+ *  For inquiry.created the ERP answers 2xx with {"erpInquiryId": "…"} so later events carry its own id. */
+export async function inquiryPayload(quoteId: string, event: string, eventId: string) {
+  const q = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true, createdBy: { select: { name: true, email: true, phone: true, erpUserId: true } }, events: { where: { type: { in: ["SELF_CREATED", "ERP_CREATED", "ASSIGNED", "REASSIGNED"] } }, orderBy: { createdAt: "desc" }, take: 1 } } });
+  if (!q) throw new Error("Quote not found");
+  const last = q.events[0]?.meta as { from?: string } | undefined;
+  const prev = event === "inquiry.reassigned" && last?.from ? await db.user.findUnique({ where: { id: last.from }, select: { name: true, email: true, erpUserId: true } }) : null;
+  return {
+    event, eventId, sentAt: iso(new Date()),
+    source: q.erpClientId && q.erpInquiryId ? "ERP" : "WEBSITE",
+    erpInquiryId: q.erpInquiryId, erpCustomerId: q.erpCustomerId, portalQuoteId: q.id, quoteCode: q.code, status: q.status, erpStatus: q.erpStatus,
+    customer: { name: q.customerName, salutation: q.customerSalutation, mobile: q.customerMobile, email: q.customerEmail, address: q.address, language: q.language },
+    requestedKw: q.currentVersion?.kw ?? null, totalInclGst: q.currentVersion?.totalPrice ?? null,
+    salesperson: { name: q.createdBy.name, email: q.createdBy.email, phone: q.createdBy.phone, erpUserId: q.createdBy.erpUserId },
+    previousSalesperson: prev, assignedAt: q.assignedAt ? iso(q.assignedAt) : null, createdAt: iso(q.createdAt),
+    staffUrl: `${env.appUrl}/team/quotes/${q.id}`,
+  };
 }
 
 /** Webhook body, built at send time from the stored (immutable) current version. */
@@ -78,7 +100,7 @@ export async function runQuoteDeliveries() {
     let code: number | null = null, text = "";
     try {
       if (!d.erpClient.webhookUrl) throw new Error("No webhook URL set for this ERP");
-      const body = JSON.stringify(await quotePayload(d.quoteId, d.event, d.eventId));
+      const body = JSON.stringify(d.event.startsWith("inquiry.") ? await inquiryPayload(d.quoteId, d.event, d.eventId) : await quotePayload(d.quoteId, d.event, d.eventId));
       const res = await fetch(d.erpClient.webhookUrl, {
         method: "POST", body, signal: AbortSignal.timeout(10_000),
         headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (quote webhook)", ...signatureHeaders(d.erpClient.signingSecret, body) },
@@ -89,6 +111,13 @@ export async function runQuoteDeliveries() {
       text = e instanceof Error ? e.message : String(e);
     }
     const ok = code !== null && code >= 200 && code < 300;
+    // The ERP's own inquiry id for a website lead, so its later updates (status, owner) find this quote.
+    if (ok && d.event === "inquiry.created") {
+      try {
+        const id = (JSON.parse(text) as { erpInquiryId?: unknown }).erpInquiryId;
+        if (typeof id === "string" && /^[\w.\-/:]{1,64}$/.test(id)) await db.quote3D.updateMany({ where: { id: d.quoteId, erpInquiryId: null }, data: { erpInquiryId: id, erpClientId: d.erpClientId } });
+      } catch { /* the ERP may answer without a body */ }
+    }
     const retry = ok ? null : nextRetry(attempts);
     await db.quote3DDelivery.update({
       where: { id: d.id },
@@ -128,15 +157,19 @@ export async function createFromErp(client: ErpClient, body: z.infer<typeof erpQ
   const sp = body.salesperson;
   const user = (sp?.erpUserId && await db.user.findFirst({ where: { erpUserId: sp.erpUserId, active: true, role: { in: ["SALES", "ADMIN", "DESIGN_HEAD"] } } }))
     || (sp?.email && await db.user.findFirst({ where: { email: sp.email, active: true, role: { in: ["SALES", "ADMIN", "DESIGN_HEAD"] } } }))
-    || await db.user.findFirst({ where: { role: "ADMIN", active: true }, orderBy: { createdAt: "asc" } });
-  if (!user) throw new QuoteError(409, "No active portal user to own the quote");
-  const actor = { type: "SALES" as const, user };
+    || null;
+  // No salesperson named (or not active here): the next one in the round robin, else the first admin.
+  const turn = user ? null : await takeTurn();
+  const owner = user || (turn && await db.user.findUnique({ where: { id: turn.id } })) || await db.user.findFirst({ where: { role: "ADMIN", active: true }, orderBy: { createdAt: "asc" } });
+  if (!owner) throw new QuoteError(409, "No active portal user to own the quote");
+  const actor = { type: "SALES" as const, user: owner };
   const quote = await createQuote({
     customerSalutation: body.customer.salutation, customerName: body.customer.name, customerMobile: body.customer.mobile,
     customerEmail: body.customer.email ?? undefined, address: body.customer.address ?? undefined, erpInquiryId: body.erpInquiryId,
     erpCustomerId: body.erpCustomerId, erpClientId: client.id, language: body.language, requestedKw: body.requestedKw, packageKey: body.packageKey,
   }, actor);
   await logQuoteEvent(quote.id, "ERP_CREATED", "erp", { client: client.name });
+  if (turn) await assignQuote(quote.id, owner.id, "ROUND_ROBIN");
   const share = body.share ? await shareQuote(quote.id, actor, { send: body.share.send }) : null;
   return { status: 201 as const, quote, share };
 }

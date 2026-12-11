@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 import { normaliseMobile } from "@/lib/validation";
 import { loadCatalog } from "./catalog";
 import { LOCKED, QuoteError, createQuote, logQuoteEvent, shareQuote } from "./quotes";
+import { queueQuoteWebhook } from "./erp";
+import { assignQuote, takeTurn } from "@/lib/erp/sales";
 
 export const selfQuoteSchema = z.object({
   customerName: z.string().trim().min(2, "Please enter your name").max(120),
@@ -37,16 +39,24 @@ export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, met
   if (limited(`ip:${meta.ip ?? "?"}`, 6, 3600_000) || limited(`m:${mobile}`, 4, 86400_000)) {
     throw new QuoteError(429, "Too many requests. Please try again later.", "RATE");
   }
-  const owner = await db.user.findFirst({ where: { role: "ADMIN", active: true }, orderBy: { createdAt: "asc" } });
-  if (!owner) throw new QuoteError(409, "Quotations are not open yet. Please contact our sales team.");
-  const actor = { type: "SALES" as const, user: owner };
+  const admin = await db.user.findFirst({ where: { role: "ADMIN", active: true }, orderBy: { createdAt: "asc" } });
+  if (!admin) throw new QuoteError(409, "Quotations are not open yet. Please contact our sales team.");
 
   const open = await db.quote3D.findFirst({
     where: { customerMobile: mobile, status: { notIn: [...LOCKED, "EXPIRED"] }, shareTokenHash: { not: null }, shareExpiresAt: { gt: new Date() }, createdAt: { gt: new Date(Date.now() - 30 * 86400_000) } },
     orderBy: { createdAt: "desc" },
   });
+  // A new enquiry goes to the next active salesperson in turn (round robin); nobody in the rotation → the admin.
+  const turn = open ? null : await takeTurn();
+  const owner = open ? await db.user.findUnique({ where: { id: open.createdById } }) : turn ? await db.user.findUnique({ where: { id: turn.id } }) : null;
+  const actor = { type: "SALES" as const, user: owner?.active ? owner : admin };
   const quote = open ?? await createQuote({ customerName: input.customerName, customerMobile: mobile, requestedKw: input.requestedKw, language: input.language }, actor);
   await logQuoteEvent(quote.id, open ? "SELF_REOPENED" : "SELF_CREATED", "customer", { kw: input.requestedKw ?? null }, meta);
+  if (!open) {
+    if (turn) await assignQuote(quote.id, actor.user.id, "ROUND_ROBIN");
+    // Into PVERP's inquiry dashboard (CRM), with the salesperson it went to.
+    await queueQuoteWebhook(quote.id, "inquiry.created");
+  }
   const { link } = await shareQuote(quote.id, actor);
   return { path: new URL(link).pathname };
 }

@@ -29,6 +29,7 @@ export async function runDueJobs() {
     await syncSurveys().catch((e) => console.error("[scheduler] survey sync", e));
     await runDeliveries().catch((e) => console.error("[scheduler] erp deliveries", e));
     await import("@/modules/configurator-quote/server/erp").then((m) => m.runQuoteDeliveries()).catch((e) => console.error("[scheduler] quote deliveries", e));
+    await import("@/lib/erp/sales").then((m) => m.nightlySalesSync()).catch((e) => console.error("[scheduler] sales sync", e));
   } finally {
     running = false;
   }

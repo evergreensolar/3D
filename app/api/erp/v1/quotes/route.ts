@@ -24,8 +24,8 @@ export async function POST(req: Request) {
   if (!p.success) return erpError(422, "Validation failed", { errors: p.error.issues.map((i) => ({ field: i.path.join("."), message: i.message })) });
   try {
     const r = await createFromErp(auth.client, p.data);
-    const q = await db.quote3D.findUnique({ where: { id: r.quote.id }, include: { currentVersion: true } });
-    return Response.json({ ...view(q!), staffUrl: `/team/quotes/${q!.id}`, customerLink: r.share?.link ?? null, whatsappText: r.share?.whatsappText ?? null }, { status: r.status });
+    const q = await db.quote3D.findUnique({ where: { id: r.quote.id }, include: { currentVersion: true, createdBy: { select: { name: true, email: true, erpUserId: true } } } });
+    return Response.json({ ...view(q!), salesperson: q!.createdBy, staffUrl: `/team/quotes/${q!.id}`, customerLink: r.share?.link ?? null, whatsappText: r.share?.whatsappText ?? null }, { status: r.status });
   } catch (e) {
     if (e instanceof QuoteError) return erpError(e.status, e.message);
     console.error("[erp quotes]", e);

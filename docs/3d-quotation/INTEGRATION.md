@@ -163,3 +163,12 @@ No other table holds data that depends on these (the back-relations are virtual 
   The 3D scene and the "space needed" text use them. A "For kit" select ties a design to one kit.
 - 3D: GI members are drawn as real sections (square hollow tube legs / braces, lipped C-channel rafters and
   purlins) with a hot-dip galvanised finish, base plates on grout pads.
+
+## PVERP sign-in, sales team and round robin (Dec 2026)
+
+See docs/erp-api.md §8–11. In short: staff open the portal from PVERP with a one-time 60-second link
+(`POST /api/erp/v1/sso`, ERP server only); password sign-in can be limited to admins (Surveys → ERP connection).
+The sales team comes from PVERP (`POST /api/erp/v1/users`, or a nightly signed GET of the ERP's sales-team URL at
+02:00 IST). Website enquiries are assigned round robin to active salespeople and sent to PVERP as `inquiry.created`
+(the ERP answers with its `erpInquiryId`); a salesperson switched off has their open leads reassigned round robin
+(`inquiry.reassigned`) unless the CRM marked them LOST / WON / CLOSED (`POST /api/erp/v1/inquiries/{id}`).

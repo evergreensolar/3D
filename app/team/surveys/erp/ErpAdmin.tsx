@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Chip } from "@/components/ui/kit";
 
-interface Client { id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number }
+interface Client { id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; usersSynced: string; usersNote: string }
+interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
 interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
 
 function Secret({ label, value }: { label: string; value: string }) {
@@ -18,11 +19,12 @@ function Secret({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function ErpAdmin({ baseUrl, clients, deliveries }: { baseUrl: string; clients: Client[]; deliveries: Delivery[] }) {
+export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[] }) {
   const router = useRouter();
   const [shown, setShown] = useState<{ title: string; apiKey?: string; signingSecret?: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   async function call(url: string, method: string, body: unknown) {
     setBusy(true); setErr(null);
@@ -47,12 +49,37 @@ export function ErpAdmin({ baseUrl, clients, deliveries }: { baseUrl: string; cl
         </div>
       )}
       {err && <p className="rounded-lg bg-alert-50 p-2 text-sm text-alert-600">{err}</p>}
+      {note && <p className="rounded-lg bg-money-50 p-2 text-sm text-money-600">{note}</p>}
+
+      <section className="card space-y-3 p-5">
+        <h2 className="font-bold text-ink">Sign-in from PVERP</h2>
+        <p className="text-sm text-muted">PVERP's server asks for a one-minute, one-time link (<code>POST {baseUrl}/sso</code>) and opens it — the salesperson lands on the quotation already signed in. No password.</p>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ssoOnly} disabled={busy} className="h-4 w-4 accent-brand-600"
+            onChange={async (e) => { const on = e.target.checked; if (on && !confirm("Only admins will sign in with a password. Everybody else must open the portal from PVERP. Switch on only when PVERP's sign-in button works.")) return; await call("/api/team/erp-settings", "POST", { passwordAdminsOnly: on }); }} />
+          <b>Password sign-in for admins only</b> — sales and design team come in from PVERP
+        </label>
+      </section>
+
+      <section className="card space-y-2 p-5">
+        <h2 className="font-bold text-ink">Round robin — who gets the next enquiry</h2>
+        <p className="text-sm text-muted">Website enquiries (and ERP quotes with no salesperson) go to the active salespeople in turn. The sales team comes from PVERP: pushed by the ERP or read every night at 2 am from the sales-team URL below. Someone the ERP marks inactive is switched off here and their open leads (not LOST / WON) go to the others.</p>
+        {sellers.length === 0 ? <p className="text-sm text-alert-600">No active salesperson in the rotation — enquiries go to the admin.</p> : (
+          <ol className="flex flex-wrap gap-2 text-xs">
+            {sellers.map((u) => (
+              <li key={u.id} className={`rounded-full px-3 py-1 ring-1 ${u.next ? "bg-ink text-white ring-ink" : "bg-white ring-slate-200"}`} title={u.email}>
+                {u.next ? "▶ next: " : ""}{u.name}{u.erpUserId ? "" : " (not from ERP)"} · {u.open} open
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
 
       {clients.map((c) => (
         <form key={c.id} className="card space-y-3 p-5" onSubmit={async (e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
-          await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on" });
+          await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl") });
         }}>
           <div className="flex flex-wrap items-center gap-2">
             <input name="name" defaultValue={c.name} className="input w-auto font-semibold" />
@@ -63,6 +90,13 @@ export function ErpAdmin({ baseUrl, clients, deliveries }: { baseUrl: string; cl
             <label><span className="label">Webhook URL (API 3 — final files)</span><input name="webhookUrl" defaultValue={c.webhookUrl} placeholder="https://erp.example.com/hooks/evergreen" className="input" /></label>
             <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="statusEvents" defaultChecked={c.statusEvents} className="h-4 w-4 accent-brand-600" />Also send status changes</label>
           </div>
+          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+            <label><span className="label">Sales-team URL (read every night, signed GET)</span><input name="usersUrl" defaultValue={c.usersUrl} placeholder="https://erp.example.com/api/evergreen/sales-team" className="input" /></label>
+            <div className="flex items-end pb-1">
+              <button type="button" className="btn-ghost" disabled={busy || !c.usersUrl} onClick={async () => { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { action: "syncUsers" }); if (j) setNote(`Sales team synced: ${j.created} new, ${j.updated} updated, ${j.deactivated} inactive, ${j.reassigned} leads moved`); }}>Sync sales team now</button>
+            </div>
+          </div>
+          <p className="text-xs text-muted">Last sales-team sync: {c.usersSynced}{c.usersNote ? ` · ${c.usersNote}` : ""}</p>
           <div className="flex flex-wrap gap-2">
             <button className="btn-primary" disabled={busy}>Save</button>
             <button type="button" className="btn-ghost" disabled={busy} onClick={async () => { if (confirm("Issue a new API key? The old key stops working at once.")) { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { rotate: "key" }); if (j) setShown({ title: `New API key for ${c.name}`, apiKey: j.apiKey }); } }}>New API key</button>

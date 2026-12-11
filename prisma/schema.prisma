@@ -35,6 +35,9 @@ model User {
   // Designers belong to a design head's team (null = no team / not a designer)
   // Site engineers: the ERP's user id (matched when the ERP pushes a survey)
   erpUserId    String?  @unique
+  // Sales team from PVERP: last time the nightly sync saw this user; false = left out of the round robin
+  erpSyncedAt  DateTime?
+  inRotation   Boolean  @default(true)
   headId       String?
   head         User?    @relation("TeamHead", fields: [headId], references: [id], onDelete: SetNull)
   members      User[]   @relation("TeamHead")
@@ -457,6 +460,10 @@ model ErpClient {
   // API 3: where design.final_ready (and optionally survey.status_changed) is POSTed
   webhookUrl    String?  @db.Text
   statusEvents  Boolean  @default(false)
+  // Where the portal reads PVERP's sales team every night (GET, signed); null = the ERP pushes it
+  usersUrl      String?  @db.Text
+  usersSyncedAt DateTime?
+  usersSyncNote String?  @db.Text
   active        Boolean  @default(true)
   lastUsedAt    DateTime?
   createdAt     DateTime @default(now())
@@ -466,6 +473,26 @@ model ErpClient {
   deliveries      ErpDelivery[]
   quotes3d        Quote3D[]
   quoteDeliveries Quote3DDelivery[]
+  ssoTickets      SsoTicket[]
+}
+
+/**
+ * Sign-in from PVERP without a password: the ERP's server asks for a ticket for one of its users (signed API call),
+ * then sends the browser to /sso/<ticket>. Single use, valid 60 seconds, only its SHA-256 is stored.
+ */
+model SsoTicket {
+  id          String    @id @default(cuid())
+  tokenHash   String    @unique
+  erpClientId String
+  erpClient   ErpClient @relation(fields: [erpClientId], references: [id], onDelete: Cascade)
+  userId      String
+  next        String    @db.Text
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  ip          String?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }
 
 enum SurveyStatus {
@@ -813,6 +840,10 @@ model Quote3D {
   erpCustomerId String?
   erpClientId   String?
   erpClient     ErpClient?    @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
+  // The lead's status in PVERP's CRM (OPEN, FOLLOW_UP, WON, LOST, …), set by the ERP; LOST / WON / CLOSED are never reassigned
+  erpStatus     String?
+  // When the current owner (createdBy) was given this lead (round robin / reassignment)
+  assignedAt    DateTime?
 
   customerName       String
   customerSalutation Salutation @default(NONE)

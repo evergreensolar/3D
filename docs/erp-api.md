@@ -12,6 +12,11 @@ This document is for the ERP vendor. It covers how the ERP sends a completed sit
 | — | ERP → portal | Fresh download links for the final files | `GET /surveys/{erpSurveyId}/deliverables` |
 | — | ERP → portal | Upload a file when you cannot give URLs | `POST /surveys/{erpSurveyId}/files` (multipart) |
 | — | ERP → portal | Stop a survey | `POST /surveys/{erpSurveyId}/cancel` |
+| 8 | ERP → portal | Sign a PVERP user in (no password) | `POST /sso` → open the returned link |
+| 9 | ERP → portal | The sales team (push) | `POST /users` |
+| 9 | portal → ERP | The sales team (nightly read) | `GET <your sales-team URL>` |
+| 10 | ERP → portal | CRM status / owner of an inquiry | `POST /inquiries/{erpInquiryId}` |
+| 11 | portal → ERP | Website enquiry, reassignment | `POST <your webhook URL>`, events `inquiry.created`, `inquiry.reassigned` |
 
 ## 1. Authentication and signing (every call)
 
@@ -259,3 +264,80 @@ The admin enters your webhook URL in the portal. When the customer approves, the
 - [ ] Store `portalSurveyId` against each survey.
 - [ ] Show status and owner using API 2 (or status events).
 - [ ] Webhook: check the signature, ignore repeated `eventId`s, answer 2xx within 10 s, download the files and verify each `sha256`.
+
+## 8. Sign-in from PVERP (no password)
+
+Sales and design staff never type a password on the portal: they click a quotation (or "Open Design Portal") in
+PVERP and land on that page already signed in. Only the portal's admins keep a password (the admin switches this on
+under **Surveys → ERP connection → Password sign-in for admins only**).
+
+1. When the user clicks, **your server** (never the browser) calls:
+
+```
+POST /api/erp/v1/sso          (signed like every call)
+{
+  "user":   { "erpUserId": "U-102", "name": "Rahul Das", "email": "rahul@evergreen.in", "phone": "9830012345", "role": "SALES" },
+  "target": { "erpInquiryId": "INQ-2026-0042" }
+}
+```
+
+   - `user.erpUserId` is required. `name` and `email` are needed the first time a user comes (the portal creates them);
+     later the id is enough. `role`: `SALES` (default), `DESIGNER` or `DESIGN_HEAD`. The ERP can never sign anyone in as a
+     portal admin, nor make anyone an admin.
+   - `target` (optional, one of): `quoteId` (the portal's quote id), `erpInquiryId` (opens that inquiry's newest quotation,
+     or the "new quotation" form for it), or `path` (a portal page under `/team`, e.g. `/team/quotes`). Default: the quotations list.
+   - Answer `201`: `{ "url": "https://<portal>/sso/Xk3…", "expiresInSec": 60 }`.
+   - `403` the user is inactive on the portal (or is a site engineer); `404` unknown user without name/email; `409` the email is linked to another ERP user.
+
+2. Send the browser to `url` (redirect or `window.open`). The link works **once, within 60 seconds**; it carries no
+   customer data. Ask for a new one on every click. An expired link shows "go back to PVERP and click again".
+
+## 9. The sales team
+
+PVERP is the master of who is an active salesperson. Two ways — use either or both:
+
+**Push** whenever it changes (and/or nightly): `POST /api/erp/v1/users`
+
+```
+{ "complete": true,
+  "users": [ { "erpUserId": "U-102", "name": "Rahul Das", "email": "rahul@evergreen.in", "phone": "9830012345",
+               "role": "SALES", "active": true, "inRotation": true }, … ] }
+```
+
+**Nightly read:** give the admin a URL; every night at 02:00 IST the portal calls `GET <that URL>` with the usual
+`X-Timestamp` / `X-Signature` headers (empty body, signed with the same secret — check them) and expects the same JSON
+(`complete` is taken as `true`).
+
+- `active: false` switches the user off on the portal at once (they cannot sign in).
+- `complete: true` means "this is the whole sales team": a salesperson linked to the ERP who is missing from the list is
+  switched off. A complete list with no active salesperson is refused (protects against an empty export).
+- `inRotation: false` keeps an active user (e.g. a sales manager) out of the round robin.
+- Portal admins and site engineers are never changed by this list.
+- Answer: `{ "created": 1, "updated": 7, "deactivated": 1, "reassigned": 4, "skipped": [] }`.
+
+**Round robin.** Every enquiry made on the website (and every quotation the ERP creates without a salesperson) goes to
+the next active salesperson in turn. When a salesperson is switched off, their open leads go round robin to the others
+(each one is sent to you as `inquiry.reassigned`) — except leads your CRM has marked `LOST`, `WON`, `CLOSED`, `DEAD`,
+`CONVERTED`, `CANCELLED` or `DUPLICATE` (section 10), which stay as they are.
+
+## 10. CRM status and owner of an inquiry
+
+`POST /api/erp/v1/inquiries/{erpInquiryId}` — `{ "status": "LOST", "salesperson": { "erpUserId": "U-105" }, "note": "Went with another vendor" }`
+
+- Both fields are optional. `status` is your CRM status in UPPER_SNAKE_CASE (any value; the ones listed above close the lead).
+- `salesperson` moves the inquiry's quotations to that user (PVERP decides; the portal follows).
+- `404` when no quotation has this inquiry id, or the salesperson is not an active portal user (push the team first).
+
+## 11. Website enquiries into your inquiry dashboard
+
+Sent to the same webhook URL, signed the same way, retried like API 3.
+
+- **`inquiry.created`** — a customer started a quotation on the website. Body:
+  `{ event, eventId, sentAt, source: "WEBSITE", portalQuoteId, quoteCode, customer: { name, salutation, mobile, email, address, language },
+  requestedKw, totalInclGst, salesperson: { name, email, phone, erpUserId }, assignedAt, createdAt, staffUrl }`.
+  **Answer `2xx` with `{ "erpInquiryId": "<your id>" }`** — the portal stores it, and every later event (and your section 10 calls)
+  use it.
+- **`inquiry.reassigned`** — the same body with the new `salesperson`, `previousSalesperson` and your `erpInquiryId`.
+- `quote.finalized`, `quote.converted`, `quote.cancelled` (docs/3d-quotation) follow as before.
+
+Checklist: create the inquiry in your CRM under `salesperson.erpUserId`, ignore repeated `eventId`s, answer within 10 s.

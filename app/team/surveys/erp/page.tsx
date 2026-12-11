@@ -6,12 +6,17 @@ import { env } from "@/lib/env";
 import { PageHeader, rv } from "@/components/ui/kit";
 import { formatIST } from "@/lib/time";
 import { ErpAdmin } from "./ErpAdmin";
+import { passwordAdminsOnly } from "@/lib/erp/sso";
+import { nextInTurn, rotation } from "@/lib/erp/sales";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "ERP connection" };
 
 export default async function ErpPage() {
   await requireTeamUser(["ADMIN"]);
+  const [ssoOnly, sellers, rot] = await Promise.all([passwordAdminsOnly(), rotation(), db.appSetting.findUnique({ where: { key: "salesRotation" } })]);
+  const nextId = nextInTurn(sellers, (rot?.value as { lastUserId?: string } | null)?.lastUserId)?.id;
+  const openBy = await db.quote3D.groupBy({ by: ["createdById"], where: { createdById: { in: sellers.map((u) => u.id) }, status: { notIn: ["CONVERTED_TO_PROJECT", "EXPIRED", "CANCELLED"] } }, _count: { _all: true } });
   const [clients, deliveries] = await Promise.all([
     db.erpClient.findMany({ orderBy: { createdAt: "asc" }, include: { _count: { select: { surveys: true } } } }),
     db.erpDelivery.findMany({ orderBy: { createdAt: "desc" }, take: 50, include: { survey: { select: { id: true, code: true } } } }),
@@ -25,7 +30,9 @@ export default async function ErpPage() {
       <div {...rv(4)} className="reveal mt-8">
         <ErpAdmin
           baseUrl={`${env.appUrl}/api/erp/v1`}
-          clients={clients.map((c) => ({ id: c.id, name: c.name, prefix: c.apiKeyPrefix, webhookUrl: c.webhookUrl ?? "", statusEvents: c.statusEvents, active: c.active, lastUsed: fmt(c.lastUsedAt), surveys: c._count.surveys }))}
+          ssoOnly={ssoOnly}
+          sellers={sellers.map((u) => ({ id: u.id, name: u.name, email: u.email, erpUserId: u.erpUserId, next: u.id === nextId, open: openBy.find((x) => x.createdById === u.id)?._count._all ?? 0 }))}
+          clients={clients.map((c) => ({ id: c.id, name: c.name, prefix: c.apiKeyPrefix, webhookUrl: c.webhookUrl ?? "", statusEvents: c.statusEvents, active: c.active, lastUsed: fmt(c.lastUsedAt), surveys: c._count.surveys, usersUrl: c.usersUrl ?? "", usersSynced: fmt(c.usersSyncedAt), usersNote: c.usersSyncNote ?? "" }))}
           deliveries={deliveries.map((d) => ({ id: d.id, event: d.event, status: d.status, attempts: d.attempts, lastStatus: d.lastStatus, lastResponse: d.lastResponse?.slice(0, 200) ?? null, next: d.status === "PENDING" ? fmt(d.nextRetryAt) : null, at: fmt(d.createdAt), surveyId: d.survey.id, surveyCode: d.survey.code }))}
         />
       </div>

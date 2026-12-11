@@ -4,11 +4,13 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { hashKey, newApiKey, newSecret } from "@/lib/erp/sign";
+import { syncClient } from "@/lib/erp/sales";
 
 const patch = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   webhookUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
   statusEvents: z.boolean().optional(),
+  usersUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
   active: z.boolean().optional(),
 });
 
@@ -20,16 +22,21 @@ async function admin() {
 export async function PATCH(req: Request, { params }: { params: Promise<{ cid: string }> }) {
   if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
   const p = patch.safeParse(await req.json().catch(() => ({})));
-  if (!p.success) return NextResponse.json({ error: "Check the webhook URL" }, { status: 400 });
-  const { webhookUrl, ...rest } = p.data;
-  await db.erpClient.update({ where: { id: (await params).cid }, data: { ...rest, ...(webhookUrl !== undefined ? { webhookUrl: webhookUrl || null } : {}) } });
+  if (!p.success) return NextResponse.json({ error: "Check the webhook / sales-team URL" }, { status: 400 });
+  const { webhookUrl, usersUrl, ...rest } = p.data;
+  await db.erpClient.update({ where: { id: (await params).cid }, data: { ...rest, ...(webhookUrl !== undefined ? { webhookUrl: webhookUrl || null } : {}), ...(usersUrl !== undefined ? { usersUrl: usersUrl || null } : {}) } });
   return NextResponse.json({ ok: true });
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ cid: string }> }) {
   if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
-  const { rotate } = (await req.json().catch(() => ({}))) as { rotate?: string };
+  const { rotate, action } = (await req.json().catch(() => ({}))) as { rotate?: string; action?: string };
   const id = (await params).cid;
+  if (action === "syncUsers") {
+    const c = await db.erpClient.findUnique({ where: { id } });
+    if (!c) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    try { return NextResponse.json(await syncClient(c)); } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 502 }); }
+  }
   if (rotate === "key") {
     const key = newApiKey();
     await db.erpClient.update({ where: { id }, data: { apiKeyHash: hashKey(key), apiKeyPrefix: key.slice(0, 13) } });
