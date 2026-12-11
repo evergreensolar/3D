@@ -27,3 +27,11 @@ test("sign-in landing is always inside the staff area", () => {
   }
 });
 
+
+test("site address: https origin only, bare domain accepted, junk refused", async () => {
+  const { siteUrlSchema } = await import("../lib/site-url");
+  assert.equal(siteUrlSchema.parse("design.evergreensolar.co.in"), "https://design.evergreensolar.co.in");
+  assert.equal(siteUrlSchema.parse("https://design.evergreensolar.co.in/team/x?y=1"), "https://design.evergreensolar.co.in");
+  assert.equal(siteUrlSchema.parse("http://localhost:3100"), "http://localhost:3100");
+  for (const bad of ["http://design.evergreensolar.co.in", "https://user:pw@evil.com", "javascript:alert(1)", "not a url", "https://intranet"]) assert.equal(siteUrlSchema.safeParse(bad).success, false, bad);
+});

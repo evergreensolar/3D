@@ -6,8 +6,11 @@ function req(name: string, fallback?: string): string {
 }
 const opt = (name: string, fallback = "") => process.env[name] || fallback;
 
+import { siteUrlOverride } from "./site-url";
+
 export const env = {
-  get appUrl() { return opt("APP_URL", "http://localhost:3000").replace(/\/$/, ""); },
+  /** Public address: the admin's setting (ERP connection page), else APP_URL. */
+  get appUrl() { return (siteUrlOverride() ?? opt("APP_URL", "http://localhost:3000")).replace(/\/$/, ""); },
   get sessionSecret() {
     const s = req("SESSION_SECRET");
     if (s.length < 32) throw new Error("SESSION_SECRET must be at least 32 characters");

@@ -14,6 +14,7 @@ import type { PanelsFile } from "@/lib/scene/panels";
 import { designStringShade, savedEngineering } from "@/lib/engineering/store";
 import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
+import { env } from "@/lib/env";
 
 /** A version left "processing" this long (closed browser, crashed worker) can be claimed again. */
 export const STALE_MS = 4 * 60_000;
@@ -101,7 +102,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
   const saved = version.engineering as unknown as EngineeringDesign | null;
   const engineering = saved?.module && saved.inverter ? { ...saved, stringShade: designStringShade(project, r.panelsFile.panels, saved) } : null;
 
-  const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const appUrl = env.appUrl;
   const processedAt = new Date();
   const pdf = await buildReportPdf({
     project, version: { ...version, processedAt }, images, summary: r.summary,
@@ -143,7 +144,7 @@ export async function rebuildReport(versionId: string) {
     const jpeg = await s.get(meta.key).catch(() => null);
     if (jpeg) images.push({ label: meta.label, kind: meta.kind, jpeg, shadedPct: meta.shadedPct, shadedPanels: meta.shadedPanels });
   }
-  const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const appUrl = env.appUrl;
   const pdf = await buildReportPdf({
     project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
     liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,

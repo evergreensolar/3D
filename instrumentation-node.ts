@@ -16,6 +16,8 @@ export async function startup() {
   } catch (e) {
     console.error("[setup] Migration check failed:", e instanceof Error ? e.message : e);
   }
+  // the admin's site address (ERP connection page) overrides APP_URL for every link
+  await import("@/lib/site-url").then((m) => m.loadSiteUrl()).catch(() => {});
   startScheduler(); // meeting reminders
 
 }

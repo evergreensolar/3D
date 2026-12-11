@@ -3,6 +3,7 @@ import type { StorageProvider } from "./types";
 import { applyConfig, dataDir } from "@/lib/config";
 import { LocalStorage } from "./local";
 import { S3Storage } from "./s3";
+import { env } from "@/lib/env";
 
 let instance: StorageProvider | null = null;
 
@@ -33,5 +34,5 @@ export type { StorageProvider } from "./types";
 
 /** Turn a storage URL into an absolute one (local driver URLs are relative). */
 export function absoluteUrl(u: string) {
-  return u.startsWith("/") ? (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "") + u : u;
+  return u.startsWith("/") ? env.appUrl + u : u;
 }

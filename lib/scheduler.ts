@@ -24,6 +24,7 @@ export async function runDueJobs() {
   if (running) return;
   running = true;
   try {
+    await import("@/lib/site-url").then((m) => m.loadSiteUrl()).catch(() => {}); // other workers pick up a changed address
     await queueAiDrafts().catch((e) => console.error("[scheduler] ai drafts", e));
     await runJobs();
     await syncSurveys().catch((e) => console.error("[scheduler] survey sync", e));

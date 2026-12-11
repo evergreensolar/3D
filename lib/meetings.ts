@@ -8,6 +8,7 @@ import { enqueue } from "@/lib/jobs";
 import { formatIST, IST_OFFSET_MIN } from "@/lib/time";
 import { newRoomName, videoProvider } from "@/lib/video";
 import { logEvent } from "@/lib/projects";
+import { env } from "@/lib/env";
 
 export const BOOKING_DAYS = 14;
 const MIN_LEAD_MIN = 120; // customers can book from 2 hours ahead
@@ -95,7 +96,7 @@ export async function bookMeeting(project: Project & { designer?: User | null },
   throw new SlotTakenError("That time was just booked by someone else. Please pick another slot.");
 }
 
-const appUrl = () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+const appUrl = () => env.appUrl;
 export const customerLink = (p: Pick<Project, "shareToken">) => `${appUrl()}/p/${p.shareToken}`;
 const channelsFor = (p: Pick<Project, "customerEmail">) => (["WHATSAPP", "SMS", ...(p.customerEmail ? ["EMAIL"] : [])] as ("WHATSAPP" | "SMS" | "EMAIL")[]);
 export const whenText = (d: Date) => formatIST(d, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + " IST";

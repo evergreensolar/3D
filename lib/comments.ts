@@ -4,6 +4,7 @@ import { dispatch } from "@/lib/notify";
 import { templates } from "@/lib/notify/templates";
 import { logEvent } from "@/lib/projects";
 import { addressCustomer } from "@/lib/notify/address";
+import { env } from "@/lib/env";
 
 export interface CommentDTO {
   id: string;
@@ -56,7 +57,7 @@ export async function addComment(o: { projectId: string; versionId: string; by: 
       anchor: o.c.parentId || !o.c.anchor ? undefined : (o.c.anchor as Prisma.InputJsonValue),
     },
   });
-  const appUrl = (process.env.APP_URL || "").replace(/\/$/, "");
+  const appUrl = env.appUrl;
   if (fromCustomer) {
     if (["UPLOADED", "SENT_TO_CUSTOMER", "REVISED"].includes(project.status)) await db.project.update({ where: { id: project.id }, data: { status: "COMMENTS_PENDING" } });
     await logEvent(project.id, "comment.customer", "customer", { reply: !!o.c.parentId });

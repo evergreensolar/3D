@@ -19,12 +19,20 @@ function Secret({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[] }) {
+interface Site { current: string; fromSetting: boolean; envUrl: string; here: string | null }
+
+export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[]; site: Site }) {
   const router = useRouter();
   const [shown, setShown] = useState<{ title: string; apiKey?: string; signingSecret?: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [siteText, setSiteText] = useState(site.current);
+  const mismatch = !!site.here && site.here !== site.current && !/^(http:\/\/)?(localhost|127\.0\.0\.1)/.test(site.here);
+  const saveSite = async (url: string | null) => {
+    if (url && !confirm(`Use ${url} for every link: customer quotation links, WhatsApp / e-mail, PDFs, PVERP API URLs, sign-in links and files? Tell PVERP the new API address too.`)) return;
+    if (await call("/api/team/erp-settings", "POST", { siteUrl: url })) setNote(url ? `Site address set to ${url}.` : "Site address now comes from APP_URL.");
+  };
 
   async function call(url: string, method: string, body: unknown) {
     setBusy(true); setErr(null);
@@ -50,6 +58,25 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers }: { b
       )}
       {err && <p className="rounded-lg bg-alert-50 p-2 text-sm text-alert-600">{err}</p>}
       {note && <p className="rounded-lg bg-money-50 p-2 text-sm text-money-600">{note}</p>}
+
+      <section className={`card space-y-3 p-5 ${mismatch ? "ring-2 ring-sun-500" : ""}`} aria-label="Site address">
+        <h2 className="font-bold text-ink">Site address</h2>
+        <p className="text-sm text-muted">
+          Every link and API address is built from this: customer quotation links, WhatsApp / e-mail, PDFs, the PVERP API, sign-in links and file downloads.
+          Now: <code>{site.current}</code> ({site.fromSetting ? "set here" : "from APP_URL on the server"}).
+        </p>
+        {mismatch && (
+          <div className="rounded-xl bg-sun-50 p-3 text-sm text-ink ring-1 ring-sun-100">
+            You opened this page on <b>{site.here}</b>, but links still use <b>{site.current}</b>.
+            <button type="button" disabled={busy} onClick={() => saveSite(site.here!)} className="btn-primary ml-2 px-3 py-1.5 text-xs">Use {site.here}</button>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <input aria-label="Site address" className="input min-w-[260px] flex-1" value={siteText} onChange={(e) => setSiteText(e.target.value)} placeholder="https://design.example.com" />
+          <button type="button" disabled={busy || !siteText.trim() || siteText.trim() === site.current} onClick={() => saveSite(siteText.trim())} className="btn-primary px-4 text-sm disabled:opacity-50">Save address</button>
+          {site.fromSetting && <button type="button" disabled={busy} onClick={() => saveSite(null)} className="btn-ghost px-3 text-xs">Use APP_URL{site.envUrl ? ` (${site.envUrl})` : ""}</button>}
+        </div>
+      </section>
 
       <section className="card space-y-3 p-5">
         <h2 className="font-bold text-ink">Sign-in from PVERP</h2>
