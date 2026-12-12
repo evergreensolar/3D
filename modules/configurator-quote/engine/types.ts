@@ -155,6 +155,12 @@ export interface EngineSettings {
    */
   panelLimits?: Record<string, { less: number; more: number }>;
   /**
+   * What a building of a given height adds, typed in directly: package key → floors above ground ("2" = G+2) → ₹.
+   * When set for the quote's package and floors it replaces every per-floor rate, and the longer cable for the
+   * extra floors is not charged separately (the amount covers lifting, labour and all accessories).
+   */
+  floorExtra?: Record<string, Record<string, number>>;
+  /**
    * Key of the one standard kit every other size is worked out from (watt-peak pricing only). When set, a panel
    * more or less than the kit costs the kit panel's own price + the kit's extraPanelRate (cable and installation).
    * Not set: the price runs on the line through all the package prices.

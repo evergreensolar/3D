@@ -68,3 +68,16 @@ test("an extra typed in for one package is what the customer pays on that packag
   const other = price(c, { requestedKw: 5, choices: { earthing: "copper" } });
   assert.equal(other.lines.find((l) => l.slotKey === "earthing")!.amount, 15000);
 });
+
+test("a building height amount typed in for the package is the whole extra for that height", () => {
+  const { c, pkg } = setup();
+  c.settings.floorExtra = { [pkg.key]: { "3": 30000 } };
+  const base = price(c, { requestedKw: 3, floors: pkg.includedFloors, choices: {} });
+  const g3 = price(c, { requestedKw: 3, floors: 3, choices: {} });
+  assert.equal(g3.total - base.total, 30000);
+  assert.equal(g3.cableM, base.cableM);
+  // a height without a typed amount keeps the per-floor rates
+  const g2 = price(c, { requestedKw: 3, floors: 2, choices: {} });
+  assert.ok(g2.total > base.total && g2.total - base.total !== 30000);
+  assert.ok(g2.cableM > base.cableM);
+});

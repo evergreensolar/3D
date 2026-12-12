@@ -207,7 +207,9 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   // ---- 3. floors and cable
   const floors = clamp(Math.round(sel.floors ?? pkg.includedFloors), 0, 20);
   const extraFloors = Math.max(0, floors - pkg.includedFloors);
-  const cableM = Math.max(5, r2(pkg.includedCableM + s.cableMetresPerFloor * (floors - pkg.includedFloors) + Math.max(0, sel.extraCableM ?? 0)));
+  const fx = Number(s.floorExtra?.[pkg.key]?.[String(floors)]);
+  const floorDirect = extraFloors > 0 && Number.isFinite(fx) && cat.slots.some((x) => x.key === "building") ? fx : null;
+  const cableM = Math.max(5, r2(pkg.includedCableM + (floorDirect != null ? 0 : s.cableMetresPerFloor * (floors - pkg.includedFloors)) + Math.max(0, sel.extraCableM ?? 0)));
 
   // ---- 4. resolve every slot (rules see the choices of earlier slots)
   const choices: Record<string, string> = { [pSlot.key]: panelKey };
@@ -274,6 +276,16 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     let a = optionCost(selected, { ...actQty, skuQty: skuSel }, "selected", isPanel);
     let b = optionCost(baseline, { ...baseQty, skuQty: skuBase }, "included", isPanel);
     let facts = factsFor(slot, selected, actQty);
+    if (floorDirect != null) { // the typed-in amount for this height stands in for every per-floor rate
+      for (const c of [a, b]) {
+        c.amount -= c.parts.filter((x) => x.type === "PER_FLOOR").reduce((n, x) => n + x.amount, 0);
+        c.parts = c.parts.filter((x) => x.type !== "PER_FLOOR");
+      }
+      if (slot.key === "building") {
+        a.amount += floorDirect;
+        a.parts.push({ side: "selected", type: "FIXED", qty: 1, unit: "unit", rate: floorDirect, amount: roundRupee(floorDirect), label: { en: `Building height G+${floors}: lifting, labour and all accessories`, bn: `বাড়ির উচ্চতা G+${floors}: তোলা, মজুরি ও সব অ্যাক্সেসরিজ` } });
+      }
+    }
     // Structures with engineered designs are priced per design band, not per panel.
     const selDesigns = designsFor(cat, selected?.key, kit?.key);
     if (selDesigns.length) {

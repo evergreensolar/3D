@@ -16,12 +16,13 @@ const STEPS = [
   { id: "count", en: "Fewer or more panels?", bn: "প্যানেল কম বা বেশি?", help: "How far the customer may go inside this package, and what one more panel costs. Outside these limits the customer is told to take the next package." },
   { id: "panels", en: "Which panel?", bn: "কোন প্যানেল?", help: "Type each panel's price per Wp. The number of panels follows by itself for the same watt-peak; you see what the customer pays more or less." },
   { id: "inverter", en: "Which inverter?", bn: "কোন ইনভার্টার?", help: "Type each inverter's price. Another inverter than the package's own adds the difference." },
-  { id: "building", q: "rq.building", help: "Floors included in the package price, and what each floor above adds." },
+  { id: "building", q: "rq.building", help: "For each height, type what the customer pays extra on this package. The amount covers lifting, labour and all accessories for that height." },
   { id: "structure", q: "rq.structure", help: "Type what the customer pays extra for each structure on this package." },
   { id: "walkway", q: "rq.walkway", help: "Sheet roofs only. Type what each walkway adds on this package." },
   { id: "hardware", q: "rq.hardware", help: "Type what each choice adds on this package." },
   { id: "la", q: "rq.la", help: "Type what each lightning arrester adds on this package." },
   { id: "earthing", q: "rq.earthing", help: "Type what each earthing adds on this package." },
+  { id: "test", en: "Test run: what does the customer pay?", bn: "টেস্ট রান: কাস্টমার কত দেবে?", help: "Choose like a customer and see the price, line by line. Nothing is saved here." },
 ] as const;
 const DIRECT = ["structure", "walkway", "hardware", "la", "earthing"];
 const rateOf = (o?: { terms: { type: string; rate: number }[] }) => Number(o?.terms.find((x) => x.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0);
@@ -42,6 +43,8 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
   const [extras, setExtras] = useState<Record<string, string>>({});
   const [brand, setBrand] = useState<Record<string, string>>({});
   const [lim, setLim] = useState<{ less?: string; more?: string; rate?: string }>({});
+  const [floorsTyped, setFloorsTyped] = useState<Record<string, string>>({});
+  const [sim, setSim] = useState<{ panel?: string; count?: number | null; inverter?: string; floors?: number; roof?: RoofType; choices: Record<string, string> }>({ choices: {} });
   const [busy, setBusy] = useState(false);
   const load = async () => {
     const [o, p, s, b, st, c] = await Promise.all([api("options"), api("packages"), api("slots"), api("brands"), api("settings"), api("catalog")]);
@@ -51,6 +54,7 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
 
   const eng = (settings?.engine ?? {}) as Record<string, unknown>;
   const mode = String(eng.sizePricing ?? "WP");
+  const floorExtra = (eng.floorExtra ?? {}) as Record<string, Record<string, number>>;
   const limits = (eng.panelLimits ?? {}) as Record<string, { less: number; more: number }>;
   const tiers = useMemo(() => pkgs.filter((p) => p.type === "CONFIGURABLE" && p.active).sort((a, b) => a.kwTier - b.kwTier), [pkgs]);
   const saved = tiers.find((p) => p.key === kitKey) ?? tiers.find((p) => p.kwTier === 3) ?? tiers[0];
@@ -72,6 +76,8 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
     c.settings.panelLimits = { ...(c.settings.panelLimits ?? {}), [saved.key]: { less, more } };
     const p = c.packages.find((x) => x.key === saved.key);
     if (p) p.extraPanelRate = rate;
+    const typedFloors = Object.entries(floorsTyped).filter(([, v]) => v !== "");
+    if (typedFloors.length) c.settings.floorExtra = { ...(c.settings.floorExtra ?? {}), [saved.key]: { ...(c.settings.floorExtra?.[saved.key] ?? {}), ...Object.fromEntries(typedFloors.map(([f, v]) => [f, Math.round(num(v))])) } };
     for (const [k, v] of Object.entries(rates)) {
       const [slotKey, key] = k.split("|");
       const o = c.options.find((x) => x.slotKey === slotKey && x.key === key);
@@ -80,7 +86,7 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
       o.terms = o.terms.some((x) => x.type === "DELTA_VS_BASELINE_SKU") ? o.terms.map((x) => (x.type === "DELTA_VS_BASELINE_SKU" ? { ...x, rate: r } : x)) : [...o.terms, { type: "DELTA_VS_BASELINE_SKU", rate: r }];
     }
     return c;
-  }, [cat, saved, less, more, rate, rates]);
+  }, [cat, saved, less, more, rate, rates, floorsTyped]);
   const quote = (patch: Partial<Selection> = {}) => {
     if (!draft || !saved) return null;
     try { return price(draft, { requestedKw: saved.kwTier, choices: {}, floors: saved.includedFloors, roofType: "RCC" as RoofType, ...patch }); } catch { return null; }
@@ -107,6 +113,18 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
     await post("settings", { ...settings, engine });
     setLim({});
   }, allPkgs ? "Saved for every package — customers now stay inside their package" : `Saved for the ${saved.kwTier} kW package — customers now stay inside their package`);
+  const saveFloors = (allPkgs: boolean) => saved && settings && run(async () => {
+    const mine = Object.fromEntries(Object.entries(floorsTyped).filter(([, v]) => v !== "").map(([f, v]) => [f, Math.round(num(v))]));
+    const next = { ...floorExtra };
+    for (const p of allPkgs ? tiers : [saved]) next[p.key] = { ...(next[p.key] ?? {}), ...mine };
+    await post("settings", { ...settings, engine: { ...eng, floorExtra: next } });
+    setFloorsTyped({});
+  }, allPkgs ? "Building height amounts saved for every package" : `Building height amounts saved for the ${saved.kwTier} kW package`);
+  const clearFloors = () => saved && settings && run(async () => {
+    const next = { ...floorExtra }; delete next[saved.key];
+    await post("settings", { ...settings, engine: { ...eng, floorExtra: next } });
+    setFloorsTyped({});
+  }, "Your amounts removed — the per-floor rates apply again");
   /** amount = null removes the typed amount (the formula applies again). */
   const saveExtra = (o: Opt, amount: number | null, allPkgs: boolean) => saved && run(async () => {
     const by = { ...((o.spec?.extraByPkg as Record<string, number> | undefined) ?? {}) };
@@ -216,6 +234,75 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
     );
   };
 
+  /** Choose like a customer; the engine prices it line by line. Nothing is saved. */
+  const testRun = () => {
+    const pick: Partial<Selection> = {
+      roofType: sim.roof ?? ("RCC" as RoofType), floors: sim.floors ?? saved.includedFloors, panelCount: sim.count ?? null,
+      choices: { ...sim.choices, ...(sim.panel ? { panels: sim.panel } : {}), ...(sim.inverter ? { inverter: sim.inverter } : {}) },
+      ...(sim.inverter ? { inverterMode: "MANUAL" as const } : {}),
+    };
+    const r = quote(pick);
+    if (!r) return <p className="text-sm text-alert-600">This combination cannot be priced.</p>;
+    const name = (slot: string, key: string) => opts.find((o) => o.slotKey === slot && o.key === key)?.nameEn ?? key;
+    const slotName = (k: string) => slots.find((x) => x.key === k)?.nameEn ?? k;
+    const pr = r.panelRange ?? { min: 1, max: 99 };
+    const design = (draft?.structureDesigns ?? []).find((d) => d.key === r.structure?.designKey);
+    const baseDesign = (draft?.structureDesigns ?? []).find((d) => d.key === base.structure?.designKey);
+    const usable = (slot: string) => of(slot).filter((o) => o.active && r.optionStatus[slot]?.[o.key] !== "HIDDEN" && r.optionStatus[slot]?.[o.key] !== "INCOMPATIBLE");
+    const box = "mt-1 h-10 w-full rounded-xl bg-white px-2 text-sm font-normal text-ink ring-1 ring-slate-200";
+    return (
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-3">
+          <label className="block text-xs font-semibold text-muted">Panel
+            <select aria-label="Test panel" value={r.panelOptionKey} onChange={(e) => setSim({ ...sim, panel: e.target.value, count: null })} className={box}>
+              {usable("panels").sort((a, b) => String(a.brandKey).localeCompare(String(b.brandKey)) || wp(a) - wp(b)).map((o) => <option key={o.key} value={o.key}>{o.nameEn}</option>)}
+            </select>
+          </label>
+          <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3">
+            <div className="flex-1 text-sm"><b>{r.panelCount} panels</b> · {r.dcKwp} kWp<div className="text-xs text-muted">this package allows {pr.min} to {pr.max}</div></div>
+            <button type="button" aria-label="Fewer panels" disabled={r.panelCount <= pr.min} className="btn h-10 w-10 bg-white p-0 text-xl ring-1 ring-slate-200 disabled:opacity-40" onClick={() => setSim({ ...sim, count: r.panelCount - 1 })}>−</button>
+            <button type="button" aria-label="More panels" disabled={r.panelCount >= pr.max} className="btn h-10 w-10 bg-white p-0 text-xl ring-1 ring-slate-200 disabled:opacity-40" onClick={() => setSim({ ...sim, count: r.panelCount + 1 })}>+</button>
+          </div>
+          <label className="block text-xs font-semibold text-muted">Inverter
+            <select aria-label="Test inverter" value={r.choices.inverter ?? ""} onChange={(e) => setSim({ ...sim, inverter: e.target.value })} className={box}>
+              {usable("inverter").map((o) => <option key={o.key} value={o.key}>{o.nameEn}</option>)}
+            </select>
+          </label>
+          <div className="flex gap-3">
+            <label className="block flex-1 text-xs font-semibold text-muted">Building
+              <select aria-label="Test floors" value={r.floors} onChange={(e) => setSim({ ...sim, floors: Number(e.target.value) })} className={box}>{[0, 1, 2, 3, 4, 5].map((f) => <option key={f} value={f}>{f === 0 ? "Ground" : `G+${f}`}</option>)}</select>
+            </label>
+            <label className="block flex-1 text-xs font-semibold text-muted">Roof
+              <select aria-label="Test roof" value={sim.roof ?? "RCC"} onChange={(e) => setSim({ ...sim, roof: e.target.value as RoofType })} className={box}><option value="RCC">RCC roof</option><option value="TIN_SHED">Tin shed</option></select>
+            </label>
+          </div>
+          {slots.filter((x) => x.active && x.kind === "CHOICE" && usable(x.key).length > 1).sort((a, b) => a.sort - b.sort).map((x) => (
+            <label key={x.key} className="block text-xs font-semibold text-muted">{x.nameEn}
+              <select aria-label={`Test ${x.key}`} value={r.choices[x.key] ?? ""} onChange={(e) => setSim({ ...sim, choices: { ...sim.choices, [x.key]: e.target.value } })} className={box}>
+                {usable(x.key).map((o) => <option key={o.key} value={o.key}>{o.nameEn}</option>)}
+              </select>
+            </label>
+          ))}
+          <button type="button" className="text-xs underline" onClick={() => setSim({ choices: {} })}>Start again from the package</button>
+        </div>
+        <div className="rounded-2xl bg-slate-50 p-4 text-sm">
+          <div className="flex justify-between"><span>{saved.kwTier} kW package</span><b className="num">{inr(r.basePrice)}</b></div>
+          {r.lines.filter((l) => l.amount !== 0).map((l) => (
+            <div key={l.slotKey} className="mt-1 flex justify-between gap-3"><span className="min-w-0">{slotName(l.slotKey)}: <span className="text-muted">{name(l.slotKey, l.optionKey)}{l.slotKey === "panels" ? ` × ${r.panelCount}` : ""}</span></span><b className={`num whitespace-nowrap ${l.amount > 0 ? "text-alert-600" : "text-money-600"}`}>{signed(l.amount)}</b></div>
+          ))}
+          {r.extraPanels.amount !== 0 && <div className="mt-1 flex justify-between"><span>Cable + installation ({r.extraPanels.count > 0 ? "+" : ""}{r.extraPanels.count} panel)</span><b className="num">{signed(r.extraPanels.amount)}</b></div>}
+          <div className="mt-2 flex justify-between border-t border-slate-300 pt-2 text-base"><b>Customer pays</b><b className="num">{inr(r.total)}</b></div>
+          <div className="num text-right text-xs text-muted">{signed(r.total - saved.basePrice)} against the package price</div>
+          <div className="mt-3 space-y-1 text-xs text-ink">
+            {r.structure && <p>🏗 Structure: <b>{design?.name.en ?? r.structure.designKey}</b> — holds up to {r.structure.maxPanels} panels{r.structure.spare > 0 ? `, ${r.structure.spare} place${r.structure.spare > 1 ? "s" : ""} empty` : ""}.{base.structure && r.structure.designKey !== base.structure.designKey ? <b className="text-alert-600"> Changed from the package&apos;s own ({baseDesign?.name.en ?? base.structure.designKey}).</b> : " Same as the package's own."}</p>}
+            {r.inverter && <p>⚡ Inverter: <b>{name("inverter", r.choices.inverter)}</b>{r.choices.inverter !== base.choices.inverter ? <b className="text-alert-600"> — changed from the package&apos;s own.</b> : ""}</p>}
+            {r.warnings.filter((w) => w.severity !== "info").map((w, n) => <p key={n} className="rounded-lg bg-sun-50 px-2 py-1">⚠ {t("en", `warn.${w.code}` as Parameters<typeof t>[1], w.vars)}</p>)}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const sel = (label: string, value: string, list: Opt[], on: (v: string) => void) => (
     <label className="flex min-w-[14rem] flex-1 flex-col text-xs font-semibold text-muted">{label}
       <select value={value} onChange={(e) => on(e.target.value)} className="mt-1 h-10 rounded-xl bg-white px-2 text-sm font-normal text-ink ring-1 ring-slate-200">
@@ -243,7 +330,7 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
       <div className="card space-y-3 p-4">
         <div className="text-sm font-bold text-ink">1. Choose the package you are setting up — like the customer chooses a size</div>
         <div className="flex flex-wrap gap-2">
-          {tiers.map((p) => <button key={p.key} type="button" onClick={() => { setKitKey(p.key); setKitEdit(null); setLim({}); setExtras({}); }} className={`rounded-2xl px-4 py-2 text-left ring-1 ${p.key === saved.key ? "bg-brand-50 ring-2 ring-brand-600" : "bg-white ring-slate-200"}`}>
+          {tiers.map((p) => <button key={p.key} type="button" onClick={() => { setKitKey(p.key); setKitEdit(null); setLim({}); setExtras({}); setFloorsTyped({}); setSim({ choices: {} }); }} className={`rounded-2xl px-4 py-2 text-left ring-1 ${p.key === saved.key ? "bg-brand-50 ring-2 ring-brand-600" : "bg-white ring-slate-200"}`}>
             <div className="text-sm font-bold text-ink">{p.kwTier} kW</div><div className="num text-xs text-muted">{inr(p.basePrice)}</div></button>)}
         </div>
         <div className="flex items-center justify-between text-xs text-muted"><span>2. Answer each question for the <b className="text-ink">{saved.kwTier} kW</b> package</span><span className="num">{i + 1}/{STEPS.length}</span></div>
@@ -312,7 +399,39 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
 
         {step.id === "panels" && priced("panels")}
         {step.id === "inverter" && priced("inverter")}
-        {step.id === "building" && <QuestionPrices key="building" only="building" onMsg={onMsg} onGo={onGo} />}
+        {step.id === "building" && (
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[0, 1, 2, 3, 4, 5].map((f) => {
+                const incl = f <= saved.includedFloors;
+                const r = incl ? null : quote({ floors: f });
+                const mine = floorExtra[saved.key]?.[String(f)];
+                return (
+                  <div key={f} className={`rounded-2xl p-3 ring-1 ${incl ? "bg-brand-50 ring-brand-500/40" : "bg-white ring-slate-200"}`}>
+                    <div className="text-lg font-bold text-ink">{f === 0 ? "G" : `G+${f}`}{f === 5 ? "+" : ""}</div>
+                    {incl ? <div className="mt-2 text-xs font-bold text-money-600">Included in the price</div> : (
+                      <label className="mt-1 block text-xs text-muted">Customer pays extra ₹
+                        <input aria-label={`Extra for G+${f}`} inputMode="numeric" value={floorsTyped[String(f)] ?? String(r ? r.total - base.total : 0)} onChange={(e) => setFloorsTyped({ ...floorsTyped, [String(f)]: e.target.value.replace(/[^0-9]/g, "") })} className="num mt-1 h-10 w-full rounded-xl px-2 text-right text-base text-ink ring-1 ring-slate-200" />
+                        <span className="text-[11px]">{floorsTyped[String(f)] !== undefined ? "not saved yet" : mine !== undefined ? "your amount" : "worked out from the per-floor rates (with the longer cable)"}</span>
+                      </label>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-xs text-muted">Included up to G+{saved.includedFloors} (change it in question 1). G+5 is also used for taller buildings the customer enters. An amount you type covers everything for that height — no separate cable charge is added.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" disabled={busy || !Object.keys(floorsTyped).length} className="btn btn-primary px-5 py-2.5 text-sm disabled:opacity-40" onClick={() => void saveFloors(false)}>Save for {saved.kwTier} kW</button>
+              <button type="button" disabled={busy || !Object.keys(floorsTyped).length} className="btn bg-white px-4 py-2.5 text-sm ring-1 ring-slate-200 disabled:opacity-40" onClick={() => { if (confirm(`Use these building height amounts on all ${tiers.length} packages?`)) void saveFloors(true); }}>Save the same for all packages</button>
+              {floorExtra[saved.key] && <button type="button" disabled={busy} className="text-xs underline" onClick={() => void clearFloors()}>Remove my amounts for {saved.kwTier} kW</button>}
+            </div>
+            <details className="rounded-2xl bg-slate-50 p-3">
+              <summary className="cursor-pointer text-xs font-semibold text-muted">Advanced: roof without stairs, per-floor rates, names</summary>
+              <div className="mt-3"><QuestionPrices key="building" only="building" onMsg={onMsg} onGo={onGo} /></div>
+            </details>
+          </div>
+        )}
+        {step.id === "test" && testRun()}
         {DIRECT.includes(step.id) && direct(step.id)}
 
         <div className="mt-5 flex gap-2">

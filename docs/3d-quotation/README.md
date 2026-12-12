@@ -356,3 +356,12 @@ another watt-peak is counted for the same total watt-peak. Price = package price
 
 The spare places of a Library structure in 3D are counted from the panels the structure holds (not from the modules
 found in the model), so a full structure never shows an empty place.
+
+### Building height amounts and the test run
+
+- Question 5 of the price screen has one card per height (G+2 … G+5). An amount typed there is stored in
+  `settings.engine.floorExtra[packageKey][floors]`; it replaces every per-floor rate for that height and the longer
+  cable for the extra floors is not charged separately. Heights without a typed amount keep the per-floor rates.
+- Question 11 is a **test run**: choose panel, panel count, inverter, height, roof and every answer like a customer and
+  see the price line by line, which structure and inverter the system picked, and any message the customer would get.
+  Nothing is saved there.
