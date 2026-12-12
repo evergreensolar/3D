@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { clientMeta } from "@/lib/request";
+import { overLimit } from "@/lib/ratelimit";
 import { submitQuote, forQuote, keepStaffFields, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
 import { hasQuoteSession, sendQuoteOtp, startQuoteSession, verifyAccessCode, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
@@ -10,6 +11,8 @@ import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
 import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
 
 export const runtime = "nodejs";
+/** Most selections one preview request may ask for. */
+const PREVIEW_BATCH = 120;
 type Ctx = { params: Promise<{ token: string; action: string }> };
 
 export async function POST(req: Request, ctx: Ctx) {
@@ -19,7 +22,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (!q) return fail(404, "This link is not valid or has expired.");
   const meta = clientMeta(req);
   try {
-    const body = await readJson(req, 32 * 1024);
+    const body = await readJson(req, action === "preview" ? 256 * 1024 : 32 * 1024);
     if (action === "otp") {
       const b = z.object({ mobile: z.string().max(20), channel: z.enum(["SMS", "WHATSAPP"]).default("SMS") }).parse(body);
       const r = await sendQuoteOtp(q, b.mobile, b.channel, meta);
@@ -44,6 +47,23 @@ export async function POST(req: Request, ctx: Ctx) {
         const b = z.object({ selection: z.unknown() }).parse(body);
         const cur = q.currentVersionId ? await db.quote3DVersion.findUnique({ where: { id: q.currentVersionId } }) : null;
         return json(priceOnServer(forQuote(await loadCatalog(), q), keepStaffFields(b.selection, cur?.selection), cur && cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null));
+      }
+      // What-if prices for the configurator (option differences, gifts, kits): the customer's browser has no rates
+      // and no engine — it sends the selections it wants to show and gets the results. Limited per link and address.
+      case "preview": {
+        const b = z.object({ items: z.array(z.object({ s: z.unknown(), d: z.boolean().default(false) })).min(1).max(PREVIEW_BATCH) }).parse(body);
+        const ip = clientMeta(req).ip ?? "unknown";
+        const n = b.items.length;
+        if (overLimit(`pv:t:${q.id}`, 8000, 600_000, n) || overLimit(`pv:i:${ip}`, 16_000, 600_000, n) || overLimit(`pv:d:${q.id}`, 60_000, 86_400_000, n)) {
+          return fail(429, "Too many requests. Please wait a minute.", "RATE");
+        }
+        const cur = q.currentVersionId ? await db.quote3DVersion.findUnique({ where: { id: q.currentVersionId } }) : null;
+        const disc = cur && cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null;
+        const full = forQuote(await loadCatalog(), q);
+        const results = b.items.map((it) => {
+          try { return priceOnServer(full, keepStaffFields(it.s, cur?.selection), it.d ? disc : null).result; } catch { return null; }
+        });
+        return json({ results });
       }
       case "save": {
         const b = z.object({ selection: z.unknown() }).parse(body);

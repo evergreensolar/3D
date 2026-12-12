@@ -5,10 +5,16 @@
 // rise, or the sheet-roof mount) → single / double tier → nuts & bolts → lightning arrester → LA extender → earthing.
 // The answers are kept in the selection (answers.rq_<step>) so a saved quote reopens where it was.
 import { useEffect, useRef, useState } from "react";
-import { findOption, inr, inrSigned, price, toBengaliDigits, type PriceResult, type Selection } from "../engine";
+import { findOption, inr, inrSigned, toBengaliDigits, type PriceResult, type Selection } from "../engine";
 import { mft, t, tx, type Lang } from "../i18n";
 import { SlotSheet } from "./SlotSheet";
 import type { ClientCatalog } from "./types";
+import { usePricer, type Pricer } from "./pricer";
+
+/** Total of a selection minus the current total; NaN while the price is on its way, 0 when it cannot be priced. */
+const diffOf = (pricer: Pricer, s: Selection, total: number) => { const r = pricer.run(s); return r === undefined ? NaN : r ? r.total - total : 0; };
+/** inrSigned that shows "…" for a price on its way. */
+const signed = (v: number, bd: boolean) => (Number.isNaN(v) ? "…" : inrSigned(v, { bengaliDigits: bd }));
 import { optionKey, questionKey } from "../voice/scripts";
 import { useVoice } from "./voice";
 
@@ -64,6 +70,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
   /** The list of the other components, shown once the questions are answered. */
   others: React.ReactNode;
 }) {
+  const pricer = usePricer(data.catalog);
   const steps = requiredSteps(data, result);
   const firstOpen = steps.find((s) => !isAnswered(selection, s.slot))?.slot ?? null;
   const active = readOnly ? null : (open && steps.some((s) => s.slot === open) ? open : firstOpen);
@@ -123,18 +130,21 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
   const amountOf = (step: string) => {
     if (step === "la") return laLine - (la?.amount ?? 0);
     if (step === "building") { // building work + the longer cable, against the floors in the base price
-      try { return result.total - price(data.catalog, { ...selection, floors: null }).total; } catch { return 0; }
+      const d = diffOf(pricer, { ...selection, floors: null }, result.total);
+      return d === 0 ? 0 : -d;
     }
     if (step === "la_ext") return la?.amount ?? 0;
     if (step === "roof") return 0;
     if (step === "tier") { // against the band's default design
       const st = result.structure; if (!st) return 0;
-      try { const b = price(data.catalog, { ...selection, structureTiers: null }).structure; return b ? st.cost - b.cost : 0; } catch { return 0; }
+      const r = pricer.run({ ...selection, structureTiers: null });
+      if (r === undefined) return NaN;
+      const b = r?.structure; return b ? st.cost - b.cost : 0;
     }
     return result.lines.find((l) => l.slotKey === step)?.amount ?? 0;
   };
   const Amt = ({ v }: { v: number }) => (
-    <span className={`num shrink-0 text-xs font-bold ${v > 0 ? "text-ink" : v < 0 ? "text-money-600" : "text-muted"}`}>{v === 0 ? t(lang, "comp.included") : inrSigned(v, { bengaliDigits: bd })}</span>
+    <span className={`num shrink-0 text-xs font-bold ${v > 0 ? "text-ink" : v < 0 ? "text-money-600" : "text-muted"}`}>{v === 0 ? t(lang, "comp.included") : signed(v, bd)}</span>
   );
 
   return (
@@ -321,19 +331,20 @@ function TierQuestion({ result, selection, lang, bd, onChange }: { result: Price
 /** Sheet roofs only: a GI walkway along the rows lets a person walk over the shed to clean the panels;
  *  without it nobody can step on the sheet. The price comes from the walkway slot's own option. */
 function WalkwayQuestion({ data, result, selection, lang, bd, onChange }: { data: ClientCatalog; result: PriceResult; selection: Selection; lang: Lang; bd: boolean; onChange: (s: Selection) => void }) {
+  const pricer = usePricer(data.catalog);
   const opts = data.catalog.options.filter((o) => o.slotKey === "walkway" && result.optionStatus.walkway?.[o.key] !== "HIDDEN" && result.optionStatus.walkway?.[o.key] !== "INCOMPATIBLE");
   const yes = opts.find((o) => o.key !== "none");
   const no = opts.find((o) => o.key === "none");
   if (!yes || !no) return null;
   const cur = result.choices.walkway;
   const set = (key: string, v: "YES" | "NO") => onChange({ ...selection, choices: { ...selection.choices, walkway: key }, answers: { ...(selection.answers ?? {}), walkway: v } });
-  const delta = (key: string) => { try { return price(data.catalog, { ...selection, choices: { ...selection.choices, walkway: key } }).total - result.total; } catch { return 0; } };
+  const delta = (key: string) => diffOf(pricer, { ...selection, choices: { ...selection.choices, walkway: key } }, result.total);
   return (
     <div className="space-y-2">
       <Choice on={cur === yes.key} onClick={() => set(yes.key, "YES")} title={t(lang, "walk.yes")} sub={t(lang, "walk.yesSub")}
-        right={cur === yes.key ? "✓" : inrSigned(delta(yes.key), { bengaliDigits: bd })} icon={<WalkIcon walk />} />
+        right={cur === yes.key ? "✓" : signed(delta(yes.key), bd)} icon={<WalkIcon walk />} />
       <Choice on={cur !== yes.key} onClick={() => set(no.key, "NO")} title={t(lang, "walk.no")} sub={t(lang, "walk.noSub")}
-        right={cur !== yes.key ? "✓" : inrSigned(delta(no.key), { bengaliDigits: bd })} icon={<WalkIcon walk={false} />} />
+        right={cur !== yes.key ? "✓" : signed(delta(no.key), bd)} icon={<WalkIcon walk={false} />} />
     </div>
   );
 }
@@ -394,8 +405,9 @@ const floorName = (n: number, lang: Lang, bd: boolean) => (n === 0 ? t(lang, "co
 function FloorsQuestion({ data, result, selection, lang, bd, onChange }: { data: ClientCatalog; result: PriceResult; selection: Selection; lang: Lang; bd: boolean; onChange: (s: Selection) => void }) {
   const cur = result.floors;
   const choices = [0, 1, 2, 3, 4, ...(cur > 4 ? [cur] : [])];
-  const delta = (n: number) => { try { return price(data.catalog, { ...selection, floors: n }).total - result.total; } catch { return 0; } };
-  const base = price(data.catalog, { ...selection, floors: null }).floors; // floors in the base price (G+1)
+  const pricer = usePricer(data.catalog);
+  const delta = (n: number) => diffOf(pricer, { ...selection, floors: n }, result.total);
+  const base = pricer.run({ ...selection, floors: null })?.floors; // floors in the base price (G+1)
   const included = (n: number) => n === base;
   return (
     <div className="mb-4">
@@ -408,7 +420,7 @@ function FloorsQuestion({ data, result, selection, lang, bd, onChange }: { data:
               className={`rounded-2xl p-3 text-center ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>
               <span className="block text-lg font-extrabold text-ink">{n === 0 ? "G" : `G+${bd ? toBengaliDigits(String(n)) : n}`}</span>
               <span className={`num mt-0.5 block text-[11px] font-semibold ${on ? "text-brand-600" : d > 0 ? "text-ink" : d < 0 ? "text-money-600" : "text-muted"}`}>
-                {on ? (included(n) ? t(lang, "comp.included") : "✓") : d === 0 ? t(lang, "comp.included") : inrSigned(d, { bengaliDigits: bd })}
+                {on ? (included(n) ? t(lang, "comp.included") : "✓") : d === 0 ? t(lang, "comp.included") : signed(d, bd)}
               </span>
             </button>
           );
@@ -419,7 +431,7 @@ function FloorsQuestion({ data, result, selection, lang, bd, onChange }: { data:
           <span className="mt-0.5 block text-[11px] font-semibold text-muted">{t(lang, "fq.more")}</span>
         </button>
       </div>
-      <p className="mt-2 text-xs text-muted">{t(lang, "fq.note", { amt: inr(Math.max(0, delta(3) - delta(2)), { bengaliDigits: bd }), m: t(lang, "comp.cableM", { m: mft(result.cableM, lang) }) }, { bengaliDigits: bd })}</p>
+      <p className="mt-2 text-xs text-muted">{t(lang, "fq.note", { amt: (() => { const v = delta(3) - delta(2); return Number.isNaN(v) ? "…" : inr(Math.max(0, v), { bengaliDigits: bd }); })(), m: t(lang, "comp.cableM", { m: mft(result.cableM, lang) }) }, { bengaliDigits: bd })}</p>
       <p className="mt-3 text-[13px] font-semibold text-ink">{t(lang, "fq.access")}</p>
     </div>
   );

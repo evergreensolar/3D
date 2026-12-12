@@ -51,7 +51,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
         initial={initialPriced(full, q, v)}
         baseline={await baselineResult(q.id)}
         startWithCapacity={v.versionNo === 1 && q.status !== "FINALIZED"}
-        api={{ price: `/api/q/${token}/price`, save: `/api/q/${token}/save`, finalize: `/api/q/${token}/finalize`, pdf: `/api/q/${token}/pdf` }}
+        api={{ price: `/api/q/${token}/price`, preview: `/api/q/${token}/preview`, save: `/api/q/${token}/save`, finalize: `/api/q/${token}/finalize`, pdf: `/api/q/${token}/pdf` }}
       />
     </>
   );

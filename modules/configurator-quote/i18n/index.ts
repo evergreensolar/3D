@@ -122,6 +122,7 @@ const S = {
   "rq.title": { en: "Answer {n} questions to build your quote", bn: "কোটেশন তৈরি করতে {n}টি প্রশ্নের উত্তর দিন" },
   "rq.building": { en: "How tall is your building?", bn: "আপনার বাড়ি কত তলা?" },
   "fq.more": { en: "Taller", bn: "আরও উঁচু" },
+  "legal.note": { en: "This quotation, its design and its prices are confidential and for you only. Copying or reusing them is not allowed.", bn: "এই কোটেশন, এর ডিজাইন ও দাম গোপনীয় — শুধু আপনার জন্য। কপি বা অন্য কোথাও ব্যবহার করা যাবে না।" },
   "fq.note": { en: "Up to G+1 is in the base price; each floor above adds about {amt} (lifting, conduit, labour, longer cable). {m}", bn: "G+1 পর্যন্ত দামের মধ্যে; তার উপরে প্রতি তলায় প্রায় {amt} বাড়ে (তোলা, কন্ডুইট, মজুরি, লম্বা তার)। {m}" },
   "fq.access": { en: "How do we get onto the roof?", bn: "ছাদে কীভাবে ওঠা যায়?" },
   "rq.hardware": { en: "Our price includes GI nuts & bolts — upgrade to stainless steel (SS)?", bn: "আমাদের দামে জিআই নাট-বোল্ট ধরা আছে — স্টেইনলেস স্টিলে (এসএস) আপগ্রেড করবেন?" },

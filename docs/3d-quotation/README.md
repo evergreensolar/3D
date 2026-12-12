@@ -247,6 +247,33 @@ falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compre
 - zod validation on every endpoint; request bodies are size-capped; CSV export neutralises formulas.
 - Finalize uses a guarded status update, so a double submit or a save racing a finalize cannot reopen the quote.
 
+### Protecting the price list and the design (customer pages)
+
+- **No rates in the customer's browser.** `clientCatalog(full, "customer")` sends no option price terms, no package
+  prices or per-panel rates (0), no `extraByPkg`, and only the settings the page needs (`CUSTOMER_SETTINGS`): floor
+  amounts, panel limits, gift thresholds, the LA extender price and the package rules stay on the server. Structure
+  band prices stay (the structure sheet shows them anyway). Kits are sent cheapest first, as the page lists them.
+- **Every what-if price comes from the server.** The configurator asks a pricer (`ui/pricer.tsx`): on staff pages it
+  is the engine in the browser on the full catalogue (unchanged); on the customer page it batches the selections it
+  wants to show (option differences, gifts, kits, floors, inverter brands, the instant price) and posts them to
+  `POST /api/q/[token]/preview` `{ items: [{ s, d }] }` → `{ results }` (max 120 a request, priced exactly like
+  `price`). A figure on its way shows "…" for a moment. Checked: 3,666 selections, server and engine identical.
+- **Rate limits** (`lib/ratelimit.ts`, in memory): previews 8,000 per quotation and 16,000 per address per 10 minutes,
+  60,000 per quotation per day; middleware per address per minute: `/api/q` 300, self-quote 20, `/q` `/p` `/quote`
+  pages 60; 3D model files 120. Over the limit → 429 (the page waits 30 s and asks again).
+- **AI crawlers and AI assistants' fetchers are refused** (middleware, 403: GPTBot, ChatGPT-User, ClaudeBot,
+  Claude-User, PerplexityBot, Google-Extended, CCBot, Bytespider, meta-externalagent …) and `robots.txt` disallows
+  them everywhere. Script clients (curl, python-requests …) and empty user agents are refused on the customer pages
+  and APIs. WhatsApp / Facebook / Telegram link previews and browsers are not affected.
+- Customer pages and their APIs: `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` (cannot be put inside
+  another site) and `X-Robots-Tag: noindex, …, noai, noimageai`.
+- Structure 3D models (`/api/cq/structure-model`) only for a signed-in team member or a browser with a verified
+  quotation session (`hasAnyQuoteSession`); not cached by shared caches.
+- A faint "© Evergreen Solar · quotation code" mark on the 3D view and a © / confidentiality line under the questions.
+- Not done on purpose: blocking right-click, screenshots or developer tools (they do not stop anyone and annoy
+  customers). The engine's code still ships in the page (staff and customers share it); without the rates it
+  cannot price anything.
+
 ## Channel partners (CP)
 
 A channel partner is a sales user marked **Channel partner (CP)** (Team → role, or `role: "CHANNEL_PARTNER"` from PVERP).

@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import { canEditPrices, getSettings } from "@/modules/configurator-quote/server/settings";
 import { fail, handleError, json, requireModuleUser } from "@/modules/configurator-quote/server/http";
+import { ipOf, overLimit } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 
@@ -22,6 +23,7 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const p = q.safeParse({ name: sp.get("name") });
   if (!p.success) return fail(400, "Unknown model");
+  if (overLimit(`scm:${ipOf(req)}`, 120, 60_000)) return fail(429, "Too many requests");
   const r = await entry(p.data.name);
   const f = r?.active ? (r.data as { key?: string; name?: string; size?: number; uploadedAt?: string; turn?: number; use?: boolean }) : null;
   // ?info=1: whether a model is uploaded, its file name, size and date (for the admin page)
@@ -83,6 +85,7 @@ export async function DELETE(req: Request) {
   if (u instanceof Response) return u;
   const p = q.safeParse(Object.fromEntries(new URL(req.url).searchParams));
   if (!p.success) return fail(400, "Unknown model");
+  if (overLimit(`scm:${ipOf(req)}`, 120, 60_000)) return fail(429, "Too many requests");
   const r = await entry(p.data.name);
   if (r) {
     await db.configuratorRule.delete({ where: { id: r.id } });

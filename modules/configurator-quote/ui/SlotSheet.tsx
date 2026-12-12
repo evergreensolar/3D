@@ -2,9 +2,10 @@
 // Detail sheet for one component: what's included, the options with their price difference and status,
 // "How is this price calculated?", warranty / badges, and slot-specific controls (panel count, floors, inverter mode).
 import { useMemo, useState } from "react";
-import { price, inr, inrSigned, findOption, toBengaliDigits, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
+import { inr, inrSigned, findOption, toBengaliDigits, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
 import { mft, t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
+import { usePricer } from "./pricer";
 
 const STATUS_CHIP: Partial<Record<OptionStatus, { key: "comp.recommended" | "comp.notNeeded" | "comp.incompatible"; cls: string }>> = {
   RECOMMENDED: { key: "comp.recommended", cls: "bg-money-50 text-money-600 ring-money-500/20" },
@@ -23,6 +24,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   spaceText?: string | null;
 }) {
   const cat = data.catalog;
+  const pricer = usePricer(cat);
   const slot = cat.slots.find((s) => s.key === slotKey);
   const [how, setHow] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -46,16 +48,19 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   // After the customer set the panel count by hand the quote may have moved to another package: a new panel (or
   // "auto") then counts for the size they are on now, not the size first typed, so the price stays on that package.
   const keepSize = (): Partial<Selection> => (!result.panelCountAuto && !selection.packageKey ? { requestedKw: result.kwTier } : {});
-  // Price difference of each shown option against the current total (runs the same pure engine).
+  // Price difference of each shown option against the current total (the same engine; on the server for customers).
+  // NaN = the price is on its way.
   const deltas = useMemo(() => {
     const out: Record<string, number> = {};
     for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
       const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null, ...keepSize() } : {}) };
-      try { out[o.key] = price(cat, s).total - result.total; } catch { /* option not priceable */ }
+      const r = pricer.run(s);
+      if (r === undefined) out[o.key] = NaN;
+      else if (r) out[o.key] = r.total - result.total; // null: option not priceable
     }
     return out;
-  }, [visible, selection, result.total, result.kwTier, result.panelCountAuto, cat, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, selection, result.total, result.kwTier, result.panelCountAuto, pricer, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
@@ -178,7 +183,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
                           {st === "INCOMPATIBLE" && o.rules?.incompatibleReason && <p className="mt-1 text-xs text-alert-600">{tx(lang, o.rules.incompatibleReason)}</p>}
                         </div>
                         <span className={`num shrink-0 text-sm font-bold ${sel ? "text-brand-600" : d < 0 ? "text-money-600" : d > 0 ? "text-ink" : "text-muted"}`}>
-                          {sel ? "✓" : d === 0 ? "±₹0" : inrSigned(d, { bengaliDigits: bd })}
+                          {sel ? "✓" : Number.isNaN(d) ? "…" : d === 0 ? "±₹0" : inrSigned(d, { bengaliDigits: bd })}
                         </span>
                       </div>
                       {!sel && d < 0 && <div className="mt-1 pl-6 text-xs font-semibold text-money-600">{t(lang, "comp.save", { amt: inr(-d, { bengaliDigits: bd }) })}</div>}
@@ -338,13 +343,12 @@ function StructureBox({ result, selection, data, lang, bd, locked, onChange }: {
 /** Under the panel stepper: warns when the next panel moves the structure to a bigger design, with the cost. */
 function PanelStructureHint({ result, selection, data, lang, bd }: { result: PriceResult; selection: Selection; data: ClientCatalog; lang: Lang; bd: boolean }) {
   const st = result.structure;
+  const pricer = usePricer(data.catalog);
   const next = useMemo(() => {
     if (!st || st.spare > 0 || !st.nextBandFrom || result.panelCount >= data.catalog.settings.maxPanels) return null;
-    try {
-      const r = price(data.catalog, { ...selection, panelCount: result.panelCount + 1 });
-      return r.structure && r.structure.designKey !== st.designKey ? r.structure : null;
-    } catch { return null; }
-  }, [st, result.panelCount, selection, data.catalog]);
+    const r = pricer.run({ ...selection, panelCount: result.panelCount + 1 });
+    return r?.structure && r.structure.designKey !== st.designKey ? r.structure : null;
+  }, [st, result.panelCount, selection, data.catalog, pricer]);
   if (!st || !next) return null;
   return (
     <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600 ring-1 ring-sun-100">
@@ -358,6 +362,7 @@ function PanelStructureHint({ result, selection, data, lang, bd }: { result: Pri
 /** One card per brand (inverter family); the engine sizes the inverter inside the brand. */
 function InverterBrands({ data, selection, result, lang, bd, onChange }: { data: ClientCatalog; selection: Selection; result: PriceResult; lang: Lang; bd: boolean; onChange: (s: Selection) => void }) {
   const cat = data.catalog;
+  const pricer = usePricer(cat);
   const st = result.optionStatus.inverter ?? {};
   const cur = findOption(cat, "inverter", result.choices.inverter);
   const fams = useMemo(() => {
@@ -369,11 +374,11 @@ function InverterBrands({ data, selection, result, lang, bd, onChange }: { data:
     }
     return [...m.entries()].map(([f, rep]) => {
       const s: Selection = { ...selection, inverterMode: "AUTO", choices: { ...selection.choices, inverter: rep.key } };
-      let r: PriceResult | null = null;
-      try { r = price(cat, s); } catch { r = null; }
-      return { family: f, rep, picked: r ? findOption(cat, "inverter", r.choices.inverter) : undefined, delta: r ? r.total - result.total : 0 };
-    }).filter((x) => x.picked && String(x.picked.spec.family) === x.family);
-  }, [cat, selection, result.total, st]);
+      const r = pricer.run(s);
+      // undefined: the price is on its way (the brand is shown with "…" for a moment)
+      return { family: f, rep, pending: r === undefined, picked: r ? findOption(cat, "inverter", r.choices.inverter) : undefined, delta: r ? r.total - result.total : 0 };
+    }).filter((x) => x.pending || (x.picked && String(x.picked.spec.family) === x.family));
+  }, [cat, selection, result.total, st, pricer]);
   const brandName = (k?: string | null) => data.brands.find((b) => b.key === k)?.name;
   return (
     <section>
@@ -389,9 +394,9 @@ function InverterBrands({ data, selection, result, lang, bd, onChange }: { data:
                 <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2 ${on ? "bg-brand-600 ring-brand-600" : "ring-slate-300"}`}>{on && <i className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold text-ink">{name}{f.family === "hybrid" ? "" : ""}</span>
-                  <span className="block text-xs text-muted">{t(lang, "inv.sized", { kw: Number(f.picked!.spec.acKw) }, { bengaliDigits: bd })}{f.rep.benefit ? ` · ${tx(lang, f.rep.benefit)}` : ""}</span>
+                  <span className="block text-xs text-muted">{f.picked ? t(lang, "inv.sized", { kw: Number(f.picked.spec.acKw) }, { bengaliDigits: bd }) : "…"}{f.rep.benefit ? ` · ${tx(lang, f.rep.benefit)}` : ""}</span>
                 </span>
-                <span className={`num shrink-0 text-sm font-bold ${on ? "text-brand-600" : f.delta < 0 ? "text-money-600" : "text-ink"}`}>{on ? "✓" : f.delta === 0 ? "±₹0" : inrSigned(f.delta, { bengaliDigits: bd })}</span>
+                <span className={`num shrink-0 text-sm font-bold ${on ? "text-brand-600" : f.delta < 0 ? "text-money-600" : "text-ink"}`}>{on ? "✓" : f.pending ? "…" : f.delta === 0 ? "±₹0" : inrSigned(f.delta, { bengaliDigits: bd })}</span>
               </button>
             </li>
           );

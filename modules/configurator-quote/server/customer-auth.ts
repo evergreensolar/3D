@@ -139,6 +139,16 @@ export async function startQuoteSession(q: Pick<Quote3D, "id" | "customerMobile"
   });
 }
 
+/** True when this browser holds a verified session for any quote (for files every quote shares, e.g. 3D models). */
+export async function hasAnyQuoteSession() {
+  for (const c of (await cookies()).getAll()) {
+    if (!c.name.startsWith("evg_q_")) continue;
+    const v = await verifyJwt<Claims>(c.value);
+    if (v?.typ === "quote" && `evg_q_${v.qid}` === c.name) return true;
+  }
+  return false;
+}
+
 /** True when this browser verified the quote's current mobile number. Changing the number ends old sessions. */
 export async function hasQuoteSession(q: Pick<Quote3D, "id" | "customerMobile">) {
   const c = await verifyJwt<Claims>((await cookies()).get(quoteCookieName(q.id))?.value);

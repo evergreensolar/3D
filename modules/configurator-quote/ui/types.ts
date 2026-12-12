@@ -39,6 +39,8 @@ export interface ConfiguratorApi {
   share?: string;
   /** POST { selection, discount? } → ServerPriced (no save). */
   price: string;
+  /** Customer page: POST { items: [{ s: selection, d: with the quote's discount }] } → { results } (what-if prices). */
+  preview?: string;
   /** POST { selection, discount?, note? } → { versionNo, priced } */
   save: string;
   /** POST → { versionNo } */

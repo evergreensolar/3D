@@ -5,7 +5,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  price, parseCapacity, inr, inrSigned, num, findOption, financeFor, diffResults, recommend, applyPreset, toBengaliDigits,
+  parseCapacity, inr, inrSigned, num, findOption, financeFor, diffResults, recommend, applyPreset, toBengaliDigits,
   type PriceResult, type Selection, type FinanceView, type Text2,
 } from "../engine";
 import type { Answers } from "../engine/recommend";
@@ -24,6 +24,7 @@ import { useRouter } from "next/navigation";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
 import { VoiceProvider, VoiceToggle, useVoice } from "./voice";
 import { upsells } from "../voice/upsell";
+import { PricerProvider, usePricer } from "./pricer";
 
 const HouseScene = dynamic(() => import("../scene/HouseScene"), {
   ssr: false,
@@ -64,7 +65,12 @@ export interface ConfiguratorProps {
 }
 
 export function Configurator(p: ConfiguratorProps) {
-  return <VoiceProvider staff={p.mode === "sales"} overrides={p.data.voice}><ConfiguratorMain {...p} /></VoiceProvider>;
+  // customers: every price comes from the server (their page has no rates); staff: the engine runs here
+  return (
+    <PricerProvider cat={p.data.catalog} previewUrl={p.mode === "customer" ? p.api.preview : undefined}>
+      <VoiceProvider staff={p.mode === "sales"} overrides={p.data.voice}><ConfiguratorMain {...p} /></VoiceProvider>
+    </PricerProvider>
+  );
 }
 
 function ConfiguratorMain(p: ConfiguratorProps) {
@@ -112,10 +118,15 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const switchLang = () => { const l = lang === "bn" ? "en" : "bn"; setLang(l); try { localStorage.setItem("cq-lang", l); } catch {} };
   const toggleLite = () => { setLite((v) => { try { localStorage.setItem("cq-lite", v ? "0" : "1"); } catch {} return !v; }); };
 
-  // ---- instant (optimistic) price from the shared engine
+  // ---- instant (optimistic) price from the shared engine (staff: in the browser; customers: a quick server preview,
+  // the last figure stays until it arrives)
+  const pricer = usePricer(cat);
+  const lastLocal = useRef<PriceResult>(p.initial.result);
   const local = useMemo<PriceResult>(() => {
-    try { return price(cat, selection, { discount }); } catch { return server.result; }
-  }, [cat, selection, discount, server.result]);
+    const r = pricer.run(selection, { discount });
+    if (r) { lastLocal.current = r; return r; }
+    return r === undefined ? lastLocal.current : server.result;
+  }, [pricer, selection, discount, server.result]);
   const finance = useMemo<FinanceView>(() => financeFor(local, cat.settings, { panelIsDcr: !!findOption(cat, "panels", local.panelOptionKey)?.spec.dcr }), [local, cat]);
   // What is displayed: the local figure while typing; the server figure when it disagrees (authority).
   const shown = server && JSON.stringify(server.selection) === JSON.stringify(selection) ? server.result : local;
@@ -320,9 +331,12 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     setFocus(slot);
   };
 
+  // copyright and confidentiality line under the questions
+  const legal = <p className="px-4 pb-4 pt-2 text-center text-[10px] leading-snug text-muted">© {new Date().getFullYear()} Evergreen Solar · {t(lang, "legal.note")}</p>;
+
   // ---- voice guide on the review: the upgrades still open, then what to do
-  const ups = useMemo(() => (step === "review" && !readOnly ? upsells(cat, selection, shown, (k) => data.brands.find((b) => b.key === k)?.name) : []),
-    [step, readOnly, cat, selection, shown, data.brands]);
+  const ups = useMemo(() => (step === "review" && !readOnly ? upsells(cat, selection, shown, (k) => data.brands.find((b) => b.key === k)?.name, pricer.run) : []),
+    [step, readOnly, cat, selection, shown, data.brands, pricer]);
   useEffect(() => {
     if (step !== "review" || readOnly) return;
     voice.play(ups.length ? ["u.intro", ...ups.slice(0, 3).map((u) => `u.${u.slot}`), "review"] : ["review"]);
@@ -408,7 +422,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   // price; inside a kit its locked items (panels, inverter, ACDB/DCDB …) cannot be changed. Prices here are the
   // browser's preview from the same engine; the server re-prices every save.
   const kits = cat.packages.filter((x) => x.type === "FIXED_KIT").sort((a, b) => a.basePrice - b.basePrice);
-  const kitTotal = (key: string | null) => { try { return price(cat, { ...selection, packageKey: key, panelCount: key ? null : selection.panelCount }).tax[cat.settings.taxDisplay === "EXCLUSIVE" ? "exclusive" : "inclusive"]; } catch { return null; } };
+  const kitTotal = (key: string | null) => pricer.run({ ...selection, packageKey: key, panelCount: key ? null : selection.panelCount })?.tax[cat.settings.taxDisplay === "EXCLUSIVE" ? "exclusive" : "inclusive"] ?? null;
   const curKit = selection.packageKey && kits.some((k) => k.key === selection.packageKey) ? selection.packageKey : null;
   const kitPicker = kits.length > 0 && (!readOnly || curKit) && (
     <div className="px-4 pb-2" role="radiogroup" aria-label={t(lang, "kit.title")}>
@@ -662,10 +676,12 @@ function ConfiguratorMain(p: ConfiguratorProps) {
                 cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, sheetRoof && layout.walkways.length ? "scene.cleaner" : "scene.person")} heightLabel={heightLabel} tour={tour}
                 laLabel={shown.la?.metres ? t(lang, "scene.laExt", { m: mft(shown.la.metres, lang) }, { bengaliDigits: bd }) : undefined} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
               {focus && <button type="button" onClick={() => setFocus(null)} className="btn absolute left-3 top-3 bg-white/90 px-3 py-1.5 text-xs text-ink shadow">← {t(lang, "comp.back")}</button>}
+              {/* faint mark: whose design this is and which quotation (stays on any screenshot) */}
+              <div aria-hidden className="pointer-events-none absolute bottom-1.5 right-2 select-none text-[10px] font-semibold tracking-wide text-ink/25">© Evergreen Solar · {p.quote.code}</div>
             </div>
           )}
           {toast && <div role="status" className="tip-in pointer-events-none absolute left-1/2 top-24 z-30 max-w-[90%] -translate-x-1/2 rounded-2xl bg-ink px-4 py-2.5 text-center text-sm font-semibold text-white shadow-lg">{toast}</div>}
-          <div className="pt-3 lg:hidden">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
+          <div className="pt-3 lg:hidden">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}{legal}</div>
           <div className="sticky bottom-0 z-20 lg:hidden">{priceBar}</div>
         </div>
         <aside className="hidden min-h-0 flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
@@ -679,6 +695,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="pt-3">{flow}</div>
               {mode === "sales" && <div className="p-4"><Coach data={data} result={shown} focus={focus} lang={lang} reasons={reasons} />{cpCard}</div>}
+              {legal}
             </div>
           )}
           <div className="shrink-0">{priceBar}</div>

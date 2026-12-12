@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { findOption, inr, inrSigned, price, type Catalog, type OfferStatus, type PriceResult, type Selection } from "../engine";
 import { t, tx, type Lang } from "../i18n";
+import { usePricer, type Pricer } from "./pricer";
 
 export interface Upgrade { changes: { slotKey: string; optionKey: string }[]; morePanels: number; selection: Selection; delta: number }
 
@@ -13,13 +14,21 @@ export interface Upgrade { changes: { slotKey: string; optionKey: string }[]; mo
 const NO_PUSH = new Set(["structure", "building", "walkway"]);
 
 /** The cheapest one-step upgrades (on top of the gift's required options) that unlock the offer. */
-export function upgradesFor(cat: Catalog, sel: Selection, cur: PriceResult, offer: OfferStatus, discount: { amount: number; reason: string } | null, max = 2): Upgrade[] {
+export function upgradesFor(cat: Catalog, sel: Selection, cur: PriceResult, offer: OfferStatus, discount: { amount: number; reason: string } | null, max = 2, run?: Pricer["run"]): Upgrade[] {
   if (offer.unlocked) return [];
-  const priceOf = (s: Selection) => { try { return price(cat, s, { discount }); } catch { return null; } };
+  // prices from the pricer (the server, on the customer's page); none shown until every one has arrived
+  let waiting = false;
+  const priceOf = (s: Selection) => {
+    if (!run) { try { return price(cat, s, { discount }); } catch { return null; } }
+    const r = run(s, { discount });
+    if (r === undefined) waiting = true;
+    return r ?? null;
+  };
   const req = offer.missing;
   const base: Selection = req.length ? { ...sel, choices: { ...sel.choices, ...Object.fromEntries(req.map((r) => [r.slotKey, r.optionKey])) } } : sel;
   const got = (r: PriceResult | null) => !!r && !!r.offers.find((o) => o.key === offer.key)?.unlocked;
   const r0 = req.length ? priceOf(base) : null;
+  if (waiting) return [];
   if (r0 && got(r0)) return [{ changes: req, morePanels: 0, selection: base, delta: r0.total - cur.total }];
 
   const out: Upgrade[] = [];
@@ -48,6 +57,7 @@ export function upgradesFor(cat: Catalog, sel: Selection, cur: PriceResult, offe
       if (got(r)) { out.push({ changes: req, morePanels: n, selection: s, delta: r!.total - cur.total }); break; }
     }
   }
+  if (waiting) return [];
   return out.filter((u) => u.delta > 0).sort((a, b) => a.delta - b.delta).slice(0, max);
 }
 
@@ -121,7 +131,8 @@ export function OfferPopup({ cat, offers, selection, result, discount, lang, bd,
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   const o = offers[i];
-  const ups = useMemo(() => (o && canChange ? upgradesFor(cat, selection, result, o, discount) : []), [cat, selection, result, o, discount, canChange]);
+  const pricer = usePricer(cat);
+  const ups = useMemo(() => (o && canChange ? upgradesFor(cat, selection, result, o, discount, 2, pricer.run) : []), [cat, selection, result, o, discount, canChange, pricer]);
   if (!o) return null;
   const last = i === offers.length - 1;
   const missingNames = o.missing.map((m) => tx(lang, findOption(cat, m.slotKey, m.optionKey)?.name)).join(", ");

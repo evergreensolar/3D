@@ -23,6 +23,15 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(self \"https://meet.jit.si\" \"https://8x8.vc\"), microphone=(self \"https://meet.jit.si\" \"https://8x8.vc\"), display-capture=(self \"https://meet.jit.si\" \"https://8x8.vc\"), geolocation=()" },
         ],
       },
+      // Customer quotation pages: not inside other sites' frames, not indexed, not used for AI training.
+      ...["/q/:path*", "/quote", "/api/q/:path*"].map((source) => ({
+        source,
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai" },
+        ],
+      })),
     ];
   },
 };

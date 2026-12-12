@@ -8,7 +8,25 @@ import { loadCatalog, type FullCatalog } from "./catalog";
 import { isModuleEnabledFor } from "./settings";
 import { LOCKED, priceOnServer } from "./quotes";
 
-/** Catalogue for the browser. ERP material codes never leave the server; coach texts only for staff. */
+/**
+ * Settings a customer's page needs (sizes, tax display, finance, the size limits). Rates, package rules and gift
+ * thresholds stay on the server: the customer's prices all come from it.
+ */
+const CUSTOMER_SETTINGS = [
+  "minKw", "maxKw", "minPanels", "maxPanels", "dcAcMin", "dcAcMax", "threePhaseAboveKw", "matchSupplyPhase", "cableMetresPerFloor",
+  "roofAreaFactor", "defaultPanelAreaM2", "gstPct", "pricesIncludeGst", "taxDisplay", "subsidy", "savings", "emi", "sizingStepKw",
+  "laExtenderLengthM", "includedMaterials",
+] as const;
+
+/** Option spec keys that are prices (kept off the customer's page). */
+const PRICE_SPEC = new Set(["extraByPkg"]);
+
+/**
+ * Catalogue for the browser. ERP material codes never leave the server; coach texts only for staff.
+ * Customers get no rates at all (option price terms, package prices, per-panel rates, floor amounts, gift thresholds):
+ * their configurator asks the server for every price, so the rate card cannot be read off the page.
+ * Structure band prices stay: the customer's structure sheet shows them anyway.
+ */
 export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): ClientCatalog {
   const models: Record<string, string> = {};
   for (const s of full.catalog.slots) {
@@ -22,8 +40,14 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
     catalog: {
       ...full.catalog,
       slots: full.catalog.slots.map((s) => (strip ? { ...s, coach: undefined } : s)),
-      options: full.catalog.options.map((o) => ({ ...o, erpMaterials: undefined, ...(strip ? { coach: undefined } : {}) })),
-      packages: full.catalog.packages.map((p) => ({ ...p, erpMaterials: undefined })),
+      settings: strip ? (Object.fromEntries(CUSTOMER_SETTINGS.filter((k) => k in full.catalog.settings).map((k) => [k, full.catalog.settings[k]])) as unknown as typeof full.catalog.settings) : full.catalog.settings,
+      options: full.catalog.options.map((o) => ({
+        ...o, erpMaterials: undefined,
+        ...(strip ? { coach: undefined, terms: [], spec: Object.fromEntries(Object.entries(o.spec ?? {}).filter(([k]) => !PRICE_SPEC.has(k))) } : {}),
+      })),
+      // customers: no prices; kits keep their order (cheapest first), which the page sorts by
+      packages: (strip ? [...full.catalog.packages].sort((a, b) => a.basePrice - b.basePrice) : full.catalog.packages)
+        .map((p) => ({ ...p, erpMaterials: undefined, ...(strip ? { basePrice: 0, extraPanelRate: 0 } : {}) })),
       // Engineering files are for staff only (downloaded through an authenticated route).
       structureDesigns: (full.catalog.structureDesigns ?? []).map((d) => {
         const glb = (d.files ?? []).filter((f) => /\.glb$/i.test(f.name)).pop();
