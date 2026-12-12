@@ -16,6 +16,11 @@ export async function GET() {
 }
 
 const num = z.number().finite();
+const bomSchema = z.object({
+  rev: z.literal(1), heightFrontM: num, heightRearM: num, tiltDeg: num, legs: z.number().int().min(0).max(5000),
+  items: z.array(z.object({ kind: z.enum(["leg", "purlin", "rafter", "brace", "plate", "fixing"]), count: z.number().int().min(1).max(100000), lengthM: num, sectionMm: z.tuple([num, num]) })).max(400),
+  totalM: z.record(z.string().max(12), num),
+});
 const body = z.object({
   uploadId: z.string(), chunks: z.number().int().min(1).max(60),
   name: z.string().trim().min(2).max(120), description: z.string().max(1000).optional(),
@@ -24,6 +29,7 @@ const body = z.object({
     panelCount: z.number().int().min(1).max(500), w: num, d: num, h: num, cx: num, cz: num, minY: num,
     modules: z.array(z.object({ x: num, z: num, w: num, d: num })).max(500),
     panelPaths: z.array(z.string().regex(/^\d+(\.\d+)*$/)).max(500),
+    bom: bomSchema.optional(),
   }),
   thumb: z.string().startsWith("data:image/").max(2_000_000).optional(),
 });

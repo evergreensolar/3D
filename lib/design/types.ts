@@ -107,6 +107,8 @@ export interface TemplateMeta {
   panelPaths: string[];
   modelUrl?: string;
   thumbUrl?: string;
+  /** Steel bill of materials read from the model (kept for the back office; not shown to customers). */
+  bom?: import("./structureBom").StructureBom;
 }
 
 export const OBSTACLE_PRESETS: Record<ObstacleKind, Omit<Obstacle, "id" | "x" | "z">> = {

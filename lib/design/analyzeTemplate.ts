@@ -4,7 +4,8 @@
 import * as THREE from "three";
 import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
-import { detectPanels, wpFromName } from "@/lib/scene/panels";
+import { detectPanels, nodeAtPath, wpFromName } from "@/lib/scene/panels";
+import { structureBom } from "./structureBom";
 import type { TemplateMeta } from "./types";
 
 export type AnalyzedTemplate = Omit<TemplateMeta, "id" | "name" | "wp" | "modelUrl" | "thumbUrl"> & { suggestedWp: number | null; thumb: string; warning?: string };
@@ -26,7 +27,10 @@ export async function analyzeTemplate(file: File): Promise<AnalyzedTemplate> {
       return { x: (x0 + x1) / 2 - cx, z: (z0 + z1) / 2 - cz, w: x1 - x0, d: z1 - z0 };
     });
     const paths = panels.map((p) => p.path).filter((x): x is string => x !== undefined);
+    let bom: TemplateMeta["bom"];
+    try { bom = structureBom(root, panels.map((p) => ({ node: p.path !== undefined ? nodeAtPath(root, p.path) : null, tris: p.tris }))); } catch { bom = undefined; }
     return {
+      bom,
       panelCount: panels.length, w: size.x, d: size.z, h: size.y, cx, cz, minY: box.min.y, modules, panelPaths: paths,
       suggestedWp: panels.map((p) => wpFromName(p.name)).find((w) => w) ?? null,
       thumb: renderThumb(root, box),
@@ -35,6 +39,15 @@ export async function analyzeTemplate(file: File): Promise<AnalyzedTemplate> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** The steel bill of materials of a stored library model (for structures uploaded before it was worked out on upload). */
+export async function bomFromUrl(url: string) {
+  const root = await loadModel(url, "GLB");
+  prepareModel(root);
+  root.updateMatrixWorld(true);
+  const panels = detectPanels(root);
+  return structureBom(root, panels.map((p) => ({ node: p.path !== undefined ? nodeAtPath(root, p.path) : null, tris: p.tris })));
 }
 
 function renderThumb(root: THREE.Object3D, box: THREE.Box3) {

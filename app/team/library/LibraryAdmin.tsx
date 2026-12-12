@@ -1,12 +1,13 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { analyzeTemplate, type AnalyzedTemplate } from "@/lib/design/analyzeTemplate";
+import { analyzeTemplate, bomFromUrl, type AnalyzedTemplate } from "@/lib/design/analyzeTemplate";
 import { fmtLen } from "@/lib/design/units";
 
-type Item = { id: string; name: string; wp: number; panelCount: number; w: number; d: number; h: number; thumbUrl?: string; modelUrl?: string; active: boolean; description: string | null };
+type Item = { id: string; name: string; wp: number; panelCount: number; w: number; d: number; h: number; thumbUrl?: string; modelUrl?: string; active: boolean; description: string | null; hasBom?: boolean };
 
+const TrimModel = dynamic(() => import("@/components/viewer/TrimModel").then((m) => m.TrimModel), { ssr: false });
 const GlbPreview = dynamic(() => import("@/components/viewer/GlbPreview").then((m) => m.GlbPreview), { ssr: false });
 
 export function LibraryAdmin({ items }: { items: Item[] }) {
@@ -19,6 +20,54 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [view, setView] = useState<Item | null>(null);
+  const [trim, setTrim] = useState<Item | null>(null);
+
+  // Structures uploaded before the steel list existed: work it out once, quietly, and keep it with the structure.
+  const tried = useRef(new Set<string>());
+  useEffect(() => {
+    let off = false;
+    void (async () => {
+      for (const it of items) {
+        if (off || it.hasBom || !it.modelUrl || tried.current.has(it.id)) continue;
+        tried.current.add(it.id);
+        try {
+          const bom = await bomFromUrl(it.modelUrl);
+          await fetch(`/api/team/library/${it.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ bom }) });
+        } catch { /* a model that cannot be read simply has no steel list */ }
+      }
+    })();
+    return () => { off = true; };
+  }, [items]);
+
+  async function sendChunks(f: File) {
+    const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
+    if (!start.id) throw new Error(start.error ?? "Upload failed");
+    const n = Math.ceil(f.size / start.chunkBytes);
+    for (let i = 0; i < n; i++) {
+      const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: f.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) });
+      if (!r.ok) throw new Error("Upload interrupted — try again");
+    }
+    return { uploadId: start.id as string, chunks: n };
+  }
+
+  /** Saves a model with parts removed in place of the stored one (same library entry, so nothing that uses it breaks). */
+  async function saveTrimmed(it: Item, f: File) {
+    const { thumb, suggestedWp: _s, warning: _w, ...meta } = await analyzeTemplate(f);
+    const up = await sendChunks(f);
+    const r = await fetch(`/api/team/library/${it.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...up, meta, thumb }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error ?? "Could not save the model");
+    setMsg({ ok: true, text: `“${it.name}” saved without the removed parts (${meta.panelCount} modules).` });
+    setTrim(null); router.refresh();
+  }
+
+  async function remove(it: Item) {
+    if (!confirm(`Delete “${it.name}” from the library? This cannot be undone.`)) return;
+    const r = await fetch(`/api/team/library/${it.id}`, { method: "DELETE" });
+    const j = await r.json().catch(() => ({}));
+    setMsg(r.ok ? { ok: true, text: `Deleted “${it.name}”.` } : { ok: false, text: j.error ?? "Could not delete" });
+    if (r.ok) router.refresh();
+  }
 
   async function savePicture(it: Item, png: string) {
     const r = await fetch(`/api/team/library/${it.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ thumb: png }) });
@@ -44,17 +93,11 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
     if (!file || !a) return;
     setBusy("Uploading…"); setMsg(null);
     try {
-      const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
-      if (!start.id) throw new Error(start.error ?? "Upload failed");
-      const n = Math.ceil(file.size / start.chunkBytes);
-      for (let i = 0; i < n; i++) {
-        const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: file.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) });
-        if (!r.ok) throw new Error("Upload interrupted — try again");
-      }
+      const up = await sendChunks(file);
       const { thumb, suggestedWp: _s, warning: _w, ...meta } = a;
       const r = await fetch("/api/team/library", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ uploadId: start.id, chunks: n, name, wp: Number(wp), description: desc || undefined, meta, thumb }),
+        body: JSON.stringify({ ...up, name, wp: Number(wp), description: desc || undefined, meta, thumb }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? "Could not save");
@@ -110,15 +153,18 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
               <div className="p-3 text-sm">
                 <div className="font-semibold">{it.name}</div>
                 <div className="text-xs text-slate-500">{it.panelCount} × {it.wp} Wp = {((it.panelCount * it.wp) / 1000).toFixed(2)} kWp · {fmtLen(it.w, "ft")} × {fmtLen(it.d, "ft")}</div>
-                <div className="mt-2 flex gap-3">
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
                   {it.modelUrl && <button className="text-xs font-semibold text-brand-700" onClick={() => setView(it)}>👁 3D preview{it.thumbUrl ? "" : " · make picture"}</button>}
                   <button className="text-xs font-semibold text-brand-700" onClick={() => toggle(it)}>{it.active ? "Hide from studio" : "Show in studio"}</button>
+                  {it.modelUrl && <button className="text-xs font-semibold text-brand-700" onClick={() => setTrim(it)}>✂ Remove parts</button>}
+                  <button className="text-xs font-semibold text-red-600" onClick={() => remove(it)}>🗑 Delete</button>
                 </div>
               </div>
             </li>
           ))}
         </ul>
       </section>
+      {trim?.modelUrl && <TrimModel url={trim.modelUrl} title={trim.name} onClose={() => setTrim(null)} onSave={(f) => saveTrimmed(trim, f)} />}
       {view?.modelUrl && <GlbPreview url={view.modelUrl} title={view.name} onClose={() => setView(null)} onPicture={(png) => savePicture(view, png)} />}
     </div>
   );
