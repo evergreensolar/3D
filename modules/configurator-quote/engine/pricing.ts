@@ -89,6 +89,24 @@ export function packageKwp(cat: Catalog, p: CatalogPackage): number {
   return w > 0 && p.baselinePanelCount > 0 ? (p.baselinePanelCount * w) / 1000 : p.kwTier;
 }
 
+/** Problems in the package list that make sizes in between come out wrong (for the admin price screen). */
+export function packageProblems(cat: Catalog): { key: string; kw: number; text: string }[] {
+  const pk = panelSlot(cat)?.key ?? "panels";
+  const list = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
+  const out: { key: string; kw: number; text: string }[] = [];
+  let prev: { kwp: number; price: number; kw: number } | null = null;
+  for (const p of list) {
+    const own = cat.options.find((o) => o.slotKey === pk && o.key === p.defaults[pk]);
+    const kwp = packageKwp(cat, p);
+    if (!own) out.push({ key: p.key, kw: p.kwTier, text: `its panel "${p.defaults[pk] ?? "—"}" is not in the panel list (hidden or removed) — choose its panel again` });
+    if (Math.abs(kwp - p.kwTier) > Math.max(0.6, p.kwTier * 0.25)) out.push({ key: p.key, kw: p.kwTier, text: `size ${p.kwTier} kW but its panels make ${r2(kwp)} kWp — check "Size kW" and "Panels in the package"` });
+    if (prev && kwp <= prev.kwp + 0.005) out.push({ key: p.key, kw: p.kwTier, text: `its panels (${r2(kwp)} kWp) are not more than the ${prev.kw} kW package's (${r2(prev.kwp)} kWp)` });
+    if (prev && p.basePrice <= prev.price) out.push({ key: p.key, kw: p.kwTier, text: `its price is not more than the ${prev.kw} kW package's` });
+    prev = { kwp, price: p.basePrice, kw: p.kwTier };
+  }
+  return out;
+}
+
 export function sizeCurve(cat: Catalog) {
   const pts: { kwp: number; price: number; pkg: CatalogPackage }[] = [];
   const pk = panelSlot(cat)?.key ?? "panels";
@@ -228,8 +246,12 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   // By watt-peak (default): the size is priced on the line through the package prices, and everything else is
   // compared with the included items at this very size.
   const curve = !kit && mode === "WP" ? sizeCurve(cat) : null;
-  const pkg = kit ?? (curve ? curve.nearest(dcKwp) : mode === "PACKAGE" ? prelim : tierFor(cat, dcKwp));
-  const basePrice = curve ? curve.at(dcKwp) : pkg.basePrice;
+  // The customer asked for exactly a package's kW and did not change the panel count (or set the package's own count):
+  // that package, at its own price — the price list is what a package costs, whatever its panels add up to.
+  // (with another panel the size is priced by its watt-peak, so every brand is compared on the same line)
+  const exact = curve && asked && !s.sizeAnchor && panelKey === asked.defaults[pSlot.key] && (sel.panelCount == null || panelCount === asked.baselinePanelCount) ? asked : undefined;
+  const pkg = kit ?? exact ?? (curve ? curve.nearest(dcKwp) : mode === "PACKAGE" ? prelim : tierFor(cat, dcKwp));
+  const basePrice = exact ? exact.basePrice : curve ? curve.at(dcKwp) : pkg.basePrice;
 
   // ---- 3. floors and cable
   const floors = clamp(Math.round(sel.floors ?? pkg.includedFloors), 0, 20);

@@ -2,7 +2,7 @@
 // cost the same, whichever size the customer started from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { price, sizeCurve } from "../modules/configurator-quote/engine/pricing";
+import { packageProblems, price, sizeCurve } from "../modules/configurator-quote/engine/pricing";
 import type { Catalog, Selection } from "../modules/configurator-quote/engine/types";
 import { SEED_CATALOG } from "../modules/configurator-quote/seed/catalog";
 
@@ -103,4 +103,27 @@ test("never fewer panels than the smallest package; asking for a package size gi
   const r = price(c, { requestedKw: 5, choices: {} });
   assert.equal(r.panelCount, 9);
   assert.equal(r.basePrice, five.basePrice);
+});
+
+test("asking for a package's kW gives that package at its own price, even with fewer panels than its kWp", () => {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  const five = c.packages.find((p) => p.key === "std-5kw")!;
+  const r = price(c, { requestedKw: 5, choices: {} });
+  assert.equal(r.packageKey, five.key);
+  assert.equal(r.kwTier, 5);
+  assert.equal(r.basePrice, five.basePrice);
+  // the customer then takes a panel off: priced by watt-peak again, below the package
+  const less = price(c, { requestedKw: 5, panelCount: r.panelCount - 1, choices: {} });
+  assert.ok(less.basePrice < five.basePrice);
+});
+
+test("package check finds a size typed wrongly and a missing panel", () => {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  assert.deepEqual(packageProblems(c), []);
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  two.kwTier = 22;
+  two.defaults = { ...two.defaults, panels: "gone" };
+  const probs = packageProblems(c).map((x) => x.text).join(" | ");
+  assert.match(probs, /not in the panel list/);
+  assert.match(probs, /size 22 kW/);
 });

@@ -4,7 +4,7 @@
 // engine) and a box to type the amount directly. Saves through the validated admin API.
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
-import { price } from "../engine/pricing";
+import { packageKwp, packageProblems, price } from "../engine/pricing";
 import type { Catalog, RoofType, Selection } from "../engine/types";
 import { t } from "../i18n";
 import { QuestionPrices, api, clean, num, post, type Msg, type Opt, type Pkg, type Slot } from "./AdminPricing";
@@ -335,6 +335,16 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
         </div>
         <div className="flex items-center justify-between text-xs text-muted"><span>2. Answer each question for the <b className="text-ink">{saved.kwTier} kW</b> package</span><span className="num">{i + 1}/{STEPS.length}</span></div>
         <div className="flex gap-1">{STEPS.map((s, n) => <button key={s.id} type="button" aria-label={`Step ${n + 1}`} onClick={() => setI(n)} className={`h-2 flex-1 rounded-full ${n < i ? "bg-money-500" : n === i ? "bg-brand-500" : "bg-slate-200"}`} />)}</div>
+        {(() => {
+          const probs = draft ? packageProblems(draft) : [];
+          return probs.length ? (
+            <div className="rounded-xl bg-alert-50 px-3 py-2 text-xs text-ink ring-1 ring-alert-500/30">
+              <b className="text-alert-600">⚠ Fix these packages — sizes in between are priced from them:</b>
+              <ul className="mt-1 list-disc pl-5">{probs.map((x, n) => <li key={n}><button type="button" className="font-semibold underline" onClick={() => { setKitKey(x.key); setKitEdit(null); setI(0); }}>{x.kw} kW</button>: {x.text}</li>)}</ul>
+            </div>
+          ) : null;
+        })()}
+        {draft && <p className="text-[11px] text-muted">Package sizes: {tiers.map((p) => `${p.kwTier} kW = ${p.baselinePanelCount} panels = ${Math.round(packageKwp(draft, draft.packages.find((x) => x.key === p.key) ?? draft.packages[0]) * 100) / 100} kWp → ${inr(p.basePrice)}`).join(" · ")}</p>}
         {mode !== "PACKAGE" && <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs text-ink">Customers are priced <b>{MODE[mode] ?? mode}</b> today. The amounts on this screen are shown under the <b>package rules</b>; they start for customers when you press Save in question 2 (Fewer or more panels).</p>}
       </div>
       <section className="rounded-3xl bg-white p-5 ring-2 ring-brand-600">

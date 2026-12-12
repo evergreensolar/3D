@@ -398,3 +398,11 @@ So 7 panels never uses a 6-panel structure, and no panel count falls between two
   opens a message ("We do not build systems smaller than …"). In package rules, − / + at the package's limits open
   the "choose the N kW package" message.
 - After the customer changes the panel count, the kW box and the title show the size they are now on.
+
+### A package's kW always costs the package price
+
+When the customer asks for exactly a package's kW with the package's own panel (and leaves the panel count alone,
+or sets the package's own count), the quote is that package at its own price — whatever kWp its panels make.
+Changing the count or the panel prices the size by its watt-peak again. The price screen shows each package's
+panels, kWp and price, and lists problems (a panel that is no longer in the list, a size that does not match the
+panels, packages out of order) with a link to fix each.
