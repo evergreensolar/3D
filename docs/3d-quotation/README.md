@@ -274,6 +274,8 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
 
 - Welcome, OTP and self-start pages open with the rooftop illustration (`ui/HeroArt.tsx`, plain SVG — nothing to
   download) and one-tap kW sizes taken from the configurable packages.
+- Gifts with a picture (`image` on an offer, a transparent PNG under `public/cq-gifts/`) show it turning round in 3D
+  in the price bar and the gift pop-up instead of the emoji; the cleaning brush uses `cq-gifts/brush.png` by default.
 - The size is asked once: the self-start page (`/quote`) asks only name and mobile; the kW (with the "₹1,000 bill ≈
   1 kW" hint, sizes and the guided questions) is asked on the quote after the OTP.
 - The 3D scene draws its own sky, clouds, lawn, road, trees, windows, door and roof textures in code

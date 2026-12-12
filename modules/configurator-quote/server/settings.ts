@@ -80,6 +80,7 @@ export const engineSettingsSchema = z.object({
     key: z.string().regex(/^[a-z0-9_-]{1,40}$/), gift: text2, note: text2.optional(), minTotal: z.coerce.number().min(0).max(100000000),
     requires: z.array(z.object({ slotKey: z.string().max(60), optionKey: z.string().max(60) })).max(10).optional(),
     erpCode: z.string().max(60).optional(), emoji: z.string().max(8).optional(),
+    image: z.string().regex(/^\/cq-gifts\/[a-z0-9_-]{1,40}\.png$/).optional(),
   })).max(10).optional(),
 }).refine((s) => s.minKw < s.maxKw && s.dcAcMin <= s.dcAcMax && s.minPanels <= s.maxPanels, { message: "Check the min/max values" });
 

@@ -486,12 +486,17 @@ export const DEFAULT_OFFERS: OfferRule[] = [
     note: { en: "On systems of ₹2,00,000 or more with SS (stainless steel) nuts & bolts", bn: "₹২,০০,০০০ বা তার বেশি সিস্টেমে, এসএস (স্টেইনলেস স্টিল) নাট-বোল্ট সহ" } },
 ];
 
+/** Gift pictures shipped with the app (public/cq-gifts). */
+export const GIFT_IMAGES = { brush: "/cq-gifts/brush.png" } as const;
+
 /** Which gifts the quote unlocks. Worked out on the server like every price; the browser only displays it. */
 export function offerStatus(rules: OfferRule[], total: number, choices: Record<string, string>): OfferStatus[] {
   return rules.map((o) => {
     const missing = (o.requires ?? []).filter((r) => choices[r.slotKey] !== r.optionKey);
     const shortBy = Math.max(0, roundRupee(o.minTotal - total));
-    return { key: o.key, gift: o.gift, note: o.note ?? null, emoji: o.emoji ?? "🎁", minTotal: o.minTotal, unlocked: shortBy === 0 && missing.length === 0, shortBy, missing, erpCode: o.erpCode ?? null };
+    // the cleaning brush shows its picture unless the admin set another one
+    const image = o.image ?? (o.key === "brush" || /brush/i.test(o.gift.en) ? GIFT_IMAGES.brush : null);
+    return { key: o.key, gift: o.gift, note: o.note ?? null, emoji: o.emoji ?? "🎁", image, minTotal: o.minTotal, unlocked: shortBy === 0 && missing.length === 0, shortBy, missing, erpCode: o.erpCode ?? null };
   });
 }
 

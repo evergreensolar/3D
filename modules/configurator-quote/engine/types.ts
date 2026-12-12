@@ -393,6 +393,8 @@ export interface OfferRule {
   /** ERP material/service code added to the BOM at zero price when unlocked. */
   erpCode?: string;
   emoji?: string;
+  /** Picture of the gift (a transparent PNG under /cq-gifts/), shown turning in 3D in place of the emoji. */
+  image?: string;
 }
 
 export interface OfferStatus {
@@ -400,6 +402,8 @@ export interface OfferStatus {
   gift: Text2;
   note: Text2 | null;
   emoji: string;
+  /** Picture of the gift, when there is one (the cleaning brush has one by default). */
+  image: string | null;
   minTotal: number;
   unlocked: boolean;
   /** ₹ still needed to reach minTotal (0 when reached). */

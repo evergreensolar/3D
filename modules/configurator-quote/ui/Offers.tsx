@@ -51,6 +51,25 @@ export function upgradesFor(cat: Catalog, sel: Selection, cur: PriceResult, offe
   return out.filter((u) => u.delta > 0).sort((a, b) => a.delta - b.delta).slice(0, max);
 }
 
+/** The gift's picture turning round in 3D (a turntable), or its emoji when it has no picture. */
+export function GiftArt({ o, size }: { o: Pick<OfferStatus, "emoji" | "image">; size: "sm" | "lg" }) {
+  if (!o.image) return <span aria-hidden>{o.emoji}</span>;
+  const box = size === "lg" ? "h-28 w-40" : "h-9 w-12 -my-1.5";
+  return (
+    <span aria-hidden className={`relative inline-block shrink-0 ${box}`} style={{ perspective: size === "lg" ? 600 : 120 }}>
+      <style>{`
+        @keyframes cq-turn { 0% { transform: rotateY(0deg) } 100% { transform: rotateY(360deg) } }
+        @keyframes cq-shadow { 0%,50%,100% { transform: scaleX(1) } 25%,75% { transform: scaleX(.25) } }
+        @media (prefers-reduced-motion: reduce) { .cq-turn, .cq-turn-shadow { animation: none !important } }
+      `}</style>
+      {size === "lg" && <span className="cq-turn-shadow absolute inset-x-6 bottom-0 h-2 rounded-full bg-ink/15 blur-[3px]" style={{ animation: "cq-shadow 5s linear infinite" }} />}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={o.image} alt="" draggable={false} className="cq-turn absolute inset-0 h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(15,23,42,.25)]"
+        style={{ animation: `cq-turn ${size === "lg" ? 5 : 8}s linear infinite`, transformStyle: "preserve-3d" }} />
+    </span>
+  );
+}
+
 function upgradeLabel(cat: Catalog, u: Upgrade, lang: Lang) {
   const parts = u.changes.map((c) => tx(lang, findOption(cat, c.slotKey, c.optionKey)?.name));
   if (u.morePanels) parts.push(t(lang, "offer.morePanels", { n: u.morePanels }));
@@ -70,7 +89,7 @@ export function OfferStrip({ offers, total, lang, bd, onOpen }: { offers: OfferS
         {offers.map((o, i) => (
           <li key={o.key} className={`text-xs text-ink ${i === near ? "" : "hidden lg:list-item"}`}>
             <div className="flex items-center gap-2">
-              <span aria-hidden>{o.emoji}</span>
+              <GiftArt o={o} size="sm" />
               <span className="min-w-0 flex-1 truncate font-semibold">{tx(lang, o.gift)}{i === near && offers.length > 1 && <span className="ml-1 rounded-full bg-white px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-700 lg:hidden">+{offers.length - 1}</span>}</span>
               {o.unlocked
                 ? <span className="shrink-0 rounded-full bg-money-500 px-2 py-0.5 text-[10px] font-bold text-white">✓ {t(lang, "offer.ok")}</span>
@@ -122,7 +141,9 @@ export function OfferPopup({ cat, offers, selection, result, discount, lang, bd,
             <span key={k} aria-hidden className="cq-anim pointer-events-none absolute text-lg" style={{ left: `${(k * 37) % 100}%`, bottom: `${(k * 13) % 40}%`, animation: `cq-spark ${1.6 + (k % 5) * 0.35}s ${(k % 7) * 0.25}s ease-out infinite` }}>{["✨", "⭐", "🎉", "💫"][k % 4]}</span>
           ))}
           <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-fuchsia-600">{offers.length > 1 ? `${t(lang, "offer.title")} · ${i + 1}/${offers.length}` : t(lang, "offer.title")}</div>
-          <div aria-hidden className="cq-anim mx-auto mt-3 flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-amber-100 to-fuchsia-100 text-5xl shadow-inner" style={{ animation: "cq-float 2.4s ease-in-out infinite" }}>{o.emoji}</div>
+          {o.image
+            ? <div className="mx-auto mt-3 flex h-32 w-48 items-end justify-center rounded-3xl bg-gradient-to-br from-amber-50 to-fuchsia-50 pb-1 shadow-inner"><GiftArt o={o} size="lg" /></div>
+            : <div aria-hidden className="cq-anim mx-auto mt-3 flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-amber-100 to-fuchsia-100 text-5xl shadow-inner" style={{ animation: "cq-float 2.4s ease-in-out infinite" }}>{o.emoji}</div>}
           <h2 id="offer-title" className="mt-3 bg-gradient-to-r from-violet-700 via-fuchsia-600 to-amber-500 bg-[length:200%_100%] bg-clip-text text-xl font-extrabold text-transparent" style={{ animation: "cq-shine 3s linear infinite" }}>
             {tx(lang, o.gift)}
           </h2>
