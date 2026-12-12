@@ -151,6 +151,10 @@ body {
 .tip-in { animation: tip var(--dur-fast) var(--ease) both; }
 @keyframes glint { 0%, 60% { transform: translateX(0); } 100% { transform: translateX(200px); } }
 .ha-glint { animation: glint 4.5s ease-in-out infinite; }
+@keyframes dc-glint { 0%, 55% { transform: translateX(0); } 100% { transform: translateX(160px); } }
+.dc-glint { animation: dc-glint 3.8s ease-in-out infinite; }
+@keyframes dc-settle { 0% { opacity: 0; transform: translateY(-9px); } 25%, 80% { opacity: 0.85; transform: none; } 100% { opacity: 0; transform: translateY(2px); } }
+.dc-speck { animation: dc-settle 5s ease-in-out infinite both; transform-box: fill-box; }
 /* the voice caption rides on the price bar on phones (VoiceDock), so the floating one steps aside */
 @media (max-width: 1023px) { body:has(.cq-voice-dock) .cq-voice-caption { display: none; } }
 

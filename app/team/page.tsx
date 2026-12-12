@@ -8,7 +8,7 @@ import { formatIST, MONTHS, IST_OFFSET_MIN } from "@/lib/time";
 import { HeroScene } from "@/components/home/HeroScene";
 import { ClockChip, AutoRefresh } from "@/components/home/live";
 import { greetingFor } from "@/lib/greeting";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import { PageHeader, StatStrip, CardHead, Chip, Progress, rv } from "@/components/ui/kit";
 import { IconTile, Icon } from "@/components/ui/Icon";
 import { Bars, Ring, AreaNow } from "@/components/ui/charts";
@@ -65,7 +65,7 @@ export default async function HomePage() {
   // Expected generation from each design's own estimate (per kWp × kWp, cleaned regularly).
   const monthly = Array(12).fill(0) as number[];
   for (const p of projects) {
-    const e = p.versions[0]?.energyEstimate as unknown as EnergyEstimate | null;
+    const e = readEstimate(p.versions[0]?.energyEstimate);
     if (e && p.systemSizeKw) e.months.forEach((m, i) => { monthly[i] += m.clean * p.systemSizeKw!; });
   }
   const unitsYear = monthly.reduce((a, b) => a + b, 0);

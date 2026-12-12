@@ -281,7 +281,7 @@ test("PM Surya Ghar slabs: pro-rata, capped; DCR required", () => {
   assert.equal(f.subsidy, 78000);
   assert.equal(f.net, 175000 - 78000);
   assert.equal(financeFor(r, cat.settings, { panelIsDcr: false }).subsidy, 0);
-  assert.equal(f.yearlyUnits, Math.round(3.3 * 4 * 365));
+  assert.equal(f.yearlyUnits, Math.round(3.3 * cat.settings.savings.unitsPerKwpPerDay * 365));
   assert.ok(f.paybackYears! > 1 && f.paybackYears! < 10);
 });
 

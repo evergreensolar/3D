@@ -14,7 +14,7 @@ import { consentText } from "@/lib/approval";
 import { videoProvider } from "@/lib/video";
 import { joinableNow } from "@/lib/meetings";
 import type { ShadingSummary } from "@/lib/scene/shading";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { OtpGate } from "./OtpGate";
@@ -88,12 +88,12 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
             satellite: version.designJson ? { tileUrl: mapTiles().tileUrl } : null,
             summary: version.shadingSummary as unknown as ShadingSummary | null,
-            energy: version.energyEstimate as unknown as EnergyEstimate | null,
+            energy: readEstimate(version.energyEstimate),
             kwp: project.systemSizeKw,
             details: projectDetails(project, version),
             electrical: electricalView(project, version, addressCustomer(project)),
             heightMarks: (version.layout as unknown as Layout | null)?.heightMarks ?? null,
-            savings: projectFinance(project, version.energyEstimate as unknown as EnergyEstimate | null),
+            savings: projectFinance(project, readEstimate(version.energyEstimate)),
             reportUrl: version.reportKey ? `/api/p/${token}/report` : undefined,
             comments: { endpoint: `/api/p/${token}/comments`, team: false, locked: !!version.lockedAt },
           }}

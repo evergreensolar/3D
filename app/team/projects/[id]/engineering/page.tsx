@@ -10,7 +10,7 @@ import { discomFor } from "@/lib/engineering/connection";
 import type { Layout } from "@/lib/scene/layout";
 import { DEFAULT_REAR } from "@/lib/engineering/bifacial";
 import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { addressCustomer } from "@/lib/notify/address";
 import { formatIST } from "@/lib/time";
@@ -84,7 +84,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
       <EngineeringEditor
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
-        energy={version.energyEstimate as unknown as EnergyEstimate | null} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
+        energy={readEstimate(version.energyEstimate)} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
         climate={climate} modelPanel={panelSize} modelHeightM={modelHeightM} discom={discomFor(project.latitude, project.longitude)}
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}

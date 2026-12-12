@@ -8,7 +8,7 @@ import type { ShadingSummary } from "@/lib/scene/shading";
 import { logEvent } from "@/lib/projects";
 import type { SnapshotMeta } from "./types";
 import { PIPELINE_VERSION } from "./version";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { designStringShade, savedEngineering } from "@/lib/engineering/store";
@@ -148,10 +148,10 @@ export async function rebuildReport(versionId: string) {
   const pdf = await buildReportPdf({
     project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
     liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,
-    energy: v.energyEstimate as unknown as EnergyEstimate, layout: v.layout as unknown as Layout,
+    energy: readEstimate(v.energyEstimate)!, layout: v.layout as unknown as Layout,
     engineering: savedEngineering(v.project, v),
     panels: v.panelsKey ? await s.get(v.panelsKey).then((b) => (JSON.parse(b.toString("utf8")) as PanelsFile).panels).catch(() => null) : null,
-    finance: projectFinance(v.project, v.energyEstimate as unknown as EnergyEstimate),
+    finance: projectFinance(v.project, readEstimate(v.energyEstimate)!),
   });
   const reportKey = v.reportKey ?? keys.report(v.project.id, v.number);
   await s.put(reportKey, pdf, { contentType: "application/pdf" });

@@ -33,6 +33,8 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
         <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={yrFree > 0 ? `${(((yrFree - yrClean) / yrFree) * 100).toFixed(1)}% of possible` : undefined} />
       </div>
 
+      <DustCompare cleanUnits={m.clean * k} dirtyUnits={m.dirty * k} lossPct={energy.assumptions.soilingDirtyPct[month - 1]} cleanPct={energy.assumptions.soilingCleanPct} monthName={MONTHS[month - 1]} unit={unit} />
+
       <MonthlyBars energy={energy} k={k} month={month} onMonth={onMonth} />
 
       <div>
@@ -190,4 +192,51 @@ function niceStep(raw: number, allowFraction = false) {
   const n = raw / p;
   const s = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
   return allowFraction ? s : Math.max(1, s);
+}
+
+/**
+ * Dust, seen: the same panel washed and left unwashed in the chosen month. Dust specks settle on the unwashed one
+ * (more of them the dustier the month), its sun glint is dulled, and the two power bars run to their real share.
+ */
+function DustCompare({ cleanUnits, dirtyUnits, lossPct, cleanPct, monthName, unit }: { cleanUnits: number; dirtyUnits: number; lossPct: number; cleanPct: number; monthName: string; unit: string }) {
+  const share = cleanUnits > 0 ? dirtyUnits / cleanUnits : 1;
+  const specks = Math.round(10 + lossPct * 2.2);
+  // fixed pseudo-random spots, so the picture does not jump between renders
+  const spot = (i: number) => ({ x: 6 + ((i * 53) % 88), y: 8 + ((i * 31) % 44), r: 0.8 + ((i * 7) % 5) * 0.35, d: (i % 7) * 0.35 });
+  const Panel = ({ dusty }: { dusty: boolean }) => (
+    <svg viewBox="0 0 100 62" className="h-auto w-full" role="img" aria-label={dusty ? "Panel left unwashed" : "Panel washed regularly"}>
+      <defs>
+        <linearGradient id={dusty ? "dc-pd" : "dc-pc"} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2a4f9c" /><stop offset="1" stopColor="#0b1736" /></linearGradient>
+        <linearGradient id="dc-glint" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#fff" stopOpacity="0" /><stop offset="0.5" stopColor="#fff" stopOpacity="0.7" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+        <clipPath id="dc-clip"><rect x="3" y="3" width="94" height="56" rx="2" /></clipPath>
+      </defs>
+      <rect x="1.5" y="1.5" width="97" height="59" rx="3" fill="#dfe5ee" />
+      <rect x="3" y="3" width="94" height="56" rx="2" fill={`url(#${dusty ? "dc-pd" : "dc-pc"})`} />
+      <path d="M26.5 3V59M50 3V59M73.5 3V59M3 21.6H97M3 40.3H97" stroke="#9fb3d9" strokeWidth="0.6" opacity="0.6" />
+      <g clipPath="url(#dc-clip)">
+        <rect className="dc-glint" x="-30" y="3" width="26" height="56" fill="url(#dc-glint)" opacity={dusty ? 0.18 : 1} />
+        {dusty && <rect x="3" y="3" width="94" height="56" fill="#b08a5a" opacity={Math.min(0.55, 0.08 + lossPct / 55)} style={{ transition: "opacity 600ms" }} />}
+        {dusty && Array.from({ length: specks }, (_, i) => { const q = spot(i); return <circle key={i} className="dc-speck" cx={q.x} cy={q.y} r={q.r} fill="#d9bf95" style={{ animationDelay: `${q.d}s` }} />; })}
+      </g>
+    </svg>
+  );
+  const Bar = ({ value, share: w, color }: { value: number; share: number; color: string }) => (
+    <div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${Math.max(4, w * 100)}%`, background: color, transition: "width 700ms cubic-bezier(0.22,1,0.36,1)" }} /></div>
+      <div className="mt-1 text-sm font-bold text-slate-900">{fmt(value)} <span className="text-[11px] font-medium text-slate-500">{unit}</span></div>
+    </div>
+  );
+  return (
+    <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-sm font-semibold text-slate-900">Dust on the panels · {monthName}</h3>
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">−{((1 - share) * 100).toFixed(0)}% if never washed</span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-3">
+        <div><Panel dusty={false} /><div className="mt-1.5 text-[11px] font-semibold text-slate-600">Washed every 1–2 weeks ({cleanPct}% dust loss)</div><Bar value={cleanUnits} share={1} color={CLEAN} /></div>
+        <div><Panel dusty /><div className="mt-1.5 text-[11px] font-semibold text-slate-600">Never washed ({lossPct}% dust loss)</div><Bar value={dirtyUnits} share={share} color={DIRTY} /></div>
+      </div>
+      <p className="mt-2 text-[11px] text-slate-500">Dust builds up in the dry months (most in March–May) and the monsoon rain washes much of it off. Pick a month below to compare.</p>
+    </div>
+  );
 }

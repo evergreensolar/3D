@@ -663,7 +663,7 @@ function PersonGlb({ url, from, to }: { url: string; from: Vec3; to: Vec3 }) {
   const gltf = useGLTF(url);
   const body = useRef<THREE.Group>(null);
   const walk = useWalk(from, to);
-  const { obj, mixer } = useMemo(() => {
+  const { obj, mixer, still } = useMemo(() => {
     const o = SkeletonUtils.clone(gltf.scene);
     const box = new THREE.Box3().setFromObject(o);
     const size = box.getSize(new THREE.Vector3());
@@ -675,10 +675,21 @@ function PersonGlb({ url, from, to }: { url: string; from: Vec3; to: Vec3 }) {
     const mx = new THREE.AnimationMixer(o);
     const clip = gltf.animations.find((k) => /walk/i.test(k.name)) ?? gltf.animations[0];
     if (clip) mx.clipAction(clip).play();
-    return { obj: o, mixer: mx };
+    return { obj: o, mixer: mx, still: !clip };
   }, [gltf]);
-  useFrame(({ clock }, dt) => { mixer.update(dt); if (body.current) walk(clock.elapsedTime, body.current); });
-  return <group ref={body}><primitive object={obj} /></group>;
+  const sway = useRef<THREE.Group>(null);
+  useFrame(({ clock }, dt) => {
+    mixer.update(dt);
+    if (!body.current) return;
+    const phase = walk(clock.elapsedTime, body.current);
+    // a model with no walk clip: a small step bounce and side-to-side sway, so it walks rather than slides
+    if (still && sway.current) {
+      sway.current.position.y = Math.abs(Math.sin(phase)) * 0.035;
+      sway.current.rotation.z = Math.sin(phase) * 0.035;
+      sway.current.rotation.x = 0.03;
+    }
+  });
+  return <group ref={body}><group ref={sway}><primitive object={obj} /></group></group>;
 }
 
 /**
@@ -696,7 +707,10 @@ function Walker({ from, to, label, url }: { from: Vec3; to: Vec3; label?: string
   if (!url) return drawn;
   return (
     <Fallback fallback={drawn}>
-      <Suspense fallback={drawn}><PersonGlb url={url} from={from} to={to} /><LabelFollower from={from} to={to}>{lab}</LabelFollower></Suspense>
+      {/* while the model loads: the drawn person without its label (an Html label inside a Suspense fallback is
+          torn down mid-render, which the browser reports as an error) */}
+      <Suspense fallback={<DrawnPerson from={from} to={to} />}><PersonGlb url={url} from={from} to={to} /></Suspense>
+      <LabelFollower from={from} to={to}>{lab}</LabelFollower>
     </Fallback>
   );
 }

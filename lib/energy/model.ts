@@ -1,6 +1,6 @@
 // Generation estimate for a rooftop system, per panel, combining:
-//  • monthly solar resource for West Bengal (NASA POWER long-term averages, interpolated by latitude
-//    between Kolkata and Siliguri),
+//  • monthly solar resource for West Bengal (NASA POWER long-term averages, lowered 7.5 % for the haze of the
+//    Gangetic plain, which satellite re-analysis over-reads; interpolated by latitude between Kolkata and Siliguri),
 //  • hourly sun position (suncalc) and a standard irradiance model (constant daily clearness,
 //    Collares-Pereira/Liu-Jordan diffuse fraction, isotropic sky transposition onto each panel),
 //  • the ray-traced shading of each panel at each half hour (beam blocked → only diffuse light),
@@ -14,8 +14,8 @@ const D2R = Math.PI / 180;
 
 /** Monthly mean daily global horizontal irradiation (kWh/m²/day) and daytime air temperature (°C). */
 const CLIMATE = {
-  south: { lat: 22.57, ghi: [4.45, 5.15, 5.85, 6.25, 6.05, 4.75, 4.3, 4.4, 4.3, 4.6, 4.5, 4.2], temp: [22, 26, 31, 33, 33, 31, 30, 30, 30, 29, 26, 23] }, // Kolkata
-  north: { lat: 26.72, ghi: [4.0, 4.7, 5.4, 5.6, 5.3, 4.4, 4.0, 4.2, 3.9, 4.4, 4.2, 3.9], temp: [18, 21, 25, 28, 29, 29, 29, 29, 28, 26, 23, 19] }, // Siliguri
+  south: { lat: 22.57, ghi: [4.12, 4.76, 5.41, 5.78, 5.6, 4.39, 3.98, 4.07, 3.98, 4.26, 4.16, 3.89], temp: [22, 26, 31, 33, 33, 31, 30, 30, 30, 29, 26, 23] }, // Kolkata
+  north: { lat: 26.72, ghi: [3.7, 4.35, 5.0, 5.18, 4.9, 4.07, 3.7, 3.89, 3.61, 4.07, 3.89, 3.61], temp: [18, 21, 25, 28, 29, 29, 29, 29, 28, 26, 23, 19] }, // Siliguri
 };
 
 export function siteClimate(lat: number) {
@@ -33,7 +33,7 @@ export interface EnergyAssumptions {
   tempCoeffPctPerC: number;
   /** Cell temperature rise above ambient at 1000 W/m² (°C). */
   cellRiseC: number;
-  /** Other losses: mismatch, DC/AC cabling, first-year degradation, availability (%). */
+  /** Other losses: mismatch, DC/AC cabling, first-year degradation, grid outages and downtime (%). */
   otherLossPct: number;
   /** Inverter efficiency (%). */
   inverterEffPct: number;
@@ -42,11 +42,11 @@ export interface EnergyAssumptions {
 }
 
 export const DEFAULT_ASSUMPTIONS: EnergyAssumptions = {
-  soilingDirtyPct: [10, 12, 14, 15, 12, 5, 3, 3, 4, 6, 8, 10],
-  soilingCleanPct: 2,
+  soilingDirtyPct: [16, 19, 22, 24, 20, 8, 4, 4, 5, 9, 13, 15],
+  soilingCleanPct: 3,
   tempCoeffPctPerC: -0.37,
   cellRiseC: 25,
-  otherLossPct: 8,
+  otherLossPct: 10,
   inverterEffPct: 97,
   albedo: 0.2,
 };
@@ -79,6 +79,8 @@ export interface EnergyEstimate {
   performanceRatio: number;
   assumptions: EnergyAssumptions;
   method: string;
+  /** Model revision the figures were made with (absent = 1: before the haze and loss corrections). */
+  rev?: number;
 }
 
 /** Daily-mean diffuse fraction from monthly clearness index (Collares-Pereira & Rabl style fit). */
@@ -260,6 +262,7 @@ export function estimateEnergy(o: {
     annual,
     performanceRatio: poaYear > 0 ? Math.round((annual.clean / poaYear) * 1000) / 1000 : 0,
     assumptions: a,
+    rev: MODEL_REV,
     method:
       "Estimate per kWp: long-term average sunshine for West Bengal (NASA POWER), sun position for the site every 30 min on the 21st of each month, " +
       "irradiance on each panel's actual tilt and direction, shading from the 3D model, panel temperature, system losses and dust.",
@@ -268,6 +271,39 @@ export function estimateEnergy(o: {
 
 const round1 = (x: number) => Math.round(x * 10) / 10;
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+/** Revision 2: sunshine lowered 7.5 % for haze, other losses 8 → 10 %, dust 2 → 3 % washed and up to 24 % unwashed. */
+export const MODEL_REV = 2;
+const GHI_CUT = 0.925;
+
+/**
+ * A stored estimate, brought up to the current revision. Estimates saved before revision 2 read too high; rather
+ * than ray-trace every old project again, their figures are rescaled by the same corrections (the shading in them
+ * is unchanged, so the result matches a fresh run to within about 1 %).
+ */
+export function readEstimate(json: unknown): EnergyEstimate | null {
+  const e = (json ?? null) as EnergyEstimate | null;
+  if (!e || !Array.isArray(e.months) || (e.rev ?? 1) >= MODEL_REV) return e;
+  const o = e.assumptions, n = DEFAULT_ASSUMPTIONS;
+  const keep = (pct: number) => 1 - pct / 100;
+  const loss = keep(n.otherLossPct) / keep(o.otherLossPct);
+  const kc = GHI_CUT * loss * (keep(n.soilingCleanPct) / keep(o.soilingCleanPct));
+  const months = e.months.map((m, i) => {
+    const kd = GHI_CUT * loss * (keep(n.soilingDirtyPct[i]) / keep(o.soilingDirtyPct[i] ?? 0));
+    return { ...m, clean: m.clean * kc, dirty: m.dirty * kd, noShade: m.noShade * kc, poa: m.poa * GHI_CUT };
+  });
+  const sum = (f: (m: EnergyEstimate["months"][number]) => number) => months.reduce((t, m) => t + f(m), 0);
+  const annual = { clean: sum((m) => m.clean), dirty: sum((m) => m.dirty), noShade: sum((m) => m.noShade) };
+  const poa = sum((m) => m.poa);
+  return {
+    ...e, months, annual,
+    profile: e.profile.map((r) => r.map((x) => x * kc)),
+    profileClear: e.profileClear?.map((r) => r.map((x) => (x * kc) / GHI_CUT)), // a clear day has no haze cut
+    performanceRatio: poa > 0 ? Math.round((annual.clean / poa) * 1000) / 1000 : e.performanceRatio,
+    assumptions: { ...o, soilingDirtyPct: n.soilingDirtyPct, soilingCleanPct: n.soilingCleanPct, otherLossPct: n.otherLossPct },
+    rev: MODEL_REV,
+  };
+}
 
 /** Scales a per-kWp estimate to a system size. */
 export function scaleEstimate(e: EnergyEstimate, kwp: number) {

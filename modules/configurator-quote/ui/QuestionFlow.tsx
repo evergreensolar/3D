@@ -419,7 +419,7 @@ function FloorsQuestion({ data, result, selection, lang, bd, onChange }: { data:
           <span className="mt-0.5 block text-[11px] font-semibold text-muted">{t(lang, "fq.more")}</span>
         </button>
       </div>
-      <p className="mt-2 text-xs text-muted">{t(lang, "fq.note", { amt: inr(Math.max(0, delta(3) - delta(2)), { bengaliDigits: bd }), m: t(lang, "comp.cableM", { m: result.cableM }) }, { bengaliDigits: bd })}</p>
+      <p className="mt-2 text-xs text-muted">{t(lang, "fq.note", { amt: inr(Math.max(0, delta(3) - delta(2)), { bengaliDigits: bd }), m: t(lang, "comp.cableM", { m: mft(result.cableM, lang) }) }, { bengaliDigits: bd })}</p>
       <p className="mt-3 text-[13px] font-semibold text-ink">{t(lang, "fq.access")}</p>
     </div>
   );

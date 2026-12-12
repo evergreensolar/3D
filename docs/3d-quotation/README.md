@@ -279,3 +279,11 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
   shadows. For demos and screenshots, `localStorage.setItem("cq-3d", "hq")` keeps full quality whatever the frame rate.
 - On phones the price bar shows only the nearest free gift (tap for all), and the voice caption sits on top of the bar
   instead of over the title.
+
+## Intro picture, roof person and energy model (revision 2)
+
+- **Intro picture** (`ui/HeroArt.tsx` `IntroArt`): on the first questions the side picture follows the answers. Storeys grow and shrink with G / G+1 / G+2…; for a tin shed it shows the slope direction with compass sides and the sun (standing to the south, or moving east to west), plus a one-line verdict.
+- **Person on the roof**: `public/cq-models/person.glb` is the default `scene:person` model (`server/view.ts`); a model uploaded by the admin still wins. The file has no skeleton, so the walk is a step bounce and sway. It was reduced from a 20 MB source with gltf-transform (weld, simplify, 1024 px webp textures, meshopt).
+- **Energy model** (`lib/energy/model.ts`, `MODEL_REV = 2`): irradiance lowered 7.5%, other losses 10%, dust loss on never-washed panels 4–24% by month (3% when washed). Kolkata now gives about 1,384 kWh/kWp/year washed and about 11% less if never washed. Estimates stored by the older model are rescaled when read (`readEstimate`), so old projects show the lower numbers without reprocessing.
+- **Dust panel** (`components/viewer/GenerationPanel.tsx` `DustCompare`): washed and unwashed panels side by side for the picked month.
+- The quotation's savings figure uses the admin setting `unitsPerKwpPerDay` (seed default now 3.8); an existing database keeps its own value until changed in Settings.

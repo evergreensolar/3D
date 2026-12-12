@@ -55,7 +55,7 @@ export const SEED_SETTINGS: EngineSettings = {
       "পিএম সূর্য ঘর প্রকল্পে চালু হওয়ার পর সরকার ভর্তুকি সরাসরি আপনার ব্যাংক অ্যাকাউন্টে দেয়। পরিমাণ বর্তমান প্রকল্পের নিয়ম অনুযায়ী।"),
   },
   // West Bengal: ~4 units per kWp per day (yearly average). Edit to your measured figure.
-  savings: { enabled: true, unitsPerKwpPerDay: 4.0, tariff: 7.5 },
+  savings: { enabled: true, unitsPerKwpPerDay: 3.8, tariff: 7.5 },
   emi: { enabled: true, ratePct: 9.5, months: 60, downPaymentPct: 10 },
   sizingStepKw: 1,
   // PLACEHOLDER: GI pipe + fixing per metre of lightning-arrester mast extension.

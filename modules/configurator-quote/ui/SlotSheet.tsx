@@ -96,7 +96,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
         )}
         {slot.key === "building" && !locked && !embedded && (
           <Stepper label={t(lang, "comp.floors")} value={result.floors} min={0} max={10}
-            format={(n) => (n === 0 ? t(lang, "comp.ground") : t(lang, "comp.floorsLabel", { n }))} hint={t(lang, "comp.cableM", { m: result.cableM })}
+            format={(n) => (n === 0 ? t(lang, "comp.ground") : t(lang, "comp.floorsLabel", { n }))} hint={t(lang, "comp.cableM", { m: mft(result.cableM, lang) })}
             onChange={(n) => onChange({ ...selection, floors: n })} />
         )}
         {slot.kind === "INVERTER" && !slotLocked && (

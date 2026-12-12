@@ -3,7 +3,7 @@ import type { DesignVersion, Project } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import type { PanelsFile } from "@/lib/scene/panels";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { defaultInverters, defaultModules } from "./catalog";
 import { adjustedYield, evaluate, orientationGroups } from "./calc";
@@ -153,7 +153,7 @@ export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "no
   };
   const result = evaluate(design, {
     lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg,
-    energy: v.energyEstimate as unknown as EnergyEstimate | null, panelsAvailable: v.detectedPanelCount ?? 0,
+    energy: readEstimate(v.energyEstimate), panelsAvailable: v.detectedPanelCount ?? 0,
     shadingPct: (v.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? null,
   });
   return { design, result };
@@ -177,7 +177,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
     sld: buildSld(d, r, { code: p.code, customer: customer ?? p.customerName, date: d.savedAt?.slice(0, 10) }),
     connection: buildConnection(d, r, {
       code: p.code, customer: customer ?? p.customerName, discom: discomFor(p.latitude, p.longitude),
-      unitsYear: (() => { const y = adjustedYield(v.energyEstimate as unknown as EnergyEstimate | null, r, d.inverter); return y ? Math.round(y.adjusted) : null; })(),
+      unitsYear: (() => { const y = adjustedYield(readEstimate(v.energyEstimate), r, d.inverter); return y ? Math.round(y.adjusted) : null; })(),
     }),
     rows: [
       { label: "Solar modules", value: `${r.panelsUsed} × ${d.module.make} ${d.module.wp} Wp${d.module.dcr ? " (DCR)" : ""}` },

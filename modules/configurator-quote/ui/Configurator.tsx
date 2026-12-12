@@ -12,7 +12,7 @@ import type { Answers } from "../engine/recommend";
 import { mft, t, tx, type Lang } from "../i18n";
 import { layoutScene, roofFootprint, type RoofFacing } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
-import { AnimatedNumber, Brand, HERO_SKY, HeroArt, HeroCard } from "./HeroArt";
+import { AnimatedNumber, Brand, HERO_SKY, HeroArt, HeroCard, IntroArt, type ArtFacing } from "./HeroArt";
 import { VoiceDock } from "./voice";
 import { SlotSheet } from "./SlotSheet";
 import { OfferPopup, OfferStrip } from "./Offers";
@@ -604,11 +604,23 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   // The first questions (building height, roof) take the whole page; the 3D opens once they are answered.
   const intro = !readOnly && requiredSteps(data, shown).slice(0, 2).some((s) => !isAnswered(selection, s.slot));
   if (intro) {
+    // the picture follows the answers: floors picked, roof kind and which way a tin roof slopes
+    const face = (sheetRoof ? (selection.answers?.roofFacing as ArtFacing | undefined) : undefined) ?? null;
+    const ewFace = face === "E" || face === "W" || face === "EW";
+    const introArt = (cls: string) => (
+      <IntroArt className={cls} floors={shown.floors} roof={sheetRoof ? "TIN" : selection.roofType ? "RCC" : null} facing={face}
+        text={{
+          floors: shown.floors === 0 ? "G" : `G+${N(shown.floors)}`,
+          dir: { N: t(lang, "dir.N"), S: t(lang, "dir.S"), E: t(lang, "dir.E"), W: t(lang, "dir.W") },
+          sun: face ? t(lang, ewFace ? "art.sunPath" : "art.sunSouth") : undefined,
+          verdict: face ? t(lang, `art.v.${face}` as "art.v.S") : undefined,
+        }} />
+    );
     return (
       <Shell lang={lang} onLang={switchLang}>
         <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(520px,46%)]">
-          <div className="relative hidden overflow-hidden lg:block lg:h-[calc(100dvh-56px)] lg:sticky lg:top-14" style={{ background: HERO_SKY }}>
-            <HeroArt fit="meet" className="absolute inset-0 h-full w-full" />
+          <div className="relative hidden overflow-hidden lg:block lg:h-[calc(100dvh-56px)] lg:sticky lg:top-0" style={{ background: HERO_SKY }}>
+            {introArt("absolute inset-0 h-full w-full")}
             <div className="absolute inset-x-0 top-0 px-10 pt-12 text-white">
               <p className="text-5xl font-bold leading-tight drop-shadow-md">{t(lang, "hero.title")}</p>
               <p className="mt-3 max-w-md text-lg text-white/90 drop-shadow">{t(lang, "hero.sub")}</p>
@@ -616,6 +628,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           </div>
           <div className="page-in mx-auto flex min-h-[calc(100dvh-56px)] w-full max-w-2xl flex-col">
             {header}
+            <div className="mx-4 mb-2 overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:hidden" style={{ background: HERO_SKY }}>{introArt("block h-48 w-full")}</div>
             {kitPicker}
             <div className="flex-1">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
             <div className="sticky bottom-0 z-20">{priceBar}</div>
@@ -681,7 +694,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
 function Shell({ lang, onLang, right, children }: { lang: Lang; onLang: () => void; right?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="min-h-[100dvh]">
-      <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur-md">
+      <div className="flex h-14 items-center gap-2 border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur-md">
         <Brand compact={!!right} />
         <div className="ml-auto flex items-center gap-2">{right}<VoiceToggle lang={lang} /><button type="button" onClick={onLang} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button></div>
       </div>

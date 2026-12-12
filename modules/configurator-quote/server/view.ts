@@ -16,6 +16,8 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
     if (withModel?.modelUrl) models[s.modelKey] = withModel.modelUrl;
   }
   for (const [name, f] of Object.entries(full.sceneModels ?? {})) models[`scene:${name}`] = `/api/cq/scene-model?name=${encodeURIComponent(name)}&v=${encodeURIComponent(f.key.slice(-24))}`;
+  // the person on the roof: an admin's own upload, else the engineer model shipped with the app
+  models["scene:person"] ??= "/cq-models/person.glb";
   const strip = mode === "customer";
   return {
     catalog: {

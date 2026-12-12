@@ -11,7 +11,7 @@ import { formatIST } from "@/lib/time";
 import { projectDetails, kwLabel } from "@/lib/details";
 import { addressCustomer } from "@/lib/notify/address";
 import type { ShadingSummary } from "@/lib/scene/shading";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
@@ -83,7 +83,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const noPanels = ready?.detectedPanelCount === 0;
   // the customer gets the design only with its electrical design (string-wise shading, SLD)
   const readyEng = ready ? savedEngineering(p, ready) : null;
-  const est = ready?.energyEstimate as unknown as EnergyEstimate | null;
+  const est = readEstimate(ready?.energyEstimate);
   const shading = ready?.shadingSummary as unknown as ShadingSummary | null;
   const unitsYear = est && p.systemSizeKw ? Math.round(est.annual.clean * p.systemSizeKw) : 0;
   const shadePct = shading ? shading.annualPct : null;
@@ -144,7 +144,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               comments={{ endpoint: `/api/team/projects/${p.id}/comments`, versionId: ready.id, team: true, locked: !!ready.lockedAt }}
               lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
               summary={ready.shadingSummary as unknown as ShadingSummary | null}
-              energy={ready.energyEstimate as unknown as EnergyEstimate | null}
+              energy={readEstimate(ready.energyEstimate)}
               kwp={p.systemSizeKw}
               details={projectDetails(p, ready)}
               electrical={electricalView(p, ready, addressCustomer(p))}
