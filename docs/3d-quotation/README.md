@@ -324,3 +324,10 @@ Earthing has three answers: **aluminium 10 sq mm earthing cable** (included), **
 The spoken lines are text first (`voice/scripts.ts`, Bengali and English; the full list is in `voice-lines.csv`). Recordings (.wav or .mp3; a large .wav is made lighter in the browser before upload) are uploaded per line and language in Prices & rules → More settings → Voice guide, where the caption text can be changed too. A line without a recording is read by the device's own voice. Clips are no longer generated in this project.
 
 A Library structure can hold fewer panels in quotations than the modules read from its model (e.g. "6P Low Rise" read with 7 because a spare module is drawn in the file): the "to" value of its row in Structure designs is kept when it is lower, and a name like "6P …" sets it when the structure is added. The Library and the admin both flag such a mismatch.
+
+## Spare module places on a Library structure
+
+When the quotation uses a structure from the Library and the customer has fewer
+panels than the structure was drawn with (for example 5 panels on a 6-panel
+structure), the 3D view hides the extra modules, starting from one end, so the
+frame shows an empty place. The price already follows the actual panel count.
