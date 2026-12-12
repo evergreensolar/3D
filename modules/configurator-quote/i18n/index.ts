@@ -100,6 +100,7 @@ const S = {
   "toast.inverter": { en: "Inverter changed to {kw} kW to match your panels.", bn: "আপনার প্যানেলের সঙ্গে মিলিয়ে ইনভার্টার {kw} কিলোওয়াট করা হল।" },
   "toast.structure": { en: "Structure changed to the {max}-panel design ({tiers}): {amt}", bn: "স্ট্রাকচার বদলে {max}-প্যানেলের ডিজাইন ({tiers}): {amt}" },
   "warn.STRUCTURE_BAND": { en: "{panels} panels use the structure designed for up to {max} panels.", bn: "{panels}টি প্যানেলে {max}টি প্যানেল পর্যন্ত ডিজাইন করা স্ট্রাকচার লাগছে।" },
+  "warn.STRUCTURE_UNAVAILABLE": { en: "Sorry, we do not have a structure for {panels} panels in this type (largest available: {max} panels). Reduce the panels or pick another structure.", bn: "দুঃখিত, এই ধরনে {panels}টি প্যানেলের স্ট্রাকচার আমাদের কাছে নেই (সর্বোচ্চ {max}টি প্যানেল পর্যন্ত আছে)। প্যানেল কমান বা অন্য স্ট্রাকচার বাছুন।" },
   "warn.STRUCTURE_NO_DESIGN": { en: "No structure design covers {panels} panels yet — our design team will confirm the structure price.", bn: "{panels}টি প্যানেলের জন্য এখনও স্ট্রাকচার ডিজাইন নেই — আমাদের ডিজাইন টিম স্ট্রাকচারের দাম নিশ্চিত করবে।" },
   "str.title": { en: "Structure design", bn: "স্ট্রাকচার ডিজাইন" },
   "str.band": { en: "Built for {min}–{max} panels · {tiers}", bn: "{min}–{max}টি প্যানেলের জন্য তৈরি · {tiers}" },

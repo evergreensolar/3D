@@ -14,8 +14,11 @@ export async function GET(req: Request) {
   if (!p.success) return fail(400, "Bad design key");
   const rule = await db.configuratorRule.findUnique({ where: { type_key: { type: "STRUCTURE_DESIGN", key: p.data.design } } });
   if (!rule?.active) return fail(404, "Not found");
-  const files = ((rule.data as { files?: { name: string; key: string }[] } | null)?.files ?? []).filter((f) => /\.glb$/i.test(f.name));
-  const f = files[files.length - 1];
+  const data = rule.data as { files?: { name: string; key: string }[]; libraryId?: string } | null;
+  const files = (data?.files ?? []).filter((f) => /\.glb$/i.test(f.name));
+  // A design linked to a Library structure shows that structure's model.
+  const tpl = data?.libraryId ? await db.structureTemplate.findUnique({ where: { id: data.libraryId }, select: { modelKey: true, active: true } }) : null;
+  const f = tpl?.active ? { key: tpl.modelKey } : data?.libraryId ? undefined : files[files.length - 1];
   if (!f) return fail(404, "No 3D model");
   try {
     const body = await storage().get(f.key);

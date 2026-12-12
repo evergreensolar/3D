@@ -278,7 +278,7 @@ const TEMPLATE: Record<Exclude<Entity, "settings" | "structures" | "included" | 
 
 type DesignRow = { key: string; sort: number; active: boolean; data: { optionKey: string; minPanels: number; maxPanels: number; tiers: number; cost: number;
   name: { en: string; bn: string }; layout?: { en: string; bn: string }; steelKg?: number; files?: { name: string; key: string; size: number; uploadedAt: string }[];
-  kitKey?: string; footprintWM?: number; footprintDM?: number; heightFrontM?: number; heightRearM?: number; laExtensionM?: number } };
+  kitKey?: string; libraryId?: string; footprintWM?: number; footprintDM?: number; heightFrontM?: number; heightRearM?: number; laExtensionM?: number } };
 
 const NEW_DESIGN = (): DesignRow => ({ key: "lowrise-12p-2t", sort: 0, active: true, data: { optionKey: "lowrise", minPanels: 11, maxPanels: 12, tiers: 2, cost: 36000,
   name: { en: "Low-rise structure for up to 12 panels (2 tiers)", bn: "লো-রাইজ স্ট্রাকচার, ১২টি প্যানেল পর্যন্ত (২ টায়ার)" }, layout: { en: "2 rows × 6 panels, east–west", bn: "২ সারি × ৬টি প্যানেল, পূর্ব–পশ্চিম" } } });
@@ -584,7 +584,7 @@ function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | nul
     await load();
   };
   const del = async () => {
-    if (!confirm("Remove the uploaded person? The drawn person is shown instead.")) return;
+    if (!confirm("Remove the uploaded person? The standard engineer model is shown instead.")) return;
     const r = await fetch("/api/cq/scene-model?name=person", { method: "DELETE" });
     if (r.ok) { onMsg({ ok: true, text: "Removed" }); await load(); }
   };
@@ -593,7 +593,7 @@ function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | nul
       <span className="font-semibold text-ink">3D person (scale figure):</span>
       {info === null ? <span className="text-muted">checking…</span> : info.uploaded ? (
         <span className="chip bg-money-50 text-money-600 ring-money-500/30">✓ Uploaded: {info.name ?? "person.glb"}{info.size ? ` · ${(info.size / 1024 / 1024).toFixed(1)} MB` : ""}{info.uploadedAt ? ` · ${new Date(info.uploadedAt).toLocaleString("en-IN")}` : ""}</span>
-      ) : <span className="chip bg-slate-100 text-muted ring-slate-200">Not uploaded — the drawn person is shown</span>}
+      ) : <span className="chip bg-slate-100 text-muted ring-slate-200">Not uploaded — the standard engineer model is shown</span>}
       <span className="text-xs text-muted">.glb, 1.78 m tall; a walk animation in the file is used</span>
       <label className="btn cursor-pointer bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200">{busy ? "Uploading…" : info?.uploaded ? "Replace .glb" : "Upload .glb"}<input type="file" accept=".glb,model/gltf-binary" disabled={busy} className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(f); e.target.value = ""; }} /></label>
       {info?.uploaded && <button type="button" className="btn bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200" onClick={() => setView(true)}>👁 Preview</button>}
@@ -655,6 +655,32 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
   const byOption = [...new Set(rows.map((r) => r.data.optionKey))];
   const num = (v: string) => (v === "" ? 0 : Number(v));
 
+  // ---- Library structures (Library → Structures): the models the company really builds
+  type Tpl = { id: string; name: string; panelCount: number; wp: number; thumbUrl?: string };
+  const [tpls, setTpls] = useState<Tpl[] | null>(null);
+  const [types, setTypes] = useState<{ key: string; nameEn: string }[]>([]);
+  const [pick, setPick] = useState<Record<string, { optionKey?: string; cost?: string }>>({});
+  useEffect(() => {
+    void fetch("/api/team/library").then((r) => r.json()).then((j) => setTpls(j.templates ?? [])).catch(() => setTpls([]));
+    void api("options").then((r) => setTypes((r.items as { slotKey: string; key: string; nameEn: string; active: boolean }[]).filter((o) => o.slotKey === "structure" && o.active))).catch(() => {});
+  }, []);
+  const linked = (id: string) => rows.filter((r) => r.data.libraryId === id && r.active);
+  /** Structure types that use Library structures: their hand-made bands are not used any more. */
+  const libTypes = new Set(rows.filter((r) => r.active && r.data.libraryId && !r.data.kitKey).map((r) => r.data.optionKey));
+  const guessType = (name: string) => types.find((o) => name.toLowerCase().replace(/[^a-z]/g, "").includes(o.key.toLowerCase().replace(/[^a-z]/g, "")))?.key ?? "";
+  const useInQuote = async (t: Tpl) => {
+    const p = pick[t.id] ?? {};
+    const optionKey = p.optionKey ?? guessType(t.name);
+    const cost = Number(p.cost);
+    if (!optionKey) return onMsg({ ok: false, text: "Pick the structure type first" });
+    if (!p.cost || !Number.isFinite(cost) || cost < 0) return onMsg({ ok: false, text: "Enter the structure cost first" });
+    const smaller = rows.filter((r) => r.active && r.data.libraryId && !r.data.kitKey && r.data.optionKey === optionKey && r.data.maxPanels < t.panelCount).map((r) => r.data.maxPanels);
+    const row: DesignRow = { key: `lib-${t.id.slice(-12).toLowerCase()}-${optionKey}`.slice(0, 60), sort: 0, active: true, data: {
+      optionKey, minPanels: smaller.length ? Math.max(...smaller) + 1 : 1, maxPanels: t.panelCount, tiers: 1, cost: Math.round(cost), libraryId: t.id,
+      name: { en: t.name, bn: t.name }, layout: { en: `${t.panelCount} panels`, bn: `${t.panelCount}টি প্যানেল` } } };
+    if (await save(row)) setPick((x) => { const n = { ...x }; delete n[t.id]; return n; });
+  };
+
   return (
     <div className="card space-y-4 p-4">
       {view && <GlbPreview url={view.url} title={view.title} onClose={() => setView(null)} />}
@@ -664,13 +690,47 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
         to each band; sales staff can download them from the quote. Two designs may share a band (single tier vs 2 tiers): the lower <i>sort</i> is the default
         and the customer can switch.
       </p>
+      <div className="rounded-2xl bg-energy-50/60 p-3 ring-1 ring-energy-100">
+        <h3 className="text-sm font-bold text-ink">Structures from the Library</h3>
+        <p className="mt-0.5 text-xs text-muted">
+          These are the structures uploaded in <a className="font-semibold text-brand-600 underline" href="/team/library">Library → Structures</a>. Pick the type and the cost, then
+          “Use in quotations”. Customers then see <b>that 3D model</b>, and a structure type that has Library structures offers <b>only those</b>: with more panels than
+          the largest one, the quotation says the structure is not available. A structure hidden or deleted in the Library drops out here by itself.
+        </p>
+        {tpls === null ? <p className="mt-2 text-xs text-muted">Loading…</p> : tpls.length === 0 ? <p className="mt-2 text-xs text-muted">No structures in the Library yet.</p> : (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {[...tpls].sort((a, b) => a.panelCount - b.panelCount || a.name.localeCompare(b.name)).map((t) => {
+              const on = linked(t.id);
+              const p = pick[t.id] ?? {};
+              return (
+                <div key={t.id} className="flex gap-2 rounded-xl bg-white p-2 ring-1 ring-slate-200">
+                  {t.thumbUrl ? <img src={t.thumbUrl} alt="" className="h-16 w-20 shrink-0 rounded-lg bg-slate-50 object-cover" /> : <div className="h-16 w-20 shrink-0 rounded-lg bg-slate-100" />}
+                  <div className="min-w-0 flex-1 text-xs">
+                    <div className="truncate text-sm font-semibold text-ink">{t.name}</div>
+                    <div className="text-muted">{t.panelCount} panels · {t.wp} Wp</div>
+                    {on.length ? on.map((r) => <div key={r.key} className="mt-1"><span className="chip bg-energy-100 text-energy-600 ring-energy-200">In quotations · {r.data.optionKey} · ₹{r.data.cost.toLocaleString("en-IN")}</span></div>) : null}
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <select aria-label={`Structure type for ${t.name}`} value={p.optionKey ?? guessType(t.name)} onChange={(x) => setPick({ ...pick, [t.id]: { ...p, optionKey: x.target.value } })} className="h-7 w-full min-w-0 rounded-md bg-white px-1 ring-1 ring-slate-200">
+                        <option value="">Type…</option>
+                        {types.map((o) => <option key={o.key} value={o.key}>{o.nameEn}</option>)}
+                      </select>
+                      <input aria-label={`Cost for ${t.name}`} placeholder="Cost ₹" inputMode="numeric" value={p.cost ?? ""} onChange={(x) => setPick({ ...pick, [t.id]: { ...p, cost: x.target.value.replace(/[^0-9]/g, "") } })} className="num h-7 w-20 rounded-md px-1 text-right ring-1 ring-slate-200" />
+                      <button type="button" className="btn btn-primary px-2 py-1 text-[11px]" onClick={() => void useInQuote(t)}>{on.length ? "Add for another type" : "Use in quotations"}</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
       <PersonModel onMsg={onMsg} />
       <div className="flex gap-2">
         <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setJson(JSON.stringify(NEW_DESIGN(), null, 2))}>+ Add design</button>
       </div>
       {byOption.map((opt) => (
         <div key={opt}>
-          <h3 className="mb-1 text-sm font-bold text-ink">{opt}</h3>
+          <h3 className="mb-1 text-sm font-bold text-ink">{opt}{libTypes.has(opt) && <span className="ml-2 text-xs font-normal text-muted">uses Library structures — the other rows of this type are not used</span>}</h3>
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-muted"><tr><th className="px-2">Panels</th><th className="px-2">Tiers</th><th className="px-2">Structure cost ₹</th><th className="px-2">Sort</th><th className="px-2">Name / layout</th><th className="px-2">Roof space · height (m)</th><th className="px-2">Design files</th><th /></tr></thead>
             <tbody>
@@ -680,7 +740,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
                 const dirty = Object.keys(e).length > 0;
                 const set = (k: keyof DesignRow["data"], val: number) => setEdit({ ...edit, [r.key]: { ...e, [k]: val } });
                 return (
-                  <tr key={r.key} className={`border-t border-slate-100 align-top ${r.active ? "" : "opacity-50"}`}>
+                  <tr key={r.key} className={`border-t border-slate-100 align-top ${r.active && (r.data.libraryId || r.data.kitKey || !libTypes.has(opt)) ? "" : "opacity-50"}`}>
                     <td className="whitespace-nowrap px-2 py-1.5">
                       <input aria-label={`From panels ${r.key}`} value={v.minPanels} onChange={(x) => set("minPanels", num(x.target.value))} className="num h-8 w-14 rounded-lg px-1 text-right ring-1 ring-slate-200" /> –{" "}
                       <input aria-label={`To panels ${r.key}`} value={v.maxPanels} onChange={(x) => set("maxPanels", num(x.target.value))} className="num h-8 w-14 rounded-lg px-1 text-right ring-1 ring-slate-200" />
@@ -688,7 +748,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
                     <td className="px-2 py-1.5"><input aria-label={`Tiers ${r.key}`} value={v.tiers} onChange={(x) => set("tiers", num(x.target.value))} className="num h-8 w-12 rounded-lg px-1 text-right ring-1 ring-slate-200" /></td>
                     <td className="px-2 py-1.5"><input aria-label={`Cost ${r.key}`} value={v.cost} inputMode="numeric" onChange={(x) => set("cost", num(x.target.value))} className="num h-8 w-28 rounded-lg px-2 text-right ring-1 ring-slate-200" /></td>
                     <td className="px-2 py-1.5 text-xs">{r.sort}</td>
-                    <td className="px-2 py-1.5 text-xs">{r.data.name.en}<div className="text-muted">{r.data.layout?.en}</div>
+                    <td className="px-2 py-1.5 text-xs">{r.data.name.en}{r.data.libraryId && <span className="chip ml-1 bg-energy-100 text-energy-600 ring-energy-200">Library{tpls && !tpls.some((t) => t.id === r.data.libraryId) ? " · hidden, not offered" : ""}</span>}<div className="text-muted">{r.data.layout?.en}</div>
                       <select aria-label={`Kit of ${r.key}`} value={v.kitKey ?? ""} onChange={(x) => setEdit({ ...edit, [r.key]: { ...e, kitKey: x.target.value || undefined } })} className="mt-1 h-7 max-w-[14rem] rounded-md bg-white px-1 text-[11px] ring-1 ring-slate-200">
                         <option value="">All standard packages</option>
                         {kits.map((k) => <option key={k.key} value={k.key}>Only kit: {k.nameEn}</option>)}

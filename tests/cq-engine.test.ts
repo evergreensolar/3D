@@ -481,3 +481,19 @@ test("sheet roof: no LA extender and a walkway only there", () => {
   assert.equal(rcc.choices.walkway, "none");
   assert.equal(rcc.lines.find((l) => l.slotKey === "walkway")?.amount ?? 0, 0);
 });
+
+test("structure: Library-linked designs are the only ones; more panels than the largest is an error", () => {
+  const c = structuredClone(cat);
+  const low = c.structureDesigns!.filter((d) => d.optionKey === "lowrise" && !d.kitKey);
+  const lib = (max: number, min: number, extra: Partial<typeof low[number]> = {}) => ({ ...low[0], key: `lib-${max}`, minPanels: min, maxPanels: max, tiers: 1, cost: max * 4000, libraryId: `tpl${max}xxxxxxxx`, ...extra });
+  c.structureDesigns = [...c.structureDesigns!.filter((d) => d.optionKey !== "lowrise" || d.kitKey), lib(4, 1), lib(6, 5), lib(10, 7, { unavailable: true })];
+  const five = price(c, sel({ panelCount: 5 }));
+  assert.equal(five.structure?.designKey, "lib-6");
+  assert.equal(five.valid, true);
+  const eight = price(c, sel({ panelCount: 8 }));
+  assert.equal(eight.structure, null, "the hidden 10-panel structure is not offered");
+  const w = eight.warnings.find((x) => x.code === "STRUCTURE_UNAVAILABLE");
+  assert.equal(w?.severity, "error");
+  assert.equal(w?.vars?.max, 6);
+  assert.equal(eight.valid, false);
+});

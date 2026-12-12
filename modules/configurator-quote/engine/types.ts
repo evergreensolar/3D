@@ -204,6 +204,10 @@ export interface StructureDesign {
   /** Steel weight of the whole structure (for the facts line), optional. */
   steelKg?: number;
   files?: DesignFile[];
+  /** The Library structure (Design Studio → Library → Structures) this design shows and takes its panel count from. */
+  libraryId?: string;
+  /** Set when the linked Library structure was hidden or deleted: the design cannot be used. */
+  unavailable?: boolean;
   /** 3D model of this design (set for the browser when a .glb file is attached). */
   modelUrl?: string;
   sort?: number;

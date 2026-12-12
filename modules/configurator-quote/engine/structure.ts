@@ -18,6 +18,7 @@ export function designsFor(cat: Catalog, optionKey: string | undefined | null, k
  * number of tiers if there is one, else the smallest band (then the lowest `sort`, then the cheapest). null when nothing covers the count.
  */
 export function pickDesign(designs: StructureDesign[], panels: number, preferTiers?: number | null): StructurePick | null {
+  designs = designs.filter((d) => !d.unavailable);
   const fits = designs.filter((d) => panels >= d.minPanels && panels <= d.maxPanels);
   if (!fits.length) return null;
   const d = (preferTiers ? fits.find((x) => x.tiers === preferTiers) : undefined) ?? fits[0];

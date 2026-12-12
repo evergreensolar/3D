@@ -28,7 +28,7 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
       // Engineering files are for staff only (downloaded through an authenticated route).
       structureDesigns: (full.catalog.structureDesigns ?? []).map((d) => {
         const glb = (d.files ?? []).filter((f) => /\.glb$/i.test(f.name)).pop();
-        const withModel = glb ? { ...d, modelUrl: `/api/cq/structure-model?design=${encodeURIComponent(d.key)}&v=${encodeURIComponent(glb.key.slice(-24))}` } : d;
+        const withModel = d.libraryId && !d.unavailable ? { ...d, modelUrl: `/api/cq/structure-model?design=${encodeURIComponent(d.key)}&v=${encodeURIComponent(d.libraryId.slice(-12))}` } : glb ? { ...d, modelUrl: `/api/cq/structure-model?design=${encodeURIComponent(d.key)}&v=${encodeURIComponent(glb.key.slice(-24))}` } : d;
         return strip ? { ...withModel, files: undefined, steelKg: undefined } : withModel;
       }),
     },

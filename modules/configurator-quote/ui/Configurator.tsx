@@ -456,7 +456,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     </ul>
   );
 
-  const warnings = shown.warnings.filter((w) => w.severity !== "info" || w.code === "OPTION_RESET");
+  const warnings = shown.warnings.filter((w) => w.severity !== "info" || w.code === "OPTION_RESET").sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
 
   const priceBar = (
     <div className="relative border-t border-slate-200 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_24px_rgba(15,30,69,0.07)] backdrop-blur">

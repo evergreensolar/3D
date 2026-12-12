@@ -287,3 +287,12 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
 - **Energy model** (`lib/energy/model.ts`, `MODEL_REV = 2`): irradiance lowered 7.5%, other losses 10%, dust loss on never-washed panels 4–24% by month (3% when washed). Kolkata now gives about 1,384 kWh/kWp/year washed and about 11% less if never washed. Estimates stored by the older model are rescaled when read (`readEstimate`), so old projects show the lower numbers without reprocessing.
 - **Dust panel** (`components/viewer/GenerationPanel.tsx` `DustCompare`): washed and unwashed panels side by side for the picked month.
 - The quotation's savings figure uses the admin setting `unitsPerKwpPerDay` (seed default now 3.8); an existing database keeps its own value until changed in Settings.
+
+## Structures from the Library
+
+Prices & rules → More settings → Structure designs starts with **Structures from the Library**: every structure uploaded in Library → Structures. Pick the structure type and the cost and press "Use in quotations".
+
+- A linked design (`libraryId` on the STRUCTURE_DESIGN rule) shows the Library model in the 3D view and takes its panel count, rows and roof space from it.
+- A structure type that has linked designs uses **only** those; its older hand-made bands are ignored (kit designs are not affected).
+- With more panels than the largest available structure of that type the price result carries the error `STRUCTURE_UNAVAILABLE` ("we do not have a structure for N panels"), and the quote cannot be confirmed or sent until the panels or the structure type change.
+- Hiding or deleting a structure in the Library takes it out of quotations by itself.

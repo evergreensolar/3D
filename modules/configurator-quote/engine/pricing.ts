@@ -222,7 +222,12 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
         if (pick.spare > 0) warnings.push({ code: "STRUCTURE_BAND", slotKey: slot.key, severity: "info", vars: { panels: panelCount, max: pick.maxPanels, tiers: pick.tiers } });
         facts = { ...(facts ?? {}), designMaxPanels: pick.maxPanels, tiers: pick.tiers, ...(d.steelKg ? { steelKg: d.steelKg } : {}) };
       } else {
-        warnings.push({ code: "STRUCTURE_NO_DESIGN", slotKey: slot.key, severity: "warn", vars: { panels: panelCount } });
+        // Structures taken from the Library are the only ones the company builds: no fitting one, no quotation.
+        const lib = selDesigns.some((d) => d.libraryId);
+        const max = Math.max(0, ...selDesigns.filter((d) => !d.unavailable).map((d) => d.maxPanels));
+        warnings.push(lib
+          ? { code: "STRUCTURE_UNAVAILABLE", slotKey: slot.key, severity: "error", vars: { panels: panelCount, max } }
+          : { code: "STRUCTURE_NO_DESIGN", slotKey: slot.key, severity: "warn", vars: { panels: panelCount } });
       }
     }
     const baseDesigns = designsFor(cat, baseline?.key, kit?.key);

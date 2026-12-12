@@ -64,6 +64,7 @@ export const structureDesignData = z.object({
   files: z.array(designFile).max(20).default([]),
   laExtensionM: z.coerce.number().min(0).max(30).optional(),
   kitKey: key.optional(),
+  libraryId: z.string().regex(/^[a-z0-9]{10,40}$/i).optional(),
   footprintWM: z.coerce.number().min(0).max(200).optional(),
   footprintDM: z.coerce.number().min(0).max(200).optional(),
   heightFrontM: z.coerce.number().min(0).max(20).optional(),
@@ -113,6 +114,18 @@ export async function upsert(entity: string, input: unknown): Promise<{ ok: true
         const parsed = structureDesignData.parse(d.data);
         if (!(await db.configuratorOption.count({ where: { slotKey: "structure", key: parsed.optionKey } }))) return { ok: false, error: `Unknown structure option ${parsed.optionKey}` };
         if (parsed.kitKey && !(await db.configuratorPackage.count({ where: { key: parsed.kitKey, type: "FIXED_KIT" } }))) return { ok: false, error: `Unknown kit ${parsed.kitKey}` };
+        if (parsed.libraryId) {
+          // A Library structure: the panel count, rows and roof space come from the uploaded model.
+          const t = await db.structureTemplate.findUnique({ where: { id: parsed.libraryId } });
+          if (!t) return { ok: false, error: "This Library structure no longer exists" };
+          const m = t.meta as { w?: number; d?: number; modules?: { z: number }[] } | null;
+          parsed.maxPanels = t.panelCount;
+          parsed.minPanels = Math.min(parsed.minPanels, t.panelCount);
+          const rowsZ = [...new Set((m?.modules ?? []).map((x) => Math.round(x.z / 0.5)))].length;
+          if (rowsZ) parsed.tiers = Math.min(6, rowsZ);
+          if (!parsed.footprintWM && m?.w) parsed.footprintWM = Math.round(m.w * 100) / 100;
+          if (!parsed.footprintDM && m?.d) parsed.footprintDM = Math.round(m.d * 100) / 100;
+        }
         // Files are attached through the upload endpoint only; keep the stored list.
         const prev = await db.configuratorRule.findUnique({ where: { type_key: { type: d.type, key: d.key } } });
         d.data = { ...parsed, files: ((prev?.data as { files?: unknown[] } | null)?.files ?? []) };

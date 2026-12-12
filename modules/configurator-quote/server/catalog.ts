@@ -47,6 +47,24 @@ export interface FullCatalog {
   voice: Record<string, VoiceOverride>;
 }
 
+/**
+ * Designs linked to a Library structure take their panel count from it and cannot be used once it is hidden or
+ * deleted. A structure type with linked designs uses only those: its older hand-made bands are left out
+ * (kit designs are not touched).
+ */
+async function withLibrary(designs: StructureDesign[]): Promise<StructureDesign[]> {
+  const ids = [...new Set(designs.map((d) => d.libraryId).filter((x): x is string => !!x))];
+  if (!ids.length) return designs;
+  const rows = await db.structureTemplate.findMany({ where: { id: { in: ids } }, select: { id: true, panelCount: true, active: true } });
+  const tpl = new Map(rows.map((t) => [t.id, t]));
+  const libTypes = new Set(designs.filter((d) => d.libraryId && !d.kitKey).map((d) => d.optionKey));
+  return designs.filter((d) => d.libraryId || d.kitKey || !libTypes.has(d.optionKey)).map((d) => {
+    if (!d.libraryId) return d;
+    const t = tpl.get(d.libraryId);
+    return t?.active ? { ...d, maxPanels: t.panelCount, minPanels: Math.min(d.minPanels, t.panelCount) } : { ...d, unavailable: true };
+  });
+}
+
 /** The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot). */
 export async function loadCatalog(): Promise<FullCatalog> {
   await ensureSeeded();
@@ -64,7 +82,7 @@ export async function loadCatalog(): Promise<FullCatalog> {
   const defaultKeys = new Set(packages.flatMap((p) => Object.values((p.defaults ?? {}) as Record<string, string>)));
   const options = allOptions.filter((o) => !o.brandKey || !offBrands.has(o.brandKey) || defaultKeys.has(o.key));
   const brands = allBrands.filter((b) => b.active);
-  const structureDesigns: StructureDesign[] = rules.filter((r) => r.type === "STRUCTURE_DESIGN").map((r) => ({ ...(r.data as unknown as StructureDesign), key: r.key, sort: r.sort }));
+  const structureDesigns = await withLibrary(rules.filter((r) => r.type === "STRUCTURE_DESIGN").map((r) => ({ ...(r.data as unknown as StructureDesign), key: r.key, sort: r.sort })));
   const presets: Preset[] = rules.filter((r) => r.type === "PRESET").map((r) => ({ ...(r.data as unknown as Preset), key: r.key, sort: r.sort }));
   return {
     settings,
