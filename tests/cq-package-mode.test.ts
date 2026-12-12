@@ -168,3 +168,21 @@ test("a panel of the package's own watt-peak from another brand gets the package
     assert.equal(price(c, { requestedKw: pk.kwTier, choices: { panels: twin.key } }).panelCount, pk.baselinePanelCount, pk.key);
   }
 });
+
+test("the smallest system allows the count nearest its watt-peak with another panel (4 × 615 package → 4 × 550)", () => {
+  const { c } = setup();
+  const own = (k: string) => c.options.find((o) => o.slotKey === "panels" && o.key === c.packages.find((p) => p.key === k)!.defaults.panels)!;
+  const smallest = c.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier)[0];
+  const ownPanel = own(smallest.key);
+  const other = c.options.find((o) => o.slotKey === "panels" && o.key !== ownPanel.key)!;
+  ownPanel.spec.wp = 615; other.spec.wp = 550;
+  const small = c.packages.filter((p) => p.type === "CONFIGURABLE");
+  for (const p of small) if (p.key !== smallest.key) p.baselinePanelCount = Math.max(p.baselinePanelCount, 6);
+  smallest.baselinePanelCount = 4;
+  const r = price(c, { requestedKw: smallest.kwTier, panelCount: 4, choices: { panels: other.key } });
+  assert.equal(r.panelCount, 4);
+  assert.ok(!r.warnings.some((w) => w.code === "BELOW_MIN_SYSTEM"));
+  const three = price(c, { requestedKw: smallest.kwTier, panelCount: 3, choices: { panels: other.key } });
+  assert.equal(three.panelCount, 4);
+  assert.ok(three.warnings.some((w) => w.code === "BELOW_MIN_SYSTEM"));
+});

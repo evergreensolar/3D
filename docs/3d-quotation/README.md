@@ -360,7 +360,8 @@ The change happens quietly (no block, no message). Only past the largest package
 Packages are ordered by their real size: a "Size kW" that cannot fit the package's panels (22 typed for 2.2) is read
 from the panels (`packageSize`). Another panel gets the count whose watt-peak is nearest what the package's own panels
 make (5 kW of 9 × 550 = 4.95 kWp → 8 × 615 Wp = 4.92, not 9 = 5.54); a panel of the same Wp from another brand gets
-the package's own count. A size typed with no package of that size uses the count nearest that kW (`nearestCount`).
+the package's own count. A size typed with no package of that size uses the count nearest that kW (`nearestCount`). The smallest system
+allowed is the count nearest the smallest package's watt-peak with the chosen panel (4 × 615 = 2.46 kWp → 4 × 550).
 Below the smallest package size the panel stepper stops and says the system is not made below that size. A panel of
 another watt-peak is counted for the same total watt-peak. Price = package price + panel difference (unit prices)
 + cable/installation per whole package-panel more or less + the other answers. The earlier modes remain: `"WP"`

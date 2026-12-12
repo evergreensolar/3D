@@ -221,13 +221,14 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     panelCount = clamp(panelCount, s.minPanels, s.maxPanels);
     panelCountAuto = panelCountAuto && sel.panelCount == null;
   }
-  // The smallest system the company builds is its smallest package: never fewer panels than make that size.
+  // The smallest system the company builds is its smallest package: never fewer panels than the count nearest its
+  // watt-peak (the same rule as the automatic count: 2.46 kWp of 4 × 615 → 4 × 550 = 2.2 is allowed, not held at 5).
   let panelFloor: number | undefined;
   if (!kit) {
     const sizes = cat.packages.filter((x) => x.type === "CONFIGURABLE").map((x) => packageKwp(cat, x)).filter((x) => x > 0);
     if (sizes.length) {
       const minKwp = Math.min(...sizes);
-      panelFloor = Math.max(1, Math.ceil((minKwp * 1000) / wp - 0.35));
+      panelFloor = nearestCount(minKwp, wp);
       if (panelCount < panelFloor) {
         if (sel.panelCount != null) warnings.push({ code: "BELOW_MIN_SYSTEM", slotKey: pSlot.key, severity: "warn", vars: { kw: r2(minKwp), panels: panelFloor } });
         panelCount = panelFloor;
