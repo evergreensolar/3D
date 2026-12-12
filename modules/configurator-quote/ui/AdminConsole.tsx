@@ -603,6 +603,19 @@ function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | nul
   );
 }
 
+const bnNum = (n: number) => String(n).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
+/** Standard name and layout of a band ("… for up to 6 panels (2 tiers)") from its panel count and tiers; null for hand-written names. */
+function bandName(d: DesignRow["data"]): Pick<DesignRow["data"], "name" | "layout"> | null {
+  const en = /^(.*?) for up to \d+ panels/.exec(d.name.en)?.[1];
+  if (!en) return null;
+  const bn = /^(.*?),\s*[০-৯\d]+টি প্যানেল পর্যন্ত/.exec(d.name.bn)?.[1] ?? en;
+  const per = Math.ceil(d.maxPanels / Math.max(1, d.tiers));
+  return {
+    name: { en: `${en} for up to ${d.maxPanels} panels (${d.tiers === 1 ? "single tier" : `${d.tiers} tiers`})`, bn: `${bn}, ${bnNum(d.maxPanels)}টি প্যানেল পর্যন্ত (${d.tiers === 1 ? "সিঙ্গল টায়ার" : `${bnNum(d.tiers)} টায়ার`})` },
+    layout: { en: `${d.tiers} row${d.tiers === 1 ? "" : "s"} × ${per} panels, east–west`, bn: `${bnNum(d.tiers)} সারি × ${bnNum(per)}টি প্যানেল, পূর্ব–পশ্চিম` },
+  };
+}
+
 function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
   const [rows, setRows] = useState<DesignRow[]>([]);
   const [edit, setEdit] = useState<Record<string, Partial<DesignRow["data"]>>>({});
@@ -616,6 +629,8 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
 
   const save = async (r: DesignRow, patch: Partial<DesignRow["data"]> = {}) => {
     const { files: _files, ...data } = { ...r.data, ...patch };
+    // The standard name follows the panels and tiers, so the customer never reads "up to 14 panels" on a 4-panel band.
+    if (!data.libraryId) Object.assign(data, bandName(data as DesignRow["data"]) ?? {});
     try {
       const res = await api("rules", { method: "POST", body: JSON.stringify({ type: "STRUCTURE_DESIGN", key: r.key, sort: r.sort, active: r.active, data }) });
       onMsg(res.warning ? { ok: false, text: `Saved, but: ${res.warning}` } : { ok: true, text: `Saved ${r.key}` });
@@ -652,7 +667,13 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
     await fetch(`/api/cq/structure-files?design=${encodeURIComponent(r.key)}&key=${encodeURIComponent(key)}`, { method: "DELETE" });
     await load();
   };
-  const byOption = [...new Set(rows.map((r) => r.data.optionKey))];
+  const stale = rows.filter((r) => { const n = r.data.libraryId ? null : bandName(r.data); return n && (n.name.en !== r.data.name.en || n.layout?.en !== r.data.layout?.en); });
+  const renameAll = async () => { for (const r of stale) await save(r); onMsg({ ok: true, text: `Renamed ${stale.length} designs to match their panels` }); };
+  // Hand-made bands are only a fallback now that structures come from the Library: kept, but folded away.
+  const [showOld, setShowOld] = useState(false);
+  const oldCount = rows.filter((r) => !r.data.libraryId && !r.data.kitKey).length;
+  const visible = rows.filter((r) => showOld || r.data.libraryId || r.data.kitKey);
+  const byOption = [...new Set(visible.map((r) => r.data.optionKey))];
   const num = (v: string) => (v === "" ? 0 : Number(v));
 
   // ---- Library structures (Library → Structures): the models the company really builds
@@ -685,10 +706,9 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
     <div className="card space-y-4 p-4">
       {view && <GlbPreview url={view.url} title={view.title} onClose={() => setView(null)} />}
       <p className="text-sm text-muted">
-        One structure price per <b>panel-count band</b>, separately for each structure type. A system is priced with the smallest design that
-        holds all its panels — e.g. 7 panels on low-rise use the low-rise 7–10 panel design. Attach the design files (<code>.BEN</code>, drawing PDF/DWG)
-        to each band; sales staff can download them from the quote. Two designs may share a band (single tier vs 2 tiers): the lower <i>sort</i> is the default
-        and the customer can switch.
+        A system is priced with the <b>smallest structure that holds all its panels</b> — e.g. 5 panels use the 6-panel structure. Add the structures from the
+        Library below; each one then appears in the table, where you can change its cost and attach the design files (<code>.BEN</code>, drawing PDF/DWG)
+        for the sales team.
       </p>
       <div className="rounded-2xl bg-energy-50/60 p-3 ring-1 ring-energy-100">
         <h3 className="text-sm font-bold text-ink">Structures from the Library</h3>
@@ -725,8 +745,11 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
         )}
       </div>
       <PersonModel onMsg={onMsg} />
-      <div className="flex gap-2">
-        <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setJson(JSON.stringify(NEW_DESIGN(), null, 2))}>+ Add design</button>
+      <div className="flex flex-wrap items-center gap-2">
+        {oldCount > 0 && <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setShowOld(!showOld)}>{showOld ? "Hide" : "Show"} hand-made bands ({oldCount}) {showOld ? "▴" : "▾"}</button>}
+        {!showOld && oldCount > 0 && <span className="text-xs text-muted">Not needed when the structures come from the Library. They still price a structure type that has no Library structure yet.</span>}
+        {showOld && <button type="button" className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200" onClick={() => setJson(JSON.stringify(NEW_DESIGN(), null, 2))}>+ Add design</button>}
+        {showOld && stale.length > 0 && <button type="button" className="btn bg-sun-50 px-3 py-2 text-xs text-sun-600 ring-1 ring-sun-200" onClick={() => void renameAll()}>{stale.length} names do not match their panels — fix names</button>}
       </div>
       {byOption.map((opt) => (
         <div key={opt}>
@@ -734,7 +757,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-muted"><tr><th className="px-2">Panels</th><th className="px-2">Tiers</th><th className="px-2">Structure cost ₹</th><th className="px-2">Sort</th><th className="px-2">Name / layout</th><th className="px-2">Roof space · height (m)</th><th className="px-2">Design files</th><th /></tr></thead>
             <tbody>
-              {rows.filter((r) => r.data.optionKey === opt).sort((a, b) => a.data.minPanels - b.data.minPanels || a.sort - b.sort).map((r) => {
+              {visible.filter((r) => r.data.optionKey === opt).sort((a, b) => a.data.minPanels - b.data.minPanels || a.sort - b.sort).map((r) => {
                 const e = edit[r.key] ?? {};
                 const v = { ...r.data, ...e };
                 const dirty = Object.keys(e).length > 0;
