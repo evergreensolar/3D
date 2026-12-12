@@ -56,7 +56,7 @@ export async function quotePayload(quoteId: string, event: string, eventId: stri
   const v = q.currentVersion;
   const r = v.result as unknown as PriceResult & { finance?: { subsidy: number; net: number } };
   const snap = v.catalogSnapshot as unknown as {
-    options: { slotKey: string; key: string; name: { en: string }; erpMaterials?: unknown }[]; package?: { key: string; name: { en: string } };
+    options: { slotKey: string; key: string; name: { en: string }; spec?: { erpProductId?: string }; erpMaterials?: { code: string }[] }[]; package?: { key: string; name: { en: string } };
     structureDesign?: { name: { en: string }; files?: { name: string; key: string }[] } | null;
   };
   const optionName = (slot: string, key: string) => snap.options.find((o) => o.slotKey === slot && o.key === key)?.name.en ?? key;
@@ -78,7 +78,11 @@ export async function quotePayload(quoteId: string, event: string, eventId: stri
       } : null,
       laExtension: r.la && r.la.metres > 0 ? { pieces: r.la.units, pieceLengthM: r.la.unitM, ratePerPiece: r.la.rate, mandatory: r.la.mandatory, metres: r.la.metres, neededByStructureM: r.la.neededM, enteredByStaff: r.la.override, note: r.la.note, amount: r.la.amount } : null,
       freeGifts: (r.offers ?? []).filter((o) => o.unlocked).map((o) => ({ key: o.key, gift: o.gift.en, erpCode: o.erpCode })),
-      components: Object.entries(r.choices).map(([slotKey, optionKey]) => ({ slotKey, optionKey, name: optionName(slotKey, optionKey), amount: r.lines.find((l) => l.slotKey === slotKey)?.amount ?? 0 })),
+      // erpProductId: the PVERP inventory item the admin mapped this answer to (null when not mapped yet)
+      components: Object.entries(r.choices).map(([slotKey, optionKey]) => {
+        const o = snap.options.find((x) => x.slotKey === slotKey && x.key === optionKey);
+        return { slotKey, optionKey, name: optionName(slotKey, optionKey), erpProductId: o?.spec?.erpProductId ?? null, amount: r.lines.find((l) => l.slotKey === slotKey)?.amount ?? 0 };
+      }),
       price: {
         basePrice: r.basePrice, extraPanels: r.extraPanels.amount, discount: r.discount?.amount ?? 0, discountReason: r.discount?.reason ?? null,
         totalInclGst: r.tax.inclusive, totalExclGst: r.tax.exclusive, gst: r.tax.gst, gstPct: r.tax.gstPct,

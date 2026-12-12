@@ -237,15 +237,13 @@ export async function setPreferredPanelDefault(client: PrismaClient | typeof db 
   return key;
 }
 
-// ---- the Library is the one list: changing it re-syncs the quotation (debounced, after the first sync)
+// ---- the Library is the one list: switching an item on or off there re-syncs the quotation (debounced)
 const gs = globalThis as unknown as { __cqResync?: ReturnType<typeof setTimeout> };
 export function scheduleLibraryResync(delayMs = 1500) {
   if (gs.__cqResync) clearTimeout(gs.__cqResync);
   gs.__cqResync = setTimeout(() => {
     gs.__cqResync = undefined;
     void (async () => {
-      const linked = await db.configuratorRule.findUnique({ where: { type_key: { type: "MIGRATION", key: "2026-12-library-panels-inverters" } } });
-      if (!linked) return;
       const r = await syncFromLibrary();
       if (!r.ok) console.warn("[cq] library re-sync skipped:", r.error);
     })().catch((e) => console.error("[cq] library re-sync failed", e));

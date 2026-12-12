@@ -146,7 +146,7 @@ Example (numbers illustrative, seeded prices):
     "structure": { "designKey": "lowrise-6p-1t", "optionKey": "lowrise", "name": "Low-rise structure for up to 6 panels (single tier)",
                    "panelsFrom": 1, "panelsUpTo": 6, "tiers": 1, "cost": 18000,
                    "files": [ { "name": "lowrise-6-panel.ben", "url": "https://…/api/cq/structure-files?design=…&key=…" } ] },
-    "components": [ { "slotKey": "panels", "optionKey": "premier620", "name": "Premier Energies 620 Wp (DCR)", "amount": 11500 } ],
+    "components": [ { "slotKey": "panels", "optionKey": "premier620", "name": "Premier Energies 620 Wp (DCR)", "amount": 11500, "erpProductId": "PV-1042" } ],
     "price": { "basePrice": 175000, "extraPanels": -1500, "discount": 0, "discountReason": null,
                "totalInclGst": 182000, "totalExclGst": 167126, "gst": 14874, "gstPct": 8.9,
                "subsidy": 78000, "netAfterSubsidy": 104000 }
@@ -158,7 +158,10 @@ Example (numbers illustrative, seeded prices):
 ```
 
 The BOM comes from the finalized version's own catalogue snapshot, so later price or material edits do not
-change an order already sent. Material codes are configured per option (`erpMaterials`). `structure` is the
+change an order already sent. Material codes are configured per option (`erpMaterials`).
+Each component also carries `erpProductId` (the PVERP inventory product ID typed in the admin's
+"Panels & inverters", answer or kit screens; null when not set). Setting it also makes it the option's
+first BOM `code`, so the BOM lines match PVERP inventory. `structure` is the
 design used (null when the structure is priced per panel); its file URLs need a staff login.
 
 ### LA extender in the ERP payload

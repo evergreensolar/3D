@@ -5,6 +5,7 @@
 // engine reads it on the next price, so nothing here is hard-coded.
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
+import { erpIdOf, withErpId } from "./erp-id";
 
 type Msg = (m: { ok: boolean; text: string } | null) => void;
 type T2 = { en: string; bn: string };
@@ -127,6 +128,10 @@ export function QuestionPrices({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "struc
           <input aria-label={`নাম ${o.key}`} value={v.nameBn} onChange={(e) => setO(o, { nameBn: e.target.value })} className="h-8 min-w-[10rem] flex-1 rounded-lg px-2 text-sm ring-1 ring-slate-200" />
           {isDefault && <span className="rounded-full bg-money-50 px-2 py-0.5 text-[11px] font-bold text-money-600">Included in package</span>}
           <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={v.active} onChange={(e) => setO(o, { active: e.target.checked })} disabled={isDefault} /> Offered</label>
+          <label className="flex items-center gap-1 text-xs text-muted">PVERP ID
+            <input aria-label={`PVERP product ID ${o.key}`} value={erpIdOf(v) ?? ""} maxLength={64} placeholder="item code" onChange={(e) => { const n = withErpId(v, e.target.value, "UNIT"); setO(o, { spec: n.spec ?? {}, erpMaterials: n.erpMaterials } as Partial<Opt>); }}
+              className={`h-8 w-32 rounded-lg px-2 font-mono text-xs ring-1 ${erpIdOf(v) || isDefault ? "ring-slate-200" : "ring-sun-500"}`} />
+          </label>
           {dirty && <button type="button" disabled={busy} className="btn btn-primary px-3 py-1 text-xs" onClick={() => void saveOpt(o)}>Save</button>}
           {dirty && <button type="button" className="text-xs underline" onClick={() => setEdit((e) => { const n = { ...e }; delete n[`${o.slotKey}|${o.key}`]; return n; })}>Undo</button>}
         </div>
@@ -325,6 +330,11 @@ export function KitsAdmin({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "structures
               <input aria-label="Kit name" value={v.nameEn} onChange={(e) => setK(k, { nameEn: e.target.value })} className="h-9 min-w-[16rem] flex-1 rounded-lg px-2 text-sm font-semibold ring-1 ring-slate-200" />
               <input aria-label="কিটের নাম" value={v.nameBn} onChange={(e) => setK(k, { nameBn: e.target.value })} className="h-9 min-w-[12rem] flex-1 rounded-lg px-2 text-sm ring-1 ring-slate-200" />
               <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={v.active} onChange={(e) => setK(k, { active: e.target.checked })} /> Offered</label>
+              <label className="flex items-center gap-1 text-xs text-muted">PVERP kit ID
+                <input aria-label={`PVERP product ID of ${v.nameEn}`} maxLength={64} placeholder="item code" value={(Array.isArray(v.erpMaterials) ? (v.erpMaterials as { code: string }[])[0]?.code : "") ?? ""}
+                  onChange={(e) => { const code = e.target.value.trim(); const rest = Array.isArray(v.erpMaterials) ? (v.erpMaterials as { code: string; name: string; qty: number; per: string }[]).slice(1) : []; setK(k, { erpMaterials: code ? [{ code, name: v.nameEn, qty: 1, per: "UNIT" }, ...rest] : rest.length ? rest : null } as Partial<Pkg>); }}
+                  className="h-8 w-32 rounded-lg px-2 font-mono text-xs ring-1 ring-slate-200" />
+              </label>
               {dirty && <button type="button" className="btn btn-primary px-3 py-1.5 text-xs" onClick={() => void save(k)}>Save</button>}
             </div>
             <div className="flex flex-wrap gap-3">

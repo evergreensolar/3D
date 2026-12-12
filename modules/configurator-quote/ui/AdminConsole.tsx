@@ -13,13 +13,23 @@ import type { VoiceOverride } from "./types";
 import { inr } from "../engine/format";
 import { KitsAdmin, QuestionPrices } from "./AdminPricing";
 import { CpAdmin } from "./CpAdmin";
+import { erpIdOf, withErpId } from "./erp-id";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
 type Tab = Entity | "voice" | "library" | "questions" | "kits" | "cp";
 type Row = Record<string, unknown> & { key?: string };
-const TABS: { id: Tab; label: string }[] = [
-  { id: "packages", label: "Packages & kW tiers" }, { id: "questions", label: "Question prices" }, { id: "cp", label: "Channel partner (CP)" }, { id: "library", label: "Panels & inverters (Library)" }, { id: "kits", label: "Kits (Reliance …)" }, { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" },
-  { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" }, { id: "rules", label: "Assistant rules" }, { id: "slots", label: "Component slots" }, { id: "settings", label: "Settings" }, { id: "options", label: "Advanced: all options" },
+/** The everyday screens, in the order an admin sets things up; each with one line on what it is for. */
+const MAIN: { id: Tab; label: string; hint: string }[] = [
+  { id: "packages", label: "1 · Package prices", hint: "The price of each package (1 kW, 2 kW, 3 kW …). Everything else is an extra on top of this." },
+  { id: "questions", label: "2 · Answer prices", hint: "What each answer adds: floors (G+2, G+3 …), structure, walkway, earthing … and its PVERP ID." },
+  { id: "library", label: "3 · Panels & inverters", hint: "Come from the Library by themselves. Type each one's PVERP product ID; hide what you do not sell." },
+  { id: "kits", label: "4 · Kits", hint: "Fixed kits such as Reliance: one price, their own panels and inverter, and the PVERP kit ID." },
+  { id: "cp", label: "5 · Channel partner", hint: "What a channel partner earns on each package, floor and answer, and their top-up limit." },
+];
+/** Set once and rarely touched. */
+const MORE: { id: Tab; label: string }[] = [
+  { id: "structures", label: "Structure designs" }, { id: "included", label: "Included materials" }, { id: "brands", label: "Brands" }, { id: "voice", label: "Voice guide" },
+  { id: "rules", label: "Assistant rules" }, { id: "settings", label: "Settings" }, { id: "slots", label: "Component slots" }, { id: "options", label: "All options (expert)" },
 ];
 const STRIP = ["id", "createdAt", "updatedAt"];
 const clean = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
@@ -33,6 +43,7 @@ async function api(entity: Entity | "library-sync" | "library", init?: RequestIn
 
 export function AdminConsole() {
   const [tab, setTab] = useState<Tab>("packages");
+  const [more, setMore] = useState(false);
   // rows are kept with the tab they belong to, so a tab switch never draws the old rows with the new columns
   const [loaded, setLoaded] = useState<{ tab: Tab; rows: Row[] }>({ tab: "packages", rows: [] });
   const rows = loaded.tab === tab ? loaded.rows : [];
@@ -104,9 +115,16 @@ export function AdminConsole() {
 
   return (
     <div className="space-y-4">
-      <nav className="flex flex-wrap gap-2" aria-label="Catalogue sections">
-        {TABS.map((t) => <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={`btn px-3 py-2 text-sm ${tab === t.id ? "btn-primary" : "bg-white ring-1 ring-slate-200"}`}>{t.label}</button>)}
+      <nav className="flex flex-wrap items-center gap-2" aria-label="Catalogue sections">
+        {MAIN.map((t) => <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={`btn px-3 py-2 text-sm ${tab === t.id ? "btn-primary" : "bg-white ring-1 ring-slate-200"}`}>{t.label}</button>)}
+        <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className={`btn ml-auto px-3 py-2 text-sm ${MORE.some((t) => t.id === tab) ? "bg-ink/10 text-ink" : "bg-transparent text-muted"}`}>More settings {more ? "▴" : "▾"}</button>
       </nav>
+      {more && (
+        <nav className="flex flex-wrap gap-2 rounded-xl bg-slate-50 p-2" aria-label="More catalogue settings">
+          {MORE.map((t) => <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={`btn px-3 py-1.5 text-xs ${tab === t.id ? "btn-primary" : "bg-white ring-1 ring-slate-200"}`}>{t.label}</button>)}
+        </nav>
+      )}
+      {MAIN.find((t) => t.id === tab) && <p className="text-sm text-muted">{MAIN.find((t) => t.id === tab)!.hint}</p>}
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
       {tab === "questions" ? <QuestionPrices onMsg={setMsg} onGo={setTab} /> : tab === "cp" ? <CpAdmin onMsg={setMsg} /> : tab === "kits" ? <KitsAdmin onMsg={setMsg} onGo={setTab} /> : tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
@@ -317,127 +335,130 @@ function IncludedEditor({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | 
 /** Panels and inverters straight from the Library (Library → Modules / Inverters), each with its quotation price.
  *  Prices are edited here (₹ per panel, ₹ per inverter); "Bring in" adds Library items that are not in the quotation
  *  yet (the same as "Sync panels & inverters from Library"). Turning a row off hides it from customers. */
+/** Panels and inverters = the Library's modules and inverters. Here: show / hide each in quotes and enter its PVERP
+ *  product id (sent to the ERP with the final quotation). Prices come from the packages; a difference is optional. */
 function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
-  type Opt = Row & { slotKey: string; key: string; nameEn: string; brandKey: string | null; active: boolean; terms: { type: string; rate: number; label?: unknown }[]; spec: Record<string, unknown> };
+  type Opt = Row & { slotKey: string; key: string; nameEn: string; brandKey: string | null; active: boolean; terms: { type: string; rate: number; label?: unknown }[]; spec: Record<string, unknown>; erpMaterials?: unknown };
   type Eq = { id: string; kind: "module" | "inverter"; make: string; model: string; rating: number; active: boolean };
   const [kind, setKind] = useState<"module" | "inverter">("module");
   const [opts, setOpts] = useState<Opt[]>([]);
   const [lib, setLib] = useState<Eq[]>([]);
-  const [brands, setBrands] = useState<{ key: string; name: string; active: boolean }[]>([]);
   const [q, setQ] = useState("");
-  const [onlyNeeded, setOnlyNeeded] = useState(false);
-  const [edit, setEdit] = useState<Record<string, string>>({});
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [ids, setIds] = useState<Record<string, string>>({});
+  const [prices, setPrices] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const synced = useRef(false);
   const load = async () => {
-    const [o, l, b] = await Promise.all([api("options"), api("library"), api("brands")]);
-    setOpts((o.items as Opt[]).filter((x) => x.slotKey === "panels" || x.slotKey === "inverter"));
-    setLib(l.items as Eq[]);
-    setBrands(b.items);
+    const [o, l] = await Promise.all([api("options"), api("library")]);
+    const all = (o.items as Opt[]).filter((x) => x.slotKey === "panels" || x.slotKey === "inverter");
+    const eq = l.items as Eq[];
+    setOpts(all); setLib(eq);
+    // The Library is the one list: anything new there comes in by itself (once per visit).
+    const linked = new Set(all.map((x) => String(x.spec?.equipmentId ?? "")));
+    if (!synced.current && eq.some((e) => e.active && !linked.has(e.id))) {
+      synced.current = true;
+      setBusy(true);
+      try {
+        const r = await api("library-sync", { method: "POST", body: "{}" });
+        onMsg({ ok: true, text: `Brought in from the Library: ${r.panels} panels, ${r.inverters} inverters.` });
+        const o2 = await api("options");
+        setOpts((o2.items as Opt[]).filter((x) => x.slotKey === "panels" || x.slotKey === "inverter"));
+      } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
+      setBusy(false);
+    }
   };
   useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const slotKey = kind === "module" ? "panels" : "inverter";
   const byEq = new Map(opts.filter((o) => o.spec?.equipmentId).map((o) => [String(o.spec.equipmentId), o]));
-  const items = lib.filter((e) => e.kind === kind);
-  const missing = lib.filter((e) => e.active && !byEq.has(e.id));
+  const items = lib.filter((e) => e.kind === kind && byEq.has(e.id));
   const rateOf = (o: Opt) => Number(o.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0);
-  const brandOf = (o?: Opt) => brands.find((b) => b.key === o?.brandKey);
-  const shown = items.filter((e) => {
-    const o = byEq.get(e.id);
-    if (onlyNeeded && !(o?.spec?.pricePlaceholder)) return false;
-    return !q || `${e.make} ${e.model}`.toLowerCase().includes(q.toLowerCase());
-  });
+  const missingIds = items.filter((e) => !erpIdOf(byEq.get(e.id)!)).length;
+  const shown = items.filter((e) => (!onlyMissing || !erpIdOf(byEq.get(e.id)!)) && (!q || `${e.make} ${e.model}`.toLowerCase().includes(q.toLowerCase())));
   const makes = [...new Set(shown.map((e) => e.make))];
   const other = opts.filter((o) => o.slotKey === slotKey && !o.spec?.equipmentId); // kit items etc.
-  const needed = opts.filter((o) => o.slotKey === slotKey && o.spec?.pricePlaceholder).length;
 
-  const bringIn = async () => {
-    if (!confirm("Bring the Library's panels and inverters into the quotation? New items get a placeholder price marked “price needed”; items removed from the Library leave the quotation (packages and quotes are moved to the nearest item).")) return;
-    setBusy(true);
-    try {
-      const r = await api("library-sync", { method: "POST", body: "{}" });
-      onMsg({ ok: !r.placeholders, text: `Library linked: ${r.panels} panels, ${r.inverters} inverters${r.placeholders ? ` · ${r.placeholders} need a real price (marked “price needed”)` : ""}` });
-      await load();
-    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
-    setBusy(false);
-  };
-  const save = async (o: Opt, patch: { rate?: number; active?: boolean }) => {
-    const { id: _i, createdAt: _c, updatedAt: _u, ...row } = o as Opt & { id?: string; createdAt?: string; updatedAt?: string };
-    const spec = { ...o.spec };
-    let terms = o.terms;
+  const save = async (o: Opt, patch: { erpId?: string; rate?: number; active?: boolean }) => {
+    const { id: _i, createdAt: _c, updatedAt: _u, ...row0 } = o as Opt & { id?: string; createdAt?: string; updatedAt?: string };
+    let row = { ...row0, spec: { ...o.spec } } as Opt;
+    if (patch.erpId !== undefined) row = withErpId(row, patch.erpId, kind === "module" ? "PANEL" : "UNIT");
     if (patch.rate !== undefined) {
-      delete spec.pricePlaceholder;
-      const has = terms.some((t) => t.type === "DELTA_VS_BASELINE_SKU");
-      terms = has ? terms.map((t) => (t.type === "DELTA_VS_BASELINE_SKU" ? { ...t, rate: patch.rate! } : t)) : [...terms, { type: "DELTA_VS_BASELINE_SKU", rate: patch.rate }];
+      delete row.spec.pricePlaceholder;
+      const has = row.terms.some((t) => t.type === "DELTA_VS_BASELINE_SKU");
+      row.terms = has ? row.terms.map((t) => (t.type === "DELTA_VS_BASELINE_SKU" ? { ...t, rate: patch.rate! } : t)) : [...row.terms, { type: "DELTA_VS_BASELINE_SKU", rate: patch.rate }];
     }
     try {
-      const r = await api("options", { method: "POST", body: JSON.stringify({ ...row, spec, terms, active: patch.active ?? o.active }) });
+      const r = await api("options", { method: "POST", body: JSON.stringify({ ...row, active: patch.active ?? o.active }) });
       onMsg(r.warning ? { ok: false, text: `Saved, but: ${r.warning}` } : { ok: true, text: `Saved ${o.nameEn}` });
-      setEdit((e) => { const n = { ...e }; delete n[o.key]; return n; });
+      setIds((e) => { const n = { ...e }; delete n[o.key]; return n; });
+      setPrices((e) => { const n = { ...e }; delete n[o.key]; return n; });
       await load();
     } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
   };
 
   return (
     <div className="card space-y-3 p-4">
-      <p className="text-sm text-muted">
-        The quotation&apos;s panels and inverters are the ones in <b>Library → Modules / Inverters</b> (same make, model and datasheet).
-        Set the selling price of each here: <b>₹ per panel</b> for modules, <b>₹ per inverter</b> for inverters (incl. GST, as in the package price;
-        the package&apos;s own panel / inverter is the base, others show the difference). Add or edit products in the Library, then press <i>Bring in</i>.
-      </p>
+      <div className="rounded-xl bg-brand-50 px-3 py-2 text-sm text-ink ring-1 ring-brand-500/20">
+        These are the panels and inverters switched on in <b>Library</b> — they come in by themselves. For each one, type its <b>PVERP product ID</b>
+        (the item code in PVERP&apos;s inventory): it is sent with the final quotation so PVERP knows exactly which stock item was sold.
+        Use <b>Hide</b> for an item you do not want to offer in quotations.
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         {(["module", "inverter"] as const).map((k) => (
           <button key={k} type="button" onClick={() => setKind(k)} className={`btn px-3 py-1.5 text-xs ring-1 ${kind === k ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200"}`}>
-            {k === "module" ? "Panels (modules)" : "Inverters"} · {lib.filter((e) => e.kind === k).length}
+            {k === "module" ? "Panels (modules)" : "Inverters"} · {lib.filter((e) => e.kind === k && byEq.has(e.id)).length}
           </button>
         ))}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search make or model" className="h-9 rounded-lg px-3 text-sm ring-1 ring-slate-200" />
-        <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={onlyNeeded} onChange={(e) => setOnlyNeeded(e.target.checked)} /> only “price needed” ({needed})</label>
-        <button type="button" disabled={busy} onClick={() => void bringIn()} className="btn ml-auto bg-money-600 px-3 py-1.5 text-xs text-white disabled:opacity-50">
-          {busy ? "Linking…" : `⟳ Bring in from Library${missing.length ? ` (${missing.length} new)` : ""}`}
-        </button>
+        <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} /> only without PVERP ID ({missingIds})</label>
+        {busy && <span className="text-xs text-muted">Bringing in from the Library…</span>}
       </div>
-      {missing.length > 0 && <p className="rounded-lg bg-sun-50 px-3 py-2 text-xs text-sun-600">{missing.length} Library item(s) are not in the quotation yet — press <b>Bring in from Library</b>.</p>}
-      {makes.length === 0 && <p className="text-sm text-muted">No {kind === "module" ? "panels" : "inverters"} in the Library{q ? " for this search" : ""}.</p>}
+      {makes.length === 0 && <p className="text-sm text-muted">{busy ? "Loading…" : `No ${kind === "module" ? "panels" : "inverters"} in the Library${q || onlyMissing ? " for this filter" : ""}. Add them in Library → ${kind === "module" ? "Modules" : "Inverters"}.`}</p>}
       {makes.map((make) => (
-        <details key={make} open={makes.length <= 3 || !!q} className="rounded-xl ring-1 ring-slate-200">
-          <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-bold text-ink">
-            {make}
-            {(() => { const o = byEq.get(shown.find((e) => e.make === make)?.id ?? ""); const b = brandOf(o); return b && !b.active ? <span className="chip bg-slate-100 text-muted ring-slate-200">brand turned off — hidden from customers</span> : null; })()}
-            <span className="ml-auto text-xs font-normal text-muted">{shown.filter((e) => e.make === make).length} item(s)</span>
-          </summary>
+        <section key={make} className="rounded-xl ring-1 ring-slate-200">
+          <h4 className="border-b border-slate-100 px-3 py-2 text-sm font-bold text-ink">{make}</h4>
           <table className="w-full text-sm">
             <tbody className="divide-y divide-slate-100">
               {shown.filter((e) => e.make === make).map((e) => {
-                const o = byEq.get(e.id);
-                const v = o ? (edit[o.key] ?? String(rateOf(o))) : "";
+                const o = byEq.get(e.id)!;
+                const cur = erpIdOf(o) ?? "";
+                const v = ids[o.key] ?? cur;
+                const rate = rateOf(o);
                 return (
-                  <tr key={e.id} className={o && !o.active ? "opacity-50" : ""}>
-                    <td className="px-3 py-1.5">
+                  <tr key={e.id} className={!o.active ? "bg-slate-50 opacity-60" : ""}>
+                    <td className="px-3 py-2">
                       <div className="font-medium text-ink">{e.model}</div>
-                      <div className="text-xs text-muted">{kind === "module" ? `${e.rating} Wp` : `${(e.rating / 1000).toFixed(1)} kW`}{o ? ` · ${String(o.spec.tech ?? (o.spec.phase ? `${o.spec.phase}-phase` : ""))}` : ""}{!e.active ? " · off in Library" : ""}</div>
+                      <div className="text-xs text-muted">{kind === "module" ? `${e.rating} Wp` : `${(e.rating / 1000).toFixed(1)} kW`}{o.spec.tech ? ` · ${String(o.spec.tech)}` : o.spec.phase ? ` · ${String(o.spec.phase)}-phase` : ""}{!o.active ? " · hidden from quotes" : ""}</div>
                     </td>
-                    <td className="px-2 py-1.5 text-right">
-                      {o ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          {o.spec.pricePlaceholder ? <span className="chip bg-alert-50 text-alert-600 ring-alert-600/30">price needed</span> : null}
-                          ₹<input aria-label={`Price of ${e.model}`} value={v} inputMode="numeric" onChange={(x) => setEdit({ ...edit, [o.key]: x.target.value.replace(/[^0-9]/g, "") })}
-                            className="num h-8 w-28 rounded-lg px-2 text-right ring-1 ring-slate-200" />
-                          <span className="text-xs text-muted">/{kind === "module" ? "panel" : "inverter"}</span>
-                          {edit[o.key] !== undefined && <button type="button" className="btn btn-primary px-2.5 py-1 text-xs" onClick={() => void save(o, { rate: Number(edit[o.key] || 0) })}>Save</button>}
-                        </span>
-                      ) : <span className="text-xs text-muted">not in the quotation yet</span>}
+                    <td className="px-2 py-2">
+                      <label className="block text-[11px] font-semibold text-muted">PVERP product ID</label>
+                      <span className="inline-flex items-center gap-1.5">
+                        <input aria-label={`PVERP product ID of ${e.model}`} value={v} maxLength={64} placeholder="e.g. ITM-00123" onChange={(x) => setIds({ ...ids, [o.key]: x.target.value })}
+                          className={`h-9 w-44 rounded-lg px-2 font-mono text-sm ring-1 ${cur ? "ring-slate-200" : "ring-sun-500"}`} />
+                        {ids[o.key] !== undefined && ids[o.key] !== cur && <button type="button" className="btn btn-primary px-3 py-1.5 text-xs" onClick={() => void save(o, { erpId: ids[o.key] })}>Save</button>}
+                      </span>
                     </td>
-                    <td className="w-28 px-2 py-1.5 text-right">
-                      {o && <button type="button" className="text-xs font-semibold text-brand-600 underline" onClick={() => void save(o, { active: !o.active })}>{o.active ? "Hide from quotes" : "Show in quotes"}</button>}
+                    <td className="px-2 py-2 text-right">
+                      <details className="inline-block text-left">
+                        <summary className="cursor-pointer text-xs text-muted">{rate ? `price +₹${rate.toLocaleString("en-IN")}/${kind === "module" ? "panel" : "unit"}` : "price"}</summary>
+                        <div className="mt-1 flex items-center gap-1 text-xs">
+                          ₹<input aria-label={`Price of ${e.model}`} value={prices[o.key] ?? String(rate)} inputMode="numeric" onChange={(x) => setPrices({ ...prices, [o.key]: x.target.value.replace(/[^0-9]/g, "") })} className="num h-8 w-24 rounded-lg px-2 text-right ring-1 ring-slate-200" />
+                          {prices[o.key] !== undefined && <button type="button" className="btn btn-primary px-2 py-1 text-xs" onClick={() => void save(o, { rate: Number(prices[o.key] || 0) })}>Save</button>}
+                        </div>
+                        <p className="mt-1 max-w-[14rem] text-[11px] text-muted">Optional. Only used to price a different panel / inverter than the package&apos;s own.</p>
+                      </details>
+                    </td>
+                    <td className="w-24 px-2 py-2 text-right">
+                      <button type="button" className="text-xs font-semibold text-brand-600 underline" onClick={() => void save(o, { active: !o.active })}>{o.active ? "Hide" : "Show"}</button>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-        </details>
+        </section>
       ))}
-      {other.length > 0 && <p className="text-xs text-muted">Not from the Library (kept as they are, e.g. kit items): {other.map((o) => o.nameEn).join(", ")} — edit them in Options &amp; prices.</p>}
+      {other.length > 0 && <p className="text-xs text-muted">Kit items (not from the Library): {other.map((o) => `${o.nameEn}${erpIdOf(o) ? ` — ${erpIdOf(o)}` : ""}`).join(", ")} — sold inside the kit (PVERP kit ID in the Kits tab).</p>}
     </div>
   );
 }
