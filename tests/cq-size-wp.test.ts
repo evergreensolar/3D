@@ -55,3 +55,26 @@ test("the older per-panel pricing is still there as a setting", () => {
   assert.equal(r.extraPanels.count, 1); // 2.75 kWp: the 2 kW package plus one panel
   assert.equal(r.basePrice, pkg("std-2kw").basePrice);
 });
+
+test("one standard kit: each panel more or less costs the kit panel's price + cable and installation", () => {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  const kit = c.packages.find((p) => p.key === "std-2kw")!;
+  const panel = c.options.find((o) => o.slotKey === "panels" && o.key === kit.defaults.panels)!;
+  panel.terms = [{ type: "DELTA_VS_BASELINE_SKU", rate: 13000 }];
+  kit.extraPanelRate = 2000;
+  c.settings.sizeAnchor = kit.key;
+  const curve = sizeCurve(c);
+  const wp = Number(panel.spec.wp);
+  const at = (n: number) => curve.at((n * wp) / 1000);
+  assert.equal(curve.points.length, 1);
+  assert.equal(at(kit.baselinePanelCount), kit.basePrice);
+  assert.equal(at(kit.baselinePanelCount + 1), kit.basePrice + 15000);
+  assert.equal(at(kit.baselinePanelCount + 3), kit.basePrice + 45000);
+  assert.equal(at(kit.baselinePanelCount - 1), kit.basePrice - 15000);
+  // the same panels cost the same whichever size the customer started from
+  const up = price(c, { requestedKw: 2, panelCount: 5, choices: {} });
+  const down = price(c, { requestedKw: 3, panelCount: 5, choices: {} });
+  assert.equal(up.basePrice, kit.basePrice + 15000);
+  assert.equal(up.total, down.total);
+  assert.equal(up.packageKey, kit.key);
+});

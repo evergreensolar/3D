@@ -7,28 +7,28 @@ import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
 import { erpIdOf, withErpId } from "./erp-id";
 
-type Msg = (m: { ok: boolean; text: string } | null) => void;
-type T2 = { en: string; bn: string };
-type Term = { type: string; rate: number; label?: T2 };
-type Opt = Record<string, unknown> & { slotKey: string; key: string; nameEn: string; nameBn: string; terms: Term[]; spec: Record<string, unknown>; rules?: unknown; sort: number; active: boolean };
-type Pkg = Record<string, unknown> & { key: string; type: string; nameEn: string; nameBn: string; kwTier: number; basePrice: number; baselinePanelCount: number; includedFloors: number; extraPanelRate: number; defaults: Record<string, string>; lockedSlots: string[]; sort: number; active: boolean };
-type Slot = { key: string; kind: string; nameEn: string; sort: number; active: boolean };
+export type Msg = (m: { ok: boolean; text: string } | null) => void;
+export type T2 = { en: string; bn: string };
+export type Term = { type: string; rate: number; label?: T2 };
+export type Opt = Record<string, unknown> & { slotKey: string; key: string; nameEn: string; nameBn: string; terms: Term[]; spec: Record<string, unknown>; rules?: unknown; sort: number; active: boolean };
+export type Pkg = Record<string, unknown> & { key: string; type: string; nameEn: string; nameBn: string; kwTier: number; basePrice: number; baselinePanelCount: number; includedFloors: number; extraPanelRate: number; defaults: Record<string, string>; lockedSlots: string[]; sort: number; active: boolean };
+export type Slot = { key: string; kind: string; nameEn: string; sort: number; active: boolean };
 type Design = { key: string; sort: number; active: boolean; type: string; data: { optionKey: string; minPanels: number; maxPanels: number; tiers: number; cost: number; name: T2; kitKey?: string } };
 
 const STRIP = ["id", "createdAt", "updatedAt"];
-const clean = <R extends Record<string, unknown>>(r: R) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
-async function api(entity: string, init?: RequestInit) {
+export const clean = <R extends Record<string, unknown>>(r: R) => Object.fromEntries(Object.entries(r).filter(([k]) => !STRIP.includes(k)));
+export async function api(entity: string, init?: RequestInit) {
   const res = await fetch(`/api/cq/admin/${entity}`, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error ?? `Failed (${res.status})`);
   return j;
 }
-const post = (entity: string, body: unknown) => api(entity, { method: "POST", body: JSON.stringify(body) });
+export const post = (entity: string, body: unknown) => api(entity, { method: "POST", body: JSON.stringify(body) });
 
 const TYPES: { id: string; label: string }[] = [
   { id: "FIXED", label: "₹ fixed (once)" }, { id: "PER_PANEL", label: "₹ per panel" }, { id: "PER_KW", label: "₹ per kW" }, { id: "PER_FLOOR", label: "₹ per extra floor" },
 ];
-const num = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(/[,₹\s]/g, "")));
+export const num = (v: string) => (v.trim() === "" ? 0 : Number(v.replace(/[,₹\s]/g, "")));
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || `ans_${Date.now() % 100000}`;
 
 /** The questions customers are asked, in the order they meet them. Others (cables, ACDB/DCDB) are spec-only. */
@@ -46,7 +46,7 @@ function termsCost(terms: Term[], q: { panels: number; kw: number; extraFloors: 
   return terms.reduce((n, t) => n + t.rate * (t.type === "FIXED" ? 1 : t.type === "PER_PANEL" ? q.panels : t.type === "PER_KW" ? q.kw : t.type === "PER_FLOOR" ? q.extraFloors : 0), 0);
 }
 
-export function QuestionPrices({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "structures" | "library" | "options") => void }) {
+export function QuestionPrices({ onMsg, onGo, only }: { onMsg: Msg; onGo: (tab: "structures" | "library" | "options") => void; /** show one question only (the step-by-step screen) */ only?: string }) {
   const [opts, setOpts] = useState<Opt[]>([]);
   const [pkgs, setPkgs] = useState<Pkg[]>([]);
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -178,12 +178,12 @@ export function QuestionPrices({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "struc
 
   return (
     <div className="space-y-4">
-      <div className="card p-4 text-sm text-muted">
+      {!only && <div className="card p-4 text-sm text-muted">
         Every answer the customer can pick, with what it adds to the package price. The answer marked <b>Included in package</b> is already in the base
         price; any other answer adds its own price items (minus the included one). Change a ₹ and press <b>Save</b> — new prices use it at once; finalized quotes never change.
         Panels & inverters are priced in <button type="button" className="font-semibold text-energy-600 underline" onClick={() => onGo("library")}>Panels & inverters (Library)</button>.
-      </div>
-      {QUESTIONS.filter((q) => slots.some((s) => s.key === q.slot)).map((q) => {
+      </div>}
+      {QUESTIONS.filter((q) => slots.some((s) => s.key === q.slot) && (!only || q.slot === only)).map((q) => {
         const list = opts.filter((o) => o.slotKey === q.slot).sort((a, b) => Number(b.key === defaultOf(q.slot)) - Number(a.key === defaultOf(q.slot)) || Number(b.active) - Number(a.active) || a.sort - b.sort);
         return (
           <section key={q.slot} className="card space-y-2 p-4">
@@ -234,14 +234,14 @@ export function QuestionPrices({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "struc
           </section>
         );
       })}
-      {otherChoice.length > 0 && (
+      {!only && otherChoice.length > 0 && (
         <details className="card p-4">
           <summary className="cursor-pointer text-sm font-bold text-ink">Spec-only items (no question, no extra price): {otherChoice.map((s) => s.nameEn).join(", ")}</summary>
           <p className="mt-2 text-xs text-muted">These show the company / spec in the quote. Edit the names here; prices stay in the package.</p>
           <div className="mt-2 space-y-2">{otherChoice.map((s) => opts.filter((o) => o.slotKey === s.key && o.active).map((o) => <div key={`${s.key}${o.key}`}><div className="text-[11px] font-semibold text-muted">{slotName(s.key)}</div>{answerCard(o, s.key)}</div>))}</div>
         </details>
       )}
-      <p className="text-xs text-muted">Need every field (rules, Bengali texts, 3D model)? <button type="button" className="font-semibold underline" onClick={() => onGo("options")}>Advanced: all options</button></p>
+      {!only && <p className="text-xs text-muted">Need every field (rules, Bengali texts, 3D model)? <button type="button" className="font-semibold underline" onClick={() => onGo("options")}>Advanced: all options</button></p>}
     </div>
   );
 }

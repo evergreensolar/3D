@@ -650,7 +650,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
               <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}
                 pitLabels={[t(lang, "pit.dc"), t(lang, "pit.ac"), t(lang, "pit.la")]}
                 structureUrl={(cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey)?.modelUrl}
-                structurePanels={(cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey)?.libraryId ? shown.panelCount : undefined}
+                structureSpare={(() => { const d = (cat.structureDesigns ?? []).find((x) => x.key === shown.structure?.designKey); return d?.libraryId ? Math.max(0, d.maxPanels - shown.panelCount) : undefined; })()}
                 cableLabel={t(lang, "comp.cableM", { m: mft(shown.cableM, lang) }, { bengaliDigits: bd })} lengthLabel={lengthLabel} personLabel={t(lang, sheetRoof && layout.walkways.length ? "scene.cleaner" : "scene.person")} heightLabel={heightLabel} tour={tour}
                 laLabel={shown.la?.metres ? t(lang, "scene.laExt", { m: mft(shown.la.metres, lang) }, { bengaliDigits: bd }) : undefined} onContextLost={() => { setLite(true); setToast(t(lang, "err.webgl")); }} />
               {focus && <button type="button" onClick={() => setFocus(null)} className="btn absolute left-3 top-3 bg-white/90 px-3 py-1.5 text-xs text-ink shadow">← {t(lang, "comp.back")}</button>}

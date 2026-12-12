@@ -67,6 +67,8 @@ export const engineSettingsSchema = z.object({
   savings: z.object({ enabled: z.boolean(), unitsPerKwpPerDay: z.coerce.number().min(0).max(10), tariff: pos }),
   emi: z.object({ enabled: z.boolean(), ratePct: z.coerce.number().min(0).max(40), months: z.coerce.number().int().min(1).max(360), downPaymentPct: z.coerce.number().min(0).max(100) }),
   sizingStepKw: z.coerce.number().min(0.1).max(5),
+  sizePricing: z.enum(["WP", "PANEL"]).optional(),
+  sizeAnchor: z.string().regex(/^[A-Za-z0-9_.\-]{1,64}$/).optional(),
   laExtenderLengthM: z.coerce.number().min(0.5).max(10).optional(),
   laExtenderPrice: z.coerce.number().min(0).max(100000).optional(),
   includedMaterials: z.array(z.object({ name: text2, detail: text2 })).max(40).optional(),

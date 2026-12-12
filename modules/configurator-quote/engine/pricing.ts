@@ -81,14 +81,22 @@ export function tierFor(cat: Catalog, kwp: number): CatalogPackage {
  */
 export function sizeCurve(cat: Catalog) {
   const pts: { kwp: number; price: number; pkg: CatalogPackage }[] = [];
-  for (const p of cat.packages.filter((x) => x.type === "CONFIGURABLE")) {
-    const w = wpOf(cat.options.find((o) => o.key === p.defaults[panelSlot(cat)?.key ?? "panels"] && o.slotKey === (panelSlot(cat)?.key ?? "panels")));
+  const pk = panelSlot(cat)?.key ?? "panels";
+  const all = cat.packages.filter((x) => x.type === "CONFIGURABLE");
+  const anchor = cat.settings.sizeAnchor ? all.find((x) => x.key === cat.settings.sizeAnchor) : undefined;
+  let perPanel = 0, anchorWp = 0;
+  for (const p of anchor ? [anchor] : all) {
+    const po = cat.options.find((o) => o.key === p.defaults[pk] && o.slotKey === pk);
+    const w = wpOf(po);
+    if (anchor) { anchorWp = w; perPanel = Number(po?.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0) + p.extraPanelRate; }
     const kwp = w > 0 && p.baselinePanelCount > 0 ? (p.baselinePanelCount * w) / 1000 : p.kwTier;
     if (kwp > 0 && !pts.some((x) => Math.abs(x.kwp - kwp) < 0.01)) pts.push({ kwp, price: p.basePrice, pkg: p });
   }
   pts.sort((a, b) => a.kwp - b.kwp);
   if (!pts.length) throw new Error("No configurable package is set up");
   const at = (kwp: number) => {
+    // one standard kit: every panel more or less costs the kit panel's price + cable and installation
+    if (anchor && anchorWp > 0 && perPanel > 0) return Math.max(0, roundRupee(pts[0].price + (((kwp - pts[0].kwp) * 1000) / anchorWp) * perPanel));
     if (pts.length === 1) return roundRupee((pts[0].price * kwp) / pts[0].kwp);
     const hit = pts.find((x) => Math.abs(x.kwp - kwp) < 0.005);
     if (hit) return hit.price;

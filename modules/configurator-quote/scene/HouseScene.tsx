@@ -35,8 +35,8 @@ export interface HouseSceneProps {
   models?: Partial<Record<string, string>>;
   /** Uploaded 3D model of the chosen structure design (replaces the drawn structure and panels). */
   structureUrl?: string;
-  /** The customer's panel count, for a Library structure model: its spare module places are shown empty. */
-  structurePanels?: number;
+  /** For a Library structure model: how many of its module places stay empty (places it holds − the customer's panels). */
+  structureSpare?: number;
   cableLabel: string;
   /** Scale labels: the person ("5′10″ person") and the clear height under the panels ("2.4 m clear"). */
   personLabel?: string;
@@ -802,14 +802,14 @@ function DrawnPerson({ from, to, children }: { from: Vec3; to: Vec3; children?: 
 /** An uploaded structure design (.glb, metres or millimetres), standing on the roof where the table would be. */
 /** `panels`: how many panels the customer has. A structure drawn with more modules than that shows the spare
  *  places empty (the modules at the east end are left out), so 5 panels on a 6-panel structure look like 5. */
-function StructureGlb({ url, at, panels }: { url: string; at: Vec3; panels?: number }) {
+function StructureGlb({ url, at, spare: want }: { url: string; at: Vec3; /** module places to leave empty */ spare?: number }) {
   const { scene } = useGLTF(url);
   const obj = useMemo(() => {
     const o = scene.clone(true);
-    if (panels && panels > 0) {
+    if (want && want > 0) {
       try {
         const found = detectPanels(o).filter((x) => x.path !== undefined);
-        const spare = found.length - panels;
+        const spare = Math.round(want);
         if (spare > 0 && spare < found.length) {
           const cx = (t: Float32Array) => { let s = 0; for (let i = 0; i < t.length; i += 3) s += t[i]; return s / (t.length / 3); };
           const cz = (t: Float32Array) => { let s = 0; for (let i = 2; i < t.length; i += 3) s += t[i]; return s / (t.length / 3); };
@@ -827,16 +827,16 @@ function StructureGlb({ url, at, panels }: { url: string; at: Vec3; panels?: num
     const g = new THREE.Group();
     g.add(o);
     return g;
-  }, [scene, panels]);
+  }, [scene, want]);
   return <primitive object={obj} position={at} />;
 }
 
-function Structure({ l, focus, blink, url, structureUrl, structurePanels, personUrl, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; personUrl?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number; structureUrl?: string; structurePanels?: number }) {
+function Structure({ l, focus, blink, url, structureUrl, structureSpare, personUrl, heightLabel, lengthLabel, personLabel, hi, replay }: { l: SceneLayout; focus: string | null; blink: string[]; url?: string; personUrl?: string; heightLabel?: (m: number) => string; lengthLabel?: (m: number) => string; personLabel?: string; hi: Joint["kind"] | null; replay: number; structureUrl?: string; structureSpare?: number }) {
   const procedural = l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : null;
   return (
     <group>
       {structureUrl && l.table ? (
-        <Fallback fallback={procedural}><Suspense fallback={procedural}><StructureGlb url={structureUrl} at={[0, l.table.roofY, l.table.zc]} panels={structurePanels} /></Suspense></Fallback>
+        <Fallback fallback={procedural}><Suspense fallback={procedural}><StructureGlb url={structureUrl} at={[0, l.table.roofY, l.table.zc]} spare={structureSpare} /></Suspense></Fallback>
       ) : l.table ? <Table spec={l.table} focus={focus} blink={blink} url={url} heightLabel={heightLabel} lengthLabel={lengthLabel} hi={hi} replay={replay} /> : <Panels list={l.panels} focus={focus} blink={blink} url={url} />}
       {l.person && <Walker from={l.person.from} to={l.person.to} label={personLabel} url={personUrl} />}
       {l.walkways.map((wk, i) => <Walkway key={`w${i}`} pos={wk.pos} size={wk.size} focus={focus} blink={blink} />)}
@@ -1207,7 +1207,7 @@ export default function HouseScene(p: HouseSceneProps) {
       {/* a cool fill from the shaded side, so the walls away from the sun keep their shape */}
       <directionalLight position={[-w * 1.2, h + 6, -d * 1.4]} intensity={0.25} color="#cfe0ff" />
       <House l={p.layout} focus={p.focus} blink={p.blink} />
-      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} structurePanels={p.structurePanels} personUrl={p.models?.["scene:person"]} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
+      <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} structureSpare={p.structureSpare} personUrl={p.models?.["scene:person"]} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
       {plan && p.tour && p.focus === "la" && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}
       <Equipment l={p.layout} look={p.look} focus={p.focus} blink={p.blink} models={p.models} laLabel={p.laLabel} pitLabels={p.pitLabels} />
       <Html position={p.layout.cableLabel} center zIndexRange={[10, 0]}>

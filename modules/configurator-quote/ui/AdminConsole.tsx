@@ -13,13 +13,15 @@ import type { VoiceOverride } from "./types";
 import { inr } from "../engine/format";
 import { KitsAdmin, QuestionPrices } from "./AdminPricing";
 import { CpAdmin } from "./CpAdmin";
+import { PriceWizard } from "./PriceWizard";
 import { erpIdOf, withErpId } from "./erp-id";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
-type Tab = Entity | "voice" | "library" | "questions" | "kits" | "cp";
+type Tab = Entity | "voice" | "library" | "questions" | "kits" | "cp" | "wizard";
 type Row = Record<string, unknown> & { key?: string };
 /** The everyday screens, in the order an admin sets things up; each with one line on what it is for. */
 const MAIN: { id: Tab; label: string; hint: string }[] = [
+  { id: "wizard", label: "★ Set prices step by step", hint: "The easy way: one question per screen, in the order your customer sees them — the standard kit, panel prices per Wp, each extra panel, then every answer." },
   { id: "packages", label: "1 · Package prices", hint: "The price of each package (1 kW, 2 kW, 3 kW …) and what it includes. A size in between is priced by its watt-peak, on a straight line between the two nearest packages — so the same panels always cost the same. Everything else is an extra on top." },
   { id: "questions", label: "2 · Answer prices", hint: "What each answer adds: floors (G+2, G+3 …), structure, walkway, earthing … and its PVERP ID." },
   { id: "library", label: "3 · Panels & inverters", hint: "Come from the Library by themselves. Type each one's PVERP product ID; hide what you do not sell." },
@@ -56,7 +58,7 @@ export function AdminConsole() {
 
   const load = async (t = tab) => {
     setMsg(null);
-    if (t === "structures" || t === "included" || t === "voice" || t === "library" || t === "questions" || t === "kits" || t === "cp") return;
+    if (t === "structures" || t === "included" || t === "voice" || t === "library" || t === "questions" || t === "kits" || t === "cp" || t === "wizard") return;
     try {
       if (t === "settings") setSettings(JSON.stringify(await api("settings"), null, 2));
       else setRows((await api(t)).items, t);
@@ -128,7 +130,7 @@ export function AdminConsole() {
       {MAIN.find((t) => t.id === tab) && <p className="text-sm text-muted">{MAIN.find((t) => t.id === tab)!.hint}</p>}
       {msg && <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
 
-      {tab === "questions" ? <QuestionPrices onMsg={setMsg} onGo={setTab} /> : tab === "cp" ? <CpAdmin onMsg={setMsg} /> : tab === "kits" ? <KitsAdmin onMsg={setMsg} onGo={setTab} /> : tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
+      {tab === "wizard" ? <PriceWizard onMsg={setMsg} onGo={setTab} /> : tab === "questions" ? <QuestionPrices onMsg={setMsg} onGo={setTab} /> : tab === "cp" ? <CpAdmin onMsg={setMsg} /> : tab === "kits" ? <KitsAdmin onMsg={setMsg} onGo={setTab} /> : tab === "structures" ? <StructureDesigns onMsg={setMsg} /> : tab === "included" ? <IncludedEditor onMsg={setMsg} /> : tab === "voice" ? <VoiceAdmin onMsg={setMsg} /> : tab === "library" ? <LibraryPrices onMsg={setMsg} /> : tab === "settings" ? (
         <div className="card space-y-3 p-5">
           <p className="text-sm text-muted">
             Module settings: roles that see Mode B (<code>enabledRoles</code>), price editors, discount limits per role (%), validity days, share-link days,

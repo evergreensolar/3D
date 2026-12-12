@@ -331,3 +331,19 @@ When the quotation uses a structure from the Library and the customer has fewer
 panels than the structure was drawn with (for example 5 panels on a 6-panel
 structure), the 3D view hides the extra modules, starting from one end, so the
 frame shows an empty place. The price already follows the actual panel count.
+
+## Set prices step by step (admin)
+
+Quotations → Prices & rules → **★ Set prices step by step** asks one question per screen, in the customer's order:
+
+1. **Your standard kit** – size, price, panel, inverter, floors and every item already in the price.
+2. **Panels** – ₹ per Wp for each model, by brand; shows what each adds to or takes off the kit.
+3. **One panel more or less** – the kit panel's own price (worked out) + cable and installation per panel.
+   "Save — work out every size from this kit" sets `settings.engine.sizeAnchor` to the kit: every size is then
+   kit price + (panels more or less) × that amount. "Go back to the package price list" clears it (the price then
+   runs on the line through all package prices, as before).
+4. **Inverters** – price of each; a different one adds the difference.
+5–10. Building height, structure, walkway, hardware, lightning arrester, earthing – the same editors as "Answer prices".
+
+The spare places of a Library structure in 3D are counted from the panels the structure holds (not from the modules
+found in the model), so a full structure never shows an empty place.

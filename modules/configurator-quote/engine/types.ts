@@ -148,6 +148,12 @@ export interface EngineSettings {
    * "PANEL": the older way (package of the size + a fixed amount per panel more or less).
    */
   sizePricing?: "WP" | "PANEL";
+  /**
+   * Key of the one standard kit every other size is worked out from (watt-peak pricing only). When set, a panel
+   * more or less than the kit costs the kit panel's own price + the kit's extraPanelRate (cable and installation).
+   * Not set: the price runs on the line through all the package prices.
+   */
+  sizeAnchor?: string;
   minKw: number;
   maxKw: number;
   minPanels: number;
