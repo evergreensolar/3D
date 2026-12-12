@@ -145,3 +145,26 @@ test("another panel is counted for the watt-peak the package really has (9 × 55
     assert.equal(price(c, { requestedKw: 5, choices: { panels: big.key } }).panelCount, 8, mode);
   }
 });
+
+test("another panel's count is the one nearest the package's watt-peak (5 kW of 9 × 550 with 615 Wp → 8 panels)", () => {
+  const { c } = setup();
+  const five = c.packages.find((p) => p.key === "std-5kw")!;
+  c.options.find((o) => o.slotKey === "panels" && o.key === five.defaults.panels)!.spec.wp = 550;
+  five.baselinePanelCount = 9;
+  const other = c.options.find((o) => o.slotKey === "panels" && o.key !== five.defaults.panels && Number(o.spec.wp) >= 600)!;
+  other.spec.wp = 615;
+  for (const mode of ["PACKAGE", "WP", "PANEL"] as const) {
+    c.settings.sizePricing = mode;
+    assert.equal(price(c, { requestedKw: 5, choices: { panels: other.key } }).panelCount, 8, mode);
+  }
+});
+
+test("a panel of the package's own watt-peak from another brand gets the package's own count", () => {
+  const { c } = setup();
+  for (const pk of c.packages.filter((p) => p.type === "CONFIGURABLE")) {
+    const own = c.options.find((o) => o.slotKey === "panels" && o.key === pk.defaults.panels)!;
+    const twin = c.options.find((o) => o.slotKey === "panels" && o.key !== own.key && Number(o.spec.wp) === Number(own.spec.wp));
+    if (!twin) continue;
+    assert.equal(price(c, { requestedKw: pk.kwTier, choices: { panels: twin.key } }).panelCount, pk.baselinePanelCount, pk.key);
+  }
+});

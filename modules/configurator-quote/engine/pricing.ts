@@ -66,6 +66,11 @@ export const inverterSlot = (cat: Catalog) => cat.slots.find((s) => s.kind === "
 export const wpOf = (o: CatalogOption | undefined) => Number(o?.spec?.wp ?? 0);
 
 /** Configurable package for a DC kWp: the largest tier at or below it (the smallest tier when below all). */
+/** The panel count whose watt-peak is nearest the size (on an exact tie, the fewer panels). */
+export function nearestCount(kw: number, wp: number): number {
+  return Math.max(1, Math.ceil((kw * 1000) / wp - 0.5 - EPS));
+}
+
 export function tierFor(cat: Catalog, kwp: number): CatalogPackage {
   const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => packageSize(cat, a) - packageSize(cat, b));
   if (!tiers.length) throw new Error("No configurable package is set up");
@@ -210,7 +215,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   const asked = kit ? undefined : cat.packages.find((x) => x.type === "CONFIGURABLE" && Math.abs(packageSize(cat, x) - requestedKw) < 0.005);
   const askedOwn = asked && asked.baselinePanelCount > 0 && Math.abs(packageKwp(cat, asked) * 1000 - asked.baselinePanelCount * wp) < 0.5 ? asked.baselinePanelCount : null;
   let panelCount = countLocked ? kit!.baselinePanelCount
-    : sel.panelCount != null ? Math.round(sel.panelCount) : askedOwn ?? Math.ceil((Math.min(requestedKw, asked ? packageKwp(cat, asked) : requestedKw) * 1000) / wp - EPS);
+    : sel.panelCount != null ? Math.round(sel.panelCount) : askedOwn ?? nearestCount(asked ? packageKwp(cat, asked) : requestedKw, wp);
   if (panelCount < s.minPanels || panelCount > s.maxPanels) {
     if (sel.panelCount != null && !countLocked) warnings.push({ code: "PANELS_OUT_OF_RANGE", severity: "warn", vars: { min: s.minPanels, max: s.maxPanels } });
     panelCount = clamp(panelCount, s.minPanels, s.maxPanels);
@@ -242,9 +247,9 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     const rangeOf = (p: CatalogPackage) => {
       const baseWp = wpOf(findOption(cat, pSlot.key, p.defaults[pSlot.key])) || wp;
       const lim = s.panelLimits?.[p.key] ?? { less: 1, more: 1 };
-      // the package's own panel: its own count; another panel: the fewest that make the package's kW, or the watt-peak
-      // its own panels make when that is less (9 × 550 = 4.95 kWp for 5 kW → 8 × 620, not 9)
-      const auto = panelKey === p.defaults[pSlot.key] ? p.baselinePanelCount : Math.max(1, Math.ceil((Math.min(packageSize(cat, p), packageKwp(cat, p)) * 1000) / wp - EPS));
+      // the package's own panel: its own count; another panel: the count whose watt-peak is nearest what the package's
+      // own panels make (5 kW of 9 × 550 = 4.95 kWp with 615 Wp → 8 = 4.92 kWp, not 9 = 5.54 kWp)
+      const auto = panelKey === p.defaults[pSlot.key] ? p.baselinePanelCount : nearestCount(packageKwp(cat, p), wp);
       const min = Math.max(1, Math.min(auto, Math.ceil(((p.baselinePanelCount - Math.max(0, lim.less)) * baseWp) / wp - EPS)));
       const max = Math.max(auto, Math.floor(((p.baselinePanelCount + Math.max(0, lim.more)) * baseWp) / wp + EPS));
       return { auto, min: Math.max(min, Math.min(panelFloor ?? 1, max)), max, baseWp };
