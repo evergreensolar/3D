@@ -332,18 +332,27 @@ panels than the structure was drawn with (for example 5 panels on a 6-panel
 structure), the 3D view hides the extra modules, starting from one end, so the
 frame shows an empty place. The price already follows the actual panel count.
 
-## Set prices step by step (admin)
+## Set prices step by step (admin) and package rules
 
-Quotations → Prices & rules → **★ Set prices step by step** asks one question per screen, in the customer's order:
+Quotations → Prices & rules → **★ Set prices step by step**: choose a package (1 kW, 2 kW, 3 kW …), then answer one
+question per screen in the customer's order. Every amount shown is worked out by the pricing engine for that package,
+so it is exactly what the customer would see.
 
-1. **Your standard kit** – size, price, panel, inverter, floors and every item already in the price.
-2. **Panels** – ₹ per Wp for each model, by brand; shows what each adds to or takes off the kit.
-3. **One panel more or less** – the kit panel's own price (worked out) + cable and installation per panel.
-   "Save — work out every size from this kit" sets `settings.engine.sizeAnchor` to the kit: every size is then
-   kit price + (panels more or less) × that amount. "Go back to the package price list" clears it (the price then
-   runs on the line through all package prices, as before).
-4. **Inverters** – price of each; a different one adds the difference.
-5–10. Building height, structure, walkway, hardware, lightning arrester, earthing – the same editors as "Answer prices".
+1. **This package** – price, panels, panel, inverter, floors and every item already in the price.
+2. **Fewer or more panels?** – how many panels fewer / more the customer may take in this package, and the cable +
+   installation amount per extra panel (0 = free). Saving turns on `settings.engine.sizePricing = "PACKAGE"` and stores
+   `settings.engine.panelLimits[packageKey] = { less, more }`.
+3. **Which panel?** – ₹ per Wp per model; shows the panel count the customer gets (same watt-peak) and the difference.
+4. **Which inverter?** – price of each.
+5. **Building height** – floors included and ₹ per extra floor.
+6–10. **Structure, walkway, hardware, lightning arrester, earthing** – "Customer pays extra ₹" typed directly, for this
+   package or for all packages. Stored on the option as `spec.extraByPkg[packageKey]`; it wins over the formula.
+
+Package rules (`sizePricing: "PACKAGE"`): the size the customer asks for picks one package and the quote stays in it.
+Panels outside the package's limits are held at the limit with the message "… choose the N kW package". A panel of
+another watt-peak is counted for the same total watt-peak. Price = package price + panel difference (unit prices)
++ cable/installation per whole package-panel more or less + the other answers. The earlier modes remain: `"WP"`
+(line through the package prices, optional `sizeAnchor`) and `"PANEL"`.
 
 The spare places of a Library structure in 3D are counted from the panels the structure holds (not from the modules
 found in the model), so a full structure never shows an empty place.

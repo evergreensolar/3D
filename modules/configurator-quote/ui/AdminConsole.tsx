@@ -21,7 +21,7 @@ type Tab = Entity | "voice" | "library" | "questions" | "kits" | "cp" | "wizard"
 type Row = Record<string, unknown> & { key?: string };
 /** The everyday screens, in the order an admin sets things up; each with one line on what it is for. */
 const MAIN: { id: Tab; label: string; hint: string }[] = [
-  { id: "wizard", label: "★ Set prices step by step", hint: "The easy way: one question per screen, in the order your customer sees them — the standard kit, panel prices per Wp, each extra panel, then every answer." },
+  { id: "wizard", label: "★ Set prices step by step", hint: "The easy way: choose a package, then one question per screen in the order your customer sees them. Every answer shows what the customer pays extra — type the amount you want." },
   { id: "packages", label: "1 · Package prices", hint: "The price of each package (1 kW, 2 kW, 3 kW …) and what it includes. A size in between is priced by its watt-peak, on a straight line between the two nearest packages — so the same panels always cost the same. Everything else is an extra on top." },
   { id: "questions", label: "2 · Answer prices", hint: "What each answer adds: floors (G+2, G+3 …), structure, walkway, earthing … and its PVERP ID." },
   { id: "library", label: "3 · Panels & inverters", hint: "Come from the Library by themselves. Type each one's PVERP product ID; hide what you do not sell." },

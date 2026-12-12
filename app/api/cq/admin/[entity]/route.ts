@@ -22,6 +22,10 @@ export async function GET(req: Request, ctx: Ctx) {
   if (u instanceof Response) return u;
   const { entity } = await ctx.params;
   if (entity === "settings") return json(await getSettings());
+  if (entity === "catalog") { // the priced catalogue, so the price screens can show exactly what a customer would see
+    const { loadCatalog } = await import("@/modules/configurator-quote/server/catalog");
+    return json(await loadCatalog());
+  }
   if (entity === "cp") {
     const { getCpPlan, cpPreview } = await import("@/modules/configurator-quote/server/cp");
     const { loadCatalog } = await import("@/modules/configurator-quote/server/catalog");

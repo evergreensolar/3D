@@ -147,7 +147,13 @@ export interface EngineSettings {
    * one price line, so the same panels always cost the same, whichever size the customer started from.
    * "PANEL": the older way (package of the size + a fixed amount per panel more or less).
    */
-  sizePricing?: "WP" | "PANEL";
+  sizePricing?: "WP" | "PANEL" | "PACKAGE";
+  /**
+   * "PACKAGE" pricing: the customer's size picks one package and stays in it. How many panels (of the package's
+   * own panel) fewer or more than the package the customer may take — package key → { less, more }. Default 1 / 1.
+   * A different panel is allowed for the same watt-peak range.
+   */
+  panelLimits?: Record<string, { less: number; more: number }>;
   /**
    * Key of the one standard kit every other size is worked out from (watt-peak pricing only). When set, a panel
    * more or less than the kit costs the kit panel's own price + the kit's extraPanelRate (cable and installation).
@@ -328,6 +334,8 @@ export interface PriceResult {
   panelWp: number;
   panelCount: number;
   panelCountAuto: boolean;
+  /** "PACKAGE" pricing: the panel counts this package allows with the chosen panel. */
+  panelRange?: { min: number; max: number; nextKw?: number; prevKw?: number };
   dcKwp: number;
   floors: number;
   extraFloors: number;

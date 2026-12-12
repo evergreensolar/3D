@@ -1,0 +1,70 @@
+// "PACKAGE" pricing: the customer's size picks one package and stays inside it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { price } from "../modules/configurator-quote/engine/pricing";
+import type { Catalog } from "../modules/configurator-quote/engine/types";
+import { SEED_CATALOG } from "../modules/configurator-quote/seed/catalog";
+
+function setup() {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  c.settings.sizePricing = "PACKAGE";
+  const pkg = c.packages.find((p) => p.key === "std-3kw")!;
+  pkg.extraPanelRate = 2000;
+  c.settings.panelLimits = { [pkg.key]: { less: 1, more: 1 } };
+  const panel = c.options.find((o) => o.slotKey === "panels" && o.key === pkg.defaults.panels)!;
+  return { c, pkg, panel, unit: Number(panel.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0), wp: Number(panel.spec.wp) };
+}
+
+test("the package size costs the package price and reports its panel range", () => {
+  const { c, pkg } = setup();
+  const r = price(c, { requestedKw: 3, choices: {} });
+  assert.equal(r.packageKey, pkg.key);
+  assert.equal(r.panelCount, pkg.baselinePanelCount);
+  assert.equal(r.total, pkg.basePrice);
+  assert.deepEqual([r.panelRange?.min, r.panelRange?.max], [pkg.baselinePanelCount - 1, pkg.baselinePanelCount + 1]);
+});
+
+test("one panel more or fewer: the panel's price and the cable + installation amount", () => {
+  const { c, pkg, unit } = setup();
+  const up = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount + 1, choices: {} });
+  const down = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount - 1, choices: {} });
+  assert.equal(up.packageKey, pkg.key);
+  assert.equal(up.extraPanels.amount, 2000);
+  assert.equal(down.extraPanels.amount, -2000);
+  const panelLine = (r: typeof up) => r.lines.find((l) => l.slotKey === "panels")!.amount;
+  assert.equal(panelLine(up), unit);
+  assert.equal(panelLine(down), -unit);
+});
+
+test("outside the package's limits the count is held and the customer is sent to the next package", () => {
+  const { c, pkg } = setup();
+  const r = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount + 3, choices: {} });
+  assert.equal(r.panelCount, pkg.baselinePanelCount + 1);
+  const w = r.warnings.find((x) => x.code === "PACKAGE_PANEL_MAX");
+  assert.ok(w);
+  assert.equal(w!.vars?.next, 4);
+  const low = price(c, { requestedKw: 3, panelCount: 1, choices: {} });
+  assert.equal(low.panelCount, pkg.baselinePanelCount - 1);
+  assert.ok(low.warnings.some((x) => x.code === "PACKAGE_PANEL_MIN"));
+});
+
+test("a bigger panel comes in fewer pieces for the same watt-peak, with no installation change", () => {
+  const { c, pkg, wp } = setup();
+  const big = c.options.filter((o) => o.slotKey === "panels" && Number(o.spec.wp) >= wp * 1.1).sort((a, b) => Number(a.spec.wp) - Number(b.spec.wp))[0];
+  assert.ok(big, "the seed has a bigger panel");
+  const r = price(c, { requestedKw: 3, choices: { panels: big.key } });
+  assert.equal(r.panelOptionKey, big.key);
+  assert.ok(r.panelCount < pkg.baselinePanelCount);
+  assert.ok(Math.abs(r.dcKwp * 1000 - pkg.baselinePanelCount * wp) < Number(big.spec.wp));
+  assert.equal(r.extraPanels.amount, 0);
+});
+
+test("an extra typed in for one package is what the customer pays on that package only", () => {
+  const { c, pkg } = setup();
+  const opt = c.options.find((o) => o.slotKey === "earthing" && o.key === "copper")!;
+  opt.spec = { ...opt.spec, extraByPkg: { [pkg.key]: 12345 } };
+  const r = price(c, { requestedKw: 3, choices: { earthing: "copper" } });
+  assert.equal(r.lines.find((l) => l.slotKey === "earthing")!.amount, 12345);
+  const other = price(c, { requestedKw: 5, choices: { earthing: "copper" } });
+  assert.equal(other.lines.find((l) => l.slotKey === "earthing")!.amount, 15000);
+});

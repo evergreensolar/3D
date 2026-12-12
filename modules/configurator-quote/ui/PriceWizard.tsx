@@ -1,28 +1,32 @@
 "use client";
-// Admin: set the prices the way a customer builds a quote — one question per screen, in the customer's order.
-// First the one standard kit, then the panel prices per watt-peak, the cost of each extra panel, the inverters,
-// and then every customer question with what each answer adds. Saves through the same validated admin API.
+// Admin: set the prices the way a customer builds a quote. Pick a package, then one question per screen in the
+// customer's order; every answer shows what the customer would pay extra on that package (worked out by the same
+// engine) and a box to type the amount directly. Saves through the validated admin API.
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
+import { price } from "../engine/pricing";
+import type { Catalog, RoofType, Selection } from "../engine/types";
 import { t } from "../i18n";
 import { QuestionPrices, api, clean, num, post, type Msg, type Opt, type Pkg, type Slot } from "./AdminPricing";
 
 type Go = (tab: "structures" | "library" | "options") => void;
 type Brand = { key: string; name: string };
 const STEPS = [
-  { id: "kit", en: "Your standard kit", bn: "আপনার স্ট্যান্ডার্ড কিট", help: "The one system every price starts from: its size, its price and what the price already includes (free)." },
-  { id: "panels", en: "Which panel? Price per watt-peak", bn: "কোন প্যানেল? প্রতি ওয়াট-পিক দাম", help: "The price of each panel you sell, per Wp. Another panel than the kit's own adds or takes off the difference." },
-  { id: "extra", en: "One panel more or less", bn: "একটা প্যানেল বাড়লে বা কমলে", help: "The panel's own price is added by itself. Enter what else one more panel costs: cable and installation." },
-  { id: "inverter", en: "Which inverter?", bn: "কোন ইনভার্টার?", help: "The price of each inverter. A bigger or different inverter than the kit's own adds the difference." },
-  { id: "building", q: "rq.building", help: "Floors included in the kit price, and what each floor above adds." },
-  { id: "structure", q: "rq.structure", help: "What each structure costs." },
-  { id: "walkway", q: "rq.walkway", help: "Walkway on sheet roofs." },
-  { id: "hardware", q: "rq.hardware", help: "Nuts, bolts and hardware." },
-  { id: "la", q: "rq.la", help: "Lightning arrester and its extender." },
-  { id: "earthing", q: "rq.earthing", help: "Earthing: the included one and the extras." },
+  { id: "kit", en: "This package", bn: "এই প্যাকেজ", help: "Its price and everything the price already includes (free for the customer)." },
+  { id: "count", en: "Fewer or more panels?", bn: "প্যানেল কম বা বেশি?", help: "How far the customer may go inside this package, and what one more panel costs. Outside these limits the customer is told to take the next package." },
+  { id: "panels", en: "Which panel?", bn: "কোন প্যানেল?", help: "Type each panel's price per Wp. The number of panels follows by itself for the same watt-peak; you see what the customer pays more or less." },
+  { id: "inverter", en: "Which inverter?", bn: "কোন ইনভার্টার?", help: "Type each inverter's price. Another inverter than the package's own adds the difference." },
+  { id: "building", q: "rq.building", help: "Floors included in the package price, and what each floor above adds." },
+  { id: "structure", q: "rq.structure", help: "Type what the customer pays extra for each structure on this package." },
+  { id: "walkway", q: "rq.walkway", help: "Sheet roofs only. Type what each walkway adds on this package." },
+  { id: "hardware", q: "rq.hardware", help: "Type what each choice adds on this package." },
+  { id: "la", q: "rq.la", help: "Type what each lightning arrester adds on this package." },
+  { id: "earthing", q: "rq.earthing", help: "Type what each earthing adds on this package." },
 ] as const;
-const rateOf = (o?: Opt) => Number(o?.terms.find((x) => x.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0);
-const signed = (n: number) => (n === 0 ? "same" : `${n > 0 ? "+" : "−"}${inr(Math.abs(Math.round(n)))}`);
+const DIRECT = ["structure", "walkway", "hardware", "la", "earthing"];
+const rateOf = (o?: { terms: { type: string; rate: number }[] }) => Number(o?.terms.find((x) => x.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0);
+const signed = (n: number) => (n === 0 ? "no extra" : `${n > 0 ? "+" : "−"}${inr(Math.abs(Math.round(n)))}`);
+const MODE: Record<string, string> = { WP: "by watt-peak, on the line through all package prices", PANEL: "package + a fixed amount per panel (old rule)", PACKAGE: "package rules (this screen)" };
 
 export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
   const [i, setI] = useState(0);
@@ -31,80 +35,117 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
+  const [cat, setCat] = useState<Catalog | null>(null);
   const [kitKey, setKitKey] = useState<string | null>(null);
   const [kitEdit, setKitEdit] = useState<Pkg | null>(null);
   const [rates, setRates] = useState<Record<string, string>>({});
+  const [extras, setExtras] = useState<Record<string, string>>({});
   const [brand, setBrand] = useState<Record<string, string>>({});
-  const [extra, setExtra] = useState<string | null>(null);
+  const [lim, setLim] = useState<{ less?: string; more?: string; rate?: string }>({});
   const [busy, setBusy] = useState(false);
   const load = async () => {
-    const [o, p, s, b, st] = await Promise.all([api("options"), api("packages"), api("slots"), api("brands"), api("settings")]);
-    setOpts(o.items); setPkgs(p.items); setSlots(s.items); setBrands(b.items); setSettings(st);
+    const [o, p, s, b, st, c] = await Promise.all([api("options"), api("packages"), api("slots"), api("brands"), api("settings"), api("catalog")]);
+    setOpts(o.items); setPkgs(p.items); setSlots(s.items); setBrands(b.items); setSettings(st); setCat((c as { catalog: Catalog }).catalog);
   };
   useEffect(() => { void load().catch((e) => onMsg({ ok: false, text: (e as Error).message })); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eng = (settings?.engine ?? {}) as Record<string, unknown>;
-  const anchor = typeof eng.sizeAnchor === "string" ? eng.sizeAnchor : "";
+  const mode = String(eng.sizePricing ?? "WP");
+  const limits = (eng.panelLimits ?? {}) as Record<string, { less: number; more: number }>;
   const tiers = useMemo(() => pkgs.filter((p) => p.type === "CONFIGURABLE" && p.active).sort((a, b) => a.kwTier - b.kwTier), [pkgs]);
-  const saved = tiers.find((p) => p.key === (kitKey ?? anchor)) ?? tiers.find((p) => p.kwTier === 2) ?? tiers[0];
+  const saved = tiers.find((p) => p.key === kitKey) ?? tiers.find((p) => p.kwTier === 3) ?? tiers[0];
   const kit = kitEdit && saved && kitEdit.key === saved.key ? kitEdit : saved;
   const setKit = (patch: Partial<Pkg>) => saved && setKitEdit({ ...(kit ?? saved), ...patch });
   const of = (slot: string) => opts.filter((o) => o.slotKey === slot && !JSON.stringify(o.rules ?? "").includes("FIXED_KIT"));
-  const kitPanel = opts.find((o) => o.slotKey === "panels" && o.key === kit?.defaults.panels);
-  const kitInv = opts.find((o) => o.slotKey === "inverter" && o.key === kit?.defaults.inverter);
   const wp = (o?: Opt) => Number(o?.spec?.wp ?? 0);
   const brandName = (k: unknown) => brands.find((b) => b.key === k)?.name ?? (k ? String(k) : "Other");
   const step = STEPS[i];
+  const less = Math.max(0, Math.round(num(lim.less ?? String(limits[saved?.key ?? ""]?.less ?? 1))));
+  const more = Math.max(0, Math.round(num(lim.more ?? String(limits[saved?.key ?? ""]?.more ?? 1))));
+  const rate = Math.max(0, Math.round(num(lim.rate ?? String(saved?.extraPanelRate ?? 0))));
+
+  /** The catalogue as it would be with what is typed on this screen, always under the package rules. */
+  const draft = useMemo(() => {
+    if (!cat || !saved) return null;
+    const c: Catalog = structuredClone(cat);
+    c.settings.sizePricing = "PACKAGE";
+    c.settings.panelLimits = { ...(c.settings.panelLimits ?? {}), [saved.key]: { less, more } };
+    const p = c.packages.find((x) => x.key === saved.key);
+    if (p) p.extraPanelRate = rate;
+    for (const [k, v] of Object.entries(rates)) {
+      const [slotKey, key] = k.split("|");
+      const o = c.options.find((x) => x.slotKey === slotKey && x.key === key);
+      if (!o) continue;
+      const r = Math.round(slotKey === "panels" ? num(v) * Number(o.spec?.wp ?? 0) : num(v));
+      o.terms = o.terms.some((x) => x.type === "DELTA_VS_BASELINE_SKU") ? o.terms.map((x) => (x.type === "DELTA_VS_BASELINE_SKU" ? { ...x, rate: r } : x)) : [...o.terms, { type: "DELTA_VS_BASELINE_SKU", rate: r }];
+    }
+    return c;
+  }, [cat, saved, less, more, rate, rates]);
+  const quote = (patch: Partial<Selection> = {}) => {
+    if (!draft || !saved) return null;
+    try { return price(draft, { requestedKw: saved.kwTier, choices: {}, floors: saved.includedFloors, roofType: "RCC" as RoofType, ...patch }); } catch { return null; }
+  };
+  const base = quote();
 
   const run = async (fn: () => Promise<void>, ok: string) => {
     setBusy(true);
     try { await fn(); onMsg({ ok: true, text: ok }); await load(); } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
     setBusy(false);
   };
-  const saveKit = () => kit && run(async () => { await post("packages", clean(kit)); setKitEdit(null); }, `Saved the standard kit: ${kit.nameEn}`);
-  const saveRate = (o: Opt, rate: number) => run(async () => {
+  const saveKit = () => kit && run(async () => { await post("packages", clean(kit)); setKitEdit(null); }, `Saved the ${kit.kwTier} kW package`);
+  const saveRate = (o: Opt, r: number) => run(async () => {
     const spec = { ...o.spec }; delete spec.pricePlaceholder;
     const has = o.terms.some((x) => x.type === "DELTA_VS_BASELINE_SKU");
-    const terms = has ? o.terms.map((x) => (x.type === "DELTA_VS_BASELINE_SKU" ? { ...x, rate } : x)) : [...o.terms, { type: "DELTA_VS_BASELINE_SKU", rate }];
-    await post("options", { ...clean(o), spec, terms });
-    setRates((r) => { const n = { ...r }; delete n[`${o.slotKey}|${o.key}`]; return n; });
+    await post("options", { ...clean(o), spec, terms: has ? o.terms.map((x) => (x.type === "DELTA_VS_BASELINE_SKU" ? { ...x, rate: r } : x)) : [...o.terms, { type: "DELTA_VS_BASELINE_SKU", rate: r }] });
+    setRates((x) => { const n = { ...x }; delete n[`${o.slotKey}|${o.key}`]; return n; });
   }, `Saved ${o.nameEn}`);
-  const saveSizing = (useKit: boolean, rate: number) => kit && settings && run(async () => {
-    await post("packages", { ...clean(saved!), extraPanelRate: Math.max(0, Math.round(rate)) });
-    const engine: Record<string, unknown> = { ...eng, sizePricing: "WP" };
-    if (useKit) engine.sizeAnchor = saved!.key; else delete engine.sizeAnchor;
+  const saveCount = (allPkgs: boolean) => saved && settings && run(async () => {
+    const keys = allPkgs ? tiers : [saved];
+    for (const p of keys) await post("packages", { ...clean(p), extraPanelRate: rate });
+    const panelLimits = { ...limits }; for (const p of keys) panelLimits[p.key] = { less, more };
+    const engine: Record<string, unknown> = { ...eng, sizePricing: "PACKAGE", panelLimits }; delete engine.sizeAnchor;
     await post("settings", { ...settings, engine });
-    setExtra(null);
-  }, useKit ? "Saved — every size is now worked out from this kit" : "Saved — sizes follow the package price list");
+    setLim({});
+  }, allPkgs ? "Saved for every package — customers now stay inside their package" : `Saved for the ${saved.kwTier} kW package — customers now stay inside their package`);
+  /** amount = null removes the typed amount (the formula applies again). */
+  const saveExtra = (o: Opt, amount: number | null, allPkgs: boolean) => saved && run(async () => {
+    const by = { ...((o.spec?.extraByPkg as Record<string, number> | undefined) ?? {}) };
+    for (const p of allPkgs ? tiers : [saved]) { if (amount === null) delete by[p.key]; else by[p.key] = Math.round(amount); }
+    const spec: Record<string, unknown> = { ...o.spec, extraByPkg: by }; delete spec.pricePlaceholder;
+    if (!Object.keys(by).length) delete spec.extraByPkg;
+    await post("options", { ...clean(o), spec });
+    setExtras((x) => { const n = { ...x }; delete n[`${o.slotKey}|${o.key}`]; return n; });
+  }, amount === null ? `${o.nameEn}: your amount removed` : `${o.nameEn}: ${signed(amount)} ${allPkgs ? "on every package" : `on the ${saved.kwTier} kW package`}`);
 
-  if (!kit || !settings) return <div className="card p-6 text-sm text-muted">Loading…</div>;
-  const unit = rateOf(kitPanel), perPanel = unit + (extra !== null ? num(extra) : kit.extraPanelRate);
-  const priceAt = (n: number) => Math.max(0, kit.basePrice + (n - kit.baselinePanelCount) * perPanel);
+  if (!kit || !saved || !settings || !cat || !base) return <div className="card p-6 text-sm text-muted">Loading…</div>;
+  const kitPanel = opts.find((o) => o.slotKey === "panels" && o.key === kit.defaults.panels);
+  const kitInv = opts.find((o) => o.slotKey === "inverter" && o.key === base.choices.inverter);
 
-  /** Customer-style list: brand chips, then one card per model with its price box. */
+  /** Customer-style list: brand chips, then one card per model with its price box and what the customer pays. */
   const priced = (slot: "panels" | "inverter") => {
-    const all = of(slot).filter((o) => o.active).sort((a, b) => (slot === "panels" ? wp(a) - wp(b) : Number(a.spec?.acKw ?? 0) - Number(b.spec?.acKw ?? 0)));
-    const base = slot === "panels" ? kitPanel : kitInv;
+    const st = base.optionStatus[slot] ?? {};
+    const all = of(slot).filter((o) => o.active && st[o.key] !== "HIDDEN" && (slot === "panels" || st[o.key] !== "INCOMPATIBLE"))
+      .sort((a, b) => (slot === "panels" ? wp(a) - wp(b) : Number(a.spec?.acKw ?? 0) - Number(b.spec?.acKw ?? 0)));
+    const own = slot === "panels" ? kitPanel : kitInv;
     const bks = [...new Set(all.map((o) => String(o.brandKey ?? "")))];
-    const curB = brand[slot] ?? String(base?.brandKey ?? bks[0] ?? "");
-    const noPrice = all.filter((o) => !rateOf(o)).length;
+    const curB = brand[slot] ?? String(own?.brandKey ?? bks[0] ?? "");
     return (
       <div className="space-y-3">
-        <p className="text-xs text-muted">In the kit: <b className="text-ink">{base?.nameEn ?? "—"}</b>{base ? (slot === "panels" ? ` · ₹${(rateOf(base) / (wp(base) || 1)).toFixed(2)}/Wp · ${inr(rateOf(base))} a panel` : ` · ${inr(rateOf(base))}`) : ""}.
-          {noPrice > 0 && <span className="ml-1 font-semibold text-sun-600">⚠ {noPrice} without a price</span>}</p>
+        <p className="text-xs text-muted">In the package: <b className="text-ink">{own?.nameEn ?? "—"}</b>{slot === "panels" ? ` × ${base.panelCount} = ${base.dcKwp} kWp` : ""}</p>
         <div className="flex flex-wrap gap-2">
           {bks.map((b) => <button key={b} type="button" onClick={() => setBrand({ ...brand, [slot]: b })} className={`rounded-full px-3 py-1.5 text-sm font-semibold ring-1 ${b === curB ? "bg-ink text-white ring-ink" : "bg-white ring-slate-200"}`}>{brandName(b)}{all.some((o) => String(o.brandKey ?? "") === b && !rateOf(o)) ? " ⚠" : ""}</button>)}
         </div>
         {all.filter((o) => String(o.brandKey ?? "") === curB).map((o) => {
-          const k = `${o.slotKey}|${o.key}`, w = wp(o), cur = rateOf(o);
-          const typed = rates[k];
+          const k = `${o.slotKey}|${o.key}`, w = wp(o), cur = rateOf(o), typed = rates[k];
           const now = typed === undefined ? cur : Math.round(slot === "panels" ? num(typed) * w : num(typed));
-          const diff = slot === "panels" ? (now / (w || 1) - rateOf(base) / (wp(base) || 1)) * kit.baselinePanelCount * wp(base) : now - rateOf(base);
+          const r = quote({ choices: { [slot]: o.key }, ...(slot === "inverter" ? { inverterMode: "MANUAL" as const } : {}) });
+          const diff = r ? r.total - base.total : 0;
+          const isOwn = o.key === own?.key;
           return (
-            <div key={o.key} className={`flex flex-wrap items-center gap-3 rounded-2xl p-3 ring-1 ${o.key === base?.key ? "bg-brand-50 ring-brand-500/40" : "bg-white ring-slate-200"}`}>
+            <div key={o.key} className={`flex flex-wrap items-center gap-3 rounded-2xl p-3 ring-1 ${isOwn ? "bg-brand-50 ring-brand-500/40" : "bg-white ring-slate-200"}`}>
               <div className="min-w-[14rem] flex-1">
                 <div className="font-semibold text-ink">{o.nameEn}</div>
-                <div className="text-xs text-muted">{slot === "panels" ? `${w} Wp` : `${Number(o.spec?.acKw ?? 0)} kW`}{o.key === base?.key ? " · in the kit (included)" : ""}</div>
+                <div className="text-xs text-muted">{slot === "panels" ? `${w} Wp${r ? ` · customer gets ${r.panelCount} panels = ${r.dcKwp} kWp` : ""}` : `${Number(o.spec?.acKw ?? 0)} kW`}{isOwn ? " · in the package" : ""}</div>
               </div>
               <label className="flex items-center gap-1 text-sm">₹
                 <input aria-label={`Price of ${o.nameEn}`} inputMode="decimal" value={typed ?? (slot === "panels" ? (cur / (w || 1)).toFixed(2) : String(cur))} onChange={(e) => setRates({ ...rates, [k]: e.target.value.replace(/[^0-9.]/g, "") })}
@@ -113,13 +154,64 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
               </label>
               <div className="w-44 text-right text-xs">
                 {slot === "panels" && <div className="num text-muted">{inr(now)} a panel</div>}
-                <div className={`num font-bold ${now ? (diff > 0 ? "text-alert-600" : "text-money-600") : "text-sun-600"}`}>{!now ? "enter price" : o.key === base?.key ? "included" : `${signed(diff)}${slot === "panels" ? " on the kit" : ""}`}</div>
+                <div className={`num text-sm font-bold ${!now ? "text-sun-600" : diff > 0 ? "text-alert-600" : "text-money-600"}`}>{!now ? "enter price" : isOwn ? "included" : `customer pays ${signed(diff)}`}</div>
               </div>
               {typed !== undefined && <button type="button" disabled={busy} className="btn btn-primary px-3 py-2 text-xs" onClick={() => void saveRate(o, now)}>Save</button>}
             </div>
           );
         })}
         <p className="text-xs text-muted">Missing a model, or want to hide one? <button type="button" className="font-semibold text-energy-600 underline" onClick={() => onGo("library")}>Panels &amp; inverters (Library)</button></p>
+      </div>
+    );
+  };
+
+  /** One card per answer, like the customer's choice cards, with the extra typed in directly. */
+  const direct = (slot: string) => {
+    const roof = (slot === "walkway" ? "TIN_SHED" : "RCC") as RoofType;
+    const b0 = quote({ roofType: roof }) ?? base;
+    const st = b0.optionStatus[slot] ?? {};
+    const list = of(slot).filter((o) => o.active).sort((a, b) => Number(b.key === b0.choices[slot]) - Number(a.key === b0.choices[slot]) || a.sort - b.sort);
+    return (
+      <div className="space-y-3">
+        {slot === "walkway" && <p className="text-xs text-muted">Shown for a tin / sheet roof.</p>}
+        {list.map((o) => {
+          const k = `${o.slotKey}|${o.key}`;
+          const incl = o.key === kit.defaults[slot];
+          const off = st[o.key] === "HIDDEN" || st[o.key] === "INCOMPATIBLE";
+          const r = off ? null : quote({ roofType: roof, choices: { [slot]: o.key } });
+          const now = r && r.choices[slot] === o.key ? r.total - b0.total : null;
+          const mine = (o.spec?.extraByPkg as Record<string, number> | undefined)?.[saved.key];
+          const typed = extras[k];
+          return (
+            <div key={o.key} className={`rounded-2xl p-3 ring-1 ${incl ? "bg-brand-50 ring-brand-500/40" : "bg-white ring-slate-200"}`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="min-w-[14rem] flex-1">
+                  <div className="font-semibold text-ink">{o.nameEn}</div>
+                  <div className="text-xs text-muted">{o.nameBn}</div>
+                </div>
+                {incl ? <span className="rounded-full bg-money-50 px-3 py-1 text-xs font-bold text-money-600">Included in the {saved.kwTier} kW price</span> : off || now === null ? <span className="text-xs text-muted">not offered for this package / roof</span> : (
+                  <>
+                    <label className="flex items-center gap-1 text-sm">Customer pays extra ₹
+                      <input aria-label={`Extra for ${o.nameEn}`} inputMode="numeric" value={typed ?? String(now)} onChange={(e) => setExtras({ ...extras, [k]: e.target.value.replace(/[^0-9-]/g, "") })} className="num h-10 w-28 rounded-xl px-2 text-right text-base ring-1 ring-slate-200" />
+                    </label>
+                    <span className="w-28 text-right text-[11px] text-muted">{mine !== undefined ? "your amount" : "worked out"}</span>
+                  </>
+                )}
+              </div>
+              {!incl && (typed !== undefined || mine !== undefined) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {typed !== undefined && <button type="button" disabled={busy} className="btn btn-primary px-3 py-1.5 text-xs" onClick={() => void saveExtra(o, num(typed), false)}>Save for {saved.kwTier} kW</button>}
+                  {typed !== undefined && <button type="button" disabled={busy} className="btn bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200" onClick={() => { if (confirm(`Set ${signed(num(typed))} for "${o.nameEn}" on all ${tiers.length} packages?`)) void saveExtra(o, num(typed), true); }}>Save for all packages</button>}
+                  {mine !== undefined && typed === undefined && <button type="button" disabled={busy} className="text-xs underline" onClick={() => void saveExtra(o, null, false)}>Remove my amount (use the worked-out price)</button>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <details className="rounded-2xl bg-slate-50 p-3">
+          <summary className="cursor-pointer text-xs font-semibold text-muted">Advanced: names, add an answer, price formula, PVERP ID</summary>
+          <div className="mt-3"><QuestionPrices key={slot} only={slot} onMsg={onMsg} onGo={onGo} /></div>
+        </details>
       </div>
     );
   };
@@ -132,39 +224,52 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
       </select>
     </label>
   );
-  const numBox = (label: string, f: "basePrice" | "kwTier" | "baselinePanelCount" | "includedFloors", w = "w-28") => (
+  const numBox = (label: string, f: "basePrice" | "kwTier" | "baselinePanelCount", w = "w-28") => (
     <label className="flex flex-col text-xs font-semibold text-muted">{label}
       <input aria-label={label} inputMode="decimal" value={String(kit[f] ?? "")} onChange={(e) => setKit({ [f]: num(e.target.value) } as Partial<Pkg>)} className={`num mt-1 h-10 ${w} rounded-xl px-2 text-right text-base font-normal text-ink ring-1 ring-slate-200`} />
     </label>
   );
+  const small = (label: string, f: "less" | "more" | "rate", v: number, w = "w-20") => (
+    <label className="flex flex-col text-xs font-semibold text-muted">{label}
+      <input aria-label={label} inputMode="numeric" value={lim[f] ?? String(v)} onChange={(e) => setLim({ ...lim, [f]: e.target.value.replace(/[^0-9]/g, "") })} className={`num mt-1 h-10 ${w} rounded-xl px-2 text-right text-base font-normal text-ink ring-1 ring-slate-200`} />
+    </label>
+  );
+  const range = base.panelRange ?? { min: base.panelCount, max: base.panelCount };
+  const counts = Array.from({ length: range.max - range.min + 1 }, (_, n) => range.min + n);
+  const idx = tiers.findIndex((p) => p.key === saved.key);
 
   return (
     <div className="mx-auto max-w-4xl space-y-3">
-      <div className="card p-4">
-        <div className="flex items-center justify-between text-sm font-bold text-ink"><span>Set your prices, one question at a time — the same order your customer sees</span><span className="num text-xs text-muted">{i + 1}/{STEPS.length}</span></div>
-        <div className="mt-2 flex gap-1">{STEPS.map((s, n) => <button key={s.id} type="button" aria-label={`Step ${n + 1}`} onClick={() => setI(n)} className={`h-2 flex-1 rounded-full ${n < i ? "bg-money-500" : n === i ? "bg-brand-500" : "bg-slate-200"}`} />)}</div>
+      <div className="card space-y-3 p-4">
+        <div className="text-sm font-bold text-ink">1. Choose the package you are setting up — like the customer chooses a size</div>
+        <div className="flex flex-wrap gap-2">
+          {tiers.map((p) => <button key={p.key} type="button" onClick={() => { setKitKey(p.key); setKitEdit(null); setLim({}); setExtras({}); }} className={`rounded-2xl px-4 py-2 text-left ring-1 ${p.key === saved.key ? "bg-brand-50 ring-2 ring-brand-600" : "bg-white ring-slate-200"}`}>
+            <div className="text-sm font-bold text-ink">{p.kwTier} kW</div><div className="num text-xs text-muted">{inr(p.basePrice)}</div></button>)}
+        </div>
+        <div className="flex items-center justify-between text-xs text-muted"><span>2. Answer each question for the <b className="text-ink">{saved.kwTier} kW</b> package</span><span className="num">{i + 1}/{STEPS.length}</span></div>
+        <div className="flex gap-1">{STEPS.map((s, n) => <button key={s.id} type="button" aria-label={`Step ${n + 1}`} onClick={() => setI(n)} className={`h-2 flex-1 rounded-full ${n < i ? "bg-money-500" : n === i ? "bg-brand-500" : "bg-slate-200"}`} />)}</div>
+        {mode !== "PACKAGE" && <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs text-ink">Customers are priced <b>{MODE[mode] ?? mode}</b> today. The amounts on this screen are shown under the <b>package rules</b>; they start for customers when you press Save in question 2 (Fewer or more panels).</p>}
       </div>
       <section className="rounded-3xl bg-white p-5 ring-2 ring-brand-600">
-        <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-600">Question {i + 1} of {STEPS.length}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-600">Question {i + 1} of {STEPS.length}</span>
+          <span className="num text-sm text-muted">{saved.kwTier} kW package as set: <b className="text-ink">{inr(base.total)}</b></span>
+        </div>
         <h2 className="mt-2 text-xl font-bold text-ink">{"q" in step ? t("en", step.q) : step.en}</h2>
         <p className="text-sm text-muted">{"q" in step ? t("bn", step.q) : step.bn}</p>
         <p className="mb-4 mt-1 text-sm text-muted">{step.help}</p>
 
         {step.id === "kit" && (
           <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              {tiers.map((p) => <button key={p.key} type="button" onClick={() => { setKitKey(p.key); setKitEdit(null); }} className={`rounded-2xl px-4 py-2 text-left ring-1 ${p.key === kit.key ? "bg-brand-50 ring-2 ring-brand-600" : "bg-white ring-slate-200"}`}>
-                <div className="text-sm font-bold text-ink">{p.kwTier} kW{p.key === anchor ? " ★" : ""}</div><div className="num text-xs text-muted">{inr(p.basePrice)}</div></button>)}
-            </div>
             <div className="flex flex-wrap gap-3">
-              {numBox("Kit price ₹ (with GST)", "basePrice", "w-36")}{numBox("Size kW", "kwTier", "w-20")}{numBox("Panels in the kit", "baselinePanelCount", "w-24")}
+              {numBox("Package price ₹ (with GST)", "basePrice", "w-40")}{numBox("Size kW", "kwTier", "w-20")}{numBox("Panels in the package", "baselinePanelCount", "w-24")}
               <label className="flex flex-col text-xs font-semibold text-muted">Building height included
                 <select value={kit.includedFloors} onChange={(e) => setKit({ includedFloors: Number(e.target.value) })} className="mt-1 h-10 rounded-xl bg-white px-2 text-sm font-normal text-ink ring-1 ring-slate-200">{[0, 1, 2, 3, 4].map((f) => <option key={f} value={f}>{f === 0 ? "Ground only" : `up to G+${f}`}</option>)}</select>
               </label>
             </div>
             <div className="flex flex-wrap gap-3">
-              {sel("Panel in the kit", kit.defaults.panels ?? "", of("panels").filter((o) => o.active), (v) => setKit({ defaults: { ...kit.defaults, panels: v } }))}
-              {sel("Inverter in the kit", kit.defaults.inverter ?? "", of("inverter").filter((o) => o.active), (v) => setKit({ defaults: { ...kit.defaults, inverter: v } }))}
+              {sel("Panel in the package", kit.defaults.panels ?? "", of("panels").filter((o) => o.active), (v) => setKit({ defaults: { ...kit.defaults, panels: v } }))}
+              {sel("Inverter in the package", kit.defaults.inverter ?? "", of("inverter").filter((o) => o.active), (v) => setKit({ defaults: { ...kit.defaults, inverter: v } }))}
             </div>
             <p className="num text-sm text-ink">{kit.baselinePanelCount} × {wp(kitPanel)} Wp = <b>{((kit.baselinePanelCount * wp(kitPanel)) / 1000).toFixed(2)} kWp</b></p>
             <div>
@@ -173,34 +278,42 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
                 {slots.filter((s) => s.active && s.kind === "CHOICE" && s.key !== "building" && of(s.key).length > 0).sort((a, b) => a.sort - b.sort).map((s) => <div key={s.key} className="min-w-[14rem] flex-1">{sel(s.nameEn, kit.defaults[s.key] ?? "", of(s.key).filter((o) => o.active), (v) => setKit({ defaults: { ...kit.defaults, [s.key]: v } }))}</div>)}
               </div>
             </div>
-            <button type="button" disabled={busy || !kitEdit} className="btn btn-primary px-5 py-2.5 text-sm disabled:opacity-40" onClick={() => void saveKit()}>Save this kit</button>
+            <button type="button" disabled={busy || !kitEdit} className="btn btn-primary px-5 py-2.5 text-sm disabled:opacity-40" onClick={() => void saveKit()}>Save this package</button>
+          </div>
+        )}
+
+        {step.id === "count" && (
+          <div className="space-y-4">
+            <p className="text-sm text-ink">The package has <b>{saved.baselinePanelCount} panels</b> ({kitPanel?.nameEn ?? "—"}).</p>
+            <div className="flex flex-wrap items-end gap-3">
+              {small("Customer may take fewer, up to", "less", less)}
+              {small("Customer may take more, up to", "more", more)}
+              {small("Cable + installation for each extra panel ₹ (0 = free)", "rate", rate, "w-32")}
+            </div>
+            <div className="overflow-x-auto rounded-2xl bg-slate-50 p-3">
+              <div className="mb-1 text-xs font-semibold text-muted">What the customer sees with the package&apos;s own panel</div>
+              <table className="text-sm"><tbody>
+                <tr className="text-xs text-muted">{counts.map((n) => <td key={n} className="px-3 py-1 text-right">{n} panels</td>)}</tr>
+                <tr>{counts.map((n) => { const r = quote({ panelCount: n }); return <td key={n} className={`num px-3 py-1 text-right font-bold ${n === saved.baselinePanelCount ? "text-brand-600" : "text-ink"}`}>{r ? inr(r.total) : "—"}<div className="text-[11px] font-normal text-muted">{r ? `${r.dcKwp} kWp · ${n === saved.baselinePanelCount ? "package" : signed(r.total - base.total)}` : ""}</div></td>; })}</tr>
+              </tbody></table>
+            </div>
+            <ul className="space-y-1 text-xs text-muted">
+              <li>• One panel more = the panel&apos;s own price ({inr(rateOf(kitPanel))}, from its ₹ per Wp) + {rate ? inr(rate) : "nothing (free)"} for cable and installation. One panel fewer takes the same off. If the panel count needs a bigger or smaller structure or inverter, that difference is in the amounts above too.</li>
+              <li>• More than {range.max} panels: the customer is told &quot;{t("en", "warn.PACKAGE_PANEL_MAX", { kw: saved.kwTier, max: range.max, next: tiers[idx + 1]?.kwTier ?? saved.kwTier })}&quot;</li>
+              <li>• Fewer than {range.min}: &quot;{t("en", "warn.PACKAGE_PANEL_MIN", { kw: saved.kwTier, min: range.min, prev: tiers[idx - 1]?.kwTier ?? saved.kwTier })}&quot;</li>
+              <li>• A panel of another watt-peak: the count follows by itself for the same total watt-peak (see the next question).</li>
+            </ul>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} className="btn btn-primary px-5 py-2.5 text-sm" onClick={() => { if (mode === "PACKAGE" || confirm("Start the package rules for customers now? New quotes will be priced this way at once.")) void saveCount(false); }}>Save for {saved.kwTier} kW</button>
+              <button type="button" disabled={busy} className="btn bg-white px-4 py-2.5 text-sm ring-1 ring-slate-200" onClick={() => { if (confirm(`Set "${less} fewer, ${more} more, ${inr(rate)} per extra panel" on all ${tiers.length} packages${mode === "PACKAGE" ? "" : " and start the package rules for customers now"}?`)) void saveCount(true); }}>Save the same for all packages</button>
+            </div>
           </div>
         )}
 
         {step.id === "panels" && priced("panels")}
         {step.id === "inverter" && priced("inverter")}
-
-        {step.id === "extra" && (
-          <div className="space-y-4">
-            <div className="rounded-2xl bg-slate-50 p-4 text-sm">
-              <div className="flex flex-wrap items-center gap-2"><span className="w-64">Panel itself ({kitPanel?.nameEn ?? "—"})</span><b className="num">{inr(unit)}</b><span className="text-xs text-muted">worked out from its ₹ per Wp</span>{!unit && <span className="text-xs font-semibold text-sun-600">⚠ set the kit panel&apos;s price in the question before</span>}</div>
-              <label className="mt-2 flex flex-wrap items-center gap-2"><span className="w-64">+ Cable and installation for one more panel ₹</span>
-                <input aria-label="Cable and installation per extra panel" inputMode="numeric" value={extra ?? String(kit.extraPanelRate)} onChange={(e) => setExtra(e.target.value.replace(/[^0-9]/g, ""))} className="num h-10 w-28 rounded-xl px-2 text-right text-base ring-1 ring-slate-200" /></label>
-              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2"><span className="w-64 font-bold">= One panel more or less</span><b className="num text-lg">{inr(perPanel)}</b></div>
-            </div>
-            <div className="overflow-x-auto"><table className="text-sm"><tbody>
-              <tr className="text-xs text-muted">{[-2, -1, 0, 1, 2, 3, 4, 6, 8].map((d) => <td key={d} className="px-2 py-1 text-right">{kit.baselinePanelCount + d} panels<br />{(((kit.baselinePanelCount + d) * wp(kitPanel)) / 1000).toFixed(2)} kWp</td>)}</tr>
-              <tr>{[-2, -1, 0, 1, 2, 3, 4, 6, 8].map((d) => <td key={d} className={`num px-2 py-1 text-right font-bold ${d === 0 ? "text-brand-600" : "text-ink"}`}>{kit.baselinePanelCount + d > 0 ? inr(priceAt(kit.baselinePanelCount + d)) : "—"}</td>)}</tr>
-            </tbody></table></div>
-            <p className="text-xs text-muted">A bigger inverter, a bigger structure and the other answers are added on top by the questions that follow. {anchor === kit.key ? <b className="text-money-600">Every size is worked out from this kit now.</b> : anchor ? <b>Sizes are worked out from another kit now ({anchor}).</b> : <b>Now: sizes follow the line through your package price list ({tiers.length} packages); the amount above is not used until you choose the first button.</b>}</p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy || !unit} className="btn btn-primary px-5 py-2.5 text-sm disabled:opacity-40" onClick={() => { if (confirm(`Work out every size from the ${kit.kwTier} kW kit (${inr(kit.basePrice)}), ${inr(perPanel)} for each panel more or less? New quotes use this at once.`)) void saveSizing(true, num(extra ?? String(kit.extraPanelRate))); }}>Save — work out every size from this kit</button>
-              {anchor && <button type="button" disabled={busy} className="btn bg-white px-4 py-2.5 text-sm ring-1 ring-slate-200" onClick={() => void saveSizing(false, num(extra ?? String(kit.extraPanelRate)))}>Go back to the package price list</button>}
-            </div>
-          </div>
-        )}
-
-        {!["kit", "panels", "extra", "inverter"].includes(step.id) && <QuestionPrices key={step.id} only={step.id} onMsg={onMsg} onGo={onGo} />}
+        {step.id === "building" && <QuestionPrices key="building" only="building" onMsg={onMsg} onGo={onGo} />}
+        {DIRECT.includes(step.id) && direct(step.id)}
 
         <div className="mt-5 flex gap-2">
           <button type="button" disabled={i === 0} className="btn bg-white px-4 py-3 text-sm ring-1 ring-slate-200 disabled:opacity-40" onClick={() => setI(i - 1)}>← Back</button>

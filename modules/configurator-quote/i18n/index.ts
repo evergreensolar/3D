@@ -86,6 +86,9 @@ const S = {
 
   // warnings
   "warn.KW_OUT_OF_RANGE": { en: "Size must be between {min} and {max} kW.", bn: "মাপ {min} থেকে {max} কিলোওয়াটের মধ্যে হতে হবে।" },
+  "pkg.range": { en: "The {kw} kW package takes {min} to {max} panels.", bn: "{kw} কিলোওয়াট প্যাকেজে {min} থেকে {max}টি প্যানেল নেওয়া যায়।" },
+  "warn.PACKAGE_PANEL_MAX": { en: "The {kw} kW package takes at most {max} panels. For more, choose the {next} kW package.", bn: "{kw} কিলোওয়াট প্যাকেজে সর্বোচ্চ {max}টি প্যানেল হয়। আরও চাইলে {next} কিলোওয়াট প্যাকেজ নিন।" },
+  "warn.PACKAGE_PANEL_MIN": { en: "The {kw} kW package needs at least {min} panels. For fewer, choose the {prev} kW package.", bn: "{kw} কিলোওয়াট প্যাকেজে কমপক্ষে {min}টি প্যানেল লাগে। আরও কম চাইলে {prev} কিলোওয়াট প্যাকেজ নিন।" },
   "warn.PANELS_OUT_OF_RANGE": { en: "Panels must be between {min} and {max}.", bn: "প্যানেল {min} থেকে {max}টির মধ্যে হতে হবে।" },
   "warn.KWP_ABOVE_MAX": { en: "Too many panels for this quotation (max {max} kW).", bn: "এই কোটেশনের জন্য প্যানেল বেশি (সর্বোচ্চ {max} কিলোওয়াট)।" },
   "warn.OPTION_RESET": { en: "An option was changed because it does not suit your roof.", bn: "আপনার ছাদের উপযুক্ত না হওয়ায় একটি বিকল্প বদলানো হয়েছে।" },

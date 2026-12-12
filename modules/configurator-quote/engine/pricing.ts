@@ -177,12 +177,31 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     panelCount = clamp(panelCount, s.minPanels, s.maxPanels);
     panelCountAuto = panelCountAuto && sel.panelCount == null;
   }
+  // "PACKAGE" pricing: the size picks one package; panels stay within what that package allows.
+  const mode = s.sizePricing ?? "WP";
+  let panelRange: PriceResult["panelRange"];
+  let extraEq = 0;
+  if (!kit && mode === "PACKAGE") {
+    const baseWp = wpOf(findOption(cat, pSlot.key, prelim.defaults[pSlot.key])) || wp;
+    const lim = s.panelLimits?.[prelim.key] ?? { less: 1, more: 1 };
+    const auto = Math.max(1, Math.ceil((prelim.baselinePanelCount * baseWp) / wp - 0.35)); // same watt-peak with this panel
+    const min = Math.max(1, Math.min(auto, Math.ceil(((prelim.baselinePanelCount - Math.max(0, lim.less)) * baseWp) / wp - EPS)));
+    const max = Math.max(auto, Math.floor(((prelim.baselinePanelCount + Math.max(0, lim.more)) * baseWp) / wp + EPS));
+    const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
+    const at = tiers.findIndex((p) => p.key === prelim.key);
+    panelRange = { min, max, nextKw: tiers[at + 1]?.kwTier, prevKw: tiers[at - 1]?.kwTier };
+    if (sel.panelCount == null) panelCount = auto;
+    if (panelCount > max) { warnings.push({ code: "PACKAGE_PANEL_MAX", slotKey: pSlot.key, severity: "warn", vars: { max, kw: prelim.kwTier, next: panelRange.nextKw ?? prelim.kwTier } }); panelCount = max; }
+    if (panelCount < min) { warnings.push({ code: "PACKAGE_PANEL_MIN", slotKey: pSlot.key, severity: "warn", vars: { min, kw: prelim.kwTier, prev: panelRange.prevKw ?? prelim.kwTier } }); panelCount = min; }
+    // cable and installation follow the size: whole package-panels more or less than the package
+    extraEq = Math.round((panelCount * wp - prelim.baselinePanelCount * baseWp) / baseWp);
+  }
   const dcKwp = r2((panelCount * wp) / 1000);
   if (dcKwp > s.maxKw * 1.25 + EPS) warnings.push({ code: "KWP_ABOVE_MAX", severity: "error", vars: { max: s.maxKw } });
   // By watt-peak (default): the size is priced on the line through the package prices, and everything else is
   // compared with the included items at this very size.
-  const curve = !kit && (s.sizePricing ?? "WP") === "WP" ? sizeCurve(cat) : null;
-  const pkg = kit ?? (curve ? curve.nearest(dcKwp) : tierFor(cat, dcKwp));
+  const curve = !kit && mode === "WP" ? sizeCurve(cat) : null;
+  const pkg = kit ?? (curve ? curve.nearest(dcKwp) : mode === "PACKAGE" ? prelim : tierFor(cat, dcKwp));
   const basePrice = curve ? curve.at(dcKwp) : pkg.basePrice;
 
   // ---- 3. floors and cable
@@ -282,6 +301,12 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
         b = { amount: bp.cost, parts: [{ side: "included", type: "FIXED", qty: 1, unit: "unit", rate: bp.cost, amount: roundRupee(bp.cost), label: d.name }] };
       }
     }
+    // An extra typed in for this very package ("this answer adds ₹X on the 3 kW package") wins over the formula.
+    const direct = slot.kind === "CHOICE" && selected && selected.key !== baseline?.key ? Number((selected.spec?.extraByPkg as Record<string, unknown> | undefined)?.[pkg.key]) : NaN;
+    if (Number.isFinite(direct)) {
+      a = { amount: direct, parts: [{ side: "selected", type: "FIXED", qty: 1, unit: "unit", rate: direct, amount: roundRupee(direct), label: selected!.name }] };
+      b = { amount: 0, parts: [] };
+    }
     lines.push({
       slotKey: slot.key, optionKey: key, baselineOptionKey: baseline?.key ?? null,
       amount: roundRupee(a.amount - b.amount), parts: [...a.parts, ...b.parts], locked: locked.has(slot.key),
@@ -304,7 +329,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   }
 
   // ---- 6. extra panels, discount, totals
-  const extraCount = countLocked || curve ? 0 : panelCount - pkg.baselinePanelCount;
+  const extraCount = countLocked || curve ? 0 : mode === "PACKAGE" ? extraEq : panelCount - pkg.baselinePanelCount;
   const extraPanels = { count: extraCount, rate: curve ? 0 : pkg.extraPanelRate, amount: curve ? 0 : roundRupee(extraCount * pkg.extraPanelRate) };
   const subtotal = basePrice + lines.reduce((n, l) => n + l.amount, 0) + extraPanels.amount;
   let discount: PriceResult["discount"] = null;
@@ -326,7 +351,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
   return {
     packageKey: pkg.key, packageType: pkg.type, kwTier: pkg.kwTier, requestedKw,
-    panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, dcKwp, floors, extraFloors, cableM,
+    panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, ...(panelRange ? { panelRange } : {}), dcKwp, floors, extraFloors, cableM,
     roofType: sel.roofType ?? null, choices, inverter, basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
     optionStatus, warnings, structure, la, offers: offerStatus(s.offers ?? DEFAULT_OFFERS, total, choices), valid: !warnings.some((w) => w.severity === "error"),

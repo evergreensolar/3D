@@ -47,7 +47,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
     const out: Record<string, number> = {};
     for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
-      const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}) };
+      const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && cat.settings.sizePricing === "PACKAGE" ? { panelCount: null } : {}) };
       try { out[o.key] = price(cat, s).total - result.total; } catch { /* option not priceable */ }
     }
     return out;
@@ -56,7 +56,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
     if (slotLocked || statuses[o.key] === "INCOMPATIBLE") return;
-    onChange({ ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}) });
+    onChange({ ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot.kind === "PANEL" && cat.settings.sizePricing === "PACKAGE" ? { panelCount: null } : {}) });
   };
   const brand = (k?: string | null) => data.brands.find((b) => b.key === k);
 
@@ -90,9 +90,16 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
 
         {/* slot-specific controls */}
         {slot.kind === "PANEL" && !slotLocked && (
-          <Stepper label={t(lang, "comp.panels.count")} value={result.panelCount} min={cat.settings.minPanels} max={cat.settings.maxPanels}
+          <Stepper label={t(lang, "comp.panels.count")} value={result.panelCount} min={result.panelRange?.min ?? cat.settings.minPanels} max={result.panelRange?.max ?? cat.settings.maxPanels}
             hint={`${result.dcKwp} kWp`} auto={result.panelCountAuto} autoLabel={t(lang, "comp.panels.auto")}
             onAuto={() => onChange({ ...selection, panelCount: null })} onChange={(n) => onChange({ ...selection, panelCount: n })} />
+        )}
+        {slot.kind === "PANEL" && !slotLocked && result.panelRange && (
+          <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs text-ink">
+            {result.panelCount >= result.panelRange.max && result.panelRange.nextKw ? t(lang, "warn.PACKAGE_PANEL_MAX", { kw: result.kwTier, max: result.panelRange.max, next: result.panelRange.nextKw }, { bengaliDigits: bd })
+              : result.panelCount <= result.panelRange.min && result.panelRange.prevKw ? t(lang, "warn.PACKAGE_PANEL_MIN", { kw: result.kwTier, min: result.panelRange.min, prev: result.panelRange.prevKw }, { bengaliDigits: bd })
+              : t(lang, "pkg.range", { kw: result.kwTier, min: result.panelRange.min, max: result.panelRange.max }, { bengaliDigits: bd })}
+          </p>
         )}
         {slot.key === "building" && !locked && !embedded && (
           <Stepper label={t(lang, "comp.floors")} value={result.floors} min={0} max={10}
