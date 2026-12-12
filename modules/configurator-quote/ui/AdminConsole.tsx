@@ -796,16 +796,19 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
   /** Structure types that use Library structures: their hand-made bands are not used any more. */
   const libTypes = new Set(rows.filter((r) => r.active && r.data.libraryId && !r.data.kitKey).map((r) => r.data.optionKey));
   const guessType = (name: string) => types.find((o) => name.toLowerCase().replace(/[^a-z]/g, "").includes(o.key.toLowerCase().replace(/[^a-z]/g, "")))?.key ?? "";
+  /** "6P Low Rise" read with 7 modules: the name says how many panels the structure really holds. */
+  const namedPanels = (t: Tpl) => { const n = Number(/(\d+)\s*P\b/i.exec(t.name)?.[1]); return n > 0 && n < t.panelCount ? n : null; };
   const useInQuote = async (t: Tpl) => {
     const p = pick[t.id] ?? {};
     const optionKey = p.optionKey ?? guessType(t.name);
     const cost = Number(p.cost);
     if (!optionKey) return onMsg({ ok: false, text: "Pick the structure type first" });
     if (!p.cost || !Number.isFinite(cost) || cost < 0) return onMsg({ ok: false, text: "Enter the structure cost first" });
-    const smaller = rows.filter((r) => r.active && r.data.libraryId && !r.data.kitKey && r.data.optionKey === optionKey && r.data.maxPanels < t.panelCount).map((r) => r.data.maxPanels);
+    const holds = namedPanels(t) ?? t.panelCount;
+    const smaller = rows.filter((r) => r.active && r.data.libraryId && !r.data.kitKey && r.data.optionKey === optionKey && r.data.maxPanels < holds).map((r) => r.data.maxPanels);
     const row: DesignRow = { key: `lib-${t.id.slice(-12).toLowerCase()}-${optionKey}`.slice(0, 60), sort: 0, active: true, data: {
-      optionKey, minPanels: smaller.length ? Math.max(...smaller) + 1 : 1, maxPanels: t.panelCount, tiers: 1, cost: Math.round(cost), libraryId: t.id,
-      name: { en: t.name, bn: t.name }, layout: { en: `${t.panelCount} panels`, bn: `${t.panelCount}টি প্যানেল` } } };
+      optionKey, minPanels: smaller.length ? Math.max(...smaller) + 1 : 1, maxPanels: holds, tiers: 1, cost: Math.round(cost), libraryId: t.id,
+      name: { en: t.name, bn: t.name }, layout: { en: `${holds} panels`, bn: `${holds}টি প্যানেল` } } };
     if (await save(row)) setPick((x) => { const n = { ...x }; delete n[t.id]; return n; });
   };
 
@@ -835,6 +838,7 @@ function StructureDesigns({ onMsg }: { onMsg: (m: { ok: boolean; text: string } 
                   <div className="min-w-0 flex-1 text-xs">
                     <div className="truncate text-sm font-semibold text-ink">{t.name}</div>
                     <div className="text-muted">{t.panelCount} panels · {t.wp} Wp</div>
+                    {namedPanels(t) && <div className="text-sun-600">The model was read with {t.panelCount} modules but the name says {namedPanels(t)}: it is used for up to {namedPanels(t)} panels. Use “Remove parts” in the Library if a spare module is drawn in the file.</div>}
                     {on.length ? on.map((r) => <div key={r.key} className="mt-1"><span className="chip bg-energy-100 text-energy-600 ring-energy-200">In quotations · {r.data.optionKey} · ₹{r.data.cost.toLocaleString("en-IN")}</span></div>) : null}
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <select aria-label={`Structure type for ${t.name}`} value={p.optionKey ?? guessType(t.name)} onChange={(x) => setPick({ ...pick, [t.id]: { ...p, optionKey: x.target.value } })} className="h-7 w-full min-w-0 rounded-md bg-white px-1 ring-1 ring-slate-200">

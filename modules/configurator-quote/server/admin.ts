@@ -119,8 +119,9 @@ export async function upsert(entity: string, input: unknown): Promise<{ ok: true
           const t = await db.structureTemplate.findUnique({ where: { id: parsed.libraryId } });
           if (!t) return { ok: false, error: "This Library structure no longer exists" };
           const m = t.meta as { w?: number; d?: number; modules?: { z: number }[] } | null;
-          parsed.maxPanels = t.panelCount;
-          parsed.minPanels = Math.min(parsed.minPanels, t.panelCount);
+          // never more panels than the model has; fewer is allowed (the admin knows what the structure really holds)
+          parsed.maxPanels = Math.min(parsed.maxPanels, t.panelCount);
+          parsed.minPanels = Math.min(parsed.minPanels, parsed.maxPanels);
           const rowsZ = [...new Set((m?.modules ?? []).map((x) => Math.round(x.z / 0.5)))].length;
           if (rowsZ) parsed.tiers = Math.min(6, rowsZ);
           if (!parsed.footprintWM && m?.w) parsed.footprintWM = Math.round(m.w * 100) / 100;

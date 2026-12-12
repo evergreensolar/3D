@@ -61,7 +61,9 @@ async function withLibrary(designs: StructureDesign[]): Promise<StructureDesign[
   return designs.filter((d) => d.libraryId || d.kitKey || !libTypes.has(d.optionKey)).map((d) => {
     if (!d.libraryId) return d;
     const t = tpl.get(d.libraryId);
-    return t?.active ? { ...d, maxPanels: t.panelCount, minPanels: Math.min(d.minPanels, t.panelCount) } : { ...d, unavailable: true };
+    // the admin may set fewer panels than the model was read with (a spare module drawn beside the structure)
+    const max = Math.min(d.maxPanels, t?.panelCount ?? d.maxPanels);
+    return t?.active ? { ...d, maxPanels: max, minPanels: Math.min(d.minPanels, max) } : { ...d, unavailable: true };
   });
 }
 

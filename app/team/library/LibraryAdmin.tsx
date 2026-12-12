@@ -159,6 +159,7 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
               <div className="p-3 text-sm">
                 <div className="font-semibold">{it.name}</div>
                 <div className="text-xs text-slate-500">{it.panelCount} × {it.wp} Wp = {((it.panelCount * it.wp) / 1000).toFixed(2)} kWp · {fmtLen(it.w, "ft")} × {fmtLen(it.d, "ft")}</div>
+                {(() => { const n = Number(/(\d+)\s*P\b/i.exec(it.name)?.[1]); return n > 0 && n !== it.panelCount ? <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-900">The name says {n} panels but {it.panelCount} modules were found in the model. Check it with “Remove parts”.</div> : null; })()}
                 <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
                   {it.modelUrl && <button className="text-xs font-semibold text-brand-700" onClick={() => setView(it)}>👁 3D preview{it.thumbUrl ? "" : " · make picture"}</button>}
                   <button className="text-xs font-semibold text-brand-700" onClick={() => toggle(it)}>{it.active ? "Hide from studio" : "Show in studio"}</button>
