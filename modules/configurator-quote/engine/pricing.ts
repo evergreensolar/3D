@@ -67,11 +67,19 @@ export const wpOf = (o: CatalogOption | undefined) => Number(o?.spec?.wp ?? 0);
 
 /** Configurable package for a DC kWp: the largest tier at or below it (the smallest tier when below all). */
 export function tierFor(cat: Catalog, kwp: number): CatalogPackage {
-  const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
+  const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => packageSize(cat, a) - packageSize(cat, b));
   if (!tiers.length) throw new Error("No configurable package is set up");
   let pick = tiers[0];
-  for (const t of tiers) if (t.kwTier <= kwp + EPS) pick = t;
+  for (const t of tiers) if (packageSize(cat, t) <= kwp + EPS) pick = t;
   return pick;
+}
+
+/** The kW a configurable package stands for: its "Size kW", unless that cannot be its size at all (a slip such as
+ *  22 typed for 2.2, far from what its panels make): then the kWp of its panels. A fixed kit keeps its own size. */
+export function packageSize(cat: Catalog, p: CatalogPackage): number {
+  if (p.type !== "CONFIGURABLE") return p.kwTier;
+  const kwp = packageKwp(cat, p);
+  return kwp > 0 && Math.abs(kwp - p.kwTier) > Math.max(0.6, p.kwTier * 0.25) ? r2(kwp) : p.kwTier;
 }
 
 /**
@@ -180,7 +188,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   const panelOpts = optionsOf(cat, pSlot.key);
   const baseCtx: Ctx = {
     roofType: sel.roofType ?? undefined, phase: sel.phase ?? undefined, answers: sel.answers ?? {},
-    packageType: prelim.type, kwTier: prelim.kwTier, requestedKw,
+    packageType: prelim.type, kwTier: packageSize(cat, prelim), requestedKw,
   };
   const optionStatus: PriceResult["optionStatus"] = {};
   optionStatus[pSlot.key] = statusesFor(panelOpts, baseCtx);
@@ -199,10 +207,10 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   const countLocked = !!kit && locked.has(pSlot.key);
   let panelCountAuto = countLocked || sel.panelCount == null;
   // asked for exactly a package's size with that package's own panel: the package's own panel count
-  const asked = kit ? undefined : cat.packages.find((x) => x.type === "CONFIGURABLE" && Math.abs(x.kwTier - requestedKw) < 0.005);
+  const asked = kit ? undefined : cat.packages.find((x) => x.type === "CONFIGURABLE" && Math.abs(packageSize(cat, x) - requestedKw) < 0.005);
   const askedOwn = asked && asked.baselinePanelCount > 0 && Math.abs(packageKwp(cat, asked) * 1000 - asked.baselinePanelCount * wp) < 0.5 ? asked.baselinePanelCount : null;
   let panelCount = countLocked ? kit!.baselinePanelCount
-    : sel.panelCount != null ? Math.round(sel.panelCount) : askedOwn ?? Math.ceil((requestedKw * 1000) / wp - EPS);
+    : sel.panelCount != null ? Math.round(sel.panelCount) : askedOwn ?? Math.ceil((Math.min(requestedKw, asked ? packageKwp(cat, asked) : requestedKw) * 1000) / wp - EPS);
   if (panelCount < s.minPanels || panelCount > s.maxPanels) {
     if (sel.panelCount != null && !countLocked) warnings.push({ code: "PANELS_OUT_OF_RANGE", severity: "warn", vars: { min: s.minPanels, max: s.maxPanels } });
     panelCount = clamp(panelCount, s.minPanels, s.maxPanels);
@@ -221,40 +229,44 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
       }
     }
   }
-  // "PACKAGE" pricing: the size picks one package and the panels stay within what that package allows. A panel count
-  // the customer sets beyond those limits moves the quote to the package that allows it (with a notice), and is held
-  // at the limit only when no package does.
+  // "PACKAGE" pricing: the size picks one package. A panel count the customer sets is priced in one way whatever size
+  // was asked first: of the packages whose limits allow the count, the one whose own size is nearest (on a tie the
+  // smaller one, with panels added); when no package's limits allow it, the nearest package all the same. The count is
+  // held only past the largest package's limit (and the smallest system, above).
   const mode = s.sizePricing ?? "WP";
   let panelRange: PriceResult["panelRange"];
   let extraEq = 0;
   let inPkg = prelim;
   if (!kit && mode === "PACKAGE") {
-    const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
+    const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => packageSize(cat, a) - packageSize(cat, b));
     const rangeOf = (p: CatalogPackage) => {
       const baseWp = wpOf(findOption(cat, pSlot.key, p.defaults[pSlot.key])) || wp;
       const lim = s.panelLimits?.[p.key] ?? { less: 1, more: 1 };
-      // the package's own panel: its own count; another panel: the fewest that still make the package's kW
-      const auto = panelKey === p.defaults[pSlot.key] ? p.baselinePanelCount : Math.max(1, Math.ceil((p.kwTier * 1000) / wp - EPS));
+      // the package's own panel: its own count; another panel: the fewest that make the package's kW, or the watt-peak
+      // its own panels make when that is less (9 × 550 = 4.95 kWp for 5 kW → 8 × 620, not 9)
+      const auto = panelKey === p.defaults[pSlot.key] ? p.baselinePanelCount : Math.max(1, Math.ceil((Math.min(packageSize(cat, p), packageKwp(cat, p)) * 1000) / wp - EPS));
       const min = Math.max(1, Math.min(auto, Math.ceil(((p.baselinePanelCount - Math.max(0, lim.less)) * baseWp) / wp - EPS)));
       const max = Math.max(auto, Math.floor(((p.baselinePanelCount + Math.max(0, lim.more)) * baseWp) / wp + EPS));
       return { auto, min: Math.max(min, Math.min(panelFloor ?? 1, max)), max, baseWp };
     };
     let r = rangeOf(inPkg);
     if (sel.panelCount == null) panelCount = r.auto;
-    else if (panelCount > r.max || panelCount < r.min) {
-      const up = panelCount > r.max;
-      const at = tiers.findIndex((p) => p.key === inPkg.key);
-      const ordered = up ? tiers.slice(at + 1) : tiers.slice(0, Math.max(0, at)).reverse();
-      const fit = ordered.find((p) => { const x = rangeOf(p); return panelCount >= x.min && panelCount <= x.max; });
-      if (fit) {
-        warnings.push({ code: "PACKAGE_SHIFT", slotKey: pSlot.key, severity: "info", vars: { from: inPkg.kwTier, to: fit.kwTier, panels: panelCount } });
-        inPkg = fit; r = rangeOf(fit);
+    else {
+      const kwpNow = (panelCount * wp) / 1000;
+      const near = (list: CatalogPackage[]) => list.reduce((a, b) => (Math.abs(packageKwp(cat, b) - kwpNow) < Math.abs(packageKwp(cat, a) - kwpNow) - 0.001 ? b : a));
+      const fits = tiers.filter((p) => { const x = rangeOf(p); return panelCount >= x.min && panelCount <= x.max; });
+      const last = tiers[tiers.length - 1];
+      const best = fits.length ? near(fits) : panelCount > rangeOf(last).max ? last : near(tiers);
+      if (best.key !== inPkg.key) {
+        warnings.push({ code: "PACKAGE_SHIFT", slotKey: pSlot.key, severity: "info", vars: { from: packageSize(cat, inPkg), to: packageSize(cat, best), panels: panelCount } });
+        inPkg = best; r = rangeOf(best);
       }
     }
     const at = tiers.findIndex((p) => p.key === inPkg.key);
-    panelRange = { min: r.min, max: r.max, nextKw: tiers[at + 1]?.kwTier, prevKw: tiers[at - 1]?.kwTier };
-    if (panelCount > r.max) { warnings.push({ code: "PACKAGE_PANEL_MAX", slotKey: pSlot.key, severity: "warn", vars: { max: r.max, kw: inPkg.kwTier, next: panelRange.nextKw ?? inPkg.kwTier } }); panelCount = r.max; }
-    if (panelCount < r.min) { warnings.push({ code: "PACKAGE_PANEL_MIN", slotKey: pSlot.key, severity: "warn", vars: { min: r.min, kw: inPkg.kwTier, prev: panelRange.prevKw ?? inPkg.kwTier } }); panelCount = r.min; }
+    const sizeAt = (i: number) => (tiers[i] ? packageSize(cat, tiers[i]) : undefined);
+    panelRange = { min: r.min, max: r.max, nextKw: sizeAt(at + 1), prevKw: sizeAt(at - 1) };
+    if (panelCount > r.max && !panelRange.nextKw) { warnings.push({ code: "PACKAGE_PANEL_MAX", slotKey: pSlot.key, severity: "warn", vars: { max: r.max, kw: packageSize(cat, inPkg), next: packageSize(cat, inPkg) } }); panelCount = r.max; }
+    if (panelCount < r.min && !panelRange.prevKw) { warnings.push({ code: "PACKAGE_PANEL_MIN", slotKey: pSlot.key, severity: "warn", vars: { min: r.min, kw: packageSize(cat, inPkg), prev: packageSize(cat, inPkg) } }); panelCount = r.min; }
     // cable and installation follow the size: whole package-panels more or less than the package
     extraEq = Math.round((panelCount * wp - inPkg.baselinePanelCount * r.baseWp) / r.baseWp);
   }
@@ -279,7 +291,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
   // ---- 4. resolve every slot (rules see the choices of earlier slots)
   const choices: Record<string, string> = { [pSlot.key]: panelKey };
-  const ctx: Ctx = { ...baseCtx, packageType: pkg.type, kwTier: pkg.kwTier, dcKwp, panelCount, floors, choice: choices };
+  const ctx: Ctx = { ...baseCtx, packageType: pkg.type, kwTier: packageSize(cat, pkg), dcKwp, panelCount, floors, choice: choices };
   const slots = [...cat.slots].sort((a, b) => a.sort - b.sort || a.key.localeCompare(b.key));
   const iSlot = inverterSlot(cat);
   let inverter: PriceResult["inverter"] = null;
@@ -429,7 +441,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   if (iSlot && !choices[iSlot.key]) warnings.push({ code: "NO_INVERTER", severity: "error" });
 
   return {
-    packageKey: pkg.key, packageType: pkg.type, kwTier: pkg.kwTier, requestedKw,
+    packageKey: pkg.key, packageType: pkg.type, kwTier: packageSize(cat, pkg), requestedKw,
     panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, ...(panelRange ? { panelRange } : {}), ...(panelFloor ? { panelFloor } : {}), dcKwp, floors, extraFloors, cableM,
     roofType: sel.roofType ?? null, choices, inverter, basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },

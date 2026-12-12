@@ -23,9 +23,9 @@ export async function GET(req: Request) {
   const p = q.safeParse({ name: sp.get("name") });
   if (!p.success) return fail(400, "Unknown model");
   const r = await entry(p.data.name);
-  const f = r?.active ? (r.data as { key?: string; name?: string; size?: number; uploadedAt?: string; turn?: number }) : null;
+  const f = r?.active ? (r.data as { key?: string; name?: string; size?: number; uploadedAt?: string; turn?: number; use?: boolean }) : null;
   // ?info=1: whether a model is uploaded, its file name, size and date (for the admin page)
-  if (sp.get("info") === "1") return json(f?.key ? { uploaded: true, name: f.name, size: f.size, uploadedAt: f.uploadedAt, turn: f.turn ?? 0 } : { uploaded: false });
+  if (sp.get("info") === "1") return json(f?.key ? { uploaded: true, name: f.name, size: f.size, uploadedAt: f.uploadedAt, turn: f.turn ?? 0, use: f.use === true } : { uploaded: false });
   if (!f?.key) return fail(404, "No model uploaded");
   try {
     const body = await storage().get(f.key);
@@ -53,7 +53,8 @@ export async function POST(req: Request) {
     const key = `configurator/scene/${p.data.name}/${Date.now()}.glb`;
     await storage().put(key, body, { contentType: "model/gltf-binary", downloadName: `${p.data.name}.glb` });
     const old = await entry(p.data.name);
-    const data = { key, name: `${p.data.name}.glb`, size: body.length, uploadedAt: new Date().toISOString() } as Prisma.InputJsonValue;
+    // a new upload is shown in 3D at once (use: true); "Show the drawn person" turns it off again
+    const data = { key, name: `${p.data.name}.glb`, size: body.length, uploadedAt: new Date().toISOString(), use: true } as Prisma.InputJsonValue;
     await db.configuratorRule.upsert({ where: { type_key: { type: "SCENE_MODEL", key: p.data.name } }, create: { type: "SCENE_MODEL", key: p.data.name, sort: 0, data }, update: { data, active: true } });
     const oldKey = (old?.data as { key?: string } | null)?.key;
     if (oldKey) await storage().delete(oldKey).catch(() => {});
@@ -61,15 +62,19 @@ export async function POST(req: Request) {
   } catch (e) { return handleError(e); }
 }
 
-/** Which way the uploaded model faces: turn it by 0 / 90 / 180 / 270 degrees. */
+/** Which way the uploaded model faces (?turn=0|90|180|270), and whether 3D shows it or the drawn person (?use=1|0). */
 export async function PATCH(req: Request) {
   const u = await editor(req);
   if (u instanceof Response) return u;
-  const p = q.extend({ turn: z.coerce.number().int().refine((n) => [0, 90, 180, 270].includes(n)) }).safeParse(Object.fromEntries(new URL(req.url).searchParams));
-  if (!p.success) return fail(400, "Turn must be 0, 90, 180 or 270");
+  const p = q.extend({
+    turn: z.coerce.number().int().refine((n) => [0, 90, 180, 270].includes(n)).optional(),
+    use: z.enum(["0", "1"]).optional(),
+  }).refine((v) => v.turn !== undefined || v.use !== undefined).safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!p.success) return fail(400, "Turn must be 0, 90, 180 or 270; use must be 0 or 1");
   const r = await entry(p.data.name);
   if (!r) return fail(404, "No model uploaded");
-  await db.configuratorRule.update({ where: { id: r.id }, data: { data: { ...(r.data as Record<string, unknown>), turn: p.data.turn } as Prisma.InputJsonValue } });
+  const patch = { ...(p.data.turn !== undefined ? { turn: p.data.turn } : {}), ...(p.data.use !== undefined ? { use: p.data.use === "1" } : {}) };
+  await db.configuratorRule.update({ where: { id: r.id }, data: { data: { ...(r.data as Record<string, unknown>), ...patch } as Prisma.InputJsonValue } });
   return json({ ok: true });
 }
 

@@ -283,7 +283,10 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
 ## Intro picture, roof person and energy model (revision 2)
 
 - **Intro picture** (`ui/HeroArt.tsx` `IntroArt`): on the first questions the side picture follows the answers. Storeys grow and shrink with G / G+1 / G+2…; for a tin shed it shows the slope direction with compass sides and the sun (standing to the south, or moving east to west), plus a one-line verdict.
-- **Person on the roof**: `public/cq-models/person.glb` is the default `scene:person` model (`server/view.ts`); a model uploaded by the admin still wins. The file has no skeleton, so the walk is a step bounce and sway. It was reduced from a 20 MB source with gltf-transform (weld, simplify, 1024 px webp textures, meshopt).
+- **Person on the roof**: the drawn 5′10″ person (`DrawnPerson` in `scene/HouseScene.tsx`) walks there and back with
+  bending knees and swinging arms. An admin's uploaded person (.glb) is shown instead only while it is switched on
+  (Voice guide → 3D person → "Show the uploaded model"; stored as `use` on the SCENE_MODEL rule). A new upload is
+  switched on; uploads from before this switch are off.
 - **Energy model** (`lib/energy/model.ts`, `MODEL_REV = 2`): irradiance lowered 7.5%, other losses 10%, dust loss on never-washed panels 4–24% by month (3% when washed). Kolkata now gives about 1,384 kWh/kWp/year washed and about 11% less if never washed. Estimates stored by the older model are rescaled when read (`readEstimate`), so old projects show the lower numbers without reprocessing.
 - **Dust panel** (`components/viewer/GenerationPanel.tsx` `DustCompare`): washed and unwashed panels side by side for the picked month.
 - The quotation's savings figure uses the admin setting `unitsPerKwpPerDay` (seed default now 3.8); an existing database keeps its own value until changed in Settings.
@@ -348,9 +351,13 @@ so it is exactly what the customer would see.
 6–10. **Structure, walkway, hardware, lightning arrester, earthing** – "Customer pays extra ₹" typed directly, for this
    package or for all packages. Stored on the option as `spec.extraByPkg[packageKey]`; it wins over the formula.
 
-Package rules (`sizePricing: "PACKAGE"`): the size the customer asks for picks one package. When the customer adds or
-removes panels past that package's limits, the quote moves to the package whose limits allow the count, quietly (no
-block, no message), and the price follows that package. Only past the largest package's top limit is the count held.
+Package rules (`sizePricing: "PACKAGE"`): the size the customer asks for picks one package. A panel count the customer
+sets has one price whichever size was asked first: of the packages whose limits allow the count, the one whose own
+size is nearest (on a tie the smaller package with panels added; 5 × 550 = 2 kW + 1 panel), else the nearest package.
+The change happens quietly (no block, no message). Only past the largest package's top limit is the count held.
+Packages are ordered by their real size: a "Size kW" that cannot fit the package's panels (22 typed for 2.2) is read
+from the panels (`packageSize`). Another panel is counted for the smaller of the package's kW and the watt-peak of its
+own panels (5 kW of 9 × 550 = 4.95 kWp → 8 × 620 Wp).
 Below the smallest package size the panel stepper stops and says the system is not made below that size. A panel of
 another watt-peak is counted for the same total watt-peak. Price = package price + panel difference (unit prices)
 + cable/installation per whole package-panel more or less + the other answers. The earlier modes remain: `"WP"`
@@ -370,7 +377,7 @@ found in the model), so a full structure never shows an empty place.
 
 ### Person model and panel changes
 
-- An uploaded person (.glb) with a walk animation walks there and back. A fixed-pose model (no animation in the
+- (When switched on) an uploaded person (.glb) with a walk animation walks there and back. A fixed-pose model (no animation in the
   file, one plain mesh) walks too: `lib/scene/walkRig.ts` swings its legs (with a knee bend) and arms in the vertex
   shader, so it walks under or beside the structure. A skinned model without a walk clip stands in one place. Voice guide → 3D person → "Turn 90°" turns a model that faces the
   wrong way (stored as `turn` on the SCENE_MODEL rule, passed on the model URL).

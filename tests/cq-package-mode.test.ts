@@ -1,7 +1,7 @@
 // "PACKAGE" pricing: the customer's size picks one package and stays inside it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { price } from "../modules/configurator-quote/engine/pricing";
+import { price, packageKwp, packageSize } from "../modules/configurator-quote/engine/pricing";
 import type { Catalog } from "../modules/configurator-quote/engine/types";
 import { SEED_CATALOG } from "../modules/configurator-quote/seed/catalog";
 
@@ -26,6 +26,9 @@ test("the package size costs the package price and reports its panel range", () 
 
 test("one panel more or fewer: the panel's price and the cable + installation amount", () => {
   const { c, pkg, unit } = setup();
+  // the 2 kW package allows no extra panel here, so one panel fewer stays in the 3 kW package
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  c.settings.panelLimits = { ...c.settings.panelLimits, [two.key]: { less: 1, more: 0 } };
   const up = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount + 1, choices: {} });
   const down = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount - 1, choices: {} });
   assert.equal(up.packageKey, pkg.key);
@@ -99,4 +102,46 @@ test("automatic inverter: the one nearest to the DC size, in the same brand; the
   assert.equal(fam(seven.choices.inverter), fam(pkg.defaults.inverter));
   c.settings.inverterRule = "SMALLEST";
   assert.equal(price(c, { requestedKw: 3, panelCount: 7, choices: {} }).inverter?.acKw, 3.6);
+});
+
+test("one panel count has one price, whichever size was asked first", () => {
+  const { c } = setup();
+  for (const n of [4, 5, 6, 7, 8, 9, 10]) {
+    const totals = new Set([2, 3, 4, 5].map((kw) => { const r = price(c, { requestedKw: kw, panelCount: n, choices: {} }); return `${r.packageKey}:${r.total}`; }));
+    assert.equal(totals.size, 1, `${n} panels: ${[...totals].join(" / ")}`);
+  }
+  // between two packages (one panel above one, one below the next) the smaller package with a panel added
+  const pk = (k: string) => c.packages.find((p) => p.key === k)!;
+  const five = price(c, { requestedKw: 3, panelCount: pk("std-2kw").baselinePanelCount + 1, choices: {} });
+  assert.equal(five.packageKey, "std-2kw");
+});
+
+test("a package size typed wrong (22 for 2.2) is read from its panels, so its panel counts stay open", () => {
+  const { c } = setup();
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  const kwp = Math.round(packageKwp(c, two) * 100) / 100;
+  two.kwTier = 22;
+  assert.equal(packageSize(c, two), kwp);
+  const r = price(c, { requestedKw: 3, panelCount: two.baselinePanelCount, choices: {} });
+  assert.equal(r.packageKey, two.key);
+  assert.equal(r.panelCount, two.baselinePanelCount);
+  assert.equal(r.kwTier, kwp);
+  assert.equal(price(c, { requestedKw: kwp, choices: {} }).packageKey, two.key);
+});
+
+test("another panel is counted for the watt-peak the package really has (9 × 550 for 5 kW → 8 × 620)", () => {
+  const { c } = setup();
+  const five = c.packages.find((p) => p.key === "std-5kw")!;
+  const own = c.options.find((o) => o.slotKey === "panels" && o.key === five.defaults.panels)!;
+  own.spec.wp = 550; five.baselinePanelCount = 9;
+  const big = c.options.find((o) => o.slotKey === "panels" && o.key !== own.key && Number(o.spec.wp) >= 600 && Number(o.spec.wp) <= 620)!;
+  big.spec.wp = 620;
+  assert.equal(price(c, { requestedKw: 5, choices: {} }).panelCount, 9);
+  const r = price(c, { requestedKw: 5, choices: { panels: big.key } });
+  assert.equal(r.panelCount, 8);
+  assert.equal(r.packageKey, five.key);
+  for (const mode of ["WP", "PANEL"] as const) {
+    c.settings.sizePricing = mode;
+    assert.equal(price(c, { requestedKw: 5, choices: { panels: big.key } }).panelCount, 8, mode);
+  }
 });

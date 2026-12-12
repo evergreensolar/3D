@@ -15,9 +15,8 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
     const withModel = full.catalog.options.find((o) => o.slotKey === s.key && o.modelUrl);
     if (withModel?.modelUrl) models[s.modelKey] = withModel.modelUrl;
   }
-  for (const [name, f] of Object.entries(full.sceneModels ?? {})) models[`scene:${name}`] = `/api/cq/scene-model?name=${encodeURIComponent(name)}&v=${encodeURIComponent(f.key.slice(-24))}${(f as { turn?: number }).turn ? `&turn=${Number((f as { turn?: number }).turn)}` : ""}`;
-  // the person on the roof: an admin's own upload, else the engineer model shipped with the app
-  models["scene:person"] ??= "/cq-models/person.glb";
+  // an uploaded person is shown only while it is switched on; otherwise 3D draws its own walking person
+  for (const [name, f] of Object.entries(full.sceneModels ?? {})) if (name !== "person" || (f as { use?: boolean }).use === true) models[`scene:${name}`] = `/api/cq/scene-model?name=${encodeURIComponent(name)}&v=${encodeURIComponent(f.key.slice(-24))}${(f as { turn?: number }).turn ? `&turn=${Number((f as { turn?: number }).turn)}` : ""}`;
   const strip = mode === "customer";
   return {
     catalog: {
