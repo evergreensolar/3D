@@ -333,7 +333,7 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
 
 ## Intro picture, roof person and energy model (revision 2)
 
-- **Intro picture** (`ui/HeroArt.tsx` `IntroArt`): on the first questions the side picture follows the answers. Storeys grow and shrink with G / G+1 / G+2…; for a tin shed it shows the slope direction with compass sides and the sun (standing to the south, or moving east to west), plus a one-line verdict.
+- **Intro picture** (`ui/HeroArt.tsx` `IntroArt`): on the first questions the side picture follows the answers. Storeys grow and shrink with G / G+1 / G+2…; for a tin shed it shows the slope direction with compass sides and the sun (standing to the south, or moving east to west), plus a one-line verdict. The house is drawn like a real one: a shaded side wall for depth, glass windows with frames and sills, a balcony, AC units, a door with a canopy and a water tank on an RCC roof; a low house (G, G+1) is drawn larger so it fills the picture. Each copy of the picture gives its colour gradients its own ids (`useId`): the page holds a desktop copy that is hidden on a phone, and with shared ids the phone copy lost its wall and glass colours.
 - **Person on the roof**: the drawn 5′10″ person (`DrawnPerson` in `scene/HouseScene.tsx`) walks there and back with
   bending knees and swinging arms. An admin's uploaded person (.glb) is shown instead only while it is switched on
   (Voice guide → 3D person → "Show the uploaded model"; stored as `use` on the SCENE_MODEL rule). A new upload is
