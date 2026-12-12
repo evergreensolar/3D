@@ -310,7 +310,8 @@ export function layoutScene(i: LayoutInput): SceneLayout {
     ? { ...look([0, roofY + Math.max(0.9, midH * 0.6), table.zc], Math.max(10, arrayW * 0.85 + arrayDepth + 6), [0.85, 0.42, 1.25]), tag: [-arrayW / 2 - 0.3, roofY + midH + 0.9, table.zc] }
     : { ...look([x0, roofY + midH / 2, z0], 4.5, [1, 0.3, 1]), tag: [x0 - 0.6, roofY + midH + 0.3, z0 + 0.8] };
   const anchors: Record<string, Anchor> = {
-    panels: look(arrayCenter, Math.max(7, w * 0.8), [0.3, 1, 1]),
+    // far enough that the whole array is in the picture, with a margin for the tags
+    panels: look(arrayCenter, Math.max(7, w * 0.8, arrayW * 1.1 + 2.5, arrayDepth * 1.5 + 2.5), [0.3, 1, 1]),
     structure: structView,
     walkway: walkways[0]
       ? { ...look([walkways[0].pos[0], walkways[0].pos[1] + 0.6, walkways[0].pos[2]], Math.max(10, arrayW * 1.3 + 6), [0.8, 0.8, 1.2]), tag: [walkways[0].pos[0] + Math.min(2.5, arrayW / 3), walkways[0].pos[1] + 0.9, walkways[0].pos[2] + 0.6] }

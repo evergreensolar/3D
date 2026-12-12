@@ -60,15 +60,18 @@ function upgradeLabel(cat: Catalog, u: Upgrade, lang: Lang) {
 /** Progress to every gift, under the total. */
 export function OfferStrip({ offers, total, lang, bd, onOpen }: { offers: OfferStatus[]; total: number; lang: Lang; bd: boolean; onOpen: () => void }) {
   if (!offers.length) return null;
+  const firstLocked = offers.findIndex((o) => !o.unlocked);
+  const near = firstLocked < 0 ? 0 : firstLocked;
   return (
     <button type="button" onClick={onOpen} className="mb-2 block w-full rounded-xl bg-gradient-to-r from-violet-50 via-fuchsia-50 to-amber-50 p-2 text-left ring-1 ring-fuchsia-100">
-      <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-fuchsia-700">🎁 {t(lang, "offer.strip")}</div>
+      <div className="mb-1 hidden text-[11px] font-bold uppercase tracking-wide text-fuchsia-700 lg:block">🎁 {t(lang, "offer.strip")}</div>
+      {/* phones: only the nearest gift (the bar must not eat the screen); the rest open on tap */}
       <ul className="space-y-1.5">
-        {offers.map((o) => (
-          <li key={o.key} className="text-xs text-ink">
+        {offers.map((o, i) => (
+          <li key={o.key} className={`text-xs text-ink ${i === near ? "" : "hidden lg:list-item"}`}>
             <div className="flex items-center gap-2">
               <span aria-hidden>{o.emoji}</span>
-              <span className="min-w-0 flex-1 truncate font-semibold">{tx(lang, o.gift)}</span>
+              <span className="min-w-0 flex-1 truncate font-semibold">{tx(lang, o.gift)}{i === near && offers.length > 1 && <span className="ml-1 rounded-full bg-white px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-700 lg:hidden">+{offers.length - 1}</span>}</span>
               {o.unlocked
                 ? <span className="shrink-0 rounded-full bg-money-500 px-2 py-0.5 text-[10px] font-bold text-white">✓ {t(lang, "offer.ok")}</span>
                 : <span className="shrink-0 text-[11px] font-semibold text-fuchsia-700">{o.shortBy > 0 ? t(lang, "offer.away", { amt: inr(o.shortBy, { bengaliDigits: bd }) }) : t(lang, "offer.needsShort")}</span>}

@@ -33,14 +33,14 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
         eyebrow={["Quotations", "3D configurator"]}
         title="3D quotations"
         sentence={<>Fixed package + upgrades, shown in 3D. {count("CUSTOMER_EDITED") ? <b className="font-semibold text-sun-600">{count("CUSTOMER_EDITED")} changed by the customer.</b> : null} {count("FINALIZED") ? <b className="font-semibold text-money-600">{count("FINALIZED")} accepted.</b> : null}</>}
-        right={<div className="flex gap-2">
+        right={<div className="flex flex-wrap gap-2">
           {canEditPrices(settings, user.role) && <Link href="/team/quotes/admin" className="btn bg-white text-ink ring-1 ring-slate-200">Prices &amp; rules</Link>}
           <Link href="/quote" target="_blank" title="Customers can start their own quotation here (OTP-verified); it appears in this list" className="btn bg-white text-ink ring-1 ring-slate-200">Customer self-quote page ↗</Link>
           <Link href="/team/quotes/new" className="btn btn-primary">+ New 3D quote</Link>
         </div>}
       />
       <form className="mt-6 flex flex-wrap gap-2">
-        <input name="q" defaultValue={q} placeholder="Customer, mobile, code or inquiry id" className="h-10 w-72 rounded-full bg-white px-4 text-sm ring-1 ring-slate-200" />
+        <input name="q" defaultValue={q} placeholder="Customer, mobile, code or inquiry id" className="h-10 w-full rounded-full bg-white px-4 text-sm ring-1 ring-slate-200 sm:w-72" />
         <select name="status" defaultValue={status ?? ""} className="h-10 rounded-full bg-white px-3 text-sm ring-1 ring-slate-200">
           <option value="">All statuses</option>
           {Object.entries(QUOTE_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v} ({count(k)})</option>)}
@@ -50,7 +50,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
       <div className="card mt-4 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left text-[11px] uppercase tracking-wide text-muted">
-            <tr><th className="px-4 py-3">Quote</th><th>Customer</th><th>Size</th><th className="text-right">Total</th><th>Status</th><th>Opened</th><th>Last change</th><th>Owner</th></tr>
+            <tr><th className="px-4 py-3">Quote</th><th>Customer</th><th>Size</th><th className="pr-5 text-right">Total</th><th>Status</th><th>Opened</th><th>Last change</th><th>Owner</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {quotes.map((x) => (
@@ -58,7 +58,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
                 <td className="px-4 py-2.5"><Link href={`/team/quotes/${x.id}`} className="font-semibold text-brand-600 hover:underline">{x.code}</Link>{x.erpInquiryId && <div className="text-[11px] text-muted">Inquiry {x.erpInquiryId}</div>}</td>
                 <td>{x.customerName}<div className="text-[11px] text-muted">{x.customerMobile}</div></td>
                 <td className="num">{x.currentVersion ? `${x.currentVersion.kw} kWp` : "—"}</td>
-                <td className="num text-right font-semibold">{x.currentVersion ? inr(x.currentVersion.totalPrice) : "—"}</td>
+                <td className="num pr-5 text-right font-semibold">{x.currentVersion ? inr(x.currentVersion.totalPrice) : "—"}</td>
                 <td><span className={`chip ${QUOTE_STATUS_STYLE[x.status]}`}>{QUOTE_STATUS_LABEL[x.status]}</span></td>
                 <td className="text-xs">{x.viewCount ? <>👁 {x.viewCount}× <span className="text-muted">· {x.lastViewedAt ? formatIST(x.lastViewedAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : ""}</span></> : <span className="text-muted">not yet</span>}</td>
                 <td className="text-xs text-muted">v{x.currentVersion?.versionNo} by {x.currentVersion?.createdByType === "CUSTOMER" ? "customer" : "sales"} · {formatIST(x.updatedAt, { day: "numeric", month: "short" })}</td>

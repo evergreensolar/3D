@@ -2,6 +2,7 @@
 // The customer's own start: name, mobile, rough size → their quotation link (OTP on the next page).
 import { useState } from "react";
 import { t, type Lang } from "../i18n";
+import { Brand, HeroCard } from "./HeroArt";
 
 export const SELF_MOBILE_KEY = "evg_self_mobile";
 
@@ -29,12 +30,13 @@ export function SelfStart({ lang: initial, minKw, maxKw }: { lang: Lang; minKw: 
   const ok = name.trim().length >= 2 && mobile.replace(/\D/g, "").length >= 10;
   return (
     <div className="min-h-[100dvh]">
-      <div className="flex h-14 items-center border-b border-slate-200 bg-white/80 px-4">
-        <span className="text-sm font-bold text-ink">☀ Evergreen Solar</span>
+      <div className="sticky top-0 z-30 flex h-14 items-center border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur-md">
+        <Brand />
         <button type="button" onClick={() => setLang(lang === "bn" ? "en" : "bn")} className="btn ml-auto bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button>
       </div>
-      <form className="mx-auto max-w-sm px-5 py-10" onSubmit={(e) => { e.preventDefault(); if (ok) void submit(); }}>
-        <h1 className="text-2xl font-bold text-ink">{t(lang, "self.title")}</h1>
+      <form className="page-in mx-auto max-w-sm px-5 pb-10 pt-5" onSubmit={(e) => { e.preventDefault(); if (ok) void submit(); }}>
+        <HeroCard title={t(lang, "hero.title")} />
+        <h1 className="mt-6 text-2xl font-bold text-ink">{t(lang, "self.title")}</h1>
         <p className="mt-1 text-sm text-muted">{t(lang, "self.sub")}</p>
         <label className="mt-6 block text-sm font-semibold text-ink" htmlFor="sn">{t(lang, "self.name")}</label>
         <input id="sn" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} className="mt-1 h-12 w-full rounded-2xl bg-white px-4 text-lg ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />

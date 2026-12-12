@@ -66,16 +66,18 @@ const COLORS = {
 // ------------------------------------------------------------------ camera fly-to
 
 function CameraRig({ to, controls }: { to: { camera: Vec3; target: Vec3 }; controls: React.RefObject<OrbitControlsImpl | null> }) {
-  const { camera } = useThree();
+  const { camera, size } = useThree();
+  // a tall, narrow canvas (phones held upright) sees less to the sides: step back so nothing is cut off
+  const back = size.width < size.height ? Math.min(1.7, size.height / size.width) : 1;
   const goal = useRef({ cam: new THREE.Vector3(...to.camera), target: new THREE.Vector3(...to.target), active: true });
   // Only fly when the destination really changes (not on every price update), so a customer's own orbiting is kept.
   const key = `${to.camera.map((x) => x.toFixed(2)).join()}|${to.target.map((x) => x.toFixed(2)).join()}`;
   useEffect(() => {
-    goal.current.cam.set(...to.camera);
     goal.current.target.set(...to.target);
+    goal.current.cam.set(...to.camera).sub(goal.current.target).multiplyScalar(back).add(goal.current.target);
     goal.current.active = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, back]);
   useFrame((_, dt) => {
     const g = goal.current;
     const c = controls.current;
@@ -142,31 +144,219 @@ function Swappable({ url, size, children }: { url?: string; size: Vec3; children
 
 // ------------------------------------------------------------------ the house and its components
 
-function House({ l, focus, blink }: { l: SceneLayout; focus: string | null; blink: string[] }) {
-  const { w, d, h, floorH, storeys, parapet, sloped, roof } = l.house;
+// ---- procedural surface textures (drawn once on a small canvas: no downloads)
+const texCache = new Map<string, THREE.CanvasTexture>();
+function noiseTexture(key: string, base: string, tones: string[], opts: { size?: number; dots?: number; grid?: number; repeat?: [number, number] } = {}) {
+  const hit = texCache.get(key);
+  if (hit || typeof document === "undefined") return hit ?? null;
+  const size = opts.size ?? 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = base; g.fillRect(0, 0, size, size);
+  // a fixed seed keeps the look the same on every visit
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < (opts.dots ?? 2600); i++) {
+    g.fillStyle = tones[Math.floor(rnd() * tones.length)];
+    g.globalAlpha = 0.12 + rnd() * 0.25;
+    const r = 0.6 + rnd() * 2.4;
+    g.beginPath(); g.arc(rnd() * size, rnd() * size, r, 0, Math.PI * 2); g.fill();
+  }
+  g.globalAlpha = 1;
+  if (opts.grid) {
+    g.strokeStyle = "rgba(70,66,60,.28)"; g.lineWidth = 1;
+    const step = size / opts.grid;
+    for (let k = 0; k <= opts.grid; k++) { g.beginPath(); g.moveTo(k * step, 0); g.lineTo(k * step, size); g.moveTo(0, k * step); g.lineTo(size, k * step); g.stroke(); }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(...(opts.repeat ?? [1, 1]));
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  texCache.set(key, t);
+  return t;
+}
+
+/** Day sky: deep blue overhead fading to a pale, warm horizon, with a soft glow around the sun. */
+function SkyDome({ sun }: { sun: Vec3 }) {
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { sunDir: { value: new THREE.Vector3(...sun).normalize() } },
+    vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: `varying vec3 vDir; uniform vec3 sunDir;
+      void main(){
+        float h = clamp(vDir.y, -0.2, 1.0);
+        vec3 zenith = vec3(0.24, 0.52, 0.86), horizon = vec3(0.86, 0.92, 0.97), low = vec3(0.80, 0.86, 0.84);
+        vec3 col = h > 0.0 ? mix(horizon, zenith, pow(h, 0.55)) : mix(horizon, low, clamp(-h * 5.0, 0.0, 1.0));
+        float s = max(dot(normalize(vDir), sunDir), 0.0);
+        col += vec3(1.0, 0.93, 0.78) * (pow(s, 600.0) * 1.6 + pow(s, 24.0) * 0.22);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  }), [sun]);
+  return <mesh material={mat} renderOrder={-10}><sphereGeometry args={[220, 32, 16]} /></mesh>;
+}
+
+let cloudTex: THREE.CanvasTexture | null = null;
+function cloudTexture() {
+  if (cloudTex || typeof document === "undefined") return cloudTex;
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 128;
+  const g = c.getContext("2d")!;
+  for (const [x, y, r] of [[70, 76, 44], [118, 60, 54], [170, 74, 46], [205, 84, 30], [42, 88, 26]]) {
+    const grd = g.createRadialGradient(x, y, 0, x, y, r);
+    grd.addColorStop(0, "rgba(255,255,255,.95)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grd; g.fillRect(0, 0, 256, 128);
+  }
+  cloudTex = new THREE.CanvasTexture(c);
+  cloudTex.colorSpace = THREE.SRGBColorSpace;
+  return cloudTex;
+}
+
+/** A few soft clouds drifting slowly, far behind the house. */
+function Clouds() {
+  const tex = useMemo(() => cloudTexture(), []);
+  const ref = useRef<THREE.Group>(null);
+  useFrame((_, dt) => { if (ref.current) ref.current.rotation.y += dt * 0.004; });
+  if (!tex) return null;
+  const at: [number, number, number, number][] = [[-90, 46, -120, 60], [40, 58, -150, 80], [130, 42, -60, 54], [-150, 52, 20, 70], [-40, 66, 150, 76], [110, 50, 120, 58]];
+  return (
+    <group ref={ref}>
+      {at.map(([x, y, z, sc], i) => (
+        <sprite key={i} position={[x, y, z]} scale={[sc, sc / 2, 1]}><spriteMaterial map={tex} transparent opacity={0.9} depthWrite={false} fog={false} /></sprite>
+      ))}
+    </group>
+  );
+}
+
+function Tree({ at, s = 1 }: { at: Vec3; s?: number }) {
+  return (
+    <group position={at} scale={s}>
+      <mesh position={[0, 1.1, 0]} castShadow><cylinderGeometry args={[0.11, 0.17, 2.2, 8]} /><meshStandardMaterial color="#6b4a2f" roughness={0.95} /></mesh>
+      {([[0, 2.9, 0, 1.25, "#3f7d3a"], [0.7, 2.4, 0.2, 0.85, "#4c8f43"], [-0.6, 2.5, -0.3, 0.9, "#356e33"], [0.1, 3.7, -0.1, 0.8, "#55994a"]] as const).map(([x, y, z, r, c], i) => (
+        <mesh key={i} position={[x, y, z]} castShadow><icosahedronGeometry args={[r, 1]} /><meshStandardMaterial color={c} roughness={0.95} flatShading /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Lawn, a paved apron round the house, the path to the road, trees and hedges: the house stands somewhere real. */
+function Surroundings({ w, d }: { w: number; d: number }) {
+  const grass = useMemo(() => noiseTexture("grass", "#6f9f50", ["#5c8a41", "#84b262", "#679648", "#93bd6e"], { repeat: [36, 36], dots: 3600 }), []);
+  const paving = useMemo(() => noiseTexture("paving", "#b5afa4", ["#a19b90", "#c6c1b7", "#aba59a"], { grid: 4, repeat: [8, 8] }), []);
+  const road = d / 2 + 7.5;
+  // the road with its centre line, as one textured strip (one draw call)
+  const asphalt = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    const hit = texCache.get("asphalt");
+    if (hit) return hit;
+    const c = document.createElement("canvas");
+    c.width = 64; c.height = 64;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#5b6066"; g.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 500; i++) { g.fillStyle = i % 2 ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.08)"; g.fillRect((i * 37) % 64, (i * 53) % 64, 1.5, 1.5); }
+    g.fillStyle = "#e9e6dc"; g.fillRect(8, 31, 30, 2);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping; t.repeat.set(60, 1); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    texCache.set("asphalt", t);
+    return t;
+  }, []);
   return (
     <group>
-      <mesh position={[0, -0.05, 0]} receiveShadow><boxGeometry args={[w + 12, 0.1, d + 12]} /><meshStandardMaterial color={COLORS.ground} /></mesh>
-      {Array.from({ length: storeys }, (_, i) => (
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]} receiveShadow><circleGeometry args={[150, 48]} /><meshStandardMaterial color="#ffffff" map={grass ?? undefined} roughness={1} /></mesh>
+      <mesh position={[0, 0.015, 0]} receiveShadow><boxGeometry args={[w + 2.2, 0.03, d + 2.2]} /><meshStandardMaterial color="#ffffff" map={paving ?? undefined} roughness={0.95} /></mesh>
+      {/* path from the door to the road */}
+      <mesh position={[0, 0.012, d / 2 + 3.6]} receiveShadow><boxGeometry args={[1.6, 0.024, 5.2]} /><meshStandardMaterial color="#ffffff" map={paving ?? undefined} roughness={0.95} /></mesh>
+      <mesh position={[0, 0.008, road]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[300, 5]} /><meshStandardMaterial color="#ffffff" map={asphalt ?? undefined} roughness={0.92} /></mesh>
+      {/* trees stay behind and to the west, clear of the usual camera side (south-east) */}
+      <Tree at={[-w / 2 - 4.5, 0, -d / 2 - 2]} s={1.25} />
+      <Tree at={[-w / 2 - 6.5, 0, d / 2 + 1.5]} s={1.05} />
+      <Tree at={[-w / 2 - 3.2, 0, d / 2 + 4.6]} s={0.8} />
+      <Tree at={[w / 4, 0, -d / 2 - 5.5]} s={1.35} />
+      <Tree at={[w / 2 + 6.5, 0, -d / 2 - 4]} s={1.1} />
+      <Tree at={[-w / 2 - 12, 0, -d / 2 - 9]} s={1.5} />
+      <Tree at={[w / 2 + 13, 0, -d / 2 - 11]} s={1.4} />
+      {/* low hedge along the road front */}
+      {[-1, 1].map((sd) => <mesh key={sd} position={[sd * (w / 4 + 2.6), 0.3, d / 2 + 4.6]} castShadow><boxGeometry args={[w / 2 + 3, 0.6, 0.5]} /><meshStandardMaterial color="#4f8a45" roughness={1} /></mesh>)}
+    </group>
+  );
+}
+
+/** A window: frame, reflective glass with a mullion, a sill and a sunshade. `yaw` turns it onto its wall. */
+function WindowUnit({ at, yaw = 0, wide = 1.25, high = 1.15 }: { at: Vec3; yaw?: number; wide?: number; high?: number }) {
+  return (
+    <group position={at} rotation={[0, yaw, 0]}>
+      <mesh position={[0, 0, 0.02]}><boxGeometry args={[wide + 0.12, high + 0.12, 0.06]} /><meshStandardMaterial color="#f6f3ee" roughness={0.6} /></mesh>
+      <mesh position={[0, 0, 0.052]}><planeGeometry args={[wide, high]} /><meshPhysicalMaterial color="#2c4a63" roughness={0.06} metalness={0.55} envMapIntensity={1.5} clearcoat={1} /></mesh>
+      <mesh position={[0, 0, 0.056]}><boxGeometry args={[0.035, high, 0.012]} /><meshStandardMaterial color="#f6f3ee" /></mesh>
+      <mesh position={[0, 0.12, 0.056]}><boxGeometry args={[wide, 0.03, 0.012]} /><meshStandardMaterial color="#f6f3ee" /></mesh>
+      <mesh position={[0, -high / 2 - 0.09, 0.09]} castShadow><boxGeometry args={[wide + 0.3, 0.06, 0.2]} /><meshStandardMaterial color="#d9d2c6" roughness={0.8} /></mesh>
+      <mesh position={[0, high / 2 + 0.16, 0.22]} castShadow><boxGeometry args={[wide + 0.4, 0.07, 0.46]} /><meshStandardMaterial color="#e6dfd3" roughness={0.8} /></mesh>
+    </group>
+  );
+}
+
+function House({ l, focus, blink }: { l: SceneLayout; focus: string | null; blink: string[] }) {
+  const { w, d, h, floorH, storeys, parapet, sloped, roof } = l.house;
+  const plaster = useMemo(() => noiseTexture("plaster", "#ffffff", ["#f1ede6", "#e9e4da", "#fbf9f5"], { size: 128, dots: 900, repeat: [3, 2] }), []);
+  const slab = useMemo(() => {
+    const t = noiseTexture("slab", "#a9a49a", ["#979288", "#b9b4aa", "#9f9a90", "#8b867d"], { grid: 2, dots: 3200 });
+    if (t) t.repeat.set(Math.max(2, Math.round(w / 1.2)), Math.max(2, Math.round(d / 1.2)));
+    return t;
+  }, [w, d]);
+  const floors = Array.from({ length: storeys }, (_, i) => i);
+  return (
+    <group>
+      <Surroundings w={w} d={d} />
+      {/* plinth */}
+      <mesh position={[0, 0.2, 0]} castShadow receiveShadow><boxGeometry args={[w + 0.14, 0.4, d + 0.14]} /><meshStandardMaterial color="#b7ad9f" roughness={0.95} /></mesh>
+      {floors.map((i) => (
         <mesh key={i} position={[0, i * floorH + floorH / 2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[w, floorH - 0.04, d]} />
-          <Glow slot="building" focus={focus} blink={blink} color={i % 2 ? COLORS.wallDark : COLORS.wall} />
+          <boxGeometry args={[w, floorH, d]} />
+          <Glow slot="building" focus={focus} blink={blink} color={i % 2 ? COLORS.wallDark : COLORS.wall} roughness={0.92} map={plaster ?? undefined} />
         </mesh>
       ))}
-      {/* windows and door, so the house reads as a house */}
-      {Array.from({ length: storeys }, (_, i) => [-w / 4, w / 4].map((x, j) => (
-        <mesh key={`${i}-${j}`} position={[x, i * floorH + 1.6, d / 2 + 0.01]}><planeGeometry args={[1.2, 1.1]} /><meshStandardMaterial color="#8fb4d9" /></mesh>
-      )))}
-      <mesh position={[0, 1.05, d / 2 + 0.012]}><planeGeometry args={[1, 2.1]} /><meshStandardMaterial color="#7a5232" /></mesh>
+      {/* slab bands at every floor line (a slim projection, kept inside the wall-mounted equipment) */}
+      {floors.map((i) => <mesh key={`b${i}`} position={[0, (i + 1) * floorH - 0.07, 0]} castShadow><boxGeometry args={[w + 0.08, 0.14, d + 0.08]} /><meshStandardMaterial color="#f7f4ee" roughness={0.85} /></mesh>)}
+      {/* windows: front, back and west walls (the east wall carries the inverter and boxes) */}
+      {floors.map((i) => {
+        const y = i * floorH + 1.65;
+        return (
+          <group key={`w${i}`}>
+            {[-w / 4, w / 4].map((x) => <WindowUnit key={`f${x}`} at={[x, y, d / 2]} />)}
+            {[-w / 4, w / 4].map((x) => <WindowUnit key={`k${x}`} at={[x, y, -d / 2]} yaw={Math.PI} />)}
+            {[-d / 4, d / 4].map((z) => <WindowUnit key={`s${z}`} at={[-w / 2, y, z]} yaw={-Math.PI / 2} />)}
+          </group>
+        );
+      })}
+      {/* door: frame, leaf, handle, canopy and two steps */}
+      <group position={[0, 0, d / 2]}>
+        <mesh position={[0, 1.25, 0.02]}><boxGeometry args={[1.22, 2.3, 0.06]} /><meshStandardMaterial color="#f6f3ee" roughness={0.6} /></mesh>
+        <mesh position={[0, 1.22, 0.055]}><boxGeometry args={[1.02, 2.12, 0.03]} /><meshStandardMaterial color="#6f4526" roughness={0.55} /></mesh>
+        {[0.62, 1.55].map((y) => <mesh key={y} position={[0, y + 0.2, 0.073]}><boxGeometry args={[0.74, 0.62, 0.01]} /><meshStandardMaterial color="#7d5130" roughness={0.5} /></mesh>)}
+        <mesh position={[0.4, 1.2, 0.09]}><sphereGeometry args={[0.035, 12, 10]} /><meshStandardMaterial color="#d4b15a" metalness={0.9} roughness={0.25} /></mesh>
+        <mesh position={[0, 2.62, 0.4]} castShadow><boxGeometry args={[1.9, 0.08, 0.8]} /><meshStandardMaterial color="#e6dfd3" roughness={0.8} /></mesh>
+        {[0, 1].map((k) => <mesh key={k} position={[0, 0.3 - k * 0.15, 0.25 + k * 0.3]} castShadow receiveShadow><boxGeometry args={[1.8, 0.15, 0.5 + k * 0.1]} /><meshStandardMaterial color="#b7ad9f" roughness={0.95} /></mesh>)}
+      </group>
       {roof ? <SheetRoofMesh roof={roof} focus={focus} blink={blink} /> : sloped ? (
         <mesh position={[0, h + 0.3, 0]} rotation={[-0.12, 0, 0]} castShadow receiveShadow>
           <boxGeometry args={[w + 0.6, 0.06, d + 0.6]} /><meshStandardMaterial color={COLORS.tin} metalness={0.5} roughness={0.5} />
         </mesh>
       ) : (
         <>
-          <mesh position={[0, h + 0.02, 0]} receiveShadow><boxGeometry args={[w, 0.04, d]} /><meshStandardMaterial color={COLORS.roof} /></mesh>
-          {[[0, d / 2], [0, -d / 2]].map(([x, z], k) => <mesh key={`pz${k}`} position={[x, h + parapet / 2, z]}><boxGeometry args={[w, parapet, 0.15]} /><meshStandardMaterial color={COLORS.parapet} /></mesh>)}
-          {[[w / 2, 0], [-w / 2, 0]].map(([x, z], k) => <mesh key={`px${k}`} position={[x, h + parapet / 2, z]}><boxGeometry args={[0.15, parapet, d]} /><meshStandardMaterial color={COLORS.parapet} /></mesh>)}
+          <mesh position={[0, h + 0.02, 0]} receiveShadow><boxGeometry args={[w, 0.04, d]} /><meshStandardMaterial color="#ffffff" map={slab ?? undefined} roughness={0.95} /></mesh>
+          {[[0, d / 2], [0, -d / 2]].map(([x, z], k) => (
+            <group key={`pz${k}`} position={[x, h, z]}>
+              <mesh position={[0, parapet / 2, 0]} castShadow receiveShadow><boxGeometry args={[w + 0.15, parapet, 0.15]} /><meshStandardMaterial color={COLORS.parapet} roughness={0.92} map={plaster ?? undefined} /></mesh>
+              <mesh position={[0, parapet + 0.02, 0]}><boxGeometry args={[w + 0.23, 0.04, 0.23]} /><meshStandardMaterial color="#f7f4ee" roughness={0.85} /></mesh>
+            </group>
+          ))}
+          {[[w / 2, 0], [-w / 2, 0]].map(([x, z], k) => (
+            <group key={`px${k}`} position={[x, h, z]}>
+              <mesh position={[0, parapet / 2, 0]} castShadow receiveShadow><boxGeometry args={[0.15, parapet, d - 0.15]} /><meshStandardMaterial color={COLORS.parapet} roughness={0.92} map={plaster ?? undefined} /></mesh>
+              <mesh position={[0, parapet + 0.02, 0]}><boxGeometry args={[0.23, 0.04, d - 0.07]} /><meshStandardMaterial color="#f7f4ee" roughness={0.85} /></mesh>
+            </group>
+          ))}
         </>
       )}
     </group>
@@ -947,34 +1137,44 @@ export default function HouseScene(p: HouseSceneProps) {
   const laAbove = plan ? Math.round((plan.tip - plan.panelTop) * 10) / 10 : 0;
   const caption = stepKey && p.tour ? p.tour[stepKey] : null;
   const { w, d, h } = p.layout.house;
+  const sun = useMemo<Vec3>(() => [w * 0.45, h * 2 + 9, d * 1.9], [w, d, h]);
+  // "cq-3d" = "hq" in localStorage keeps full quality whatever the frame rate (for screenshots and demos).
+  const [hq, setHq] = useState(false);
   // Low-end phones: start with a lower pixel ratio and no shadows.
   useEffect(() => {
     const cores = (navigator as Navigator & { hardwareConcurrency?: number }).hardwareConcurrency ?? 4;
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-    if (cores <= 4 || mem <= 3) { setDpr(1); setShadows(false); }
+    let keep = false;
+    try { keep = localStorage.getItem("cq-3d") === "hq"; } catch {}
+    setHq(keep);
+    if (!keep && (cores <= 4 || mem <= 3)) { setDpr(1); setShadows(false); }
   }, []);
   return (
     <div className="relative h-full w-full">
     <Canvas
-      shadows={shadows}
+      shadows={shadows ? "soft" : false}
       dpr={dpr}
       camera={{ position: p.layout.overview.camera, fov: 42, near: 0.1, far: 500 }}
       onPointerMissed={() => p.onSelect(null)}
       onCreated={({ gl }) => { gl.domElement.addEventListener("webglcontextlost", () => p.onContextLost?.(), { once: true }); }}
       gl={{ antialias: dpr > 1, powerPreference: "low-power" }}
     >
-      <PerformanceMonitor onDecline={() => { setDpr(1); setShadows(false); }} />
-      <color attach="background" args={["#dfe9f3"]} />
-      <fog attach="fog" args={["#dfe9f3", 60, 160]} />
+      <PerformanceMonitor onDecline={() => { if (!hq) { setDpr(1); setShadows(false); } }} />
+      <color attach="background" args={["#dbe9f6"]} />
+      <fog attach="fog" args={["#dbe9f6", 70, 190]} />
+      <SkyDome sun={sun} />
+      <Clouds />
       {/* Studio-free reflections (no HDR download): a soft sky and a sun strip for the glass and the GI steel. */}
-      <Environment resolution={128}>
+      <Environment resolution={128} environmentIntensity={0.55}>
         <Lightformer form="rect" intensity={2} color="#dbe8ff" position={[0, 10, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[30, 30, 1]} />
         <Lightformer form="rect" intensity={4} color="#fff3d6" position={[8, 6, 10]} scale={[6, 2, 1]} />
         <Lightformer form="rect" intensity={0.8} color="#c8d6c0" position={[0, -4, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[30, 30, 1]} />
       </Environment>
-      <hemisphereLight args={["#ffffff", "#b8c9a8", 0.55]} />
-      <directionalLight position={[w * 0.8, h * 2 + 10, d * 1.6]} intensity={2.2} color="#fff6e8" castShadow={shadows} shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.02}
-        shadow-camera-left={-w} shadow-camera-right={w} shadow-camera-top={d + h} shadow-camera-bottom={-d - h} />
+      <hemisphereLight args={["#eaf3ff", "#8fae7c", 0.32]} />
+      <directionalLight position={sun} intensity={2.1} color="#fff3df" castShadow={shadows} shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.03} shadow-radius={3}
+        shadow-camera-left={-w - 6} shadow-camera-right={w + 6} shadow-camera-top={d + h + 4} shadow-camera-bottom={-d - h - 4} shadow-camera-far={h * 4 + 80} />
+      {/* a cool fill from the shaded side, so the walls away from the sun keep their shape */}
+      <directionalLight position={[-w * 1.2, h + 6, -d * 1.4]} intensity={0.25} color="#cfe0ff" />
       <House l={p.layout} focus={p.focus} blink={p.blink} />
       <Structure l={p.layout} focus={p.focus} blink={p.blink} url={p.models?.panels} structureUrl={p.structureUrl} personUrl={p.models?.["scene:person"]} heightLabel={p.heightLabel} lengthLabel={p.lengthLabel} personLabel={p.personLabel} hi={hi} replay={replay} />
       {plan && p.tour && p.focus === "la" && <LaHeight l={p.layout} panelTop={plan.panelTop} tip={plan.tip} corner={plan.corner} label={p.tour.la(laAbove, p.layout.la.extensionM)} />}

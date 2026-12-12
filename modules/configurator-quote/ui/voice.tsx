@@ -147,17 +147,36 @@ export function VoiceToggle({ lang }: { lang: Lang }) {
   );
 }
 
-/** What is being said, as a caption bubble (also for people who cannot hear it). */
+function Bubble() {
+  const v = useVoice();
+  return (
+    <div className="tip-in flex max-w-md items-start gap-2.5 rounded-2xl bg-ink/90 px-3.5 py-2.5 text-xs leading-snug text-white shadow-lg backdrop-blur sm:text-[13px]">
+      <span aria-hidden className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-money-500 text-xs">🔊</span>
+      <span className="min-w-0 flex-1">{v.caption}</span>
+      <button type="button" onClick={v.stop} aria-label="Stop" className="pointer-events-auto shrink-0 rounded-full px-1.5 text-white/70 hover:text-white">✕</button>
+    </div>
+  );
+}
+
+/** What is being said, as a caption bubble (also for people who cannot hear it). It floats at the bottom-left,
+ *  clear of the title and the questions; on a phone with a price bar it sits just above that bar (VoiceDock). */
 function VoiceCaption() {
   const v = useVoice();
   if (!v.on || !v.caption) return null;
   return (
-    <div role="status" aria-live="polite" className="cq-voice-caption pointer-events-none fixed inset-x-0 top-16 z-40 flex justify-center px-3">
-      <div className="flex max-w-md items-start gap-2.5 rounded-2xl bg-ink/90 px-3.5 py-2.5 text-[13px] leading-snug text-white shadow-lg backdrop-blur">
-        <span aria-hidden className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-money-500 text-xs">🔊</span>
-        <span className="min-w-0 flex-1">{v.caption}</span>
-        <button type="button" onClick={v.stop} aria-label="Stop" className="pointer-events-auto shrink-0 rounded-full px-1.5 text-white/70 hover:text-white">✕</button>
-      </div>
+    <div role="status" aria-live="polite" className="cq-voice-caption pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-3 lg:justify-start lg:px-5">
+      <Bubble />
+    </div>
+  );
+}
+
+/** Put inside the price bar: on phones the caption then rides on top of the bar instead of covering it. */
+export function VoiceDock() {
+  const v = useVoice();
+  if (!v.on || !v.caption) return null;
+  return (
+    <div aria-hidden className="cq-voice-dock pointer-events-none absolute inset-x-0 bottom-full flex justify-center px-3 pb-2 lg:hidden">
+      <Bubble />
     </div>
   );
 }

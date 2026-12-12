@@ -12,6 +12,8 @@ import type { Answers } from "../engine/recommend";
 import { mft, t, tx, type Lang } from "../i18n";
 import { layoutScene, roofFootprint, type RoofFacing } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
+import { AnimatedNumber, Brand, HERO_SKY, HeroArt, HeroCard } from "./HeroArt";
+import { VoiceDock } from "./voice";
 import { SlotSheet } from "./SlotSheet";
 import { OfferPopup, OfferStrip } from "./Offers";
 import { QuestionFlow, REQUIRED_STEPS, STEP_SLOT, pendingCount, activeSlot, requiredSteps, isAnswered } from "./QuestionFlow";
@@ -235,6 +237,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", brassLa: shown.choices.la === "brass", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured" };
 
   // ---- actions
+  const quickKw = useMemo(() => [...new Set(cat.packages.filter((x) => x.type !== "FIXED_KIT").map((x) => x.kwTier))]
+    .filter((k) => k >= cat.settings.minKw && k <= cat.settings.maxKw).sort((a, b) => a - b).slice(0, 6), [cat.packages, cat.settings.minKw, cat.settings.maxKw]);
   const submitCapacity = () => {
     const r = parseCapacity(capText, { minKw: cat.settings.minKw, maxKw: cat.settings.maxKw });
     if (!r.ok) { setCapErr(t(lang, `cap.err.${r.error}` as "cap.err.EMPTY", { min: r.min ?? "", max: r.max ?? "" })); return; }
@@ -326,17 +330,31 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   if (step === "capacity") {
     return (
       <Shell lang={lang} onLang={switchLang}>
-        <div className="mx-auto max-w-md px-5 py-10">
-          <p className="eyebrow">{p.quote.code}</p>
-          <h1 className="mt-2 text-3xl font-bold leading-tight text-ink">{t(lang, "cap.title")}</h1>
+        <div className="page-in mx-auto max-w-md px-5 pb-10 pt-5 lg:max-w-lg lg:pt-10">
+          <HeroCard title={t(lang, "hero.title")} />
+          <p className="eyebrow mt-6">{p.quote.customerName ? t(lang, "cap.hello", { name: p.quote.customerName.split(" ")[0] }) : p.quote.code}</p>
+          <h1 className="mt-1 text-3xl font-bold leading-tight text-ink">{t(lang, "cap.title")}</h1>
           <p className="mt-2 text-sm text-muted">{t(lang, "cap.help")}</p>
-          <form className="mt-6" onSubmit={(e) => { e.preventDefault(); submitCapacity(); }}>
+          {quickKw.length > 1 && (
+            <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label={t(lang, "cap.quick")}>
+              {quickKw.map((k, i) => (
+                <button key={k} type="button" onClick={() => { setCapText(String(k)); setCapErr(null); }} aria-pressed={capText.trim() === String(k)} style={{ "--i": i } as React.CSSProperties}
+                  className={`reveal btn h-11 px-4 text-sm font-bold transition-transform active:scale-95 ${capText.trim() === String(k) ? "bg-brand-600 text-white shadow-lg" : "bg-white text-ink ring-1 ring-slate-200 hover:ring-brand-500"}`}>{N(k)} kW</button>
+              ))}
+            </div>
+          )}
+          <form className="mt-4" onSubmit={(e) => { e.preventDefault(); submitCapacity(); }}>
             <input value={capText} onChange={(e) => setCapText(e.target.value)} placeholder={t(lang, "cap.placeholder")} inputMode="text" autoFocus
               aria-label={t(lang, "cap.title")} aria-invalid={!!capErr} className="h-16 w-full rounded-2xl bg-white px-5 text-3xl font-bold text-ink ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />
             {capErr && <p className="mt-2 text-sm font-semibold text-alert-600" role="alert">{capErr}</p>}
             <button type="submit" className="btn btn-primary mt-4 h-14 w-full text-base">{t(lang, "cap.go")}</button>
           </form>
           <button type="button" onClick={() => setStep("questions")} className="btn mt-3 h-14 w-full bg-white text-base text-ink ring-1 ring-slate-200">🧭 {t(lang, "cap.guided")}</button>
+          <ul className="mt-6 grid grid-cols-3 gap-2 text-center text-[11px] font-semibold leading-tight text-ink">
+            {([["🏠", "cap.t1"], ["⚡", "cap.t2"], ["🏛️", "cap.t3"]] as const).map(([icon, k], i) => (
+              <li key={k} className="reveal rounded-2xl bg-white/80 px-2 py-3 ring-1 ring-slate-200" style={{ "--i": i + 2 } as React.CSSProperties}><span className="mb-1 block text-xl" aria-hidden>{icon}</span>{t(lang, k)}</li>
+            ))}
+          </ul>
         </div>
       </Shell>
     );
@@ -347,8 +365,10 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   if (step === "done") {
     return (
       <Shell lang={lang} onLang={switchLang}>
-        <div className="mx-auto max-w-md px-5 py-16 text-center">
-          <div className="text-6xl">✅</div>
+        <div className="page-in mx-auto max-w-md px-5 py-16 text-center">
+          <div className="pop-in mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-money-50 ring-8 ring-money-50/60">
+            <svg viewBox="0 0 48 48" className="h-14 w-14" aria-hidden><circle cx="24" cy="24" r="22" fill="#16a34a" /><path d="M14 25l7 7 13-15" fill="none" stroke="#fff" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" className="line-draw" style={{ "--len": 40 } as React.CSSProperties} /></svg>
+          </div>
           <h1 className="mt-4 text-2xl font-bold text-ink">{t(lang, mode === "customer" ? "review.sent" : "review.approved")}</h1>
           <p className="num mt-2 text-3xl font-bold text-ink">{fmt(showTotal)}</p>
           {mode === "customer" && <p className="mt-3 text-sm text-muted">{t(lang, "review.sentSub")}</p>}
@@ -385,14 +405,14 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const kitPicker = kits.length > 0 && (!readOnly || curKit) && (
     <div className="px-4 pb-2" role="radiogroup" aria-label={t(lang, "kit.title")}>
       <div className="mb-1 text-[11px] font-semibold text-muted">{t(lang, "kit.title")}</div>
-      <div className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
+      <div className="-mx-1 flex gap-2 overflow-x-auto p-1 [scrollbar-width:none]">
         {[{ key: null as string | null, name: t(lang, "kit.standard"), sub: t(lang, "kit.standardSub") }, ...kits.map((k) => ({ key: k.key as string | null, name: tx(lang, k.name), sub: t(lang, "kit.sub", { panels: N(k.baselinePanelCount), kw: N(k.kwTier) }) }))].map((k) => {
           const on = curKit === k.key;
           const tot = on ? showTotal : kitTotal(k.key);
           return (
             <button key={k.key ?? "std"} type="button" role="radio" aria-checked={on} disabled={readOnly}
               onClick={() => change({ ...selection, packageKey: k.key, panelCount: k.key ? null : selection.panelCount })}
-              className={`btn shrink-0 flex-col items-start gap-0 px-3 py-2 text-left text-xs ${on ? "bg-brand-50 text-ink ring-2 ring-brand-500" : "bg-white text-ink ring-1 ring-slate-200"}`}>
+              className={`btn shrink-0 flex-col items-start gap-0 !rounded-2xl px-3.5 py-2 text-left text-xs transition-shadow ${on ? "bg-brand-50 text-ink ring-2 ring-brand-500" : "bg-white text-ink ring-1 ring-slate-200"}`}>
               <span className="font-bold">{on ? "✓ " : ""}{k.name}</span>
               <span className="text-[11px] text-muted">{k.sub}</span>
               {tot != null && <span className="num font-bold">{fmt(tot)}</span>}
@@ -439,7 +459,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const warnings = shown.warnings.filter((w) => w.severity !== "info" || w.code === "OPTION_RESET");
 
   const priceBar = (
-    <div className="border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur">
+    <div className="relative border-t border-slate-200 bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_24px_rgba(15,30,69,0.07)] backdrop-blur">
+      <VoiceDock />
       {p.quote.expired && <p className="mb-2 rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600">{t(lang, "price.expired")}</p>}
       <OfferStrip offers={offers} total={shown.total} lang={lang} bd={bd} onOpen={() => setOfferPop({ keys: offers.map((o) => o.key), celebrate: false })} />
       {warnings.length > 0 && (
@@ -452,7 +473,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted">{t(lang, "price.base")} {fmt(shown.basePrice)} {upgrades !== 0 && <>· {t(lang, "price.upgrades")} <span className={upgrades < 0 ? "text-money-600" : ""}>{inrSigned(upgrades, { bengaliDigits: bd })}</span></>}{shown.discount ? <> · {t(lang, "price.discount")} −{fmt(shown.discount.amount)}</> : null}</div>
           <div className="flex items-baseline gap-2">
-            <span data-testid="cq-total" className="num text-2xl font-bold text-ink" aria-live="polite">{fmt(showTotal)}</span>
+            <span data-testid="cq-total" className="num text-2xl font-bold text-ink" aria-live="polite" aria-label={fmt(showTotal)}><AnimatedNumber value={showTotal} format={fmt} /></span>
             <span className="text-[11px] text-muted">{t(lang, cat.settings.taxDisplay === "EXCLUSIVE" ? "price.exclGst" : "price.inclGst")}{checking ? ` · ${t(lang, "price.checking")}` : ""}</span>
           </div>
           {priceMove !== null && (
@@ -489,7 +510,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   if (step === "review") {
     return (
       <Shell lang={lang} onLang={switchLang}>
-        <div className="mx-auto max-w-2xl px-4 py-6">
+        <div className="page-in mx-auto max-w-2xl px-4 py-6">
           <h1 className="text-2xl font-bold text-ink">{t(lang, "review.title")}</h1>
           <div className="card mt-4 divide-y divide-slate-100">
             {cat.slots.filter((s) => slotShown(s.key)).map((s) => {
@@ -585,11 +606,20 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   if (intro) {
     return (
       <Shell lang={lang} onLang={switchLang}>
-        <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-2xl flex-col">
-          {header}
-          {kitPicker}
-          <div className="flex-1">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
-          <div className="sticky bottom-0 z-20">{priceBar}</div>
+        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(520px,46%)]">
+          <div className="relative hidden overflow-hidden lg:block lg:h-[calc(100dvh-56px)] lg:sticky lg:top-14" style={{ background: HERO_SKY }}>
+            <HeroArt fit="meet" className="absolute inset-0 h-full w-full" />
+            <div className="absolute inset-x-0 top-0 px-10 pt-12 text-white">
+              <p className="text-5xl font-bold leading-tight drop-shadow-md">{t(lang, "hero.title")}</p>
+              <p className="mt-3 max-w-md text-lg text-white/90 drop-shadow">{t(lang, "hero.sub")}</p>
+            </div>
+          </div>
+          <div className="page-in mx-auto flex min-h-[calc(100dvh-56px)] w-full max-w-2xl flex-col">
+            {header}
+            {kitPicker}
+            <div className="flex-1">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
+            <div className="sticky bottom-0 z-20">{priceBar}</div>
+          </div>
         </div>
         {popup}
       </Shell>
@@ -651,8 +681,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
 function Shell({ lang, onLang, right, children }: { lang: Lang; onLang: () => void; right?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="min-h-[100dvh]">
-      <div className="flex h-14 items-center gap-2 border-b border-slate-200 bg-white/80 px-4 backdrop-blur">
-        <span className="text-sm font-bold text-ink">☀ Evergreen Solar</span>
+      <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur-md">
+        <Brand compact={!!right} />
         <div className="ml-auto flex items-center gap-2">{right}<VoiceToggle lang={lang} /><button type="button" onClick={onLang} className="btn bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button></div>
       </div>
       {children}

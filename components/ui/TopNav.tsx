@@ -26,18 +26,21 @@ function PillNav({ items, className = "" }: { items: NavItem[]; className?: stri
   const refs = useRef<(HTMLAnchorElement | null)[]>([]);
   const wrap = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  const [over, setOver] = useState(false); // more sections than fit: the row scrolls, with soft faded edges
   useLayoutEffect(() => {
     const measure = () => {
       const el = refs.current[idx];
       setPill(el ? { x: el.offsetLeft, w: el.offsetWidth } : null);
-      if (el && wrap.current && wrap.current.scrollWidth > wrap.current.clientWidth) el.scrollIntoView({ inline: "center", block: "nearest" });
+      const o = !!wrap.current && wrap.current.scrollWidth > wrap.current.clientWidth + 1;
+      setOver(o);
+      if (el && o) el.scrollIntoView({ inline: "center", block: "nearest" });
     };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [idx, items.length]);
   return (
-    <div ref={wrap} className={`overflow-x-auto [scrollbar-width:none] ${className}`}>
+    <div ref={wrap} className={`overflow-x-auto [scrollbar-width:none] ${over ? "[mask-image:linear-gradient(90deg,transparent,#000_28px,#000_calc(100%-28px),transparent)]" : ""} ${className}`}>
       <nav aria-label="Main" className="relative inline-flex items-center gap-1 rounded-full bg-white/80 p-1 ring-1 ring-black/5 shadow-[0_6px_20px_rgba(20,30,60,0.06)] backdrop-blur">
         {pill && <span aria-hidden className="absolute top-1 bottom-1 left-0 rounded-full bg-brand-600 shadow-[0_6px_16px_rgba(15,30,69,0.25)] transition-[transform,width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]" style={{ width: pill.w, transform: `translateX(${pill.x}px)` }} />}
         {items.map((it, i) => (
@@ -53,7 +56,7 @@ function PillNav({ items, className = "" }: { items: NavItem[]; className?: stri
 
 function ReviewPill({ inReview, approved }: { inReview: number; approved: number }) {
   return (
-    <Link href="/team/projects?status=SENT_TO_CUSTOMER" className="hidden items-center gap-2 rounded-full bg-white px-3 py-2 text-[13px] font-semibold text-ink ring-1 ring-black/5 shadow-[0_4px_14px_rgba(20,30,60,0.05)] hover:bg-slate-50 md:inline-flex"
+    <Link href="/team/projects?status=SENT_TO_CUSTOMER" className="hidden shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-3 py-2 text-[13px] font-semibold text-ink ring-1 ring-black/5 shadow-[0_4px_14px_rgba(20,30,60,0.05)] hover:bg-slate-50 xl:inline-flex"
       title={`${inReview} designs are with customers · ${approved} approved`}>
       <span className="relative flex h-2 w-2"><span className={`absolute inset-0 rounded-full ${inReview ? "bg-energy-500 breathe" : "bg-slate-300"}`} /></span>
       With customers · <span className="num"><CountUp value={inReview} /></span>

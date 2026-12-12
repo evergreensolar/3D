@@ -2,6 +2,7 @@
 // Customer sign-in for a quote link: registered mobile → OTP (SMS or WhatsApp), or the optional access code.
 import { useEffect, useState } from "react";
 import { t, type Lang } from "../i18n";
+import { Brand, HeroCard } from "./HeroArt";
 
 export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEnabled }: { token: string; lang: Lang; maskedMobile: string; accessCodeEnabled: boolean }) {
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -37,12 +38,13 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
 
   return (
     <div className="min-h-[100dvh]">
-      <div className="flex h-14 items-center border-b border-slate-200 bg-white/80 px-4">
-        <span className="text-sm font-bold text-ink">☀ Evergreen Solar</span>
+      <div className="sticky top-0 z-30 flex h-14 items-center border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur-md">
+        <Brand />
         <button type="button" onClick={() => setLang(lang === "bn" ? "en" : "bn")} className="btn ml-auto bg-white px-3 py-1.5 text-xs text-ink ring-1 ring-slate-200">{t(lang, "lang.toggle")}</button>
       </div>
-      <div className="mx-auto max-w-sm px-5 py-10">
-        <h1 className="text-2xl font-bold text-ink">{t(lang, "otp.title")}</h1>
+      <div className="page-in mx-auto max-w-sm px-5 pb-10 pt-5">
+        <HeroCard title={t(lang, "hero.title")} />
+        <h1 className="mt-6 text-2xl font-bold text-ink">{t(lang, "otp.title")}</h1>
         <p className="mt-1 text-sm text-muted">{maskedMobile}</p>
         <label className="mt-6 block text-sm font-semibold text-ink" htmlFor="m">{t(lang, "otp.mobile")}</label>
         <input id="m" inputMode="tel" autoComplete="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} className="mt-1 h-14 w-full rounded-2xl bg-white px-4 text-xl font-semibold ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" placeholder="98XXXXXXXX" />

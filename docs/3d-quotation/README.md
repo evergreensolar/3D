@@ -269,3 +269,13 @@ the price, PDF and ERP webhooks carry the topped-up price. Each change is logged
 Optionally a discount on a CP's quotation comes out of the CP's profit.
 
 The CP sees a live **Channel partner earnings** card on their quotation (admins see it too). Customers never receive the plan, the earnings or the top-up.
+
+## Look and feel (customer pages)
+
+- Welcome, OTP and self-start pages open with the rooftop illustration (`ui/HeroArt.tsx`, plain SVG — nothing to
+  download) and one-tap kW sizes taken from the configurable packages.
+- The 3D scene draws its own sky, clouds, lawn, road, trees, windows, door and roof textures in code
+  (`scene/HouseScene.tsx`); no image or HDR files are fetched. Weak phones still drop to a lower pixel ratio without
+  shadows. For demos and screenshots, `localStorage.setItem("cq-3d", "hq")` keeps full quality whatever the frame rate.
+- On phones the price bar shows only the nearest free gift (tap for all), and the voice caption sits on top of the bar
+  instead of over the title.

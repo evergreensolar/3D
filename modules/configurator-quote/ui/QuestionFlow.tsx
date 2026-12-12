@@ -161,7 +161,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
             return (
               <li key={s.slot}>
                 <button type="button" disabled={readOnly} onClick={() => onOpen(s.slot)} aria-label={`${t(lang, "rq.change")}: ${t(lang, s.q)}`}
-                  className="flex w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-left ring-1 ring-slate-200 hover:ring-slate-300">
+                  className="tip-in flex w-full items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-left ring-1 ring-slate-200 transition hover:shadow-sm hover:ring-slate-300">
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-money-500 text-[11px] font-bold text-white">✓</span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">{s.slot === "la_ext" ? t(lang, "la.title") : s.slot === "roof" ? t(lang, "roof.label") : s.slot === "tier" ? t(lang, "tier.label") : tx(lang, slot.name)}</span>
@@ -174,7 +174,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
             );
           }
           return (
-            <li key={s.slot} className="cq-question rounded-2xl bg-white p-4 shadow-sm ring-2 ring-brand-500">
+            <li key={s.slot} className="cq-question reveal rounded-3xl bg-white p-4 shadow-[0_10px_30px_rgba(15,30,69,0.10)] ring-2 ring-brand-500 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-600">{t(lang, "rq.step", { n: i + 1, of: steps.length }, { bengaliDigits: bd })}</span>
                 <Amt v={amountOf(s.slot)} />
@@ -235,7 +235,7 @@ export function IncludedMaterials({ data, lang, open = false }: { data: ClientCa
 
 const Choice = ({ on, title, sub, right, onClick, icon }: { on: boolean; title: string; sub?: string; right?: string; onClick: () => void; icon?: React.ReactNode }) => (
   <button type="button" aria-pressed={on} onClick={onClick}
-    className={`w-full rounded-2xl p-3.5 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>
+    className={`w-full rounded-2xl p-3.5 text-left ring-1 transition duration-200 active:scale-[0.985] ${on ? "bg-brand-50 shadow-sm ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:-translate-y-px hover:shadow-md hover:ring-slate-300"}`}>
     <div className="flex items-center gap-3">
       {icon ?? <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2 ${on ? "bg-brand-600 ring-brand-600" : "ring-slate-300"}`}>{on && <i className="h-1.5 w-1.5 rounded-full bg-white" />}</span>}
       <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">{title}</span>{sub && <span className="mt-0.5 block text-xs text-muted">{sub}</span>}</span>
