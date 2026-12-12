@@ -1,10 +1,11 @@
 "use client";
 // Customer sign-in for a quote link: registered mobile → OTP (SMS or WhatsApp), or the optional access code.
+// While no SMS provider is connected (or an admin chose it), the registered mobile number alone opens the quote.
 import { useEffect, useState } from "react";
 import { t, type Lang } from "../i18n";
 import { Brand, HeroCard } from "./HeroArt";
 
-export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEnabled }: { token: string; lang: Lang; maskedMobile: string; accessCodeEnabled: boolean }) {
+export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEnabled, mobileOnly = false }: { token: string; lang: Lang; maskedMobile: string; accessCodeEnabled: boolean; mobileOnly?: boolean }) {
   const [lang, setLang] = useState<Lang>(initialLang);
   const [mobile, setMobile] = useState("");
   const [code, setCode] = useState("");
@@ -31,6 +32,10 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
     const j = await call("otp", { mobile, channel });
     if (j) { setSent(true); setWait(j.resendInSec ?? 45); setDev(j.devCode ?? null); }
   };
+  const openWithMobile = async () => {
+    const j = await call("mobile", { mobile });
+    if (j) window.location.reload();
+  };
   const verify = async () => {
     const j = await call(useAccess ? "access-code" : "verify", { mobile, code });
     if (j) window.location.reload();
@@ -44,11 +49,16 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
       </div>
       <div className="page-in mx-auto max-w-sm px-5 pb-10 pt-5">
         <HeroCard title={t(lang, "hero.title")} />
-        <h1 className="mt-6 text-2xl font-bold text-ink">{t(lang, "otp.title")}</h1>
-        <p className="mt-1 text-sm text-muted">{maskedMobile}</p>
+        <h1 className="mt-6 text-2xl font-bold text-ink">{t(lang, mobileOnly ? "gate.title" : "otp.title")}</h1>
+        <p className="mt-1 text-sm text-muted">{mobileOnly ? `${t(lang, "gate.help")} ${maskedMobile}` : maskedMobile}</p>
         <label className="mt-6 block text-sm font-semibold text-ink" htmlFor="m">{t(lang, "otp.mobile")}</label>
         <input id="m" inputMode="tel" autoComplete="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} className="mt-1 h-14 w-full rounded-2xl bg-white px-4 text-xl font-semibold ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" placeholder="98XXXXXXXX" />
-        {!useAccess && (
+        {mobileOnly && !useAccess && (
+          <form className="mt-3" onSubmit={(e) => { e.preventDefault(); if (mobile.replace(/\D/g, "").length >= 10) void openWithMobile(); }}>
+            <button type="submit" disabled={busy || mobile.replace(/\D/g, "").length < 10} className="btn btn-primary h-12 w-full">{t(lang, "gate.open")} →</button>
+          </form>
+        )}
+        {!mobileOnly && !useAccess && (
           <div className="mt-3 grid gap-2">
             <button type="button" disabled={busy || wait > 0 || mobile.replace(/\D/g, "").length < 10} onClick={() => send("SMS")} className="btn btn-primary h-12">{wait > 0 && sent ? t(lang, "otp.resend", { s: wait }) : t(lang, "otp.send")}</button>
             <button type="button" disabled={busy || wait > 0 || mobile.replace(/\D/g, "").length < 10} onClick={() => send("WHATSAPP")} className="btn h-12 bg-money-500 text-white">{t(lang, "otp.sendWa")}</button>

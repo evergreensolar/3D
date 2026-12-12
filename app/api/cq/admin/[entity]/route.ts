@@ -21,7 +21,15 @@ export async function GET(req: Request, ctx: Ctx) {
   const u = await editor(req);
   if (u instanceof Response) return u;
   const { entity } = await ctx.params;
-  if (entity === "settings") return json(await getSettings());
+  if (entity === "settings") {
+    // ?login=1: how customers sign in right now (the settings tab's switch)
+    if (new URL(req.url).searchParams.get("login") === "1") {
+      const { customerLoginMode, otpProviderConnected } = await import("@/modules/configurator-quote/server/customer-auth");
+      const s = await getSettings();
+      return json({ setting: s.customerLogin ?? "AUTO", now: customerLoginMode(s), provider: otpProviderConnected() });
+    }
+    return json(await getSettings());
+  }
   if (entity === "catalog") { // the priced catalogue, so the price screens can show exactly what a customer would see
     const { loadCatalog } = await import("@/modules/configurator-quote/server/catalog");
     return json(await loadCatalog());

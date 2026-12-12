@@ -43,6 +43,47 @@ async function api(entity: Entity | "library-sync" | "library", init?: RequestIn
   return j;
 }
 
+/** How customers open their quotation link: OTP, or the registered mobile number only (until SMS is connected). */
+function CustomerLogin({ onMsg, onSaved }: { onMsg: (m: { ok: boolean; text: string }) => void; onSaved: () => void }) {
+  const [st, setSt] = useState<{ setting: "AUTO" | "OTP" | "MOBILE"; now: "OTP" | "MOBILE"; provider: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => api("settings", { query: "?login=1" }).then(setSt).catch((e) => onMsg({ ok: false, text: (e as Error).message }));
+  useEffect(() => { void refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = async (v: "AUTO" | "OTP" | "MOBILE") => {
+    setBusy(true);
+    try {
+      const all = await api("settings");
+      await api("settings", { method: "POST", body: JSON.stringify({ ...all, customerLogin: v }) });
+      await refresh(); onSaved(); onMsg({ ok: true, text: "Saved" });
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  if (!st) return null;
+  const opts: { v: "AUTO" | "OTP" | "MOBILE"; label: string; sub: string }[] = [
+    { v: "AUTO", label: "Automatic", sub: "Mobile number only until an SMS / WhatsApp provider is connected, then OTP" },
+    { v: "MOBILE", label: "Mobile number only", sub: "No code: the registered mobile number opens the link" },
+    { v: "OTP", label: "OTP", sub: "A code by SMS / WhatsApp (needs a connected provider)" },
+  ];
+  return (
+    <section className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200" aria-label="Customer sign-in">
+      <div className="text-sm font-bold text-ink">Customer sign-in</div>
+      <p className="mt-0.5 text-xs text-muted">
+        Now: <b className={st.now === "OTP" ? "text-money-600" : "text-sun-600"}>{st.now === "OTP" ? "OTP code" : "mobile number only (no OTP)"}</b>
+        {" · "}SMS / WhatsApp provider: {st.provider ? "connected" : "not connected"}
+      </p>
+      {st.now === "OTP" && !st.provider && <p className="mt-1 text-xs font-semibold text-alert-600">No provider is connected: customers cannot receive a code and cannot open their quotation. Choose Automatic or Mobile number only.</p>}
+      <div className="mt-2 grid gap-2 sm:grid-cols-3" role="radiogroup">
+        {opts.map((o) => (
+          <button key={o.v} type="button" role="radio" aria-checked={st.setting === o.v} disabled={busy} onClick={() => void choose(o.v)}
+            className={`rounded-xl p-2.5 text-left ring-1 ${st.setting === o.v ? "bg-white ring-2 ring-brand-500" : "bg-white/60 ring-slate-200 hover:ring-slate-300"}`}>
+            <span className="block text-sm font-semibold text-ink">{st.setting === o.v ? "● " : "○ "}{o.label}</span>
+            <span className="block text-[11px] text-muted">{o.sub}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function AdminConsole() {
   const [tab, setTab] = useState<Tab>("packages");
   const [more, setMore] = useState(false);
@@ -137,6 +178,7 @@ export function AdminConsole() {
             OTP limits, access-code option, branding, the Standard Offering badges and the pricing engine (DC/AC band, three-phase threshold, floors → cable metres,
             GST %, subsidy slabs, savings, EMI). Every field is validated on save.
           </p>
+          <CustomerLogin onMsg={setMsg} onSaved={() => void load("settings")} />
           <textarea value={settings} onChange={(e) => setSettings(e.target.value)} rows={30} spellCheck={false} className="w-full rounded-xl bg-slate-50 p-3 font-mono text-xs ring-1 ring-slate-200" aria-label="Settings JSON" />
           <button type="button" className="btn btn-primary" onClick={() => { try { void save(JSON.parse(settings), "settings"); } catch { setMsg({ ok: false, text: "Not valid JSON" }); } }}>Save settings</button>
         </div>

@@ -1,6 +1,6 @@
 // A customer starts a quotation themselves (no salesperson yet): name + mobile → a quote owned by the default
-// portal user, and the customer's link. The link opens behind the usual OTP gate, so nothing is shown until the
-// mobile number is verified. Limited per IP and per mobile; an open quotation for the same mobile is reused
+// portal user, and the customer's link. The link opens behind the usual gate (OTP, or the mobile number while no SMS
+// provider is connected), so nothing is shown until the mobile number is checked. Limited per IP and per mobile; an open quotation for the same mobile is reused
 // (the enquiry and the customer's own quote stay one quotation that staff and customer both work on).
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -30,7 +30,13 @@ function limited(key: string, max: number, windowMs: number) {
   return false;
 }
 
-export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, meta: { ip?: string; userAgent?: string }) {
+/**
+ * `opts.mayReuse`: whether an open quotation for this mobile may be handed back (default: yes — it opens behind the
+ * OTP). Without OTP the caller only allows it for a browser that already opened that quotation; anyone else gets a
+ * new one, so typing someone's number never shows their quotation.
+ */
+export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, meta: { ip?: string; userAgent?: string },
+  opts: { mayReuse?: (q: { id: string; customerMobile: string }) => Promise<boolean> } = {}) {
   const full = await loadCatalog();
   if (!full.settings.selfServeEnabled) throw new QuoteError(403, "Please contact our sales team for a quotation.", "DISABLED");
   if (input.website) throw new QuoteError(400, "Please try again.");
@@ -42,10 +48,14 @@ export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, met
   const admin = await db.user.findFirst({ where: { role: "ADMIN", active: true }, orderBy: { createdAt: "asc" } });
   if (!admin) throw new QuoteError(409, "Quotations are not open yet. Please contact our sales team.");
 
-  const open = await db.quote3D.findFirst({
+  const candidates = await db.quote3D.findMany({
     where: { customerMobile: mobile, status: { notIn: [...LOCKED, "EXPIRED"] }, shareTokenHash: { not: null }, shareExpiresAt: { gt: new Date() }, createdAt: { gt: new Date(Date.now() - 30 * 86400_000) } },
     orderBy: { createdAt: "desc" },
+    take: 10,
   });
+  // the newest open one; without OTP, the newest one this browser has already opened
+  let open: (typeof candidates)[number] | null = null;
+  for (const c of candidates) if (!opts.mayReuse || await opts.mayReuse(c)) { open = c; break; }
   // A new enquiry goes to the next active salesperson in turn (round robin); nobody in the rotation → the admin.
   const turn = open ? null : await takeTurn();
   const owner = open ? await db.user.findUnique({ where: { id: open.createdById } }) : turn ? await db.user.findUnique({ where: { id: turn.id } }) : null;
@@ -58,5 +68,5 @@ export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, met
     await queueQuoteWebhook(quote.id, "inquiry.created");
   }
   const { link } = await shareQuote(quote.id, actor);
-  return { path: new URL(link).pathname };
+  return { path: new URL(link).pathname, quote: { id: quote.id, customerMobile: quote.customerMobile } };
 }

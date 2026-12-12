@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { clientMeta } from "@/lib/request";
 import { overLimit } from "@/lib/ratelimit";
 import { submitQuote, forQuote, keepStaffFields, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
-import { hasQuoteSession, sendQuoteOtp, startQuoteSession, verifyAccessCode, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
+import { hasQuoteSession, sendQuoteOtp, startQuoteSession, verifyAccessCode, verifyMobileOnly, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
 import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
@@ -33,6 +33,12 @@ export async function POST(req: Request, ctx: Ctx) {
       const r = await verifyQuoteOtp(q, b.mobile, b.code, meta);
       if (r.ok) await startQuoteSession(q);
       return json(r, r.ok ? 200 : r.code === "LOCKED" ? 429 : 400);
+    }
+    if (action === "mobile") {
+      const b = z.object({ mobile: z.string().max(20) }).parse(body);
+      const r = await verifyMobileOnly(q, b.mobile, meta);
+      if (r.ok) await startQuoteSession(q);
+      return json(r, r.ok ? 200 : r.code === "MOBILE" || r.code === "DISABLED" ? 400 : 429);
     }
     if (action === "access-code") {
       const b = z.object({ mobile: z.string().max(20), code: z.string().max(20) }).parse(body);

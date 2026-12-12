@@ -9,7 +9,7 @@ import { env } from "@/lib/env";
 import { signJwt, verifyJwt } from "@/lib/auth/jwt";
 import { fixedOtpCode } from "@/lib/auth/otp";
 import { normaliseMobile } from "@/lib/validation";
-import { getSettings } from "./settings";
+import { getSettings, type CqSettings } from "./settings";
 import { otpSender, type OtpChannel } from "./otp-sender";
 import { quoteMessages } from "./messages";
 import { logQuoteEvent } from "./quotes";
@@ -102,6 +102,28 @@ async function maybeLock(quoteId: string, n: number, minutes: number) {
     await db.quote3D.update({ where: { id: quoteId }, data: { otpLockedUntil: new Date(Date.now() + minutes * 60_000) } });
     await logQuoteEvent(quoteId, "OTP_LOCKED", "system", { minutes });
   }
+}
+
+/** True while a real SMS or WhatsApp provider is connected (a code can reach the customer). */
+export function otpProviderConnected() {
+  return [process.env.SMS_PROVIDER, process.env.WHATSAPP_PROVIDER].some((p) => !!p && p !== "console");
+}
+
+/** How customers open a quotation now: "OTP" (a code) or "MOBILE" (the registered mobile number only). */
+export function customerLoginMode(s: Pick<CqSettings, "customerLogin">): "OTP" | "MOBILE" {
+  const m = s.customerLogin ?? "AUTO";
+  if (m === "OTP" || m === "MOBILE") return m;
+  return otpProviderConnected() ? "OTP" : "MOBILE";
+}
+
+/** Sign-in with the registered mobile number only (customerLogin "MOBILE", or "AUTO" with no SMS provider). */
+export async function verifyMobileOnly(q: Quote3D, mobileInput: string, meta: Meta): Promise<AuthResult> {
+  const s = await getSettings();
+  if (customerLoginMode(s) !== "MOBILE") return { ok: false, code: "DISABLED", error: "Please sign in with the code sent to your mobile." };
+  const locked = lockedResult(q) ?? mobileMatches(q, mobileInput, meta);
+  if (locked) return locked;
+  await logQuoteEvent(q.id, "MOBILE_VERIFIED", "customer", {}, meta);
+  return { ok: true };
 }
 
 /** Optional access code (behind the accessCodeEnabled setting). */

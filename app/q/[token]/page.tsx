@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { maskMobile } from "@/lib/validation";
 import { forQuote, logQuoteEvent, quoteByToken } from "@/modules/configurator-quote/server/quotes";
-import { hasQuoteSession } from "@/modules/configurator-quote/server/customer-auth";
+import { customerLoginMode, hasQuoteSession } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { baselineResult, clientCatalog, initialPriced, quoteInfo } from "@/modules/configurator-quote/server/view";
 import { Configurator } from "@/modules/configurator-quote/ui/Configurator";
@@ -27,7 +27,7 @@ export default async function QuotePage({ params }: { params: Promise<{ token: s
   }
   const full = forQuote(await loadCatalog(), q);
   if (!(await hasQuoteSession(q))) {
-    return <QuoteGate token={token} lang={q.language === "en" ? "en" : "bn"} maskedMobile={maskMobile(q.customerMobile)} accessCodeEnabled={full.settings.accessCodeEnabled && !!q.accessCodeHash} />;
+    return <QuoteGate token={token} lang={q.language === "en" ? "en" : "bn"} maskedMobile={maskMobile(q.customerMobile)} accessCodeEnabled={full.settings.accessCodeEnabled && !!q.accessCodeHash} mobileOnly={customerLoginMode(full.settings) === "MOBILE"} />;
   }
 
   // View tracking for the sales dashboard (at most once per 30 minutes per browser).

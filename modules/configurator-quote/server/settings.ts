@@ -21,6 +21,12 @@ export interface CqSettings {
   otp: { cooldownSec: number; maxPerHour: number; maxAttempts: number; lockAfterFailedCodes: number; lockMinutes: number; ttlMin: number };
   /** Optional per-quote access code as an alternative to OTP. */
   accessCodeEnabled: boolean;
+  /**
+   * How a customer opens their quotation. "AUTO": by OTP once an SMS or WhatsApp provider is connected, until then
+   * with the registered mobile number only (no code can reach the customer yet). "OTP": always a code.
+   * "MOBILE": the registered mobile number only (the link itself is the secret).
+   */
+  customerLogin: "AUTO" | "OTP" | "MOBILE";
   /** Customers may start a quotation themselves at /quote (mobile verified by OTP before they see it). */
   selfServeEnabled: boolean;
   branding: { companyName: string; phone: string; email: string; website: string; address: string; gstin: string; terms: string[] };
@@ -37,6 +43,7 @@ export const DEFAULT_SETTINGS: CqSettings = {
   defaultLanguage: "bn",
   otp: { cooldownSec: 45, maxPerHour: 6, maxAttempts: 5, lockAfterFailedCodes: 3, lockMinutes: 30, ttlMin: 10 },
   accessCodeEnabled: false,
+  customerLogin: "AUTO",
   selfServeEnabled: true,
   branding: {
     companyName: "Evergreen Solar", phone: "", email: "", website: "", address: "West Bengal", gstin: "",
@@ -97,6 +104,7 @@ export const settingsSchema = z.object({
     lockMinutes: z.coerce.number().int().min(1).max(1440), ttlMin: z.coerce.number().int().min(2).max(60),
   }),
   accessCodeEnabled: z.boolean(),
+  customerLogin: z.enum(["AUTO", "OTP", "MOBILE"]).default("AUTO"),
   selfServeEnabled: z.boolean().default(true),
   branding: z.object({
     companyName: z.string().max(120), phone: z.string().max(60), email: z.string().max(120), website: z.string().max(200),

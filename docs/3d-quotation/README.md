@@ -242,6 +242,14 @@ falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compre
 - OTP: HMAC-hashed, 10-minute TTL, 45 s resend cooldown, 6 per hour, 5 attempts per code (counted atomically),
   quote locked for 30 minutes after 3 failed codes; per-IP miss counter for wrong mobile numbers.
   Customer session = signed, HttpOnly, SameSite=Lax cookie scoped to that quote.
+- **Customer sign-in mode** (admin → Quotes → Settings → *Customer sign-in*, setting `customerLogin`):
+  *Automatic* (default) asks only for the registered mobile number while no SMS / WhatsApp provider is connected
+  (`SMS_PROVIDER` / `WHATSAPP_PROVIDER` unset or `console`, so no code could reach the customer) and switches to OTP
+  by itself once one is; *Mobile number only* and *OTP* force one way. Mobile-only: the link (32 random bytes) is the
+  secret and the number must match (wrong numbers counted per quote + address, lock as for OTP); action
+  `POST /api/q/[token]/mobile`, event `MOBILE_VERIFIED`. On the self-start page the customer goes straight into the
+  new quotation (no second question); an open quotation for the same number is reused only for the browser that
+  already opened it — anyone else typing that number gets a new quotation, never someone else's.
 - Staff APIs check the session, the role (`enabledRoles`, `priceEditorRoles`), quote ownership and the
   `Origin` header (CSRF); customer APIs check the link, the OTP cookie and the origin.
 - zod validation on every endpoint; request bodies are size-capped; CSV export neutralises formulas.

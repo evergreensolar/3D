@@ -2,6 +2,8 @@
 // the path of the customer's link (the page behind it asks for an OTP before showing anything).
 import { clientMeta } from "@/lib/request";
 import { selfQuoteSchema, startSelfQuote } from "@/modules/configurator-quote/server/self-serve";
+import { customerLoginMode, hasQuoteSession, startQuoteSession } from "@/modules/configurator-quote/server/customer-auth";
+import { getSettings } from "@/modules/configurator-quote/server/settings";
 import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
 
 export const runtime = "nodejs";
@@ -10,6 +12,11 @@ export async function POST(req: Request) {
   if (!sameOrigin(req)) return fail(403, "Cross-site request blocked");
   try {
     const b = selfQuoteSchema.parse(await readJson(req, 4 * 1024));
-    return json({ ok: true, ...(await startSelfQuote(b, clientMeta(req))) }, 201);
+    // Without OTP (no SMS provider yet): the customer who just typed their name and mobile goes straight into
+    // their new quotation; an existing one is reused only for the browser that already opened it.
+    const mobileOnly = customerLoginMode(await getSettings()) === "MOBILE";
+    const r = await startSelfQuote(b, clientMeta(req), mobileOnly ? { mayReuse: (q) => hasQuoteSession(q) } : {});
+    if (mobileOnly) await startQuoteSession(r.quote);
+    return json({ ok: true, path: r.path }, 201);
   } catch (e) { return handleError(e); }
 }
