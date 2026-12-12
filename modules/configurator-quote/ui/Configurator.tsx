@@ -145,7 +145,10 @@ function ConfiguratorMain(p: ConfiguratorProps) {
         amt: inrSigned(sb.cost - sa.cost, { bengaliDigits: bd }),
       }, { bengaliDigits: bd }));
     }
-    if (a.kwTier !== b.kwTier) msgs.push(t(lang, "toast.tier", { kw: b.kwTier }, { bengaliDigits: bd }));
+    // the package moves quietly when the customer's own change (panels, panel brand) takes the size there: the price
+    // simply follows; a note only when the size itself was changed some other way
+    const ownChange = a.requestedKw === b.requestedKw && a.packageType !== "FIXED_KIT" && b.packageType !== "FIXED_KIT";
+    if (a.kwTier !== b.kwTier && !ownChange) msgs.push(t(lang, "toast.tier", { kw: b.kwTier }, { bengaliDigits: bd }));
     if (msgs.length) setToast(msgs.join(" · "));
     if (!blinks.length) return;
     setBlink(blinks);

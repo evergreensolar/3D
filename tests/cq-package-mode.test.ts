@@ -36,16 +36,21 @@ test("one panel more or fewer: the panel's price and the cable + installation am
   assert.equal(panelLine(down), -unit);
 });
 
-test("outside the package's limits the count is held and the customer is sent to the next package", () => {
+test("past the package's limits the quote moves to the package that allows the count, with a notice", () => {
   const { c, pkg } = setup();
-  const r = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount + 3, choices: {} });
-  assert.equal(r.panelCount, pkg.baselinePanelCount + 1);
-  const w = r.warnings.find((x) => x.code === "PACKAGE_PANEL_MAX");
+  const up = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount + 2, choices: {} }); // 8 panels → 4 kW package
+  assert.equal(up.panelCount, pkg.baselinePanelCount + 2);
+  assert.equal(up.kwTier, 4);
+  const w = up.warnings.find((x) => x.code === "PACKAGE_SHIFT");
   assert.ok(w);
-  assert.equal(w!.vars?.next, 4);
-  const low = price(c, { requestedKw: 3, panelCount: 1, choices: {} });
-  assert.equal(low.panelCount, pkg.baselinePanelCount - 1);
-  assert.ok(low.warnings.some((x) => x.code === "PACKAGE_PANEL_MIN"));
+  assert.deepEqual([w!.vars?.from, w!.vars?.to], [3, 4]);
+  const down = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount - 2, choices: {} }); // 4 panels → 2 kW package
+  assert.equal(down.kwTier, 2);
+  assert.ok(down.warnings.some((x) => x.code === "PACKAGE_SHIFT"));
+  // no package allows it: held at the limit with the old message
+  const top = c.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => b.kwTier - a.kwTier)[0];
+  const huge = price(c, { requestedKw: top.kwTier, panelCount: top.baselinePanelCount + 5, choices: {} });
+  assert.ok(huge.warnings.some((x) => x.code === "PACKAGE_PANEL_MAX"));
 });
 
 test("a bigger panel comes in fewer pieces for the same watt-peak, with no installation change", () => {

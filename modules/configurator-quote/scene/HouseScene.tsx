@@ -8,6 +8,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Html, Lightformer, Line, OrbitControls, PerformanceMonitor, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { detectPanels, nodeAtPath } from "@/lib/scene/panels";
+import { makeWalkRig } from "@/lib/scene/walkRig";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { SkeletonUtils } from "three-stdlib";
 import { buildTable, PERSON_H, type Joint, type Member, type PanelBox, type SceneLayout, type SheetRoof, type TableSpec, type Vec3 } from "./layout";
@@ -662,8 +663,8 @@ function useWalk(from: Vec3, to: Vec3) {
 }
 
 /**
- * An uploaded human (.glb), scaled to 1.78 m on the roof. With a walk clip in the file it walks there and back.
- * Without one (a fixed pose) it stands in one place facing the viewer — sliding a frozen pose along looks wrong.
+ * An uploaded human (.glb), scaled to 1.78 m on the roof, walking there and back. A walk clip in the file is played;
+ * a fixed-pose model (one static mesh) gets its legs and arms swung by a small vertex-shader rig (lib/scene/walkRig).
  * "&turn=90|180|270" on the url turns a model that was drawn facing another way.
  */
 function PersonGlb({ url, from, to, children }: { url: string; from: Vec3; to: Vec3; children?: ReactNode }) {
@@ -671,7 +672,7 @@ function PersonGlb({ url, from, to, children }: { url: string; from: Vec3; to: V
   const gltf = useGLTF(url);
   const body = useRef<THREE.Group>(null);
   const walk = useWalk(from, to);
-  const { obj, mixer, still } = useMemo(() => {
+  const { obj, mixer, still, rig } = useMemo(() => {
     const o = SkeletonUtils.clone(gltf.scene);
     const box = new THREE.Box3().setFromObject(o);
     const size = box.getSize(new THREE.Vector3());
@@ -682,17 +683,25 @@ function PersonGlb({ url, from, to, children }: { url: string; from: Vec3; to: V
     o.traverse((m) => { if ((m as THREE.Mesh).isMesh) { m.castShadow = true; (m as THREE.Mesh).frustumCulled = false; } });
     const turned = new THREE.Group();
     turned.rotation.y = turn;
-    turned.add(o);
     const mx = new THREE.AnimationMixer(o);
     const clip = gltf.animations.find((k) => /walk/i.test(k.name)) ?? gltf.animations[0];
     if (clip) mx.clipAction(clip).play();
-    return { obj: turned, mixer: mx, still: !clip };
+    const rig = clip ? null : makeWalkRig(o);
+    turned.add(rig ? rig.root : o);
+    return { obj: turned, mixer: mx, still: !clip && !rig, rig };
   }, [gltf, turn]);
   const sway = useRef<THREE.Group>(null);
   useFrame(({ clock }, dt) => {
     mixer.update(dt);
     if (!body.current) return;
-    if (!still) { walk(clock.elapsedTime, body.current); return; }
+    if (!still) {
+      const phase = walk(clock.elapsedTime, body.current);
+      if (rig) {
+        rig.setPhase(phase);
+        if (sway.current) sway.current.position.y = Math.abs(Math.cos(phase)) * 0.025; // up on each step
+      }
+      return;
+    }
     // a fixed pose: stand half-way along the path, facing the viewer, with a slight breathing sway
     body.current.position.set((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2);
     body.current.rotation.y = 0;

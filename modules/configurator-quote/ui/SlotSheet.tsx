@@ -100,21 +100,14 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
 
         {/* slot-specific controls */}
         {slot.kind === "PANEL" && !slotLocked && (
-          <Stepper label={t(lang, "comp.panels.count")} value={result.panelCount} min={Math.max(result.panelRange?.min ?? cat.settings.minPanels, result.panelFloor ?? 1)} max={result.panelRange?.max ?? cat.settings.maxPanels}
-            onBelow={() => setNote(result.panelRange?.prevKw && result.panelCount > (result.panelFloor ?? 0)
-              ? t(lang, "warn.PACKAGE_PANEL_MIN", { kw: result.kwTier, min: result.panelRange.min, prev: result.panelRange.prevKw }, { bengaliDigits: bd })
-              : t(lang, "warn.BELOW_MIN_SYSTEM", { kw: cat.packages.length ? Math.round(((result.panelFloor ?? result.panelCount) * result.panelWp) / 100) / 10 : result.dcKwp, panels: result.panelFloor ?? result.panelCount }, { bengaliDigits: bd }))}
-            onAbove={result.panelRange?.nextKw ? () => setNote(t(lang, "warn.PACKAGE_PANEL_MAX", { kw: result.kwTier, max: result.panelRange!.max, next: result.panelRange!.nextKw! }, { bengaliDigits: bd })) : undefined}
+          <Stepper label={t(lang, "comp.panels.count")} value={result.panelCount} min={result.panelRange?.prevKw ? Math.max(cat.settings.minPanels, result.panelFloor ?? 1) : Math.max(result.panelRange?.min ?? cat.settings.minPanels, result.panelFloor ?? 1)}
+            max={result.panelRange && !result.panelRange.nextKw ? result.panelRange.max : cat.settings.maxPanels}
+            onBelow={() => setNote(t(lang, "warn.BELOW_MIN_SYSTEM", { kw: cat.packages.length ? Math.round(((result.panelFloor ?? result.panelCount) * result.panelWp) / 100) / 10 : result.dcKwp, panels: result.panelFloor ?? result.panelCount }, { bengaliDigits: bd }))}
+
             hint={`${result.dcKwp} kWp`} auto={result.panelCountAuto} autoLabel={t(lang, "comp.panels.auto")}
             onAuto={() => onChange({ ...selection, panelCount: null })} onChange={(n) => onChange({ ...selection, panelCount: n })} />
         )}
-        {slot.kind === "PANEL" && !slotLocked && result.panelRange && (
-          <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs text-ink">
-            {result.panelCount >= result.panelRange.max && result.panelRange.nextKw ? t(lang, "warn.PACKAGE_PANEL_MAX", { kw: result.kwTier, max: result.panelRange.max, next: result.panelRange.nextKw }, { bengaliDigits: bd })
-              : result.panelCount <= result.panelRange.min && result.panelRange.prevKw ? t(lang, "warn.PACKAGE_PANEL_MIN", { kw: result.kwTier, min: result.panelRange.min, prev: result.panelRange.prevKw }, { bengaliDigits: bd })
-              : t(lang, "pkg.range", { kw: result.kwTier, min: result.panelRange.min, max: result.panelRange.max }, { bengaliDigits: bd })}
-          </p>
-        )}
+
         {slot.key === "building" && !locked && !embedded && (
           <Stepper label={t(lang, "comp.floors")} value={result.floors} min={0} max={10}
             format={(n) => (n === 0 ? t(lang, "comp.ground") : t(lang, "comp.floorsLabel", { n }))} hint={t(lang, "comp.cableM", { m: mft(result.cableM, lang) })}

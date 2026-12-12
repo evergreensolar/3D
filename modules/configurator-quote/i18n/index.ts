@@ -88,6 +88,7 @@ const S = {
   "warn.KW_OUT_OF_RANGE": { en: "Size must be between {min} and {max} kW.", bn: "মাপ {min} থেকে {max} কিলোওয়াটের মধ্যে হতে হবে।" },
   "warn.BELOW_MIN_SYSTEM": { en: "We do not build systems smaller than {kw} kWp ({panels} panels).", bn: "{kw} কিলোওয়াট-পিকের ({panels}টি প্যানেল) নিচে আমরা সিস্টেম করি না।" },
   "pkg.ok": { en: "OK", bn: "ঠিক আছে" },
+  "warn.PACKAGE_SHIFT": { en: "With {panels} panels your system moves from the {from} kW package to the {to} kW package.", bn: "{panels}টি প্যানেলে আপনার সিস্টেম {from} কিলোওয়াট প্যাকেজ থেকে {to} কিলোওয়াট প্যাকেজে চলে গেল।" },
   "pkg.range": { en: "The {kw} kW package takes {min} to {max} panels.", bn: "{kw} কিলোওয়াট প্যাকেজে {min} থেকে {max}টি প্যানেল নেওয়া যায়।" },
   "warn.PACKAGE_PANEL_MAX": { en: "The {kw} kW package takes at most {max} panels. For more, choose the {next} kW package.", bn: "{kw} কিলোওয়াট প্যাকেজে সর্বোচ্চ {max}টি প্যানেল হয়। আরও চাইলে {next} কিলোওয়াট প্যাকেজ নিন।" },
   "warn.PACKAGE_PANEL_MIN": { en: "The {kw} kW package needs at least {min} panels. For fewer, choose the {prev} kW package.", bn: "{kw} কিলোওয়াট প্যাকেজে কমপক্ষে {min}টি প্যানেল লাগে। আরও কম চাইলে {prev} কিলোওয়াট প্যাকেজ নিন।" },

@@ -348,8 +348,10 @@ so it is exactly what the customer would see.
 6–10. **Structure, walkway, hardware, lightning arrester, earthing** – "Customer pays extra ₹" typed directly, for this
    package or for all packages. Stored on the option as `spec.extraByPkg[packageKey]`; it wins over the formula.
 
-Package rules (`sizePricing: "PACKAGE"`): the size the customer asks for picks one package and the quote stays in it.
-Panels outside the package's limits are held at the limit with the message "… choose the N kW package". A panel of
+Package rules (`sizePricing: "PACKAGE"`): the size the customer asks for picks one package. When the customer adds or
+removes panels past that package's limits, the quote moves to the package whose limits allow the count, quietly (no
+block, no message), and the price follows that package. Only past the largest package's top limit is the count held.
+Below the smallest package size the panel stepper stops and says the system is not made below that size. A panel of
 another watt-peak is counted for the same total watt-peak. Price = package price + panel difference (unit prices)
 + cable/installation per whole package-panel more or less + the other answers. The earlier modes remain: `"WP"`
 (line through the package prices, optional `sizeAnchor`) and `"PANEL"`.
@@ -369,7 +371,8 @@ found in the model), so a full structure never shows an empty place.
 ### Person model and panel changes
 
 - An uploaded person (.glb) with a walk animation walks there and back. A fixed-pose model (no animation in the
-  file) stands in one place facing the viewer. Voice guide → 3D person → "Turn 90°" turns a model that faces the
+  file, one plain mesh) walks too: `lib/scene/walkRig.ts` swings its legs (with a knee bend) and arms in the vertex
+  shader, so it walks under or beside the structure. A skinned model without a walk clip stands in one place. Voice guide → 3D person → "Turn 90°" turns a model that faces the
   wrong way (stored as `turn` on the SCENE_MODEL rule, passed on the model URL).
 - Choosing another panel always puts the panel count back to automatic: the fewest panels that make the size
   (5 × 620 Wp for 3 kW instead of 6 × 550 Wp).
