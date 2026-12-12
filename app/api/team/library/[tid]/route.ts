@@ -76,19 +76,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tid: s
 }
 
 /**
- * Admin: delete a structure uploaded by mistake. One that is placed in a saved Design Studio drawing is kept
- * (hide it instead), so no project loses its structure. Quotation designs linked to it are switched off.
+ * Admin: delete a structure uploaded by mistake. One that is placed in a saved Design Studio drawing is only
+ * deleted with ?force=1 (the page asks first; those drawings then show without it). Quotation designs linked
+ * to it are switched off.
  */
-export async function DELETE(_req: Request, { params }: { params: Promise<{ tid: string }> }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ tid: string }> }) {
   const user = await getTeamUser();
   if (user?.role !== "ADMIN" && user?.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const id = (await params).tid;
   if (!/^[a-z0-9]{10,40}$/i.test(id)) return NextResponse.json({ error: "Invalid" }, { status: 400 });
   const t = await db.structureTemplate.findUnique({ where: { id } });
   if (!t) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const used = await db.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM DesignVersion WHERE designJson LIKE ${`%${id}%`}`;
-  const n = Number(used[0]?.n ?? 0);
-  if (n > 0) return NextResponse.json({ error: `“${t.name}” is used in ${n} saved design${n === 1 ? "" : "s"}, so it cannot be deleted. Use “Hide from studio” instead.` }, { status: 409 });
+  // Saved Design Studio drawings that place this structure (read in the app, so it works on every database).
+  const drawings = await db.designVersion.findMany({ select: { designJson: true } });
+  const n = drawings.filter((v) => v.designJson && JSON.stringify(v.designJson).includes(id)).length;
+  if (n > 0 && new URL(req.url).searchParams.get("force") !== "1") {
+    return NextResponse.json({ used: n, error: `“${t.name}” is placed in ${n} saved design${n === 1 ? "" : "s"}.` }, { status: 409 });
+  }
   const rules = await db.configuratorRule.findMany({ where: { type: "STRUCTURE_DESIGN" } });
   for (const r of rules) if ((r.data as { libraryId?: string } | null)?.libraryId === id) await db.configuratorRule.update({ where: { id: r.id }, data: { active: false } });
   await db.structureTemplate.delete({ where: { id } });

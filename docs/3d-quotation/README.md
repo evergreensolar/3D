@@ -299,6 +299,6 @@ Prices & rules → More settings → Structure designs starts with **Structures 
 
 ## Library structures: delete, remove parts, steel list
 
-- **Delete** (Library → Structures): removes a structure uploaded by mistake, with its files. One that is placed in a saved Design Studio drawing is refused (hide it instead). Quotation designs linked to it are switched off.
+- **Delete** (Library → Structures): removes a structure uploaded by mistake, with its files. One that is placed in a saved Design Studio drawing asks a second time first; those drawings then open without it. The result of every action shows in a bar at the bottom of the screen. Quotation designs linked to it are switched off.
 - **Remove parts** (`components/viewer/TrimModel.tsx`): click a part of the model (e.g. a bare frame drawn beside the structure), delete it and save. The cleaned model replaces the stored one under the same library entry; modules, footprint, picture and steel list are read again.
 - **Steel list** (`lib/design/structureBom.ts`, stored as `meta.bom` on the structure): legs, rafters, purlins, braces and plates with count, length and section, running metres per kind, and the module height above the base at the front and the rear. Worked out in the browser on upload, after removing parts, and once for older structures when an admin opens the Library. It is kept for the back office only and is not shown or sent anywhere yet.

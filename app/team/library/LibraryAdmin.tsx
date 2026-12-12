@@ -63,8 +63,14 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
 
   async function remove(it: Item) {
     if (!confirm(`Delete “${it.name}” from the library? This cannot be undone.`)) return;
-    const r = await fetch(`/api/team/library/${it.id}`, { method: "DELETE" });
-    const j = await r.json().catch(() => ({}));
+    setBusy(`Deleting “${it.name}”…`);
+    let r = await fetch(`/api/team/library/${it.id}`, { method: "DELETE" });
+    let j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.used && confirm(`${j.error}\n\nDelete it anyway? Those designs will open without this structure.`)) {
+      r = await fetch(`/api/team/library/${it.id}?force=1`, { method: "DELETE" });
+      j = await r.json().catch(() => ({}));
+    }
+    setBusy(null);
     setMsg(r.ok ? { ok: true, text: `Deleted “${it.name}”.` } : { ok: false, text: j.error ?? "Could not delete" });
     if (r.ok) router.refresh();
   }
@@ -164,6 +170,13 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
           ))}
         </ul>
       </section>
+      {/* results are shown where the admin is looking, not only at the top of a long page */}
+      {(msg || busy) && (
+        <div role="status" className={`fixed bottom-4 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-lg ${busy ? "bg-ink text-white" : msg?.ok ? "bg-green-600 text-white" : "bg-red-600 text-white"}`}>
+          <span>{busy ?? msg?.text}</span>
+          {!busy && <button type="button" aria-label="Dismiss" className="opacity-80" onClick={() => setMsg(null)}>✕</button>}
+        </div>
+      )}
       {trim?.modelUrl && <TrimModel url={trim.modelUrl} title={trim.name} onClose={() => setTrim(null)} onSave={(f) => saveTrimmed(trim, f)} />}
       {view?.modelUrl && <GlbPreview url={view.modelUrl} title={view.name} onClose={() => setView(null)} onPicture={(png) => savePicture(view, png)} />}
     </div>
