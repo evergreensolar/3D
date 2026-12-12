@@ -234,6 +234,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
         manualKey: manual ? sel.choices[slot.key] : null,
         familyOf: sel.choices[slot.key] ?? def,
         supplyPhase: sel.phase ?? null,
+        keep: { key: def, upToKwp: (pkg.baselinePanelCount * (wpOf(findOption(cat, pSlot.key, pkg.defaults[pSlot.key])) || wp)) / 1000 },
       });
       if (!pick) throw new Error("No inverter is available");
       inverter = pick.pick;

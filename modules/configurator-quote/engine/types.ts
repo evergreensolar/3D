@@ -173,6 +173,8 @@ export interface EngineSettings {
   /** DC/AC ratio band the inverter suggestion keeps to. */
   dcAcMin: number;
   dcAcMax: number;
+  /** Automatic inverter: "NEAREST" (default) = AC rating closest to the DC kWp; "SMALLEST" = the smallest one allowed. */
+  inverterRule?: "NEAREST" | "SMALLEST";
   /** Above this DC kWp a three-phase inverter is required. */
   threePhaseAboveKw: number;
   /** A customer on three-phase supply gets a three-phase inverter even below the threshold. */

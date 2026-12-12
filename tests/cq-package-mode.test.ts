@@ -81,3 +81,17 @@ test("a building height amount typed in for the package is the whole extra for t
   assert.ok(g2.total > base.total && g2.total - base.total !== 30000);
   assert.ok(g2.cableM > base.cableM);
 });
+
+test("automatic inverter: the one nearest to the DC size, in the same brand; the package keeps its own", () => {
+  const { c, pkg } = setup();
+  const own = price(c, { requestedKw: 3, choices: {} });
+  assert.equal(own.choices.inverter, pkg.defaults.inverter); // 3.3 kWp on the package's 3 kW inverter
+  assert.equal(own.lines.find((l) => l.slotKey === "inverter")!.amount, 0);
+  const seven = price(c, { requestedKw: 3, panelCount: 7, choices: {} }); // 3.85 kWp → 4 kW, not 3.6 kW
+  assert.equal(seven.inverter?.acKw, 4);
+  assert.equal(seven.inverter?.auto, true);
+  const fam = (k: string) => { const o = c.options.find((x) => x.slotKey === "inverter" && x.key === k)!; return String(o.spec.family ?? o.brandKey ?? ""); };
+  assert.equal(fam(seven.choices.inverter), fam(pkg.defaults.inverter));
+  c.settings.inverterRule = "SMALLEST";
+  assert.equal(price(c, { requestedKw: 3, panelCount: 7, choices: {} }).inverter?.acKw, 3.6);
+});

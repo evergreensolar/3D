@@ -9,6 +9,7 @@ import { SEED_CATALOG, SEED_RECOMMEND_RULES } from "../modules/configurator-quot
 
 const cat: Catalog = structuredClone(SEED_CATALOG);
 cat.settings.sizePricing = "PANEL"; // these cases describe the older per-panel size pricing; by watt-peak is tested in cq-size-wp.test.ts
+cat.settings.inverterRule = "SMALLEST"; // …and the older inverter rule (smallest one allowed); nearest-to-DC is tested in cq-package-mode.test.ts
 const sel = (s: Partial<Selection> = {}): Selection => ({ requestedKw: 3, choices: {}, ...s });
 const line = (r: ReturnType<typeof price>, slot: string) => r.lines.find((l) => l.slotKey === slot)!;
 

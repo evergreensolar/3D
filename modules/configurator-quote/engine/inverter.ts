@@ -1,4 +1,5 @@
-// Inverter auto-suggestion: the smallest inverter whose AC rating keeps DC/AC within the configured band,
+// Inverter auto-suggestion: the inverter whose AC rating is nearest to the DC size (never one so small that DC/AC
+// goes above the allowed maximum; settings.inverterRule "SMALLEST" keeps the older rule: the smallest one allowed),
 // staying in the family (brand/series) the customer chose, and switching to three-phase above the threshold.
 import type { CatalogOption, EngineSettings, InverterPick, Warning } from "./types";
 
@@ -13,11 +14,19 @@ export function requiredPhase(dcKwp: number, s: EngineSettings, supplyPhase: 1 |
   return 1;
 }
 
-/** Best inverter among `pool` for the DC size: smallest AC inside [dc/max, dc/min], else the smallest above dc/max. */
+/**
+ * Best inverter among `pool` for the DC size. "NEAREST" (default): the AC rating closest to the DC kWp among those
+ * that are not too small (the smaller one on a tie). "SMALLEST": smallest AC inside [dc/max, dc/min], else the
+ * smallest above dc/max.
+ */
 export function bestFor(pool: CatalogOption[], dcKwp: number, s: EngineSettings): CatalogOption | undefined {
   const sorted = pool.filter((o) => acOf(o) > 0).sort((a, b) => acOf(a) - acOf(b) || a.sort - b.sort);
   const minAc = dcKwp / s.dcAcMax;
   const maxAc = dcKwp / s.dcAcMin;
+  if ((s.inverterRule ?? "NEAREST") === "NEAREST") {
+    const ok = sorted.filter((o) => acOf(o) >= minAc - 1e-9);
+    return ok.reduce<CatalogOption | undefined>((best, o) => (!best || Math.abs(acOf(o) - dcKwp) < Math.abs(acOf(best) - dcKwp) - 1e-9 ? o : best), undefined);
+  }
   return sorted.find((o) => acOf(o) >= minAc - 1e-9 && acOf(o) <= maxAc + 1e-9) ?? sorted.find((o) => acOf(o) >= minAc - 1e-9);
 }
 
@@ -25,7 +34,9 @@ export function pickInverter(
   options: CatalogOption[],
   dcKwp: number,
   s: EngineSettings,
-  o: { manualKey: string | null; familyOf: string | undefined; supplyPhase: 1 | 3 | null },
+  o: { manualKey: string | null; familyOf: string | undefined; supplyPhase: 1 | 3 | null;
+    /** The package's own inverter stays for sizes up to the package's own kWp, while it is not too small. */
+    keep?: { key: string | undefined; upToKwp: number } },
 ): { pick: InverterPick; warnings: Warning[] } | null {
   const warnings: Warning[] = [];
   const need = requiredPhase(dcKwp, s, o.supplyPhase);
@@ -42,7 +53,8 @@ export function pickInverter(
     const fam = familyOf(options.find((x) => x.key === o.familyOf));
     const phaseOk = options.filter((x) => phaseOf(x) === need);
     const inFamily = phaseOk.filter((x) => familyOf(x) === fam);
-    chosen = bestFor(inFamily, dcKwp, s) ?? bestFor(phaseOk, dcKwp, s) ?? bestFor(options, dcKwp, s);
+    const own = o.keep && dcKwp <= o.keep.upToKwp + 1e-9 ? inFamily.find((x) => x.key === o.keep!.key) : undefined;
+    chosen = (own && acOf(own) >= dcKwp / s.dcAcMax - 1e-9 ? own : undefined) ?? bestFor(inFamily, dcKwp, s) ?? bestFor(phaseOk, dcKwp, s) ?? bestFor(options, dcKwp, s);
     if (!chosen) {
       // DC too large for every inverter: take the largest one and say so.
       chosen = [...options].sort((a, b) => acOf(b) - acOf(a))[0];

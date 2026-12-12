@@ -373,3 +373,9 @@ found in the model), so a full structure never shows an empty place.
   wrong way (stored as `turn` on the SCENE_MODEL rule, passed on the model URL).
 - Choosing another panel always puts the panel count back to automatic: the fewest panels that make the size
   (5 × 620 Wp for 3 kW instead of 6 × 550 Wp).
+
+### Automatic inverter
+
+The inverter suggested by itself is the one whose AC rating is nearest to the DC size (never one so small that
+DC/AC goes above `dcAcMax`), in the brand the customer chose. A package keeps its own inverter up to its own kWp.
+`settings.engine.inverterRule = "SMALLEST"` brings back the older rule (the smallest inverter allowed).
