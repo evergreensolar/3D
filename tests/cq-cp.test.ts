@@ -6,6 +6,7 @@ import { DEFAULT_CP_PLAN, cpEarning, floorPart, maxTopUp, price, withTopUp, type
 import { SEED_CATALOG } from "../modules/configurator-quote/seed/catalog";
 
 const cat: Catalog = structuredClone(SEED_CATALOG);
+cat.settings.sizePricing = "PANEL"; // these cases describe the older per-panel size pricing
 const plan = (p: Partial<CpPlan> = {}): CpPlan => ({ ...structuredClone(DEFAULT_CP_PLAN), enabled: true, ...p });
 
 test("3 kW package: 10% profit + ₹6,000 installation = ₹23,500", () => {

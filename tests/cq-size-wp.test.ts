@@ -1,0 +1,57 @@
+// Size priced by watt-peak (the default): the package prices are points on one line, so the same panels always
+// cost the same, whichever size the customer started from.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { price, sizeCurve } from "../modules/configurator-quote/engine/pricing";
+import type { Catalog, Selection } from "../modules/configurator-quote/engine/types";
+import { SEED_CATALOG } from "../modules/configurator-quote/seed/catalog";
+
+const cat: Catalog = structuredClone(SEED_CATALOG);
+const sel = (o: Partial<Selection> = {}): Selection => ({ requestedKw: 3, choices: {}, ...o });
+const pkg = (k: string) => cat.packages.find((p) => p.key === k)!;
+
+test("a package size costs exactly its package price", () => {
+  for (const [kw, key] of [[2, "std-2kw"], [3, "std-3kw"], [5, "std-5kw"]] as const) {
+    const r = price(cat, sel({ requestedKw: kw }));
+    assert.equal(r.packageKey, key);
+    assert.equal(r.total, pkg(key).basePrice, `${kw} kW`);
+    assert.equal(r.extraPanels.amount, 0);
+  }
+});
+
+test("the same panels cost the same from either side: 3 kW minus a panel = 2 kW plus a panel", () => {
+  const down = price(cat, sel({ requestedKw: 3, panelCount: 5 }));
+  const up = price(cat, sel({ requestedKw: 2, panelCount: 5 }));
+  assert.equal(down.total, up.total);
+  assert.equal(down.packageKey, up.packageKey);
+  // 5 × 550 Wp sits half-way between the 2 kW (4 panels) and 3 kW (6 panels) packages
+  assert.equal(down.total, (pkg("std-2kw").basePrice + pkg("std-3kw").basePrice) / 2);
+});
+
+test("more watt-peak never costs less", () => {
+  let last = 0;
+  for (let n = 2; n <= 20; n++) {
+    const r = price(cat, sel({ requestedKw: 3, panelCount: n }));
+    assert.ok(r.total >= last, `${n} panels: ${r.total} < ${last}`);
+    last = r.total;
+  }
+});
+
+test("another panel brand adds its difference per Wp, for the Wp actually installed", () => {
+  const base = cat.options.find((o) => o.slotKey === "panels" && o.key === pkg("std-3kw").defaults.panels)!;
+  const other = cat.options.find((o) => o.slotKey === "panels" && o.key !== base.key && Number(o.spec.wp) !== Number(base.spec.wp))!;
+  const r = price(cat, sel({ requestedKw: 3, choices: { panels: other.key } }));
+  const wpTotal = r.panelCount * Number(other.spec.wp);
+  const perWp = (o: typeof base) => o.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")!.rate / Number(o.spec.wp);
+  const line = r.lines.find((l) => l.slotKey === "panels")!;
+  assert.ok(Math.abs(line.amount - (perWp(other) - perWp(base)) * wpTotal) <= 1);
+  assert.equal(r.basePrice, sizeCurve(cat).at(wpTotal / 1000));
+});
+
+test("the older per-panel pricing is still there as a setting", () => {
+  const c = structuredClone(cat);
+  c.settings.sizePricing = "PANEL";
+  const r = price(c, sel({ requestedKw: 3, panelCount: 5 }));
+  assert.equal(r.extraPanels.count, 1); // 2.75 kWp: the 2 kW package plus one panel
+  assert.equal(r.basePrice, pkg("std-2kw").basePrice);
+});

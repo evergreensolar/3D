@@ -129,7 +129,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
   // ---- price breakdown (kept together; moved to a new page only if it does not fit)
   const upgrades = r.lines.reduce((n, l) => n + l.amount, 0);
   const rows: [string, string, string?][] = [
-    [`Base package (${safe(snap.package?.name.en ?? `${r.kwTier} kW`)})`, rs(r.basePrice)],
+    [`Base price for ${r.dcKwp} kWp (${safe(snap.package?.name.en ?? `${r.kwTier} kW`)})`, rs(r.basePrice)],
     ...(upgrades !== 0 ? [["Upgrades / changes", rsSigned(upgrades)] as [string, string]] : []),
     ...(r.extraPanels.amount !== 0 ? [[r.extraPanels.count > 0 ? `Installation for ${r.extraPanels.count} extra panel(s)` : `Installation: ${-r.extraPanels.count} panel(s) fewer than the package`, rsSigned(r.extraPanels.amount)] as [string, string]] : []),
     ...(r.discount ? [[`Discount (${safe(r.discount.reason)})`, `-${rs(r.discount.amount)}`] as [string, string]] : []),

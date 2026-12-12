@@ -172,7 +172,7 @@ const S = {
   "laq.yesSub": { en: "Raises the arrester above a tank or stair room nearby", bn: "পাশের ট্যাঙ্ক বা সিঁড়ির ঘরের উপরে বজ্র নিরোধক তোলে" },
   "laq.yesHighrise": { en: "Recommended on a high-rise structure", bn: "হাই-রাইজ স্ট্রাকচারে সুপারিশ করা হয়" },
   "laq.compulsory": { en: "compulsory", bn: "বাধ্যতামূলক" },
-  "rq.earthing": { en: "Earthing: GI strip or copper cable?", bn: "আর্থিং: জিআই স্ট্রিপ না কপার কেবল?" },
+  "rq.earthing": { en: "Earthing: aluminium cable, GI strip or copper cable?", bn: "আর্থিং: অ্যালুমিনিয়াম কেবল, জিআই স্ট্রিপ না কপার কেবল?" },
   "rq.step": { en: "Question {n} of {of}", bn: "প্রশ্ন {n} / {of}" },
   "rq.panels": { en: "Which panels, and how many?", bn: "কোন প্যানেল, কতগুলো?" },
   "rq.inverter": { en: "Which inverter brand?", bn: "কোন ব্র্যান্ডের ইনভার্টার?" },

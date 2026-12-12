@@ -227,10 +227,14 @@ export const VOICE_SCRIPTS: Record<string, VoiceLine> = {
     "এক্সটেন্ডার নয় — এটা তখনই নিরাপদ, যখন সিঁড়ির ঘর ফ্রেমের চেয়ে উঁচু। নিশ্চিত না হলে এক্সটেন্ডারটা রেখে দিন, বাজ দ্বিতীয় সুযোগ দেয় না।",
     "No extender. That is only safe if the stair room is taller than the frame. If you are not sure, I would keep the extender. Lightning does not give second chances.",
   ),
+  "o.earthing.aluminium": L(
+    "Aluminium earthing cable is included in your price and does the job. G I strips are sturdier, and copper doesn't corrode in the soil, so it lasts the longest — a smart upgrade for safety.",
+    "অ্যালুমিনিয়াম আর্থিং কেবল দামের মধ্যেই আছে, কাজ ঠিকঠাক হয়। জিআই স্ট্রিপ আরও মজবুত, আর কপার মাটিতে ক্ষয় হয় না বলে সবচেয়ে বেশিদিন টেকে — নিরাপত্তার জন্য বুদ্ধিমানের আপগ্রেড।",
+    "Aluminium earthing cable is included in your price and does the job. G I strips are sturdier, and copper does not corrode in the soil, so it lasts the longest. A smart upgrade for safety.",
+  ),
   "o.earthing.gi": L(
-    "G I earthing is included and works well. Copper earthing doesn't corrode in the soil, so it stays good for many more years — a smart upgrade for safety.",
-    "জিআই আর্থিং দামের মধ্যে আছে, ভালোই কাজ করে। তবে কপার আর্থিং মাটিতে ক্ষয় হয় না, তাই অনেক বেশি বছর ভালো থাকে — নিরাপত্তার জন্য বুদ্ধিমানের আপগ্রেড।",
-    "G I earthing is included and works well. Copper earthing does not corrode in the soil, so it stays good for many more years. A smart upgrade for safety.",
+    "G I strip earthing — a good choice. The strips are sturdy and hold up well on the roof and in the soil.",
+    "জিআই স্ট্রিপ আর্থিং — ভালো পছন্দ। স্ট্রিপগুলো মজবুত, ছাদে আর মাটিতে দুই জায়গাতেই ভালো টেকে।",
   ),
   "o.earthing.copper": L(
     "Copper earthing — excellent. It carries fault current better and lasts much longer in the soil.",

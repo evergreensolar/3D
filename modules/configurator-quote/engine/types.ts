@@ -142,6 +142,12 @@ export interface Preset {
 export interface SubsidySlab { fromKw: number; toKw: number; perKw: number }
 
 export interface EngineSettings {
+  /**
+   * How the size of the system is priced. "WP" (default): by its total watt-peak — the package prices are points on
+   * one price line, so the same panels always cost the same, whichever size the customer started from.
+   * "PANEL": the older way (package of the size + a fixed amount per panel more or less).
+   */
+  sizePricing?: "WP" | "PANEL";
   minKw: number;
   maxKw: number;
   minPanels: number;

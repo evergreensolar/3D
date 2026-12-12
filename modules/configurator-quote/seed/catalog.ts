@@ -347,13 +347,16 @@ export const SEED_OPTIONS: CatalogOption[] = [
   { key: "premium", slotKey: "acdb_dcdb", sort: 20, name: t("Premium IP65 ACDB + DCDB (Type II SPD, branded MCB)", "প্রিমিয়াম IP65 এসিডিবি + ডিসিডিবি (টাইপ II SPD, ব্র্যান্ডেড MCB)"), spec: {},
     terms: [{ type: "FIXED", rate: 4500 }], benefit: t("Weather-proof boxes, branded protection", "আবহাওয়া-রোধী বাক্স, ব্র্যান্ডেড সুরক্ষা"),
     erpMaterials: [{ code: "DB-AC-PRM", name: "ACDB premium IP65", qty: 1, per: "UNIT" }, { code: "DB-DC-PRM", name: "DCDB premium IP65", qty: 1, per: "UNIT" }] },
-  { key: "gi", slotKey: "earthing", sort: 10, name: t("GI strip earthing (3 pits)", "জিআই স্ট্রিপ আর্থিং (৩টি পিট)"), spec: { pits: 3 }, terms: [],
+  { key: "aluminium", slotKey: "earthing", sort: 5, name: t("Aluminium 10 sq mm earthing cable (3 pits)", "অ্যালুমিনিয়াম ১০ বর্গ মিমি আর্থিং কেবল (৩টি পিট)"), spec: { pits: 3 }, terms: [],
+    erpMaterials: [{ code: "EARTH-AL-10", name: "Aluminium earthing cable 10 sq mm", qty: 45, per: "UNIT", uom: "m" }] },
+  { key: "gi", slotKey: "earthing", sort: 10, name: t("GI strip earthing (3 pits)", "জিআই স্ট্রিপ আর্থিং (৩টি পিট)"), spec: { pits: 3 },
+    terms: [{ type: "FIXED", rate: 10000, label: t("GI strips instead of aluminium cable", "অ্যালুমিনিয়াম কেবলের বদলে জিআই স্ট্রিপ") }],
     erpMaterials: [{ code: "EARTH-GI-KIT", name: "GI earthing kit (pit + strip)", qty: 3, per: "UNIT" }] },
   {
     key: "copper", slotKey: "earthing", sort: 20, spec: { pits: 3 },
     name: t("Copper earthing (LA 10 sq mm Cu; AC & DC 4 sq mm green Cu)", "তামার আর্থিং (LA ১০ বর্গ মিমি; এসি ও ডিসি ৪ বর্গ মিমি সবুজ তামা)"),
     // PLACEHOLDER: the brief says "price to be entered by admin".
-    terms: [{ type: "FIXED", rate: 9500, label: t("Copper conductors and copper-bonded rods", "তামার তার ও কপার-বন্ডেড রড") }],
+    terms: [{ type: "FIXED", rate: 15000, label: t("Copper conductors and copper-bonded rods", "তামার তার ও কপার-বন্ডেড রড") }],
     benefit: t("Lower resistance and no rust — lasts longer", "কম রোধ, মরিচা নেই — বেশি দিন টেকে"),
     erpMaterials: [{ code: "EARTH-CU-10", name: "Copper earthing cable 10 sq mm (LA)", qty: 15, per: "UNIT", uom: "m" }, { code: "EARTH-CU-4G", name: "Green copper earthing cable 4 sq mm", qty: 30, per: "UNIT", uom: "m" }],
   },
@@ -379,7 +382,7 @@ export const SEED_OPTIONS: CatalogOption[] = [
 
 const DEFAULTS = (inverter: string): Record<string, string> => ({
   panels: "mono550", inverter, structure: "lowrise", walkway: "none", building: "stairs", dc_cable: "finolex4", ac_cable: "ac_std",
-  acdb_dcdb: "std", earthing: "gi", la: "std", hardware: "included", net_meter: "included",
+  acdb_dcdb: "std", earthing: "aluminium", la: "std", hardware: "included", net_meter: "included",
 });
 const tier = (kw: number, basePrice: number, inverter: string, includedCableM: number): CatalogPackage => ({
   key: `std-${kw}kw`, type: "CONFIGURABLE", name: t(`${kw} kW rooftop package`, `${toBengaliDigits(String(kw))} কিলোওয়াট রুফটপ প্যাকেজ`),

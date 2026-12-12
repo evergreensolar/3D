@@ -61,11 +61,14 @@ test("the review suggests the add-ons left on their basic choice, with a price, 
   if (rt.choices.walkway === "none") assert.ok(upsells(SEED_CATALOG, tin, rt, brand).some((u) => u.slot === "walkway"));
 });
 
-test("a static clip exists for every line (after scripts/voice/generate.py)", () => {
+test("every clip listed in the manifest is there, and belongs to a line", () => {
+  // A line may have no clip: the caption is then read by the device's own voice until a recording is uploaded
+  // in Prices & rules → Voice guide.
   const m = "public/cq-voice/manifest.json";
   if (!existsSync(m)) return;
   const manifest = JSON.parse(readFileSync(m, "utf8")) as Record<string, { en?: string; bn?: string }>;
-  for (const k of Object.keys(VOICE_SCRIPTS)) for (const l of ["en", "bn"] as const) {
-    assert.ok(manifest[k]?.[l] && existsSync(`public/cq-voice/${l}/${k}.mp3`), `${l}/${k}`);
+  for (const [k, v] of Object.entries(manifest)) {
+    assert.ok(VOICE_SCRIPTS[k], );
+    for (const l of ["en", "bn"] as const) if (v[l]) assert.ok(existsSync(`public/cq-voice/${l}/${k}.mp3`), `${l}/${k}`);
   }
 });

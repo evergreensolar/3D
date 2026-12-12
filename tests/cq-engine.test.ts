@@ -8,6 +8,7 @@ import {
 import { SEED_CATALOG, SEED_RECOMMEND_RULES } from "../modules/configurator-quote/seed/catalog";
 
 const cat: Catalog = structuredClone(SEED_CATALOG);
+cat.settings.sizePricing = "PANEL"; // these cases describe the older per-panel size pricing; by watt-peak is tested in cq-size-wp.test.ts
 const sel = (s: Partial<Selection> = {}): Selection => ({ requestedKw: 3, choices: {}, ...s });
 const line = (r: ReturnType<typeof price>, slot: string) => r.lines.find((l) => l.slotKey === slot)!;
 
@@ -185,7 +186,7 @@ test("each floor above G+1 adds ₹15,000 (₹13,200 work + 4 m × ₹450 cable)
 
 test("copper earthing adds the admin-entered FIXED amount", () => {
   const r = price(cat, sel({ choices: { earthing: "copper" } }));
-  assert.equal(line(r, "earthing").amount, 9500);
+  assert.equal(line(r, "earthing").amount, 15000);
 });
 
 // ------------------------------------------------------------------ discount, rounding, tamper, GST
@@ -305,7 +306,7 @@ test("diff lists what changed with the price effect", () => {
   const a = price(cat, sel());
   const b = price(cat, sel({ choices: { structure: "highrise", earthing: "copper" } }));
   const d = diffResults(a, b);
-  assert.deepEqual(d.filter((c) => c.kind === "option").map((c) => [c.slotKey, c.delta]), [["structure", 15000], ["earthing", 9500], ["la", 2500]]);
+  assert.deepEqual(d.filter((c) => c.kind === "option").map((c) => [c.slotKey, c.delta]), [["structure", 15000], ["earthing", 15000], ["la", 2500]]);
 });
 
 test("presets apply on top of the selection", () => {

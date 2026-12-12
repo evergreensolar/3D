@@ -302,3 +302,23 @@ Prices & rules → More settings → Structure designs starts with **Structures 
 - **Delete** (Library → Structures): removes a structure uploaded by mistake, with its files. One that is placed in a saved Design Studio drawing asks a second time first; those drawings then open without it. The result of every action shows in a bar at the bottom of the screen. Quotation designs linked to it are switched off.
 - **Remove parts** (`components/viewer/TrimModel.tsx`): click a part of the model (e.g. a bare frame drawn beside the structure), delete it and save. The cleaned model replaces the stored one under the same library entry; modules, footprint, picture and steel list are read again.
 - **Steel list** (`lib/design/structureBom.ts`, stored as `meta.bom` on the structure): legs, rafters, purlins, braces and plates with count, length and section, running metres per kind, and the module height above the base at the front and the rear. Worked out in the browser on upload, after removing parts, and once for older structures when an admin opens the Library. It is kept for the back office only and is not shown or sent anywhere yet.
+
+## What a package includes
+
+Prices & rules → 1 · Package prices → **What is included** on a row opens one form for that package: the building height covered (G, G+1, G+2 …) and, for every question, the answer that the package price already covers (structure, nuts and bolts, lightning arrester, cables, earthing …). Any other answer is priced as the difference to the included one. "Save for all packages" copies the choices to every standard package (panels and inverter stay per package).
+
+Earthing has three answers: **aluminium 10 sq mm earthing cable** (included), **GI strips** (+₹10,000) and **copper** (+₹15,000). An existing database gets this once on start (`seedEarthingThree`); prices an admin had already changed are kept.
+
+## Size priced by watt-peak
+
+`engine.sizePricing` is `"WP"` by default (`sizeCurve` in `engine/pricing.ts`):
+
+- Every standard package is a point: its panels × the Wp of its panel → its price. A system in between is priced on the straight line between the two nearest packages (past the ends, at the slope of the last stretch), rounded to ₹100. So 3 kW minus one panel and 2 kW plus one panel are the same system at the same price, and more Wp never costs less.
+- The included items (structure, cables, earthing …) are those of the package nearest in size. Every answer is compared with the included answer **at the size actually quoted**, so changing the panel count does not create hidden plus or minus amounts.
+- Another panel brand adds or takes off its difference **per Wp** (panel price ÷ its Wp) for the Wp installed. The admin can enter a panel's price per Wp or per panel.
+- "Extra panel ₹" on a package is not used in this mode. `"sizePricing": "PANEL"` in Settings brings back the older rule (package of the size + a fixed amount per panel).
+- Fixed kits are not affected.
+
+## Voice recordings
+
+The spoken lines are text first (`voice/scripts.ts`, Bengali and English; the full list is in `voice-lines.csv`). Recordings are uploaded per line and language in Prices & rules → More settings → Voice guide, where the caption text can be changed too. A line without a recording is read by the device's own voice. Clips are no longer generated in this project.

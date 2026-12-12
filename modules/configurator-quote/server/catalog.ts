@@ -232,6 +232,33 @@ export async function seedSsHardware(client: PrismaClient | typeof db = db) {
   return true;
 }
 
+/**
+ * Earthing in three ways: aluminium 10 sq mm cable is what the packages include; GI strips cost ₹10,000 more and
+ * copper ₹15,000 more. Prices an admin already changed are left alone. Runs once (marker rule).
+ */
+export async function seedEarthingThree(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-earthing-aluminium" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count({ where: { key: "earthing" } }))) return false;
+  const rows = await client.configuratorOption.findMany({ where: { slotKey: "earthing" } });
+  const seed = (k: string) => SEED_OPTIONS.find((x) => x.slotKey === "earthing" && x.key === k)!;
+  if (!rows.some((r) => r.key === "aluminium")) await client.configuratorOption.create({ data: optionToRow(seed("aluminium")) });
+  const terms = (r: (typeof rows)[number]) => (r.terms as { type: string; rate: number }[] | null) ?? [];
+  const gi = rows.find((r) => r.key === "gi");
+  if (gi && terms(gi).length === 0) await client.configuratorOption.update({ where: { id: gi.id }, data: { terms: seed("gi").terms as unknown as Prisma.InputJsonValue } });
+  const cu = rows.find((r) => r.key === "copper");
+  if (cu && terms(cu).length === 1 && terms(cu)[0].type === "FIXED" && terms(cu)[0].rate === 9500) {
+    await client.configuratorOption.update({ where: { id: cu.id }, data: { terms: seed("copper").terms as unknown as Prisma.InputJsonValue } });
+  }
+  // standard packages that included GI strips now include the aluminium cable (kits keep what they are sold with)
+  for (const p of await client.configuratorPackage.findMany({ where: { type: "CONFIGURABLE" } })) {
+    const d = (p.defaults ?? {}) as Record<string, string>;
+    if (d.earthing === "gi") await client.configuratorPackage.update({ where: { id: p.id }, data: { defaults: { ...d, earthing: "aluminium" } } });
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString() } } });
+  return true;
+}
+
 /** One-time switch to the Library: the configurator's panels and inverters are replaced by the Design Portal
  *  Library's (Equipment), with prices carried over (see library-sync.ts). Admins can re-sync any time. */
 export async function seedLibraryOptions(client: PrismaClient | typeof db = db) {
@@ -351,7 +378,7 @@ export async function seedFloorItems(client: PrismaClient | typeof db = db) {
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); await seedFloorItems(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedEarthingThree(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); await seedFloorItems(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

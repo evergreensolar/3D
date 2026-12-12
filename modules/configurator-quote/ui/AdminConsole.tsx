@@ -20,7 +20,7 @@ type Tab = Entity | "voice" | "library" | "questions" | "kits" | "cp";
 type Row = Record<string, unknown> & { key?: string };
 /** The everyday screens, in the order an admin sets things up; each with one line on what it is for. */
 const MAIN: { id: Tab; label: string; hint: string }[] = [
-  { id: "packages", label: "1 · Package prices", hint: "The price of each package (1 kW, 2 kW, 3 kW …). Everything else is an extra on top of this." },
+  { id: "packages", label: "1 · Package prices", hint: "The price of each package (1 kW, 2 kW, 3 kW …) and what it includes. A size in between is priced by its watt-peak, on a straight line between the two nearest packages — so the same panels always cost the same. Everything else is an extra on top." },
   { id: "questions", label: "2 · Answer prices", hint: "What each answer adds: floors (G+2, G+3 …), structure, walkway, earthing … and its PVERP ID." },
   { id: "library", label: "3 · Panels & inverters", hint: "Come from the Library by themselves. Type each one's PVERP product ID; hide what you do not sell." },
   { id: "kits", label: "4 · Kits", hint: "Fixed kits such as Reliance: one price, their own panels and inverter, and the PVERP kit ID." },
@@ -64,6 +64,7 @@ export function AdminConsole() {
   };
   useEffect(() => { void load(tab); setEditing(null); setPicked(new Set()); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [inclPkg, setInclPkg] = useState<Row | null>(null);
   const save = async (body: unknown, entity: Entity = tab as Entity) => {
     try {
       const r = await api(entity, { method: "POST", body: JSON.stringify(body) });
@@ -139,6 +140,7 @@ export function AdminConsole() {
         </div>
       ) : (
         <div className="card overflow-x-auto p-4">
+          {inclPkg && <PackageIncluded pkg={inclPkg} all={rows} onClose={() => setInclPkg(null)} onMsg={setMsg} onSaved={async () => { setInclPkg(null); await load(); }} />}
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {tab === "options" && (
               <select value={slotFilter} onChange={(e) => setSlotFilter(e.target.value)} className="h-9 rounded-lg bg-white px-2 text-sm ring-1 ring-slate-200" aria-label="Filter by slot">
@@ -166,7 +168,7 @@ export function AdminConsole() {
             <thead className="text-xs text-muted"><tr><th className="w-8 px-2 py-1"><input type="checkbox" aria-label="Select all rows" checked={shown.length > 0 && shown.every((r) => picked.has(rowId(r)))} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map(rowId)) : new Set())} /></th>{COLUMNS[tab as Exclude<Entity, "settings" | "structures" | "included">].map((c) => <th key={c.label} className="px-2 py-1 font-semibold">{c.label}</th>)}<th /></tr></thead>
             <tbody>
               {shown.map((r) => (
-                <QuickRow key={rowId(r)} picked={picked.has(rowId(r))} onPick={(on) => { const n = new Set(picked); if (on) n.add(rowId(r)); else n.delete(rowId(r)); setPicked(n); }} row={r} entity={tab as Exclude<Entity, "settings" | "structures" | "included">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onDeactivate={() => deactivate(r)} />
+                <QuickRow key={rowId(r)} picked={picked.has(rowId(r))} onPick={(on) => { const n = new Set(picked); if (on) n.add(rowId(r)); else n.delete(rowId(r)); setPicked(n); }} row={r} entity={tab as Exclude<Entity, "settings" | "structures" | "included">} onSave={(x) => save(x)} onEdit={() => setEditing({ text: JSON.stringify(clean(r), null, 2), isNew: false })} onIncluded={tab === "packages" ? () => setInclPkg(r) : undefined} onDeactivate={() => deactivate(r)} />
               ))}
             </tbody>
           </table>
@@ -189,6 +191,80 @@ export function AdminConsole() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ what a package includes
+
+/**
+ * What the package price already covers, question by question: floors, structure, nuts and bolts, lightning
+ * arrester, cables, earthing … Whatever is picked here costs nothing extra; every other answer is priced as
+ * the difference to it.
+ */
+function PackageIncluded({ pkg, all, onClose, onSaved, onMsg }: { pkg: Row; all: Row[]; onClose: () => void; onSaved: () => Promise<void>; onMsg: (m: { ok: boolean; text: string } | null) => void }) {
+  type S = { key: string; nameEn: string; kind: string; sort: number; active: boolean };
+  type O = { slotKey: string; key: string; nameEn: string; sort: number; active: boolean; terms?: { type: string; rate: number }[] };
+  const [slots, setSlots] = useState<S[]>([]);
+  const [opts, setOpts] = useState<O[]>([]);
+  const [defs, setDefs] = useState<Record<string, string>>({ ...((pkg.defaults as Record<string, string>) ?? {}) });
+  const [floors, setFloors] = useState(Number(pkg.includedFloors ?? 1));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void Promise.all([api("slots"), api("options")]).then(([s, o]) => { setSlots((s.items as S[]).filter((x) => x.active).sort((a, b) => a.sort - b.sort)); setOpts((o.items as O[]).filter((x) => x.active)); }).catch((e) => onMsg({ ok: false, text: (e as Error).message }));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const kit = pkg.type === "FIXED_KIT";
+  const same = all.filter((p) => p.type === pkg.type && p.active !== false && p.key !== pkg.key);
+  const rate = (o: O) => { const f = (o.terms ?? []).filter((t) => t.type === "FIXED"); return f.length && f.length === (o.terms ?? []).length ? inr(f.reduce((a, t) => a + t.rate, 0)) : ""; };
+  const saveTo = async (list: Row[]) => {
+    setBusy(true);
+    try {
+      for (const p of list) {
+        // panels and the inverter depend on the size, so they are only changed on the package being edited
+        const own = p.key === pkg.key;
+        const d = { ...((p.defaults as Record<string, string>) ?? {}) };
+        for (const [k, v] of Object.entries(defs)) if (own || (k !== "panels" && k !== "inverter")) d[k] = v;
+        await api("packages", { method: "POST", body: JSON.stringify({ ...clean(p), defaults: d, includedFloors: floors }) });
+      }
+      onMsg({ ok: true, text: list.length > 1 ? `Saved for ${list.length} packages` : `Saved what ${String(pkg.nameEn)} includes` });
+      await onSaved();
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
+    setBusy(false);
+  };
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`What ${String(pkg.nameEn)} includes`} className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-3">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+        <div className="border-b border-slate-100 px-4 py-3">
+          <b className="text-sm">What is included · {String(pkg.nameEn)} · {inr(Number(pkg.basePrice))}</b>
+          <p className="mt-0.5 text-xs text-muted">The package price already covers what you pick here. If the customer picks something else, only the difference is added (or taken off).</p>
+        </div>
+        <div className="space-y-2 overflow-y-auto px-4 py-3">
+          <label className="grid grid-cols-[11rem_1fr] items-center gap-2 text-sm">
+            <span className="font-semibold">Building height included</span>
+            <select aria-label="Floors included" value={floors} onChange={(e) => setFloors(Number(e.target.value))} className="h-9 rounded-lg bg-white px-2 ring-1 ring-slate-200">
+              {[0, 1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n === 0 ? "Ground floor only (G)" : `Up to G+${n}`}</option>)}
+            </select>
+          </label>
+          {slots.map((sl) => {
+            const list = opts.filter((o) => o.slotKey === sl.key).sort((a, b) => a.sort - b.sort);
+            if (!list.length) return null;
+            return (
+              <label key={sl.key} className="grid grid-cols-[11rem_1fr] items-center gap-2 text-sm">
+                <span className="font-semibold">{sl.nameEn}</span>
+                <select aria-label={`Included ${sl.key}`} value={defs[sl.key] ?? ""} onChange={(e) => setDefs({ ...defs, [sl.key]: e.target.value })} className="h-9 min-w-0 rounded-lg bg-white px-2 ring-1 ring-slate-200">
+                  {!defs[sl.key] && <option value="">— not set —</option>}
+                  {list.map((o) => <option key={o.key} value={o.key}>{o.nameEn}{rate(o) ? ` (+${rate(o)})` : ""}</option>)}
+                </select>
+              </label>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3">
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void saveTo([pkg])}>Save this package</button>
+          {!kit && same.length > 0 && <button type="button" className="btn bg-white ring-1 ring-slate-200" disabled={busy} onClick={() => { if (confirm(`Use the same choices on all ${same.length + 1} standard packages? (Panels and inverter stay as each package has them.)`)) void saveTo([pkg, ...same]); }}>Save for all {same.length + 1} packages</button>}
+          <button type="button" className="btn bg-white ring-1 ring-slate-200" disabled={busy} onClick={onClose}>Close</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -230,7 +306,7 @@ const safeCell = (c: Col, r: Row) => { try { return c.get(r); } catch { return "
 
 const rowId = (r: Row) => `${r.type ?? ""}|${r.slotKey ?? ""}|${r.key}`;
 
-function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }: { picked: boolean; onPick: (on: boolean) => void; row: Row; entity: Exclude<Entity, "settings" | "structures" | "included">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
+function QuickRow({ row, entity, onSave, onEdit, onIncluded, onDeactivate, picked, onPick }: { onIncluded?: () => void; picked: boolean; onPick: (on: boolean) => void; row: Row; entity: Exclude<Entity, "settings" | "structures" | "included">; onSave: (r: unknown) => Promise<boolean>; onEdit: () => void; onDeactivate: () => void }) {
   const [draft, setDraft] = useState<Row>(row);
   const [rates, setRates] = useState<number[]>(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate));
   useEffect(() => { setDraft(row); setRates(((row.terms as { rate: number }[] | undefined) ?? []).map((t) => t.rate)); }, [row]);
@@ -258,6 +334,7 @@ function QuickRow({ row, entity, onSave, onEdit, onDeactivate, picked, onPick }:
       ))}
       <td className="whitespace-nowrap px-2 py-1.5 text-right">
         {dirty && <button type="button" className="btn btn-primary mr-1 px-2 py-1 text-xs" onClick={() => void onSave({ ...clean(draft), ...(entity === "options" ? { terms: terms.map((t, i) => ({ ...t, rate: rates[i] })) } : {}) })}>Save</button>}
+        {onIncluded && <button type="button" className="btn mr-1 bg-energy-50 px-2 py-1 text-xs font-semibold text-energy-600 ring-1 ring-energy-200" onClick={onIncluded}>What is included</button>}
         <button type="button" className="mr-1 text-xs font-semibold text-energy-600 underline" onClick={onEdit}>Edit all</button>
         {row.active !== false ? <button type="button" className="text-xs text-alert-600 underline" onClick={onDeactivate}>Deactivate</button>
           : <button type="button" className="text-xs underline" onClick={() => void onSave({ ...clean(row), active: true })}>Re-activate</button>}
@@ -440,12 +517,17 @@ function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | n
                     </td>
                     <td className="px-2 py-2 text-right">
                       <details className="inline-block text-left">
-                        <summary className="cursor-pointer text-xs text-muted">{rate ? `price +₹${rate.toLocaleString("en-IN")}/${kind === "module" ? "panel" : "unit"}` : "price"}</summary>
+                        <summary className="cursor-pointer text-xs text-muted">{rate ? (kind === "module" ? `₹${(rate / e.rating).toFixed(2)}/Wp · ₹${rate.toLocaleString("en-IN")}/panel` : `price ₹${rate.toLocaleString("en-IN")}/unit`) : "price"}</summary>
                         <div className="mt-1 flex items-center gap-1 text-xs">
                           ₹<input aria-label={`Price of ${e.model}`} value={prices[o.key] ?? String(rate)} inputMode="numeric" onChange={(x) => setPrices({ ...prices, [o.key]: x.target.value.replace(/[^0-9]/g, "") })} className="num h-8 w-24 rounded-lg px-2 text-right ring-1 ring-slate-200" />
                           {prices[o.key] !== undefined && <button type="button" className="btn btn-primary px-2 py-1 text-xs" onClick={() => void save(o, { rate: Number(prices[o.key] || 0) })}>Save</button>}
                         </div>
-                        <p className="mt-1 max-w-[14rem] text-[11px] text-muted">Optional. Only used to price a different panel / inverter than the package&apos;s own.</p>
+                        {kind === "module" && (
+                          <div className="mt-1 flex items-center gap-1 text-xs">
+                            ₹<input aria-label={`Price per Wp of ${e.model}`} placeholder={(rate / e.rating).toFixed(2)} inputMode="decimal" onChange={(x) => { const w = Number(x.target.value); if (Number.isFinite(w) && w > 0) setPrices({ ...prices, [o.key]: String(Math.round(w * e.rating)) }); }} className="num h-8 w-24 rounded-lg px-2 text-right ring-1 ring-slate-200" /> per Wp
+                          </div>
+                        )}
+                        <p className="mt-1 max-w-[14rem] text-[11px] text-muted">{kind === "module" ? "Another panel than the package's own adds (or takes off) the difference per Wp, for the Wp installed." : "Optional. Only used to price a different inverter than the package's own."}</p>
                       </details>
                     </td>
                     <td className="w-24 px-2 py-2 text-right">
