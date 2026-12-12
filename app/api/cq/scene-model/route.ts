@@ -23,9 +23,9 @@ export async function GET(req: Request) {
   const p = q.safeParse({ name: sp.get("name") });
   if (!p.success) return fail(400, "Unknown model");
   const r = await entry(p.data.name);
-  const f = r?.active ? (r.data as { key?: string; name?: string; size?: number; uploadedAt?: string }) : null;
+  const f = r?.active ? (r.data as { key?: string; name?: string; size?: number; uploadedAt?: string; turn?: number }) : null;
   // ?info=1: whether a model is uploaded, its file name, size and date (for the admin page)
-  if (sp.get("info") === "1") return json(f?.key ? { uploaded: true, name: f.name, size: f.size, uploadedAt: f.uploadedAt } : { uploaded: false });
+  if (sp.get("info") === "1") return json(f?.key ? { uploaded: true, name: f.name, size: f.size, uploadedAt: f.uploadedAt, turn: f.turn ?? 0 } : { uploaded: false });
   if (!f?.key) return fail(404, "No model uploaded");
   try {
     const body = await storage().get(f.key);
@@ -59,6 +59,18 @@ export async function POST(req: Request) {
     if (oldKey) await storage().delete(oldKey).catch(() => {});
     return json({ ok: true });
   } catch (e) { return handleError(e); }
+}
+
+/** Which way the uploaded model faces: turn it by 0 / 90 / 180 / 270 degrees. */
+export async function PATCH(req: Request) {
+  const u = await editor(req);
+  if (u instanceof Response) return u;
+  const p = q.extend({ turn: z.coerce.number().int().refine((n) => [0, 90, 180, 270].includes(n)) }).safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!p.success) return fail(400, "Turn must be 0, 90, 180 or 270");
+  const r = await entry(p.data.name);
+  if (!r) return fail(404, "No model uploaded");
+  await db.configuratorRule.update({ where: { id: r.id }, data: { data: { ...(r.data as Record<string, unknown>), turn: p.data.turn } as Prisma.InputJsonValue } });
+  return json({ ok: true });
 }
 
 export async function DELETE(req: Request) {

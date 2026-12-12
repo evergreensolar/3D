@@ -184,7 +184,8 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   if (!kit && mode === "PACKAGE") {
     const baseWp = wpOf(findOption(cat, pSlot.key, prelim.defaults[pSlot.key])) || wp;
     const lim = s.panelLimits?.[prelim.key] ?? { less: 1, more: 1 };
-    const auto = Math.max(1, Math.ceil((prelim.baselinePanelCount * baseWp) / wp - 0.35)); // same watt-peak with this panel
+    // the package's own panel: its own count; another panel: the fewest that still make the package's kW
+    const auto = panelKey === prelim.defaults[pSlot.key] ? prelim.baselinePanelCount : Math.max(1, Math.ceil((prelim.kwTier * 1000) / wp - EPS));
     const min = Math.max(1, Math.min(auto, Math.ceil(((prelim.baselinePanelCount - Math.max(0, lim.less)) * baseWp) / wp - EPS)));
     const max = Math.max(auto, Math.floor(((prelim.baselinePanelCount + Math.max(0, lim.more)) * baseWp) / wp + EPS));
     const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);

@@ -365,3 +365,11 @@ found in the model), so a full structure never shows an empty place.
 - Question 11 is a **test run**: choose panel, panel count, inverter, height, roof and every answer like a customer and
   see the price line by line, which structure and inverter the system picked, and any message the customer would get.
   Nothing is saved there.
+
+### Person model and panel changes
+
+- An uploaded person (.glb) with a walk animation walks there and back. A fixed-pose model (no animation in the
+  file) stands in one place facing the viewer. Voice guide → 3D person → "Turn 90°" turns a model that faces the
+  wrong way (stored as `turn` on the SCENE_MODEL rule, passed on the model URL).
+- Choosing another panel always puts the panel count back to automatic: the fewest panels that make the size
+  (5 × 620 Wp for 3 kW instead of 6 × 550 Wp).

@@ -47,7 +47,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
     const out: Record<string, number> = {};
     for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
-      const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && cat.settings.sizePricing === "PACKAGE" ? { panelCount: null } : {}) };
+      const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null } : {}) };
       try { out[o.key] = price(cat, s).total - result.total; } catch { /* option not priceable */ }
     }
     return out;
@@ -56,7 +56,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
     if (slotLocked || statuses[o.key] === "INCOMPATIBLE") return;
-    onChange({ ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot.kind === "PANEL" && cat.settings.sizePricing === "PACKAGE" ? { panelCount: null } : {}) });
+    onChange({ ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null } : {}) });
   };
   const brand = (k?: string | null) => data.brands.find((b) => b.key === k);
 

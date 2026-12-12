@@ -661,8 +661,13 @@ function useWalk(from: Vec3, to: Vec3) {
   };
 }
 
-/** An uploaded human (.glb): scaled to 1.78 m, standing on the roof, its walk clip played if it has one. */
-function PersonGlb({ url, from, to }: { url: string; from: Vec3; to: Vec3 }) {
+/**
+ * An uploaded human (.glb), scaled to 1.78 m on the roof. With a walk clip in the file it walks there and back.
+ * Without one (a fixed pose) it stands in one place facing the viewer — sliding a frozen pose along looks wrong.
+ * "&turn=90|180|270" on the url turns a model that was drawn facing another way.
+ */
+function PersonGlb({ url, from, to, children }: { url: string; from: Vec3; to: Vec3; children?: ReactNode }) {
+  const turn = ((Number(/[?&]turn=(\d+)/.exec(url)?.[1] ?? 0) % 360) * Math.PI) / 180;
   const gltf = useGLTF(url);
   const body = useRef<THREE.Group>(null);
   const walk = useWalk(from, to);
@@ -675,24 +680,25 @@ function PersonGlb({ url, from, to }: { url: string; from: Vec3; to: Vec3 }) {
     const c = b2.getCenter(new THREE.Vector3());
     o.position.set(-c.x, -b2.min.y, -c.z);
     o.traverse((m) => { if ((m as THREE.Mesh).isMesh) { m.castShadow = true; (m as THREE.Mesh).frustumCulled = false; } });
+    const turned = new THREE.Group();
+    turned.rotation.y = turn;
+    turned.add(o);
     const mx = new THREE.AnimationMixer(o);
     const clip = gltf.animations.find((k) => /walk/i.test(k.name)) ?? gltf.animations[0];
     if (clip) mx.clipAction(clip).play();
-    return { obj: o, mixer: mx, still: !clip };
-  }, [gltf]);
+    return { obj: turned, mixer: mx, still: !clip };
+  }, [gltf, turn]);
   const sway = useRef<THREE.Group>(null);
   useFrame(({ clock }, dt) => {
     mixer.update(dt);
     if (!body.current) return;
-    const phase = walk(clock.elapsedTime, body.current);
-    // a model with no walk clip: a small step bounce and side-to-side sway, so it walks rather than slides
-    if (still && sway.current) {
-      sway.current.position.y = Math.abs(Math.sin(phase)) * 0.035;
-      sway.current.rotation.z = Math.sin(phase) * 0.035;
-      sway.current.rotation.x = 0.03;
-    }
+    if (!still) { walk(clock.elapsedTime, body.current); return; }
+    // a fixed pose: stand half-way along the path, facing the viewer, with a slight breathing sway
+    body.current.position.set((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2);
+    body.current.rotation.y = 0;
+    if (sway.current) sway.current.rotation.z = Math.sin(clock.elapsedTime * 0.9) * 0.012;
   });
-  return <group ref={body}><group ref={sway}><primitive object={obj} /></group></group>;
+  return <group ref={body}><group ref={sway}><primitive object={obj} /></group>{children}</group>;
 }
 
 /**
@@ -712,18 +718,10 @@ function Walker({ from, to, label, url }: { from: Vec3; to: Vec3; label?: string
     <Fallback fallback={drawn}>
       {/* while the model loads: the drawn person without its label (an Html label inside a Suspense fallback is
           torn down mid-render, which the browser reports as an error) */}
-      <Suspense fallback={<DrawnPerson from={from} to={to} />}><PersonGlb url={url} from={from} to={to} /></Suspense>
-      <LabelFollower from={from} to={to}>{lab}</LabelFollower>
+      <Suspense fallback={<DrawnPerson from={from} to={to} />}><PersonGlb url={url} from={from} to={to}>{lab}</PersonGlb></Suspense>
     </Fallback>
   );
 }
-function LabelFollower({ from, to, children }: { from: Vec3; to: Vec3; children: ReactNode }) {
-  const g = useRef<THREE.Group>(null);
-  const walk = useWalk(from, to);
-  useFrame(({ clock }) => { if (g.current) walk(clock.elapsedTime, g.current); });
-  return <group ref={g}>{children}</group>;
-}
-
 function DrawnPerson({ from, to, children }: { from: Vec3; to: Vec3; children?: ReactNode }) {
   const body = useRef<THREE.Group>(null), hips = useRef<THREE.Group>(null);
   const thigh = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)], shin = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)];

@@ -679,9 +679,15 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
 /** The person walking under the structure in 3D: upload a realistic human (.glb, standing ~1.78 m; a "walk"
  *  animation in the file is played). Without one, the drawn person is used. */
 function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
-  const [info, setInfo] = useState<{ uploaded: boolean; name?: string; size?: number; uploadedAt?: string } | null>(null);
+  const [info, setInfo] = useState<{ uploaded: boolean; name?: string; size?: number; uploadedAt?: string; turn?: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState(false);
+  const turn = async () => {
+    const next = ((info?.turn ?? 0) + 90) % 360;
+    const r = await fetch(`/api/cq/scene-model?name=person&turn=${next}`, { method: "PATCH" });
+    onMsg(r.ok ? { ok: true, text: `Person turned to ${next}° — open a quote to see which way it faces` } : { ok: false, text: "Could not turn the model" });
+    await load();
+  };
   const load = () => fetch("/api/cq/scene-model?name=person&info=1").then((r) => r.json()).then(setInfo).catch(() => setInfo({ uploaded: false }));
   useEffect(() => { void load(); }, []);
   const up = async (f: File) => {
@@ -689,7 +695,7 @@ function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | nul
     const r = await fetch("/api/cq/scene-model?name=person", { method: "POST", body: f });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
-    onMsg(r.ok ? { ok: true, text: `Person model “${f.name}” uploaded — it walks in the 3D view now` } : { ok: false, text: j.error ?? "Upload failed" });
+    onMsg(r.ok ? { ok: true, text: `Person model “${f.name}” uploaded — it is in the 3D view now` } : { ok: false, text: j.error ?? "Upload failed" });
     await load();
   };
   const del = async () => {
@@ -703,9 +709,10 @@ function PersonModel({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | nul
       {info === null ? <span className="text-muted">checking…</span> : info.uploaded ? (
         <span className="chip bg-money-50 text-money-600 ring-money-500/30">✓ Uploaded: {info.name ?? "person.glb"}{info.size ? ` · ${(info.size / 1024 / 1024).toFixed(1)} MB` : ""}{info.uploadedAt ? ` · ${new Date(info.uploadedAt).toLocaleString("en-IN")}` : ""}</span>
       ) : <span className="chip bg-slate-100 text-muted ring-slate-200">Not uploaded — the standard engineer model is shown</span>}
-      <span className="text-xs text-muted">.glb, 1.78 m tall; a walk animation in the file is used</span>
+      <span className="text-xs text-muted">.glb, 1.78 m tall. With a walk animation in the file it walks; a fixed-pose model stands in one place.</span>
       <label className="btn cursor-pointer bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200">{busy ? "Uploading…" : info?.uploaded ? "Replace .glb" : "Upload .glb"}<input type="file" accept=".glb,model/gltf-binary" disabled={busy} className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(f); e.target.value = ""; }} /></label>
       {info?.uploaded && <button type="button" className="btn bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200" onClick={() => setView(true)}>👁 Preview</button>}
+      {info?.uploaded && <button type="button" className="btn bg-white px-3 py-1.5 text-xs ring-1 ring-slate-200" onClick={() => void turn()}>↻ Turn 90° (now {info.turn ?? 0}°)</button>}
       {info?.uploaded && <button type="button" className="text-xs text-alert-600 underline" onClick={() => void del()}>Remove</button>}
       {view && <GlbPreview url={`/api/cq/scene-model?name=person&v=${encodeURIComponent(info?.uploadedAt ?? "")}`} title="3D person" onClose={() => setView(false)} />}
     </div>
