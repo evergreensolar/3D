@@ -44,6 +44,8 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
   const [brand, setBrand] = useState<Record<string, string>>({});
   const [lim, setLim] = useState<{ less?: string; more?: string; rate?: string }>({});
   const [floorsTyped, setFloorsTyped] = useState<Record<string, string>>({});
+  // the model the admin clicked on the panel / inverter question, to see it as the customer would (per package)
+  const [pick, setPick] = useState<Record<string, string>>({});
   const [sim, setSim] = useState<{ panel?: string; count?: number | null; inverter?: string; floors?: number; roof?: RoofType; choices: Record<string, string> }>({ choices: {} });
   const [busy, setBusy] = useState(false);
   const load = async () => {
@@ -147,9 +149,21 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
     const own = slot === "panels" ? kitPanel : kitInv;
     const bks = [...new Set(all.map((o) => String(o.brandKey ?? "")))];
     const curB = brand[slot] ?? String(own?.brandKey ?? bks[0] ?? "");
+    const pickKey = `${saved.key}|${slot}`;
+    const picked = all.find((o) => o.key === pick[pickKey]) ?? own;
+    const pr = picked ? quote({ choices: { [slot]: picked.key }, ...(slot === "inverter" ? { inverterMode: "MANUAL" as const } : {}) }) : null;
     return (
       <div className="space-y-3">
         <p className="text-xs text-muted">In the package: <b className="text-ink">{own?.nameEn ?? "—"}</b>{slot === "panels" ? ` × ${base.panelCount} = ${base.dcKwp} kWp` : ""}</p>
+        {picked && pr && (
+          <div className="rounded-2xl bg-ink px-4 py-3 text-white" aria-live="polite">
+            <div className="text-[11px] uppercase tracking-wide text-white/70">The customer picks (click a model below to try it)</div>
+            <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-semibold">{picked.nameEn}{slot === "panels" ? ` × ${pr.panelCount} = ${pr.dcKwp} kWp` : ""}</span>
+              <span className="num text-lg font-bold">{inr(pr.total)} <span className={`text-sm ${pr.total - base.total > 0 ? "text-sun-300" : "text-white/80"}`}>{picked.key === own?.key ? "(package price)" : `(${signed(pr.total - base.total)})`}</span></span>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {bks.map((b) => <button key={b} type="button" onClick={() => setBrand({ ...brand, [slot]: b })} className={`rounded-full px-3 py-1.5 text-sm font-semibold ring-1 ${b === curB ? "bg-ink text-white ring-ink" : "bg-white ring-slate-200"}`}>{brandName(b)}{all.some((o) => String(o.brandKey ?? "") === b && !rateOf(o)) ? " ⚠" : ""}</button>)}
         </div>
@@ -159,13 +173,15 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
           const r = quote({ choices: { [slot]: o.key }, ...(slot === "inverter" ? { inverterMode: "MANUAL" as const } : {}) });
           const diff = r ? r.total - base.total : 0;
           const isOwn = o.key === own?.key;
+          const on = o.key === picked?.key;
           return (
-            <div key={o.key} className={`flex flex-wrap items-center gap-3 rounded-2xl p-3 ring-1 ${isOwn ? "bg-brand-50 ring-brand-500/40" : "bg-white ring-slate-200"}`}>
+            <div key={o.key} role="button" tabIndex={0} aria-pressed={on} onClick={() => setPick({ ...pick, [pickKey]: o.key })} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPick({ ...pick, [pickKey]: o.key }); } }}
+              className={`flex cursor-pointer flex-wrap items-center gap-3 rounded-2xl p-3 transition ${on ? "bg-brand-50 ring-2 ring-brand-600" : isOwn ? "bg-brand-50/50 ring-1 ring-brand-500/40" : "bg-white ring-1 ring-slate-200 hover:ring-slate-400"}`}>
               <div className="min-w-[14rem] flex-1">
                 <div className="font-semibold text-ink">{o.nameEn}</div>
                 <div className="text-xs text-muted">{slot === "panels" ? `${w} Wp${r ? ` · customer gets ${r.panelCount} panels = ${r.dcKwp} kWp` : ""}` : `${Number(o.spec?.acKw ?? 0)} kW`}{isOwn ? " · in the package" : ""}</div>
               </div>
-              <label className="flex items-center gap-1 text-sm">₹
+              <label className="flex items-center gap-1 text-sm" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>₹
                 <input aria-label={`Price of ${o.nameEn}`} inputMode="decimal" value={typed ?? (slot === "panels" ? (cur / (w || 1)).toFixed(2) : String(cur))} onChange={(e) => setRates({ ...rates, [k]: e.target.value.replace(/[^0-9.]/g, "") })}
                   className={`num h-10 w-28 rounded-xl px-2 text-right text-base ring-1 ${now ? "ring-slate-200" : "ring-sun-500"}`} />
                 <span className="text-xs text-muted">{slot === "panels" ? "per Wp" : "each"}</span>
@@ -174,7 +190,7 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
                 {slot === "panels" && <div className="num text-muted">{inr(now)} a panel</div>}
                 <div className={`num text-sm font-bold ${!now ? "text-sun-600" : diff > 0 ? "text-alert-600" : "text-money-600"}`}>{!now ? "enter price" : isOwn ? "included" : `customer pays ${signed(diff)}`}</div>
               </div>
-              {typed !== undefined && <button type="button" disabled={busy} className="btn btn-primary px-3 py-2 text-xs" onClick={() => void saveRate(o, now)}>Save</button>}
+              {typed !== undefined && <button type="button" disabled={busy} className="btn btn-primary px-3 py-2 text-xs" onClick={(e) => { e.stopPropagation(); void saveRate(o, now); }}>Save</button>}
             </div>
           );
         })}
