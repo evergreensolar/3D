@@ -321,6 +321,16 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
 - On phones the price bar shows only the nearest free gift (tap for all), and the voice caption sits on top of the bar
   instead of over the title.
 
+## Phone layout (customer page)
+
+- Below the `lg` width (phones and tablets in portrait): the 3D view (or, for the first two questions, the picture
+  that follows the floors and roof answers) is pinned at the top and stays on screen while the questions scroll
+  under it (`max-lg:sticky`). The bar at the bottom only keeps the total and the next button (`mobileBar`); the gift
+  strip, warnings, the base line and the "questions left" hint sit above the questions (`mobileDetails`).
+- Desktop is unchanged: the full price bar sits at the bottom of the right-hand column (`priceBar`).
+- Checked in Chromium at 390 × 844 with WebGL on: the 3D is visible in the questions step and stays pinned on scroll;
+  the bottom bar is 65 px (it was about 200 px).
+
 ## Intro picture, roof person and energy model (revision 2)
 
 - **Intro picture** (`ui/HeroArt.tsx` `IntroArt`): on the first questions the side picture follows the answers. Storeys grow and shrink with G / G+1 / G+2…; for a tin shed it shows the slope direction with compass sides and the sun (standing to the south, or moving east to west), plus a one-line verdict.

@@ -517,6 +517,43 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     </div>
   );
 
+  // Mobile only. The pinned bar keeps the total and the next step; the gift strip, warnings and hints sit above the
+  // questions, so the 3D picture and the question stay on screen. Desktop keeps the full price bar (priceBar).
+  const mobileBar = (
+    <div className="relative flex items-center gap-3 border-t border-slate-200 bg-white/95 px-4 pb-[max(0.6rem,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-8px_24px_rgba(15,30,69,0.07)] backdrop-blur">
+      <VoiceDock />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span data-testid="cq-total" className="num text-xl font-bold text-ink" aria-live="polite" aria-label={fmt(showTotal)}><AnimatedNumber value={showTotal} format={fmt} /></span>
+          <span className="text-[10px] text-muted">{t(lang, cat.settings.taxDisplay === "EXCLUSIVE" ? "price.exclGst" : "price.inclGst")}{checking ? ` · ${t(lang, "price.checking")}` : ""}</span>
+        </div>
+        {priceMove !== null && (
+          <span role="status" className={`tip-in inline-flex items-center gap-1 rounded-full px-2 py-px text-[11px] font-bold ${priceMove > 0 ? "bg-alert-50 text-alert-600" : "bg-money-50 text-money-600"}`}>
+            {priceMove > 0 ? "▲" : "▼"} {t(lang, priceMove > 0 ? "price.up" : "price.down", { amt: inrSigned(priceMove, { bengaliDigits: bd }) })}
+          </span>
+        )}
+      </div>
+      {!readOnly && <button type="button" onClick={() => setStep("review")} disabled={pending > 0} title={pending > 0 ? t(lang, "rq.pending", { n: pending }) : undefined} className="btn btn-primary h-11 shrink-0 whitespace-nowrap px-4 text-sm disabled:opacity-50">{t(lang, mode === "sales" ? "review.ctaSales" : "review.cta")} →</button>}
+      {readOnly && <a href={p.api.pdf} {...pdfTarget} className="btn btn-primary h-11 shrink-0 px-4 text-sm">{t(lang, "review.pdf")}</a>}
+    </div>
+  );
+  const mobileDetails = (
+    <div className="mx-4 mb-3 space-y-2 lg:hidden">
+      {p.quote.expired && <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-600">{t(lang, "price.expired")}</p>}
+      <OfferStrip offers={offers} total={shown.total} lang={lang} bd={bd} onOpen={() => setOfferPop({ keys: offers.map((o) => o.key), celebrate: false })} />
+      {warnings.length > 0 && (
+        <details className="text-xs text-sun-600">
+          <summary className="cursor-pointer truncate font-semibold">⚠ {t(lang, `warn.${warnings[0].code}` as "warn.ROOF_AREA", warnings[0].vars, { bengaliDigits: bd })}{warnings.length > 1 ? ` (+${N(warnings.length - 1)})` : ""}</summary>
+          <ul className="mt-1 max-h-24 space-y-0.5 overflow-y-auto">{warnings.slice(1).map((w, i) => <li key={i}>⚠ {t(lang, `warn.${w.code}` as "warn.ROOF_AREA", w.vars, { bengaliDigits: bd })}</li>)}</ul>
+        </details>
+      )}
+      <div className="text-[11px] text-muted">{t(lang, "price.base")} {fmt(shown.basePrice)} {upgrades !== 0 && <>· {t(lang, "price.upgrades")} <span className={upgrades < 0 ? "text-money-600" : ""}>{inrSigned(upgrades, { bengaliDigits: bd })}</span></>}{shown.discount ? <> · {t(lang, "price.discount")} −{fmt(shown.discount.amount)}</> : null}</div>
+      {shownFinance.subsidy > 0 && <div className="text-xs text-money-600">{t(lang, "price.subsidy")} −{fmt(shownFinance.subsidy)} → <b>{t(lang, "price.net")} {fmt(shownFinance.net)}</b></div>}
+      {p.quote.locked && <p className="text-xs text-muted">🔒 {t(lang, "review.locked")}</p>}
+      {!readOnly && pending > 0 && <p className="text-xs font-semibold text-alert-600">{t(lang, "rq.pending", { n: pending }, { bengaliDigits: bd })}</p>}
+    </div>
+  );
+
   const flow = (
     <QuestionFlow data={data} selection={selection} result={shown} lang={lang} bd={bd} readOnly={readOnly} staff={mode === "sales"} spaceText={spaceText} spaceShort={spaceShort}
       open={qOpen} onOpen={setQOpen} onChange={change} others={<>{presets}{list}</>} />
@@ -654,10 +691,12 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           </div>
           <div className="page-in mx-auto flex min-h-[calc(100dvh-56px)] w-full max-w-2xl flex-col">
             {header}
-            <div className="mx-4 mb-2 overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:hidden" style={{ background: HERO_SKY }}>{introArt("block h-48 w-full")}</div>
+            {/* mobile: the picture stays pinned at the top while the questions scroll under it (it follows the answers) */}
+            <div className="sticky top-2 z-10 mx-4 mb-2 h-[30dvh] min-h-[180px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:hidden" style={{ background: HERO_SKY }}>{introArt("block h-full w-full")}</div>
             {kitPicker}
-            <div className="flex-1">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
-            <div className="sticky bottom-0 z-20">{priceBar}</div>
+            <div className="flex-1">{mobileDetails}{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}</div>
+            <div className="sticky bottom-0 z-20 lg:hidden">{mobileBar}</div>
+            <div className="sticky bottom-0 z-20 hidden lg:block">{priceBar}</div>
           </div>
         </div>
         {popup}
@@ -672,7 +711,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           {header}
           {kitPicker}
           {!lite && (
-            <div className="relative h-[52dvh] min-h-[300px] lg:h-auto lg:flex-1">
+            <div className="relative h-[52dvh] min-h-[300px] max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:h-[40dvh] max-lg:min-h-[240px] max-lg:bg-canvas lg:h-auto lg:flex-1">
               <HouseScene layout={layout} tags={tags} look={look} focus={focus ?? flowActive} blink={blink} onSelect={select3d} models={data.models}
                 pitLabels={[t(lang, "pit.dc"), t(lang, "pit.ac"), t(lang, "pit.la")]}
                 structureUrl={(cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey)?.modelUrl}
@@ -685,8 +724,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
             </div>
           )}
           {toast && <div role="status" className="tip-in pointer-events-none absolute left-1/2 top-24 z-30 max-w-[90%] -translate-x-1/2 rounded-2xl bg-ink px-4 py-2.5 text-center text-sm font-semibold text-white shadow-lg">{toast}</div>}
-          <div className="pt-3 lg:hidden">{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}{legal}</div>
-          <div className="sticky bottom-0 z-20 lg:hidden">{priceBar}</div>
+          <div className="pt-3 lg:hidden">{mobileDetails}{flow}{cpCard && <div className="px-4 pb-4">{cpCard}</div>}{legal}</div>
+          <div className="sticky bottom-0 z-20 lg:hidden">{mobileBar}</div>
         </div>
         <aside className="hidden min-h-0 flex-col border-l border-slate-200 bg-canvas lg:flex lg:h-full lg:overflow-hidden">
           {/* one scroll area: the sheet scrolls inside itself, the flow scrolls here; the price stays pinned below */}
