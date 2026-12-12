@@ -379,3 +379,10 @@ found in the model), so a full structure never shows an empty place.
 The inverter suggested by itself is the one whose AC rating is nearest to the DC size (never one so small that
 DC/AC goes above `dcAcMax`), in the brand the customer chose. A package keeps its own inverter up to its own kWp.
 `settings.engine.inverterRule = "SMALLEST"` brings back the older rule (the smallest inverter allowed).
+
+### Library structures: what each holds, and their bands
+
+A Library structure used in quotations holds the smallest of: the modules read from its model, the number the admin
+set, and the number in its name ("6P Low Rise" → 6). The panel bands of the Library structures of one type are worked
+out when the catalogue loads: the smallest starts at 1 panel and each bigger one starts right after the one before.
+So 7 panels never uses a 6-panel structure, and no panel count falls between two structures.

@@ -55,16 +55,30 @@ export interface FullCatalog {
 async function withLibrary(designs: StructureDesign[]): Promise<StructureDesign[]> {
   const ids = [...new Set(designs.map((d) => d.libraryId).filter((x): x is string => !!x))];
   if (!ids.length) return designs;
-  const rows = await db.structureTemplate.findMany({ where: { id: { in: ids } }, select: { id: true, panelCount: true, active: true } });
+  const rows = await db.structureTemplate.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, panelCount: true, active: true } });
   const tpl = new Map(rows.map((t) => [t.id, t]));
   const libTypes = new Set(designs.filter((d) => d.libraryId && !d.kitKey).map((d) => d.optionKey));
-  return designs.filter((d) => d.libraryId || d.kitKey || !libTypes.has(d.optionKey)).map((d) => {
+  const out = designs.filter((d) => d.libraryId || d.kitKey || !libTypes.has(d.optionKey)).map((d) => {
     if (!d.libraryId) return d;
     const t = tpl.get(d.libraryId);
-    // the admin may set fewer panels than the model was read with (a spare module drawn beside the structure)
-    const max = Math.min(d.maxPanels, t?.panelCount ?? d.maxPanels);
-    return t?.active ? { ...d, maxPanels: max, minPanels: Math.min(d.minPanels, max) } : { ...d, unavailable: true };
+    if (!t?.active) return { ...d, unavailable: true };
+    // Panels the structure holds: never more than the model was read with, nor than the admin set, nor than its
+    // name says ("6P Low Rise" holds 6 even when a spare module drawn beside it was counted as a 7th).
+    const named = Number(/(\d+)\s*P\b/i.exec(t.name)?.[1]);
+    const max = Math.min(d.maxPanels, t.panelCount || d.maxPanels, named > 0 ? named : Infinity);
+    return { ...d, maxPanels: max, minPanels: Math.min(d.minPanels, max) };
   });
+  // The bands of the Library structures of one type follow from what each holds: the smallest starts at 1 panel and
+  // each bigger one starts right after the one before, so no panel count falls between two structures.
+  for (const type of libTypes) {
+    const list = out.filter((d) => d.libraryId && !d.kitKey && !d.unavailable && d.optionKey === type).sort((a, b) => a.maxPanels - b.maxPanels);
+    let from = 1, last = 0;
+    for (const d of list) {
+      if (d.maxPanels !== last) { from = last + 1; last = d.maxPanels; }
+      d.minPanels = from;
+    }
+  }
+  return out;
 }
 
 /** The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot). */
