@@ -119,6 +119,10 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const finance = useMemo<FinanceView>(() => financeFor(local, cat.settings, { panelIsDcr: !!findOption(cat, "panels", local.panelOptionKey)?.spec.dcr }), [local, cat]);
   // What is displayed: the local figure while typing; the server figure when it disagrees (authority).
   const shown = server && JSON.stringify(server.selection) === JSON.stringify(selection) ? server.result : local;
+  // The size shown: the package's kW (or the kWp when a package's kW was typed wrongly and is far off).
+  const shownKw = Math.abs(shown.kwTier - shown.dcKwp) <= Math.max(1, shown.dcKwp * 0.5) ? shown.kwTier : Math.round(shown.dcKwp * 10) / 10;
+  // the kW box follows the panels: after the customer changes the panel count it shows the size they are now on
+  useEffect(() => { if (!shown.panelCountAuto && !selection.packageKey) setCapText(String(shownKw)); }, [shownKw, shown.panelCountAuto, selection.packageKey]);
   const shownFinance = shown === server.result ? server.finance : finance;
 
   // ---- blink + toast when the engine changes something on its own (inverter, structure design, tier).
@@ -382,7 +386,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     <div className="flex flex-wrap items-center gap-2 px-4 py-3">
       <div className="min-w-0">
         <div className="text-[11px] font-semibold text-muted">{p.quote.code}{p.quote.validUntil && !p.quote.expired ? ` · ${t(lang, "price.validUntil", { date: new Date(p.quote.validUntil).toLocaleDateString(lang === "bn" ? "bn-IN" : "en-IN") })}` : ""}</div>
-        <h1 className="text-lg font-bold leading-tight text-ink">{t(lang, "pkg.your", { kw: N(shown.kwTier) })}</h1>
+        <h1 className="text-lg font-bold leading-tight text-ink">{t(lang, "pkg.your", { kw: N(shownKw) })}</h1>
         <div className="text-xs text-muted">{t(lang, "pkg.dc", { panels: N(shown.panelCount), kwp: N(num(shown.dcKwp)) })}{selection.packageKey ? ` · ${tx(lang, cat.packages.find((x) => x.key === selection.packageKey)?.name)}` : ""}</div>
       </div>
       {!readOnly && (

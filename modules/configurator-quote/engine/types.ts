@@ -344,6 +344,8 @@ export interface PriceResult {
   panelCountAuto: boolean;
   /** "PACKAGE" pricing: the panel counts this package allows with the chosen panel. */
   panelRange?: { min: number; max: number; nextKw?: number; prevKw?: number };
+  /** The fewest panels (of the chosen panel) the company builds: the size of its smallest package. */
+  panelFloor?: number;
   dcKwp: number;
   floors: number;
   extraFloors: number;

@@ -78,3 +78,29 @@ test("one standard kit: each panel more or less costs the kit panel's price + ca
   assert.equal(up.total, down.total);
   assert.equal(up.packageKey, kit.key);
 });
+
+test("a package whose own panel left the catalogue keeps its place on the price line", () => {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  c.packages = c.packages.filter((p) => p.type !== "CONFIGURABLE" || p.kwTier >= 2); // the smallest package is 2 kW
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  two.defaults = { ...two.defaults, panels: "gone-panel" };
+  two.kwTier = 22; // and its size was typed wrongly
+  const r = price(c, { requestedKw: 3, panelCount: two.baselinePanelCount, choices: {} });
+  assert.equal(r.basePrice, two.basePrice); // 4 × 550 Wp is the 2 kW package, at its own price
+});
+
+test("never fewer panels than the smallest package; asking for a package size gives the package's panels", () => {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  c.packages = c.packages.filter((p) => p.type !== "CONFIGURABLE" || p.kwTier >= 2);
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  const low = price(c, { requestedKw: 5, panelCount: 2, choices: {} });
+  assert.equal(low.panelCount, two.baselinePanelCount);
+  assert.equal(low.panelFloor, two.baselinePanelCount);
+  assert.ok(low.warnings.some((w) => w.code === "BELOW_MIN_SYSTEM"));
+  assert.equal(low.basePrice, two.basePrice);
+  const five = c.packages.find((p) => p.key === "std-5kw")!;
+  five.baselinePanelCount = 9; // 9 × 550 Wp = 4.95 kWp sold as "5 kW"
+  const r = price(c, { requestedKw: 5, choices: {} });
+  assert.equal(r.panelCount, 9);
+  assert.equal(r.basePrice, five.basePrice);
+});

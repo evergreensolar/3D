@@ -25,6 +25,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   const cat = data.catalog;
   const slot = cat.slots.find((s) => s.key === slotKey);
   const [how, setHow] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const opts = useMemo(() => cat.options.filter((o) => o.slotKey === slotKey).sort((a, b) => a.sort - b.sort), [cat, slotKey]);
   const line = result.lines.find((l) => l.slotKey === slotKey);
   const current = findOption(cat, slotKey, result.choices[slotKey]);
@@ -62,6 +63,15 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
 
   return (
     <div className="flex h-full flex-col">
+      {note && (
+        <div role="alertdialog" aria-modal="true" className="fixed inset-0 z-[80] flex items-center justify-center bg-ink/40 p-4" onClick={() => setNote(null)}>
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 text-center shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="text-3xl">⚠️</div>
+            <p className="mt-2 text-base font-semibold text-ink">{note}</p>
+            <button type="button" autoFocus className="btn btn-primary mt-4 w-full px-4 py-3 text-sm" onClick={() => setNote(null)}>{t(lang, "pkg.ok")}</button>
+          </div>
+        </div>
+      )}
       {!embedded && <div className="flex items-start gap-3 border-b border-slate-100 px-5 pb-3 pt-4">
         <div className="min-w-0 flex-1">
           <p className="eyebrow">{t(lang, line && line.amount !== 0 ? "comp.upgrade" : "comp.included")}</p>
@@ -90,7 +100,11 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
 
         {/* slot-specific controls */}
         {slot.kind === "PANEL" && !slotLocked && (
-          <Stepper label={t(lang, "comp.panels.count")} value={result.panelCount} min={result.panelRange?.min ?? cat.settings.minPanels} max={result.panelRange?.max ?? cat.settings.maxPanels}
+          <Stepper label={t(lang, "comp.panels.count")} value={result.panelCount} min={Math.max(result.panelRange?.min ?? cat.settings.minPanels, result.panelFloor ?? 1)} max={result.panelRange?.max ?? cat.settings.maxPanels}
+            onBelow={() => setNote(result.panelRange?.prevKw && result.panelCount > (result.panelFloor ?? 0)
+              ? t(lang, "warn.PACKAGE_PANEL_MIN", { kw: result.kwTier, min: result.panelRange.min, prev: result.panelRange.prevKw }, { bengaliDigits: bd })
+              : t(lang, "warn.BELOW_MIN_SYSTEM", { kw: cat.packages.length ? Math.round(((result.panelFloor ?? result.panelCount) * result.panelWp) / 100) / 10 : result.dcKwp, panels: result.panelFloor ?? result.panelCount }, { bengaliDigits: bd }))}
+            onAbove={result.panelRange?.nextKw ? () => setNote(t(lang, "warn.PACKAGE_PANEL_MAX", { kw: result.kwTier, max: result.panelRange!.max, next: result.panelRange!.nextKw! }, { bengaliDigits: bd })) : undefined}
             hint={`${result.dcKwp} kWp`} auto={result.panelCountAuto} autoLabel={t(lang, "comp.panels.auto")}
             onAuto={() => onChange({ ...selection, panelCount: null })} onChange={(n) => onChange({ ...selection, panelCount: n })} />
         )}
@@ -224,7 +238,9 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
   );
 }
 
-function Stepper({ label, value, min, max, onChange, hint, format, auto, autoLabel, onAuto }: {
+function Stepper({ label, value, min, max, onChange, hint, format, auto, autoLabel, onAuto, onBelow, onAbove }: {
+  /** When given, − at the minimum (or + at the maximum) stays pressable and calls this instead (to explain why). */
+  onBelow?: () => void; onAbove?: () => void;
   label: string; value: number; min: number; max: number; onChange: (n: number) => void; hint?: string; format?: (n: number) => string;
   auto?: boolean; autoLabel?: string; onAuto?: () => void;
 }) {
@@ -239,9 +255,9 @@ function Stepper({ label, value, min, max, onChange, hint, format, auto, autoLab
           </button>
         )}
       </div>
-      <button type="button" aria-label="−" disabled={value <= min} onClick={() => onChange(value - 1)} className="btn h-11 w-11 bg-slate-100 p-0 text-xl text-ink">−</button>
+      <button type="button" aria-label="−" disabled={value <= min && !onBelow} onClick={() => (value <= min ? onBelow?.() : onChange(value - 1))} className="btn h-11 w-11 bg-slate-100 p-0 text-xl text-ink">−</button>
       <span className="num w-16 text-center text-lg font-bold text-ink" aria-live="polite">{format ? format(value) : value}</span>
-      <button type="button" aria-label="+" disabled={value >= max} onClick={() => onChange(value + 1)} className="btn h-11 w-11 bg-slate-100 p-0 text-xl text-ink">+</button>
+      <button type="button" aria-label="+" disabled={value >= max && !onAbove} onClick={() => (value >= max ? onAbove?.() : onChange(value + 1))} className="btn h-11 w-11 bg-slate-100 p-0 text-xl text-ink">+</button>
     </div>
   );
 }

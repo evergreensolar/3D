@@ -386,3 +386,15 @@ A Library structure used in quotations holds the smallest of: the modules read f
 set, and the number in its name ("6P Low Rise" → 6). The panel bands of the Library structures of one type are worked
 out when the catalogue loads: the smallest starts at 1 panel and each bigger one starts right after the one before.
 So 7 panels never uses a 6-panel structure, and no panel count falls between two structures.
+
+### Sizes, the smallest system and the kW box
+
+- A package's place on the price line is its panels × the Wp of its own panel (`packageKwp`). When that panel is no
+  longer in the catalogue, the Wp of another package's panel stands in — so a 4-panel package still sits at 2.2 kWp
+  and 4 panels cost its package price.
+- Asking for exactly a package's kW gives the package's own panel count (set 9 panels on the 5 kW package to sell
+  9 × 550 Wp as 5 kW).
+- The smallest system is the smallest package: the panel count never goes below it (`panelFloor`). Pressing − there
+  opens a message ("We do not build systems smaller than …"). In package rules, − / + at the package's limits open
+  the "choose the N kW package" message.
+- After the customer changes the panel count, the kW box and the title show the size they are now on.

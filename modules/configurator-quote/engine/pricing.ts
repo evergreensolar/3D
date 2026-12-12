@@ -79,6 +79,16 @@ export function tierFor(cat: Catalog, kwp: number): CatalogPackage {
  * panel → its price); between two packages the price runs in a straight line, and past the ends it carries on
  * at the slope of the nearest stretch. So a system of a given kWp has one price, however it was reached.
  */
+/** Size of a configurable package in kWp: its panels × the Wp of its own panel. When that panel is no longer in the
+ *  catalogue (hidden, renamed), the Wp of another package's panel stands in, so the package keeps its place. */
+export function packageKwp(cat: Catalog, p: CatalogPackage): number {
+  const pk = panelSlot(cat)?.key ?? "panels";
+  const own = (x: CatalogPackage) => wpOf(cat.options.find((o) => o.key === x.defaults[pk] && o.slotKey === pk));
+  let w = own(p);
+  if (!(w > 0)) for (const x of cat.packages) { if (x.type === "CONFIGURABLE" && own(x) > 0) { w = own(x); break; } }
+  return w > 0 && p.baselinePanelCount > 0 ? (p.baselinePanelCount * w) / 1000 : p.kwTier;
+}
+
 export function sizeCurve(cat: Catalog) {
   const pts: { kwp: number; price: number; pkg: CatalogPackage }[] = [];
   const pk = panelSlot(cat)?.key ?? "panels";
@@ -89,7 +99,7 @@ export function sizeCurve(cat: Catalog) {
     const po = cat.options.find((o) => o.key === p.defaults[pk] && o.slotKey === pk);
     const w = wpOf(po);
     if (anchor) { anchorWp = w; perPanel = Number(po?.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")?.rate ?? 0) + p.extraPanelRate; }
-    const kwp = w > 0 && p.baselinePanelCount > 0 ? (p.baselinePanelCount * w) / 1000 : p.kwTier;
+    const kwp = packageKwp(cat, p);
     if (kwp > 0 && !pts.some((x) => Math.abs(x.kwp - kwp) < 0.01)) pts.push({ kwp, price: p.basePrice, pkg: p });
   }
   pts.sort((a, b) => a.kwp - b.kwp);
@@ -170,12 +180,28 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
   const countLocked = !!kit && locked.has(pSlot.key);
   let panelCountAuto = countLocked || sel.panelCount == null;
+  // asked for exactly a package's size with that package's own panel: the package's own panel count
+  const asked = kit ? undefined : cat.packages.find((x) => x.type === "CONFIGURABLE" && Math.abs(x.kwTier - requestedKw) < 0.005);
+  const askedOwn = asked && asked.baselinePanelCount > 0 && Math.abs(packageKwp(cat, asked) * 1000 - asked.baselinePanelCount * wp) < 0.5 ? asked.baselinePanelCount : null;
   let panelCount = countLocked ? kit!.baselinePanelCount
-    : sel.panelCount != null ? Math.round(sel.panelCount) : Math.ceil((requestedKw * 1000) / wp - EPS);
+    : sel.panelCount != null ? Math.round(sel.panelCount) : askedOwn ?? Math.ceil((requestedKw * 1000) / wp - EPS);
   if (panelCount < s.minPanels || panelCount > s.maxPanels) {
     if (sel.panelCount != null && !countLocked) warnings.push({ code: "PANELS_OUT_OF_RANGE", severity: "warn", vars: { min: s.minPanels, max: s.maxPanels } });
     panelCount = clamp(panelCount, s.minPanels, s.maxPanels);
     panelCountAuto = panelCountAuto && sel.panelCount == null;
+  }
+  // The smallest system the company builds is its smallest package: never fewer panels than make that size.
+  let panelFloor: number | undefined;
+  if (!kit) {
+    const sizes = cat.packages.filter((x) => x.type === "CONFIGURABLE").map((x) => packageKwp(cat, x)).filter((x) => x > 0);
+    if (sizes.length) {
+      const minKwp = Math.min(...sizes);
+      panelFloor = Math.max(1, Math.ceil((minKwp * 1000) / wp - 0.35));
+      if (panelCount < panelFloor) {
+        if (sel.panelCount != null) warnings.push({ code: "BELOW_MIN_SYSTEM", slotKey: pSlot.key, severity: "warn", vars: { kw: r2(minKwp), panels: panelFloor } });
+        panelCount = panelFloor;
+      }
+    }
   }
   // "PACKAGE" pricing: the size picks one package; panels stay within what that package allows.
   const mode = s.sizePricing ?? "WP";
@@ -190,10 +216,10 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     const max = Math.max(auto, Math.floor(((prelim.baselinePanelCount + Math.max(0, lim.more)) * baseWp) / wp + EPS));
     const tiers = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
     const at = tiers.findIndex((p) => p.key === prelim.key);
-    panelRange = { min, max, nextKw: tiers[at + 1]?.kwTier, prevKw: tiers[at - 1]?.kwTier };
+    panelRange = { min: Math.max(min, Math.min(panelFloor ?? 1, max)), max, nextKw: tiers[at + 1]?.kwTier, prevKw: tiers[at - 1]?.kwTier };
     if (sel.panelCount == null) panelCount = auto;
     if (panelCount > max) { warnings.push({ code: "PACKAGE_PANEL_MAX", slotKey: pSlot.key, severity: "warn", vars: { max, kw: prelim.kwTier, next: panelRange.nextKw ?? prelim.kwTier } }); panelCount = max; }
-    if (panelCount < min) { warnings.push({ code: "PACKAGE_PANEL_MIN", slotKey: pSlot.key, severity: "warn", vars: { min, kw: prelim.kwTier, prev: panelRange.prevKw ?? prelim.kwTier } }); panelCount = min; }
+    if (panelCount < panelRange.min) { warnings.push({ code: "PACKAGE_PANEL_MIN", slotKey: pSlot.key, severity: "warn", vars: { min: panelRange.min, kw: prelim.kwTier, prev: panelRange.prevKw ?? prelim.kwTier } }); panelCount = panelRange.min; }
     // cable and installation follow the size: whole package-panels more or less than the package
     extraEq = Math.round((panelCount * wp - prelim.baselinePanelCount * baseWp) / baseWp);
   }
@@ -365,7 +391,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
   return {
     packageKey: pkg.key, packageType: pkg.type, kwTier: pkg.kwTier, requestedKw,
-    panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, ...(panelRange ? { panelRange } : {}), dcKwp, floors, extraFloors, cableM,
+    panelOptionKey: panelKey, panelWp: wp, panelCount, panelCountAuto, ...(panelRange ? { panelRange } : {}), ...(panelFloor ? { panelFloor } : {}), dcKwp, floors, extraFloors, cableM,
     roofType: sel.roofType ?? null, choices, inverter, basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
     optionStatus, warnings, structure, la, offers: offerStatus(s.offers ?? DEFAULT_OFFERS, total, choices), valid: !warnings.some((w) => w.severity === "error"),
