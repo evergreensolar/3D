@@ -265,8 +265,10 @@ falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compre
   Claude-User, PerplexityBot, Google-Extended, CCBot, Bytespider, meta-externalagent …) and `robots.txt` disallows
   them everywhere. Script clients (curl, python-requests …) and empty user agents are refused on the customer pages
   and APIs. WhatsApp / Facebook / Telegram link previews and browsers are not affected.
-- Customer pages and their APIs: `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` (cannot be put inside
-  another site) and `X-Robots-Tag: noindex, …, noai, noimageai`.
+- Customer pages (`/q/*`, `/quote`) may be shown inside a frame only by the portal itself and the main website
+  (`https://evergreensolar.co.in`, `https://www.evergreensolar.co.in`; `EMBED_ORIGINS` at build time changes the
+  list) — see [EMBED-WORDPRESS.md](EMBED-WORDPRESS.md) for the WordPress page. Customer APIs: `frame-ancestors 'none'`.
+  All of them: `X-Robots-Tag: noindex, …, noai, noimageai`.
 - Structure 3D models (`/api/cq/structure-model`) only for a signed-in team member or a browser with a verified
   quotation session (`hasAnyQuoteSession`); not cached by shared caches.
 - A faint "© Evergreen Solar · quotation code" mark on the 3D view and a © / confidentiality line under the questions.

@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+// Sites that may show the customer's quotation pages inside a frame (the "get a quote" page on the main website).
+// Only https origins; override at build time with EMBED_ORIGINS="https://a.example https://b.example".
+const EMBED_ORIGINS = (process.env.EMBED_ORIGINS ?? "https://evergreensolar.co.in https://www.evergreensolar.co.in")
+  .split(/[\s,]+/).filter((o) => /^https:\/\/[a-z0-9.-]+$/i.test(o));
+
 const nextConfig: NextConfig = {
   devIndicators: false,
   // Server-only packages that must not be bundled by webpack.
@@ -23,15 +28,23 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(self \"https://meet.jit.si\" \"https://8x8.vc\"), microphone=(self \"https://meet.jit.si\" \"https://8x8.vc\"), display-capture=(self \"https://meet.jit.si\" \"https://8x8.vc\"), geolocation=()" },
         ],
       },
-      // Customer quotation pages: not inside other sites' frames, not indexed, not used for AI training.
-      ...["/q/:path*", "/quote", "/api/q/:path*"].map((source) => ({
+      // Customer quotation pages: inside a frame only on our own main website (the quotation page embedded there),
+      // nowhere else; not indexed, not used for AI training.
+      ...["/q/:path*", "/quote"].map((source) => ({
         source,
         headers: [
-          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
-          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: `frame-ancestors 'self' ${EMBED_ORIGINS.join(" ")}` },
           { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai" },
         ],
       })),
+      {
+        source: "/api/q/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai" },
+        ],
+      },
     ];
   },
 };

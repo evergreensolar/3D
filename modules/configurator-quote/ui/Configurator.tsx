@@ -106,6 +106,10 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const [priceMove, setPriceMove] = useState<number | null>(null);
   const [offerPop, setOfferPop] = useState<{ keys: string[]; celebrate: boolean } | null>(null);
   const readOnly = p.quote.locked || (p.quote.expired && mode === "customer");
+  // shown inside the main website's page (iframe): the PDF opens in a new tab instead of replacing the frame
+  const [embedded, setEmbedded] = useState(false);
+  useEffect(() => { try { setEmbedded(window.self !== window.top); } catch { setEmbedded(true); } }, []);
+  const pdfTarget = embedded ? { target: "_blank", rel: "noopener" } : {};
 
   useEffect(() => {
     try { const s = localStorage.getItem("cq-lang"); if (s === "en" || s === "bn") setLang(s); } catch {}
@@ -394,7 +398,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           <h1 className="mt-4 text-2xl font-bold text-ink">{t(lang, mode === "customer" ? "review.sent" : "review.approved")}</h1>
           <p className="num mt-2 text-3xl font-bold text-ink">{fmt(showTotal)}</p>
           {mode === "customer" && <p className="mt-3 text-sm text-muted">{t(lang, "review.sentSub")}</p>}
-          <a href={p.api.pdf} className="btn btn-primary mt-6">{t(lang, mode === "customer" ? "review.pdfPre" : "review.pdf")}</a>
+          <a href={p.api.pdf} {...pdfTarget} className="btn btn-primary mt-6">{t(lang, mode === "customer" ? "review.pdfPre" : "review.pdf")}</a>
         </div>
       </Shell>
     );
@@ -506,7 +510,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           {shownFinance.subsidy > 0 && <div className="text-xs text-money-600">{t(lang, "price.subsidy")} −{fmt(shownFinance.subsidy)} → <b>{t(lang, "price.net")} {fmt(shownFinance.net)}</b></div>}
         </div>
         {!readOnly && <button type="button" onClick={() => setStep("review")} disabled={pending > 0} title={pending > 0 ? t(lang, "rq.pending", { n: pending }) : undefined} className="btn btn-primary h-12 px-5 disabled:opacity-50">{t(lang, mode === "sales" ? "review.ctaSales" : "review.cta")} →</button>}
-        {readOnly && <a href={p.api.pdf} className="btn btn-primary h-12 px-5">{t(lang, "review.pdf")}</a>}
+        {readOnly && <a href={p.api.pdf} {...pdfTarget} className="btn btn-primary h-12 px-5">{t(lang, "review.pdf")}</a>}
       </div>
       {p.quote.locked && <p className="mt-1 text-xs text-muted">🔒 {t(lang, "review.locked")}</p>}
       {!readOnly && pending > 0 && <p className="mt-1 text-xs font-semibold text-alert-600">{t(lang, "rq.pending", { n: pending }, { bengaliDigits: bd })}</p>}
