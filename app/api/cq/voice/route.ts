@@ -1,4 +1,4 @@
-// Voice guide changes by admins: their own recording of a clip (mp3) and the caption text, per language.
+// Voice guide changes by admins: their own recording of a clip (wav or mp3) and the caption text, per language.
 // GET serves an uploaded recording (public: a clip only, no quote data). POST (mp3 body) / PUT (captions as JSON) /
 // DELETE are for price editors, same origin. The built-in clips are static files in public/cq-voice.
 import type { Prisma } from "@prisma/client";
@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 
 const voiceKey = z.string().max(60).refine((k) => Object.prototype.hasOwnProperty.call(VOICE_SCRIPTS, k), "Unknown clip");
 const q = z.object({ key: voiceKey, lang: z.enum(["en", "bn"]) });
-const MAX = 3 * 1024 * 1024;
+const MAX = 12 * 1024 * 1024;
 
 async function entry(key: string) {
   return db.configuratorRule.findUnique({ where: { type_key: { type: "VOICE", key } } });
@@ -30,6 +30,7 @@ const params = (req: Request) => Object.fromEntries(new URL(req.url).searchParam
 function audioType(b: Buffer): { type: string; ext: string } | null {
   if (b.length < 12) return null;
   if ((b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return { type: "audio/mpeg", ext: "mp3" };
+  if (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WAVE") return { type: "audio/wav", ext: "wav" };
   if (b.readUInt32BE(0) === 0x1a45dfa3) return { type: "audio/webm", ext: "webm" };
   if (b.toString("latin1", 0, 4) === "OggS") return { type: "audio/ogg", ext: "ogg" };
   if (b.toString("latin1", 4, 8) === "ftyp") return { type: "audio/mp4", ext: "m4a" };
@@ -50,8 +51,8 @@ export async function GET(req: Request) {
 async function editor(req: Request) {
   const u = await requireModuleUser(req);
   if (u instanceof Response) return u;
-  const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin) return fail(403, "Cross-site request refused");
+  // requireModuleUser has already refused cross-site requests (it compares the Origin with the forwarded host,
+  // which is what the browser sees behind the hosting proxy).
   if (!canEditPrices(await getSettings(), u.role)) return fail(403, "Only price editors can change the voice guide");
   return u;
 }
@@ -62,11 +63,11 @@ export async function POST(req: Request) {
   if (u instanceof Response) return u;
   const p = q.safeParse(params(req));
   if (!p.success) return fail(400, "Unknown clip");
-  if (Number(req.headers.get("content-length") ?? 0) > MAX) return fail(413, "File too large (max 3 MB)");
+  if (Number(req.headers.get("content-length") ?? 0) > MAX) return fail(413, "File too large (max 12 MB)");
   try {
     const body = Buffer.from(await req.arrayBuffer());
     const kind = body.length <= MAX ? audioType(body) : null;
-    if (!kind) return fail(400, "Upload an audio file (.mp3, or a recording made here)");
+    if (!kind) return fail(400, "Upload an audio file (.wav or .mp3, or a recording made here)");
     const at = new Date().toISOString();
     const key = `configurator/voice/${p.data.lang}/${p.data.key}-${Date.now()}.${kind.ext}`;
     await storage().put(key, body, { contentType: kind.type, downloadName: `${p.data.key}.${kind.ext}` });

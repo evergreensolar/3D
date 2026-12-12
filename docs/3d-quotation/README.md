@@ -321,4 +321,4 @@ Earthing has three answers: **aluminium 10 sq mm earthing cable** (included), **
 
 ## Voice recordings
 
-The spoken lines are text first (`voice/scripts.ts`, Bengali and English; the full list is in `voice-lines.csv`). Recordings are uploaded per line and language in Prices & rules → More settings → Voice guide, where the caption text can be changed too. A line without a recording is read by the device's own voice. Clips are no longer generated in this project.
+The spoken lines are text first (`voice/scripts.ts`, Bengali and English; the full list is in `voice-lines.csv`). Recordings (.wav or .mp3; a large .wav is made lighter in the browser before upload) are uploaded per line and language in Prices & rules → More settings → Voice guide, where the caption text can be changed too. A line without a recording is read by the device's own voice. Clips are no longer generated in this project.

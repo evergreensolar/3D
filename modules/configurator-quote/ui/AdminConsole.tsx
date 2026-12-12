@@ -545,7 +545,7 @@ function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | n
   );
 }
 
-/** Voice guide: every clip with its words; play it, upload your own recording (.mp3) per language, or change the
+/** Voice guide: every clip with its words; play it, upload your own recording (.wav or .mp3) per language, or change the
  *  caption. Built-in clips: SYSPIN voices (IISc / ARTPARK), CC BY 4.0. */
 function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null) => void }) {
   const [ov, setOv] = useState<Record<string, VoiceOverride>>({});
@@ -579,9 +579,34 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
       };
       r.start();
       setRec({ key, r });
-    } catch { onMsg({ ok: false, text: "Microphone not available — allow the microphone for this site, or upload an .mp3" }); }
+    } catch { onMsg({ ok: false, text: "Microphone not available — allow the microphone for this site, or upload a .wav / .mp3" }); }
   };
-  const up = async (key: string, f: Blob) => {
+  /** A big .wav (studio export: stereo, 44.1/48 kHz) is made lighter in the browser — mono, 22.05 kHz, 16-bit —
+   *  so customers on mobile data do not wait for it. Speech sounds the same. Anything else goes up as it is. */
+  const lighter = async (f: Blob): Promise<Blob> => {
+    if (!/wav/i.test(f.type) && !/\.wav$/i.test((f as File).name ?? "")) return f;
+    if (f.size < 700_000) return f;
+    try {
+      const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AC();
+      const src = await ctx.decodeAudioData(await f.arrayBuffer());
+      void ctx.close();
+      const rate = 22050;
+      const off = new OfflineAudioContext(1, Math.ceil(src.duration * rate), rate);
+      const node = off.createBufferSource(); node.buffer = src; node.connect(off.destination); node.start();
+      const pcm = (await off.startRendering()).getChannelData(0);
+      const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+      const str = (o: number, s: string) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+      str(0, "RIFF"); out.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt "); out.setUint32(16, 16, true);
+      out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true);
+      out.setUint16(32, 2, true); out.setUint16(34, 16, true); str(36, "data"); out.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+      const w = new Blob([out.buffer], { type: "audio/wav" });
+      return w.size < f.size ? w : f;
+    } catch { return f; }
+  };
+  const up = async (key: string, file: Blob) => {
+    const f = await lighter(file);
     const r = await fetch(`/api/cq/voice?key=${encodeURIComponent(key)}&lang=${lang}`, { method: "POST", body: f });
     const j = await r.json().catch(() => ({}));
     onMsg(r.ok ? { ok: true, text: `Your recording is used for “${key}” (${lang})` } : { ok: false, text: j.error ?? "Upload failed" });
@@ -604,7 +629,7 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
       <div className="rounded-xl bg-slate-50 p-3 text-sm text-muted">
         The customer hears these when a question opens (<b>q.*</b>), when they pick an option (<b>o.*</b>) and on the review page
         (<b>u.*</b> = upgrade reminders). For the most natural voice, record your own: press 🎙 Record, read the words below calmly, then Stop & save
-        (or upload an .mp3, e.g. from a phone).
+        (or upload a .wav or .mp3 file).
         Changing a caption changes only the text shown — upload a new recording for the voice to match.
         Built-in voices: SYSPIN (IISc / ARTPARK), licence CC BY 4.0.
       </div>
@@ -626,7 +651,7 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
                   <button type="button" onClick={() => hear(k)} className="btn bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">▶ Play</button>
                   <button type="button" onClick={() => void record(k)} disabled={!!rec && rec.key !== k}
                     className={`btn px-2.5 py-1 text-xs ring-1 ${rec?.key === k ? "bg-alert-600 text-white ring-alert-600" : "bg-white ring-slate-200"}`}>{rec?.key === k ? "■ Stop & save" : "🎙 Record"}</button>
-                  <label className="btn cursor-pointer bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">Upload .mp3<input type="file" accept=".mp3,audio/mpeg" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(k, f); e.target.value = ""; }} /></label>
+                  <label className="btn cursor-pointer bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">Upload .wav / .mp3<input type="file" accept=".wav,.mp3,audio/wav,audio/x-wav,audio/mpeg" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void up(k, f); e.target.value = ""; }} /></label>
                   {own && <button type="button" onClick={() => void del(k)} className="text-xs text-alert-600 underline">Remove recording</button>}
                 </span>
               </div>

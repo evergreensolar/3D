@@ -36,8 +36,7 @@ export async function GET(req: Request) {
 async function editor(req: Request) {
   const u = await requireModuleUser(req);
   if (u instanceof Response) return u;
-  const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin) return fail(403, "Cross-site request refused");
+  // cross-site requests are already refused by requireModuleUser (Origin against the forwarded host)
   if (!canEditPrices(await getSettings(), u.role)) return fail(403, "Only price editors can change scene models");
   return u;
 }
