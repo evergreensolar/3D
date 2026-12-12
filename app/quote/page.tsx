@@ -11,5 +11,5 @@ export default async function SelfQuotePage() {
   if (!full.settings.selfServeEnabled) {
     return <main className="mx-auto max-w-sm px-6 py-20 text-center text-muted">Please contact our sales team for a quotation.</main>;
   }
-  return <SelfStart lang={full.settings.defaultLanguage} minKw={Math.max(1, full.catalog.settings.minKw)} maxKw={Math.min(100, full.catalog.settings.maxKw)} />;
+  return <SelfStart lang={full.settings.defaultLanguage} />;
 }

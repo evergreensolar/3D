@@ -342,6 +342,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
           <p className="eyebrow mt-6">{p.quote.customerName ? t(lang, "cap.hello", { name: p.quote.customerName.split(" ")[0] }) : p.quote.code}</p>
           <h1 className="mt-1 text-3xl font-bold leading-tight text-ink">{t(lang, "cap.title")}</h1>
           <p className="mt-2 text-sm text-muted">{t(lang, "cap.help")}</p>
+          <p className="mt-1 text-xs text-muted">{t(lang, "self.kwHelp")}</p>
           {quickKw.length > 1 && (
             <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label={t(lang, "cap.quick")}>
               {quickKw.map((k, i) => (

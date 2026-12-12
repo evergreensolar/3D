@@ -274,6 +274,8 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
 
 - Welcome, OTP and self-start pages open with the rooftop illustration (`ui/HeroArt.tsx`, plain SVG — nothing to
   download) and one-tap kW sizes taken from the configurable packages.
+- The size is asked once: the self-start page (`/quote`) asks only name and mobile; the kW (with the "₹1,000 bill ≈
+  1 kW" hint, sizes and the guided questions) is asked on the quote after the OTP.
 - The 3D scene draws its own sky, clouds, lawn, road, trees, windows, door and roof textures in code
   (`scene/HouseScene.tsx`); no image or HDR files are fetched. Weak phones still drop to a lower pixel ratio without
   shadows. For demos and screenshots, `localStorage.setItem("cq-3d", "hq")` keeps full quality whatever the frame rate.

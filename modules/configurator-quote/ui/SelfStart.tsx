@@ -1,16 +1,15 @@
 "use client";
-// The customer's own start: name, mobile, rough size → their quotation link (OTP on the next page).
+// The customer's own start: name and mobile → their quotation link (OTP next; the size is asked once, on the quote).
 import { useState } from "react";
 import { t, type Lang } from "../i18n";
 import { Brand, HeroCard } from "./HeroArt";
 
 export const SELF_MOBILE_KEY = "evg_self_mobile";
 
-export function SelfStart({ lang: initial, minKw, maxKw }: { lang: Lang; minKw: number; maxKw: number }) {
+export function SelfStart({ lang: initial }: { lang: Lang }) {
   const [lang, setLang] = useState<Lang>(initial);
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
-  const [kw, setKw] = useState("3");
   const [hp, setHp] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -19,7 +18,7 @@ export function SelfStart({ lang: initial, minKw, maxKw }: { lang: Lang; minKw: 
     try {
       const res = await fetch("/api/cq/self-quote", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ customerName: name, customerMobile: mobile, requestedKw: Number(kw) || undefined, language: lang, website: hp || undefined }),
+        body: JSON.stringify({ customerName: name, customerMobile: mobile, language: lang, website: hp || undefined }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok || typeof j.path !== "string" || !j.path.startsWith("/q/")) { setErr(j.error ?? t(lang, "err.generic")); return; }
@@ -42,9 +41,6 @@ export function SelfStart({ lang: initial, minKw, maxKw }: { lang: Lang; minKw: 
         <input id="sn" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} className="mt-1 h-12 w-full rounded-2xl bg-white px-4 text-lg ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />
         <label className="mt-4 block text-sm font-semibold text-ink" htmlFor="sm">{t(lang, "self.mobile")}</label>
         <input id="sm" inputMode="tel" autoComplete="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} maxLength={20} placeholder="98XXXXXXXX" className="mt-1 h-12 w-full rounded-2xl bg-white px-4 text-lg font-semibold ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />
-        <label className="mt-4 block text-sm font-semibold text-ink" htmlFor="sk">{t(lang, "self.kw")}</label>
-        <input id="sk" type="number" inputMode="decimal" min={minKw} max={maxKw} step={0.5} value={kw} onChange={(e) => setKw(e.target.value)} className="mt-1 h-12 w-full rounded-2xl bg-white px-4 text-lg ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />
-        <p className="mt-1 text-xs text-muted">{t(lang, "self.kwHelp")}</p>
         <input aria-hidden tabIndex={-1} autoComplete="off" value={hp} onChange={(e) => setHp(e.target.value)} className="absolute -left-[9999px] h-0 w-0 opacity-0" name="website" />
         {err && <p className="mt-3 text-sm font-semibold text-alert-600" role="alert">{err}</p>}
         <button type="submit" disabled={!ok || busy} className="btn btn-primary mt-6 h-12 w-full disabled:opacity-50">{t(lang, "self.go")} →</button>
