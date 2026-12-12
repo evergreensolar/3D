@@ -29,6 +29,7 @@ test("one panel more or fewer: the panel's price and the cable + installation am
   // the 2 kW package allows no extra panel here, so one panel fewer stays in the 3 kW package
   const two = c.packages.find((p) => p.key === "std-2kw")!;
   c.settings.panelLimits = { ...c.settings.panelLimits, [two.key]: { less: 1, more: 0 } };
+  c.settings.panelCredit = true; // money off for fewer panels only when switched on
   const up = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount + 1, choices: {} });
   const down = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount - 1, choices: {} });
   assert.equal(up.packageKey, pkg.key);
@@ -185,4 +186,25 @@ test("the smallest system allows the count nearest its watt-peak with another pa
   const three = price(c, { requestedKw: smallest.kwTier, panelCount: 3, choices: { panels: other.key } });
   assert.equal(three.panelCount, 4);
   assert.ok(three.warnings.some((w) => w.code === "BELOW_MIN_SYSTEM"));
+});
+
+test("the package price is the least a package costs: a cheaper or smaller panel or fewer panels take nothing off", () => {
+  const { c, pkg } = setup();
+  const own = c.options.find((o) => o.slotKey === "panels" && o.key === pkg.defaults.panels)!;
+  const ownRate = Number(own.terms.find((t) => t.type === "DELTA_VS_BASELINE_SKU")!.rate);
+  const cheap = c.options.find((o) => o.slotKey === "panels" && o.key !== own.key)!;
+  cheap.spec.wp = Number(own.spec.wp);
+  cheap.terms = [{ type: "DELTA_VS_BASELINE_SKU", rate: ownRate - 3000 }];
+  const dear = c.options.find((o) => o.slotKey === "panels" && o.key !== own.key && o.key !== cheap.key)!;
+  dear.spec.wp = Number(own.spec.wp);
+  dear.terms = [{ type: "DELTA_VS_BASELINE_SKU", rate: ownRate + 1000 }];
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  c.settings.panelLimits = { ...c.settings.panelLimits, [two.key]: { less: 1, more: 0 } };
+  assert.equal(price(c, { requestedKw: 3, choices: { panels: cheap.key } }).total, pkg.basePrice);
+  assert.equal(price(c, { requestedKw: 3, choices: { panels: dear.key } }).total, pkg.basePrice + 1000 * pkg.baselinePanelCount);
+  const fewer = price(c, { requestedKw: 3, panelCount: pkg.baselinePanelCount - 1, choices: {} });
+  assert.equal(fewer.packageKey, pkg.key);
+  assert.equal(fewer.total, pkg.basePrice);
+  c.settings.panelCredit = true;
+  assert.equal(price(c, { requestedKw: 3, choices: { panels: cheap.key } }).total, pkg.basePrice - 3000 * pkg.baselinePanelCount);
 });

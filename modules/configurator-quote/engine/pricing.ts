@@ -348,6 +348,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   const basePanels = curve ? panelCount : pkg.baselinePanelCount;
   const actQty = { panels: panelCount, dcKwp, extraFloors, cableM };
   const lines: PriceLine[] = [];
+  const noCredit = !kit && mode === "PACKAGE" && s.panelCredit !== true;
   let structure: StructurePick | null = null;
   for (const slot of slots) {
     const key = choices[slot.key];
@@ -404,6 +405,15 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
       a = { amount: direct, parts: [{ side: "selected", type: "FIXED", qty: 1, unit: "unit", rate: direct, amount: roundRupee(direct), label: selected!.name }] };
       b = { amount: 0, parts: [] };
     }
+    // Package pricing: the package price is the least the package costs. What follows from the size alone never takes
+    // money off it: a cheaper or smaller panel, anything the system picks itself (the inverter, a structure for the
+    // roof) and the package's own item in a smaller size (e.g. a smaller structure band). A dearer choice adds its difference; amounts the admin typed in for
+    // a customer's own choice (e.g. an inverter they pick) stay as typed.
+    const sizeDriven = isPanel || (slot.kind === "INVERTER" ? !!inverter?.auto : !sel.choices[slot.key]) || (!!selected && selected.key === baseline?.key);
+    if (sizeDriven && noCredit && a.amount < b.amount) {
+      a = { amount: 0, parts: [{ side: "selected", type: "FIXED", qty: 1, unit: "unit", rate: 0, amount: 0, label: { en: "Included in the package price", bn: "প্যাকেজের দামের মধ্যেই" } }] };
+      b = { amount: 0, parts: [] };
+    }
     lines.push({
       slotKey: slot.key, optionKey: key, baselineOptionKey: baseline?.key ?? null,
       amount: roundRupee(a.amount - b.amount), parts: [...a.parts, ...b.parts], locked: locked.has(slot.key),
@@ -427,7 +437,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
   // ---- 6. extra panels, discount, totals
   const extraCount = countLocked || curve ? 0 : mode === "PACKAGE" ? extraEq : panelCount - pkg.baselinePanelCount;
-  const extraPanels = { count: extraCount, rate: curve ? 0 : pkg.extraPanelRate, amount: curve ? 0 : roundRupee(extraCount * pkg.extraPanelRate) };
+  const extraPanels = { count: extraCount, rate: curve ? 0 : pkg.extraPanelRate, amount: curve ? 0 : roundRupee((noCredit ? Math.max(0, extraCount) : extraCount) * pkg.extraPanelRate) };
   const subtotal = basePrice + lines.reduce((n, l) => n + l.amount, 0) + extraPanels.amount;
   let discount: PriceResult["discount"] = null;
   if (opt.discount && opt.discount.amount > 0) {

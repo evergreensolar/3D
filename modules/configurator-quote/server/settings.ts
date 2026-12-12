@@ -69,6 +69,7 @@ export const engineSettingsSchema = z.object({
   sizingStepKw: z.coerce.number().min(0.1).max(5),
   sizePricing: z.enum(["WP", "PANEL", "PACKAGE"]).optional(),
   inverterRule: z.enum(["NEAREST", "SMALLEST"]).optional(),
+  panelCredit: z.boolean().optional(),
   floorExtra: z.record(z.string().regex(/^[A-Za-z0-9_.\-]{1,64}$/), z.record(z.string().regex(/^\d{1,2}$/), z.coerce.number().int().min(0).max(10_000_000))).optional(),
   panelLimits: z.record(z.string().regex(/^[A-Za-z0-9_.\-]{1,64}$/), z.object({ less: z.coerce.number().int().min(0).max(20), more: z.coerce.number().int().min(0).max(20) })).optional(),
   sizeAnchor: z.string().regex(/^[A-Za-z0-9_.\-]{1,64}$/).optional(),

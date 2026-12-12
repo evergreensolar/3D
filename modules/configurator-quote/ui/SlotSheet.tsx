@@ -43,21 +43,24 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
     && (slot?.kind !== "PANEL" || panelBrands.length < 2 || (o.brandKey ?? "") === shownBrand)), // eslint-disable-line react-hooks/exhaustive-deps
   [opts, statuses, slot?.kind, slotLocked, current, panelBrands, shownBrand]);
 
+  // After the customer set the panel count by hand the quote may have moved to another package: a new panel (or
+  // "auto") then counts for the size they are on now, not the size first typed, so the price stays on that package.
+  const keepSize = (): Partial<Selection> => (!result.panelCountAuto && !selection.packageKey ? { requestedKw: result.kwTier } : {});
   // Price difference of each shown option against the current total (runs the same pure engine).
   const deltas = useMemo(() => {
     const out: Record<string, number> = {};
     for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
-      const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null } : {}) };
+      const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null, ...keepSize() } : {}) };
       try { out[o.key] = price(cat, s).total - result.total; } catch { /* option not priceable */ }
     }
     return out;
-  }, [visible, selection, result.total, cat, slotKey, slot?.kind, statuses]);
+  }, [visible, selection, result.total, result.kwTier, result.panelCountAuto, cat, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
     if (slotLocked || statuses[o.key] === "INCOMPATIBLE") return;
-    onChange({ ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null } : {}) });
+    onChange({ ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null, ...keepSize() } : {}) });
   };
   const brand = (k?: string | null) => data.brands.find((b) => b.key === k);
 
@@ -105,7 +108,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
             onBelow={() => setNote(t(lang, "warn.BELOW_MIN_SYSTEM", { kw: cat.packages.length ? Math.round(((result.panelFloor ?? result.panelCount) * result.panelWp) / 100) / 10 : result.dcKwp, panels: result.panelFloor ?? result.panelCount }, { bengaliDigits: bd }))}
 
             hint={`${result.dcKwp} kWp`} auto={result.panelCountAuto} autoLabel={t(lang, "comp.panels.auto")}
-            onAuto={() => onChange({ ...selection, panelCount: null })} onChange={(n) => onChange({ ...selection, panelCount: n })} />
+            onAuto={() => onChange({ ...selection, panelCount: null, ...keepSize() })} onChange={(n) => onChange({ ...selection, panelCount: n })} />
         )}
 
         {slot.key === "building" && !locked && !embedded && (

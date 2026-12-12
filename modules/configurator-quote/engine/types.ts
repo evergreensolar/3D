@@ -175,6 +175,11 @@ export interface EngineSettings {
   dcAcMax: number;
   /** Automatic inverter: "NEAREST" (default) = AC rating closest to the DC kWp; "SMALLEST" = the smallest one allowed. */
   inverterRule?: "NEAREST" | "SMALLEST";
+  /**
+   * Package pricing: whether a cheaper or smaller panel, or fewer panels, may take money off the package price.
+   * Default (unset/false): never — the package price is the least the package costs; a dearer panel or more panels add.
+   */
+  panelCredit?: boolean;
   /** Above this DC kWp a three-phase inverter is required. */
   threePhaseAboveKw: number;
   /** A customer on three-phase supply gets a three-phase inverter even below the threshold. */

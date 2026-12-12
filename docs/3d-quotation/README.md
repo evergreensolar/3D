@@ -357,6 +357,12 @@ Package rules (`sizePricing: "PACKAGE"`): the size the customer asks for picks o
 sets has one price whichever size was asked first: of the packages whose limits allow the count, the one whose own
 size is nearest (on a tie the smaller package with panels added; 5 × 550 = 2 kW + 1 panel), else the nearest package.
 The change happens quietly (no block, no message). Only past the largest package's top limit is the count held.
+**The package price is the least a package costs.** What follows from the size alone never takes money off it: a
+cheaper or smaller panel, fewer panels, the inverter or structure the system picks itself, or the package's own item
+in a smaller size (structure band). A dearer panel, more panels and upgrades add. Amounts typed in admin for a choice the
+customer makes themselves (e.g. an inverter they pick) stay as typed. `settings.engine.panelCredit = true` brings back
+money off for cheaper panels and fewer panels. After the customer sets the panel count by hand, choosing another
+panel (or "Auto") keeps the package they are on now.
 Packages are ordered by their real size: a "Size kW" that cannot fit the package's panels (22 typed for 2.2) is read
 from the panels (`packageSize`). Another panel gets the count whose watt-peak is nearest what the package's own panels
 make (5 kW of 9 × 550 = 4.95 kWp → 8 × 615 Wp = 4.92, not 9 = 5.54); a panel of the same Wp from another brand gets
