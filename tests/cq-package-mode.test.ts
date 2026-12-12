@@ -1,7 +1,7 @@
 // "PACKAGE" pricing: the customer's size picks one package and stays inside it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { price, packageKwp, packageSize } from "../modules/configurator-quote/engine/pricing";
+import { price, packageKwp, packageSize, packageProblems } from "../modules/configurator-quote/engine/pricing";
 import type { Catalog } from "../modules/configurator-quote/engine/types";
 import { SEED_CATALOG } from "../modules/configurator-quote/seed/catalog";
 
@@ -207,4 +207,14 @@ test("the package price is the least a package costs: a cheaper or smaller panel
   assert.equal(fewer.total, pkg.basePrice);
   c.settings.panelCredit = true;
   assert.equal(price(c, { requestedKw: 3, choices: { panels: cheap.key } }).total, pkg.basePrice - 3000 * pkg.baselinePanelCount);
+});
+
+test("a package on another panel than the rest is flagged with the panel to use", () => {
+  const { c } = setup();
+  const two = c.packages.find((p) => p.key === "std-2kw")!;
+  const common = two.defaults.panels;
+  const other = c.options.find((o) => o.slotKey === "panels" && o.key !== common)!;
+  two.defaults.panels = other.key;
+  const probs = packageProblems(c).filter((x) => x.fixPanel);
+  assert.deepEqual(probs.map((x) => [x.key, x.fixPanel]), [[two.key, common]]);
 });

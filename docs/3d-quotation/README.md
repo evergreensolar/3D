@@ -362,7 +362,9 @@ cheaper or smaller panel, fewer panels, the inverter or structure the system pic
 in a smaller size (structure band). A dearer panel, more panels and upgrades add. Amounts typed in admin for a choice the
 customer makes themselves (e.g. an inverter they pick) stay as typed. `settings.engine.panelCredit = true` brings back
 money off for cheaper panels and fewer panels. After the customer sets the panel count by hand, choosing another
-panel (or "Auto") keeps the package they are on now.
+panel (or "Auto") keeps the package they are on now. Other panels are priced against the package's own panel, so the
+price screen flags a package whose panel differs from the one most packages use ("Use the same panel as the others"
+puts it on that panel, price unchanged).
 Packages are ordered by their real size: a "Size kW" that cannot fit the package's panels (22 typed for 2.2) is read
 from the panels (`packageSize`). Another panel gets the count whose watt-peak is nearest what the package's own panels
 make (5 kW of 9 × 550 = 4.95 kWp → 8 × 615 Wp = 4.92, not 9 = 5.54); a panel of the same Wp from another brand gets

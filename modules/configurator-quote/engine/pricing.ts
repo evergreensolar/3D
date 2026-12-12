@@ -103,10 +103,20 @@ export function packageKwp(cat: Catalog, p: CatalogPackage): number {
 }
 
 /** Problems in the package list that make sizes in between come out wrong (for the admin price screen). */
-export function packageProblems(cat: Catalog): { key: string; kw: number; text: string }[] {
+export function packageProblems(cat: Catalog): { key: string; kw: number; text: string; fixPanel?: string }[] {
   const pk = panelSlot(cat)?.key ?? "panels";
   const list = cat.packages.filter((p) => p.type === "CONFIGURABLE").sort((a, b) => a.kwTier - b.kwTier);
-  const out: { key: string; kw: number; text: string }[] = [];
+  const out: { key: string; kw: number; text: string; fixPanel?: string }[] = [];
+  // The panel most packages are priced on: a package on another panel prices every panel against that one instead
+  // (a dearer panel there makes the standard panel and upgrades all come out at the package price).
+  const uses = new Map<string, number>();
+  for (const p of list) if (p.defaults[pk]) uses.set(p.defaults[pk], (uses.get(p.defaults[pk]) ?? 0) + 1);
+  const ranked = [...uses].sort((a, b) => b[1] - a[1]);
+  const common = ranked[0] && ranked[0][1] >= 2 && (!ranked[1] || ranked[0][1] > ranked[1][1]) ? ranked[0][0] : undefined;
+  const nameOf = (k: string) => cat.options.find((o) => o.slotKey === pk && o.key === k)?.name.en ?? k;
+  if (common && cat.options.some((o) => o.slotKey === pk && o.key === common)) {
+    for (const p of list) if (p.defaults[pk] && p.defaults[pk] !== common) out.push({ key: p.key, kw: p.kwTier, fixPanel: common, text: `its panel is "${nameOf(p.defaults[pk])}", the other packages use "${nameOf(common)}" — other panels are priced against the package's own panel, so a dearer one here makes cheaper panels and upgrades all cost the package price` });
+  }
   let prev: { kwp: number; price: number; kw: number } | null = null;
   for (const p of list) {
     const own = cat.options.find((o) => o.slotKey === pk && o.key === p.defaults[pk]);

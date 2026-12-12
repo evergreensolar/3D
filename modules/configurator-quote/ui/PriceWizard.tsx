@@ -340,7 +340,8 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
           return probs.length ? (
             <div className="rounded-xl bg-alert-50 px-3 py-2 text-xs text-ink ring-1 ring-alert-500/30">
               <b className="text-alert-600">⚠ Fix these packages — sizes in between are priced from them:</b>
-              <ul className="mt-1 list-disc pl-5">{probs.map((x, n) => <li key={n}><button type="button" className="font-semibold underline" onClick={() => { setKitKey(x.key); setKitEdit(null); setI(0); }}>{x.kw} kW</button>: {x.text}</li>)}</ul>
+              <ul className="mt-1 list-disc pl-5">{probs.map((x, n) => <li key={n}><button type="button" className="font-semibold underline" onClick={() => { setKitKey(x.key); setKitEdit(null); setI(0); }}>{x.kw} kW</button>: {x.text}
+                {x.fixPanel && (() => { const p = pkgs.find((q) => q.key === x.key); return p ? <button type="button" disabled={busy} className="btn ml-2 bg-white px-2 py-0.5 text-[11px] ring-1 ring-slate-300" onClick={() => void run(async () => { await post("packages", clean({ ...p, defaults: { ...p.defaults, panels: x.fixPanel! } })); }, `The ${x.kw} kW package now uses the same panel as the others (price unchanged)`)}>Use the same panel as the others</button> : null; })()}</li>)}</ul>
             </div>
           ) : null;
         })()}
