@@ -7,36 +7,83 @@ interface Client { id: string; name: string; prefix: string; webhookUrl: string;
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
 interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
 
-/** What PVERP calls on this portal (docs/erp-api.md). */
-const ENDPOINTS = [
-  { what: "Push a site survey", method: "POST", path: "/surveys" },
-  { what: "Add survey files", method: "POST", path: "/surveys/{erpSurveyId}/files" },
-  { what: "Survey status", method: "GET", path: "/surveys/{erpSurveyId}/status" },
-  { what: "Final design files", method: "GET", path: "/surveys/{erpSurveyId}/deliverables" },
-  { what: "Cancel a survey", method: "POST", path: "/surveys/{erpSurveyId}/cancel" },
-  { what: "Create a quotation / lead", method: "POST", path: "/quotes" },
-  { what: "Lead status and salesperson", method: "POST", path: "/inquiries/{erpInquiryId}" },
-  { what: "Sales & design team", method: "POST", path: "/users" },
-  { what: "Sign a user in (one-time link)", method: "POST", path: "/sso" },
+/** Every address of the PVERP link, grouped (docs/pverp/DESIGN-REQUEST-API.md, docs/erp-api.md). */
+const GROUPS: { title: string; note?: string; theirs?: boolean; rows: { what: string; method: string; path: string }[] }[] = [
+  {
+    title: "Design requests (PVERP calls these)",
+    note: "The survey stays in PVERP; the portal answers a design id (DR-…) to track it by.",
+    rows: [
+      { what: "Ask for a design", method: "POST", path: "/design-requests" },
+      { what: "Track a design (status, who has it)", method: "GET", path: "/design-requests/{designId}" },
+      { what: "Track with its history", method: "GET", path: "/design-requests/{designId}?include=history" },
+      { what: "Designs changed since a time", method: "GET", path: "/design-requests?updatedSince={ISO time}" },
+      { what: "Final design files (fresh links)", method: "GET", path: "/design-requests/{designId}/deliverables" },
+      { what: "Cancel a design", method: "POST", path: "/design-requests/{designId}/cancel" },
+    ],
+  },
+  {
+    title: "Quotations, leads and team (PVERP calls these)",
+    rows: [
+      { what: "Create a quotation / lead", method: "POST", path: "/quotes" },
+      { what: "Quotations of an inquiry", method: "GET", path: "/quotes?erpInquiryId={erpInquiryId}" },
+      { what: "Lead status and salesperson", method: "POST", path: "/inquiries/{erpInquiryId}" },
+      { what: "Sales & design team", method: "POST", path: "/users" },
+      { what: "Sign a user in (one-time link)", method: "POST", path: "/sso" },
+    ],
+  },
+  {
+    title: "PVERP provides these (the portal calls them, signed)",
+    note: "PVERP's developer builds these and gives you the addresses; enter them on the connection above (Site-survey, Webhook and Sales-team URL).",
+    theirs: true,
+    rows: [
+      { what: "Site-survey URL: one survey's full JSON, read when a designer opens a request", method: "GET", path: "{Site-survey URL}/{erpSurveyId}" },
+      { what: "Webhook URL: final files (design.final_ready), status changes, website enquiries", method: "POST", path: "{Webhook URL}" },
+      { what: "Sales-team URL: read every night at 02:00", method: "GET", path: "{Sales-team URL}" },
+    ],
+  },
+  {
+    title: "Full site survey, older way (the portal keeps a copy)",
+    note: "Still works. PVERP should use design requests instead.",
+    rows: [
+      { what: "Push a whole survey", method: "POST", path: "/surveys" },
+      { what: "Add survey files", method: "POST", path: "/surveys/{erpSurveyId}/files" },
+      { what: "Survey status", method: "GET", path: "/surveys/{erpSurveyId}/status" },
+      { what: "Surveys changed since a time", method: "GET", path: "/surveys?updatedSince={ISO time}" },
+      { what: "Final design files", method: "GET", path: "/surveys/{erpSurveyId}/deliverables" },
+      { what: "Cancel a survey", method: "POST", path: "/surveys/{erpSurveyId}/cancel" },
+    ],
+  },
 ];
+const full = (baseUrl: string, g: (typeof GROUPS)[number], path: string) => (g.theirs ? path : baseUrl + path);
+/** All addresses as text, for "Copy all". */
+const allText = (baseUrl: string) => GROUPS.map((g) => [`# ${g.title}`, ...g.rows.map((x) => `${x.what}: ${x.method} ${full(baseUrl, g, x.path)}`)].join("\n")).join("\n\n");
 
 function Endpoints({ baseUrl }: { baseUrl: string }) {
   return (
     <div className="mt-4">
       <div className="text-[11px] font-semibold text-muted uppercase">Give PVERP these addresses</div>
       <Secret label="API base" value={baseUrl} />
-      <table className="mt-2 w-full text-xs">
-        <tbody>
-          {ENDPOINTS.map((x) => (
-            <tr key={x.path} className="border-t border-slate-100">
-              <td className="py-1.5 pr-2 text-muted">{x.what}</td>
-              <td className="py-1.5 pr-2 font-mono font-semibold">{x.method}</td>
-              <td className="py-1.5"><code className="break-all">{baseUrl}{x.path}</code></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="mt-1 text-[11px] text-muted">Every call sends <code>Authorization: Bearer &lt;API key&gt;</code> plus <code>X-Timestamp</code> and <code>X-Signature</code> (HMAC with the signing secret). Details: docs/erp-api.md.</p>
+      {GROUPS.map((g) => (
+        <div key={g.title} className="mt-4">
+          <h3 className="text-sm font-bold text-ink">{g.title}</h3>
+          {g.note && <p className="text-[11px] text-muted">{g.note}</p>}
+          <table className="mt-1 w-full text-xs">
+            <tbody>
+              {g.rows.map((x) => (
+                <tr key={x.what} className="border-t border-slate-100">
+                  <td className="w-[38%] py-1.5 pr-2 text-muted">{x.what}</td>
+                  <td className="w-12 py-1.5 pr-2 font-mono font-semibold">{x.method}</td>
+                  <td className="py-1.5"><code className="break-all">{full(baseUrl, g, x.path)}</code></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <p className="flex-1 text-[11px] text-muted">Every call PVERP makes sends <code>Authorization: Bearer &lt;API key&gt;</code> plus <code>X-Timestamp</code> and <code>X-Signature</code> (HMAC with the signing secret); the portal signs its calls to PVERP the same way. Details: docs/pverp/DESIGN-REQUEST-API.md.</p>
+        <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => navigator.clipboard?.writeText(`API base: ${baseUrl}\n\n${allText(baseUrl)}`)}>Copy all addresses</button>
+      </div>
     </div>
   );
 }
@@ -92,7 +139,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
             </div>
             <Endpoints baseUrl={baseUrl} />
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => navigator.clipboard?.writeText([shown.apiKey && `API key: ${shown.apiKey}`, shown.signingSecret && `Signing secret: ${shown.signingSecret}`, `API base: ${baseUrl}`, ...ENDPOINTS.map((x) => `${x.what}: ${x.method} ${baseUrl}${x.path}`)].filter(Boolean).join("\n"))}>Copy all</button>
+              <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => navigator.clipboard?.writeText([shown.apiKey ? `API key: ${shown.apiKey}` : null, shown.signingSecret ? `Signing secret: ${shown.signingSecret}` : null, `API base: ${baseUrl}`, "", allText(baseUrl)].filter((x) => x !== null).join("\n"))}>Copy all</button>
               <button type="button" className="btn-primary ml-auto px-4 py-2 text-sm" onClick={() => setShown(null)}>I have saved them</button>
             </div>
           </div>
