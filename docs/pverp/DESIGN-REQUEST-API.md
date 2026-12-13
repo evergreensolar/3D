@@ -261,6 +261,25 @@ When the customer approves, the portal POSTs `design.final_ready` to PVERP's web
 
 The full webhook body is in [`../erp-api.md`](../erp-api.md#5-api-3-final-files-webhook-to-the-erp).
 
+## A.7 The approved design, pushed to PVERP: `POST {base URL}/api/external/evergreen-design/requests/{designId}/design`
+
+When the connection has PVERP's API token, the portal also sends the approved design and its files to PVERP itself, at the same base URL as B.1. It does this right after the customer approves (once the final files are made). It needs no webhook URL.
+
+```
+curl -X POST '{base URL}/api/external/evergreen-design/requests/DR-2026-000002/design' \
+  -H 'Authorization: Bearer pverp_evg_…' \
+  -F 'data={"eventId":"evt_…","designTitle":"3.3 kW rooftop design (EGS-2026-0412 v2)","designLink":"https://design.evergreensolar.co.in/view/DR-2026-000002","remarks":"Approved by the customer on 2026-12-13 · design version 2 · 7 panels · …. Final files attached: …"}' \
+  -F 'designFiles=@EGS-2026-0412-design-v2.pdf' -F 'designFiles=@EGS-2026-0412-sld-v2.svg' \
+  -F 'designFiles=@EGS-2026-0412-bom-v2.csv' -F 'designFiles=@EGS-2026-0412-engineering-v2.json'
+```
+
+- **`data`** is a JSON text field: `eventId`, `designTitle`, `designLink`, `remarks`.
+- **`designFiles`** are the final files, as listed in A.6: the design report PDF, the single-line diagram (SVG), the BOM (CSV) and the engineering JSON. Up to 40 MB in all.
+- **`designLink`** opens the design on the portal. It asks for a team sign-in first; PVERP's one-time sign-in link works too.
+- **Answer `2xx` within 2 minutes.** Anything else is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**. Ignore an `eventId` you have already stored.
+- **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, `X-Signature` covers `X-Timestamp + "." + ` the `data` JSON text.
+- **Sending again.** An admin or design head can press **Send design to PVERP again** on the design request page. Every attempt is shown under "Sent to the ERP" and in the API log.
+
 ---
 
 # Part B: PVERP's site-survey endpoint

@@ -10,6 +10,8 @@ export const baseOf = (c: Base) => (c.baseUrl || process.env.PVERP_BASE_URL || D
 
 /** Where PVERP answers one design request with its whole site survey, under the base address. */
 export const DEFAULT_SURVEY_PATH = "/api/external/evergreen-design/requests/{designId}";
+/** Where the approved design goes (multipart: `data` JSON + `designFiles`), under the same PVERP address. */
+export const DESIGN_PUSH_PATH = "/api/external/evergreen-design/requests/{designId}/design";
 
 type Base = Pick<ErpClient, "baseUrl">;
 

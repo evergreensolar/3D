@@ -14,7 +14,7 @@ import { currentOwner, customerStatus, nextRetry, statusFromProject, TERMINAL } 
 import { safeDownload } from "./fetch";
 import { erpFetch, noteCall } from "./apilog";
 import { callerIp, inboundBlocked } from "./guard";
-import { pverpHeaders, resolveUrl, testOpen } from "./pverp";
+import { baseOf, DESIGN_PUSH_PATH, pverpHeaders, resolveUrl, testOpen } from "./pverp";
 
 // ------------------------------------------------------------------ auth
 
@@ -265,6 +265,9 @@ export async function buildFinal(surveyId: string) {
   await db.surveyRequest.update({ where: { id: s.id }, data: { deliverables: d as unknown as Prisma.InputJsonValue } });
   if (s.erpClient?.webhookUrl && s.erpClient.active)
     await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: "design.final_ready", erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
+  // PVERP (a connection with PVERP's API token): the approved design and its files go to PVERP's design endpoint.
+  if (s.erpClient?.erpTokenEnc && s.erpClient.active)
+    await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: DESIGN_PUSH, erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
   await setSurveyStatus(s.id, "FINAL_READY", "system", `${files.length} final files ready`);
 }
 
@@ -278,6 +281,59 @@ async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
   };
 }
 
+export const DESIGN_PUSH = "design.push";
+const MAX_PUSH_BYTES = 40 * 1024 * 1024;
+
+/** The URL a design is pushed to: {PVERP address}/api/external/evergreen-design/requests/{designId}/design. */
+export function designPushUrl(c: Pick<ErpClient, "baseUrl">, designId: string) {
+  return baseOf(c) + DESIGN_PUSH_PATH.replace("{designId}", encodeURIComponent(designId));
+}
+
+/** The approved design for PVERP: `data` (eventId, designTitle, designLink, remarks) and the final files as `designFiles`. */
+export async function designPushForm(surveyId: string, eventId: string) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { project: { select: { code: true, systemSizeKw: true } } } });
+  const d = s?.deliverables as unknown as Deliverables | null;
+  if (!s || !d) throw new Error("Final files are missing");
+  const kw = d.summary.capacityKwp ?? s.project?.systemSizeKw ?? null;
+  const facts = [
+    d.approvedAt ? `Approved by the customer on ${d.approvedAt.slice(0, 10)}` : "Approved by the customer",
+    `design version ${d.version}`,
+    d.summary.panelCount ? `${d.summary.panelCount} panels` : null,
+    d.summary.structure ? `${String(d.summary.structure).replace(/_/g, " ").toLowerCase()} structure` : null,
+    d.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh a year` : null,
+    d.recordHash ? `approval record ${d.recordHash}` : null,
+  ].filter(Boolean).join(" · ");
+  const data = {
+    eventId,
+    designTitle: `${kw != null ? `${kw} kW ` : ""}rooftop design${s.project?.code ? ` (${s.project.code} v${d.version})` : ""}`,
+    designLink: `${env.appUrl}/view/${encodeURIComponent(s.code)}`,
+    remarks: `${facts}. Final files attached: ${d.files.map((f) => f.fileName).join(", ") || "none"}.`,
+  };
+  const form = new FormData();
+  form.append("data", JSON.stringify(data));
+  const st = storage();
+  let total = 0;
+  for (const f of d.files) {
+    const buf = await st.get(f.key);
+    total += buf.length;
+    if (total > MAX_PUSH_BYTES) throw new Error("The design files are larger than 40 MB");
+    form.append("designFiles", new Blob([new Uint8Array(buf)], { type: f.mimeType }), f.fileName);
+  }
+  return { form, data };
+}
+
+/** POSTs the approved design to PVERP (multipart). A signature, when asked for, covers the `data` JSON. */
+export async function pushDesign(c: ErpClient, surveyId: string, eventId: string) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { code: true } });
+  if (!s) throw new Error("The design request is gone");
+  const url = designPushUrl(c, s.code);
+  const { form, data } = await designPushForm(surveyId, eventId);
+  return erpFetch(c, url, {
+    method: "POST", body: form, timeoutMs: 120_000, // fetch writes the multipart boundary itself
+    headers: { "user-agent": "EvergreenDesignPortal/1 (design)", ...pverpHeaders(c, url, JSON.stringify(data)) },
+  }, { what: `Approved design to PVERP (${s.code})`, maxBytes: 1_000_000 });
+}
+
 /** Sends due webhook calls. Each body is built at send time, so download links are always fresh. */
 export async function runDeliveries() {
   const due = await db.erpDelivery.findMany({ where: { status: "PENDING", nextRetryAt: { lte: new Date() } }, include: { erpClient: true }, orderBy: { createdAt: "asc" }, take: 20 });
@@ -287,17 +343,23 @@ export async function runDeliveries() {
     const attempts = d.attempts + 1;
     let code: number | null = null, text = "";
     try {
-      const hook = resolveUrl(d.erpClient, d.erpClient.webhookUrl);
-      if (!hook) throw new Error("No webhook URL set for this ERP");
-      const body = JSON.stringify(d.event === "design.final_ready"
-        ? await finalPayload(d.surveyId, d.eventId, new Date())
-        : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object) });
-      const res = await erpFetch(d.erpClient, hook, {
-        method: "POST", body, timeoutMs: 10_000,
-        headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...pverpHeaders(d.erpClient, hook, body) },
-      }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
-      code = res.status;
-      text = res.text.slice(0, 1000);
+      if (d.event === DESIGN_PUSH) {
+        const res = await pushDesign(d.erpClient, d.surveyId, d.eventId);
+        code = res.status;
+        text = res.text.slice(0, 1000);
+      } else {
+        const hook = resolveUrl(d.erpClient, d.erpClient.webhookUrl);
+        if (!hook) throw new Error("No webhook URL set for this ERP");
+        const body = JSON.stringify(d.event === "design.final_ready"
+          ? await finalPayload(d.surveyId, d.eventId, new Date())
+          : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object) });
+        const res = await erpFetch(d.erpClient, hook, {
+          method: "POST", body, timeoutMs: 10_000,
+          headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...pverpHeaders(d.erpClient, hook, body) },
+        }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
+        code = res.status;
+        text = res.text.slice(0, 1000);
+      }
     } catch (e) {
       text = e instanceof Error ? e.message : String(e);
     }

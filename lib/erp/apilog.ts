@@ -136,7 +136,7 @@ type Out = { status: number; ok: boolean; text: string; contentType: string | nu
 export async function erpFetch(
   client: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts"> & Partial<Pick<ErpClient, "testOpenUntil">>,
   url: string,
-  init: { method?: string; body?: string; headers?: Record<string, string>; timeoutMs?: number },
+  init: { method?: string; body?: string | FormData; headers?: Record<string, string>; timeoutMs?: number },
   o: { what: string; keepBody?: boolean; maxBytes?: number },
 ): Promise<Out> {
   const t0 = performance.now();
@@ -171,12 +171,23 @@ export async function erpFetch(
   } finally {
     await writeApiLog({
       direction: "OUT", client, what: o.what, method, url, status, ok: status !== null && status < 400 && !error, blocked, ms: performance.now() - t0, error,
-      reqBody: keep ? bodyForLog(init.body ?? null, init.headers?.["content-type"]) : init.body ? `(${init.body.length} bytes, not kept)` : null,
+      reqBody: typeof init.body === "object" && init.body ? formForLog(init.body) : keep ? bodyForLog(init.body ?? null, init.headers?.["content-type"]) : init.body ? `(${init.body.length} bytes, not kept)` : null,
       resBody: keep ? bodyForLog(text, ct) : text ? `(${text.length} characters, not kept: the details stay in PVERP)` : null,
-      reqBytes: init.body?.length ?? null, resBytes: text.length || null,
+      reqBytes: typeof init.body === "string" ? init.body.length : init.body ? formBytes(init.body) : null, resBytes: text.length || null,
     });
   }
 }
+
+/** A multipart body for the log: its text fields (secrets hidden) and its files by name and size, never their bytes. */
+function formForLog(f: FormData) {
+  const parts: string[] = [];
+  for (const [k, v] of f.entries()) {
+    if (typeof v === "string") parts.push(`${k}: ${bodyForLog(v, v.trim().startsWith("{") ? "application/json" : "text/plain")}`);
+    else parts.push(`${k}: file ${(v as File).name} (${(v as File).type || "?"}, ${v.size} bytes)`);
+  }
+  return parts.join("\n").slice(0, 16 * 1024);
+}
+const formBytes = (f: FormData) => { let n = 0; for (const [, v] of f.entries()) n += typeof v === "string" ? v.length : v.size; return n; };
 
 /** A file download from PVERP's link, logged without its contents. */
 export async function logFileFetch(client: Who, url: string, what: string, t0: number, r: { status?: number | null; bytes?: number | null; error?: string | null; blocked?: boolean }) {

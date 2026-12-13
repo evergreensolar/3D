@@ -5,6 +5,7 @@
 //   retry   → download failed files again
 //   notify  → SMS the site engineer about missing photos
 //   ai_draft → run the AI draft now (admins / design heads; uses the AI settings' provider order)
+//   push_design → send the approved design and its final files to PVERP again (admins / design heads)
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -20,6 +21,7 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("retry") }),
   z.object({ action: z.literal("notify") }),
   z.object({ action: z.literal("ai_draft") }),
+  z.object({ action: z.literal("push_design") }),
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -76,6 +78,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { statusFromProject } = await import("@/lib/erp/status");
     await setSurveyStatus(s.id, statusFromProject(p.status), by, `Project ${p.code}`, { project: { connect: { id: projectId } } });
     return NextResponse.json({ ok: true, projectId });
+  }
+
+  if (b.action === "push_design") {
+    if (user.role !== "ADMIN" && user.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only admins and design heads can send the design to PVERP" }, { status: 403 });
+    if (s.status !== "FINAL_READY" || !s.deliverables) return NextResponse.json({ error: "The customer has not approved a design yet (no final files)" }, { status: 409 });
+    const c = s.erpClientId ? await db.erpClient.findUnique({ where: { id: s.erpClientId }, select: { id: true, active: true, erpTokenEnc: true } }) : null;
+    if (!c?.erpTokenEnc || !c.active) return NextResponse.json({ error: "This request's ERP connection has no PVERP API token, or is switched off" }, { status: 409 });
+    const { DESIGN_PUSH } = await import("@/lib/erp/service");
+    const pending = await db.erpDelivery.findFirst({ where: { surveyId: s.id, event: DESIGN_PUSH, status: "PENDING" } });
+    if (pending) await db.erpDelivery.update({ where: { id: pending.id }, data: { nextRetryAt: new Date() } });
+    else await db.erpDelivery.create({ data: { eventId: `evt_${crypto.randomUUID()}`, event: DESIGN_PUSH, erpClientId: c.id, surveyId: s.id, payload: {} } });
+    await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by, note: "Design sent to PVERP again" } });
+    kick();
+    return NextResponse.json({ ok: true });
   }
 
   if (b.action === "ai_draft") {

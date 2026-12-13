@@ -106,3 +106,8 @@ test("files are found anywhere in PVERP's answer, whatever its layout", async ()
   const f = filesAnywhere({ data: { roofPhotos: ["https://f.pverp.com/a.jpg", "https://f.pverp.com/b.jpg"], video: { url: "https://f.pverp.com/w.mp4", label: "Walk around" }, bill: "https://f.pverp.com/bill.pdf", website: "https://pverp.com" } });
   assert.deepEqual(f.map((x) => [x.slot, x.type]), [["ROOF_PHOTOS_1", "PHOTO"], ["ROOF_PHOTOS_2", "PHOTO"], ["WALK_AROUND", "VIDEO"], ["BILL", "DOCUMENT"]]);
 });
+
+test("approved design goes to {base}/api/external/evergreen-design/requests/{designId}/design", async () => {
+  const { designPushUrl } = await import("../lib/erp/service");
+  assert.equal(designPushUrl({ baseUrl: "https://pverp.example.com/" }, "DR-2026-000002"), "https://pverp.example.com/api/external/evergreen-design/requests/DR-2026-000002/design");
+});

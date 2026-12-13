@@ -54,7 +54,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={s.status === "FINAL_READY" && !!s.deliverables && !!s.erpClient?.erpTokenEnc} />
       </div>
 
       {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}
@@ -216,7 +216,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
               <h2 className="font-bold text-ink">Sent to the ERP</h2>
               <ul className="mt-2 space-y-1.5 text-xs">
                 {s.deliveries.map((d) => (
-                  <li key={d.id}><b>{d.event}</b> · <Chip tone={d.status === "DELIVERED" ? "money" : d.status === "FAILED" ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip> · {d.attempts} tries{d.lastStatus ? ` · HTTP ${d.lastStatus}` : ""}</li>
+                  <li key={d.id}><b>{d.event === "design.push" ? "Approved design → PVERP" : d.event}</b> · <Chip tone={d.status === "DELIVERED" ? "money" : d.status === "FAILED" ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip> · {d.attempts} tries{d.lastStatus ? ` · HTTP ${d.lastStatus}` : ""}{d.status !== "DELIVERED" && d.lastResponse ? <span className="block text-muted">{d.lastResponse.slice(0, 160)}</span> : null}</li>
                 ))}
               </ul>
             </section>

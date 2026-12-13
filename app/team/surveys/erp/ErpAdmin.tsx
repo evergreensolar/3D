@@ -43,6 +43,7 @@ const GROUPS: { title: string; note?: string; theirs?: boolean; rows: { what: st
       { what: "Site-survey URL: one survey's full JSON, read when a designer opens a request", method: "GET", path: "{Site-survey URL}/{erpSurveyId}" },
       { what: "Webhook URL: final files (design.final_ready), status changes, website enquiries", method: "POST", path: "{Webhook URL}" },
       { what: "Sales-team URL: read every night at 02:00", method: "GET", path: "{Sales-team URL}" },
+      { what: "Approved design: sent when the customer approves (multipart: data JSON + designFiles; Bearer PVERP API token)", method: "POST", path: "{PVERP base URL}/api/external/evergreen-design/requests/{designId}/design" },
     ],
   },
   {
