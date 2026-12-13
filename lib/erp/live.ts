@@ -198,8 +198,10 @@ export function filesAnywhere(raw: unknown): LiveFile[] {
     const o = v as Record<string, unknown>;
     const k = URL_KEYS.find((x) => isLink(o[x]));
     if (k) {
-      const label = [o.slot, o.label, o.name, o.title, o.category, o.type].find((x) => typeof x === "string" && x.trim()) as string | undefined;
-      add(label ?? key, o[k] as string, typeof o.mimeType === "string" ? o.mimeType : typeof o.mime === "string" ? o.mime : null);
+      const label = [o.slot, o.label, o.name, o.title, o.type].find((x) => typeof x === "string" && x.trim()) as string | undefined;
+      const cat = String(o.category ?? o.kind ?? "").toLowerCase();
+      const mime = typeof o.mimeType === "string" ? o.mimeType : typeof o.mime === "string" ? o.mime : cat.includes("video") ? "video/mp4" : cat.includes("image") || cat.includes("photo") ? "image/jpeg" : null;
+      add(label ?? key, o[k] as string, mime);
       return;
     }
     for (const [kk, x] of Object.entries(o)) walk(x, kk, depth + 1);
@@ -233,6 +235,12 @@ export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId" | "code"> 
         : `PVERP answered HTTP ${res.status}${theirs}`);
     }
     const body = res.text;
+    if (/^\s*</.test(body)) {
+      const ngrok = body.match(/ERR_NGROK_\d+/)?.[0];
+      throw new Error(ngrok === "ERR_NGROK_8012" || ngrok === "ERR_NGROK_3200"
+        ? `PVERP's ngrok tunnel is up but PVERP itself is not answering behind it (${ngrok}) — start PVERP's server, then Read again`
+        : `PVERP answered with a web page instead of JSON${ngrok ? ` (${ngrok})` : ""} — check PVERP's base URL`);
+    }
     const raw = JSON.parse(body) as unknown;
     // The agreed format, at the top or under data / survey; anything else is shown as PVERP sent it.
     const parts = surveyPart(raw);

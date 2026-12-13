@@ -162,7 +162,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
               runs={s.aiRuns.map((r) => ({ provider: r.provider, model: r.model, status: r.status, error: r.error, costInr: r.costInr, durationMs: r.durationMs, at: fmt(r.createdAt) }))} />
           </div>
 
-          {(!live || (live.ok && slots.length > 0)) && (
+          {(!live || (live.ok && live.parsed && slots.length > 0)) && (
           <section {...rv(2)} className="reveal card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold text-ink">Photos and files</h2>

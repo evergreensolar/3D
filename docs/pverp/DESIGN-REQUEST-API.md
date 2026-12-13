@@ -285,7 +285,7 @@ Accept: application/json
 
 1. Check `X-Signature` and `X-Timestamp` (section 3). Answer `401` if they are wrong. See `pverp-site-survey-endpoint.php`.
 2. Answer `200` with the whole site survey as JSON (`sample-site-survey.json`), within **20 seconds**, at most **2 MB**. The survey may be the whole answer or sit under `data`, `survey` or `siteSurvey`. If it is in another layout, the designer still sees all of it (sections, photos, links) and the differences from this format are listed for PVERP's developer, but checks and AI drafting work only with this format.
-3. Give **fresh signed https links** for every photo, video and document, valid for **at least 1 hour**. The designer's browser opens them directly from PVERP.
+3. Give **fresh signed https links** for every photo, video and document, valid for **at least 1 hour** (a designer often keeps the page open; 15-minute links break while they work). The designer's browser opens them directly from PVERP.
 4. Answer `404` for an unknown survey.
 
 **If PVERP cannot be reached,** the designer sees "Could not read the survey" with a **Read again** button. The design request itself is not affected.
