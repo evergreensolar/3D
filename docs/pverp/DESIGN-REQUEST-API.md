@@ -272,18 +272,24 @@ Idempotency-Key: evt_…                       (same as data.eventId)
 Content-Type: multipart/form-data
   data = {"eventId":"evt_…","designVersion":2,
           "designTitle":"3.3 kW rooftop design (EGS-2026-0412 v2)",
-          "designLink":"https://design.evergreensolar.co.in/view/DR-2026-000002",
-          "summary":{"capacityKw":3.3,"panelCount":7,"annualGenerationKwh":4700,"structure":"MAN_HEIGHT","approvedAt":"…","approvalRecord":"sha256:…"},
-          "bom":[{"name":"Solar module (540 Wp mono PERC)","quantity":7,"unit":"nos"}, …],
-          "remarks":"Approved by the customer on … · design version 2 · 7 panels · …. Final files attached: …"}
-  designFiles = design report PDF, single-line diagram (SVG), BOM (CSV), engineering JSON
+          "designLink":"https://design.evergreensolar.co.in/d/<token>",
+          "proposalPdfUrl":"https://design.evergreensolar.co.in/api/d/<token>/package",
+          "approvalVideoUrl":"https://design.evergreensolar.co.in/d/<token>#approval",
+          "summary":{"capacityKw":3.3,"panelCount":6,"module":"Waaree … · 550 Wp · Mono PERC","inverter":"Growatt … · 3 kW · single phase",
+                     "structure":"Elevated structure","structureTables":["2-tier portrait table: 2 × 3 (6 panels of 550 Wp), 15° tilt facing S, 2.1 m clear height"],
+                     "annualGenerationKwh":4700,"approvedAt":"…","approvedBy":"…","approvalRecord":"sha256:…"},
+          "bom":[{"name":"Solar module (Waaree 550 Wp)","quantity":6,"unit":"nos"}, …],
+          "remarks":"Approved by the customer (…) on …, on video with an OTP · design version 2 · 6 × … · inverter … · 2-tier … . Final files attached: …"}
+  designFiles = approved-design package PDF (approval, panels, inverter, structure tables with tiers, BOM, the site survey's
+                written details), design report PDF, single-line diagram (SVG), BOM (CSV)
 ```
 
-- **Files.** The final files from A.6, at most 10, at most 25 MB each.
-- **`designLink`** opens the design on the portal. It asks for a team sign-in first; PVERP's one-time sign-in link works too.
+- **`designLink` is the approved-design page.** It opens with the link alone, with no sign-in and no OTP. It shows the 3D design, the customer's approval video and record, what was designed, the BOM and the site survey's details. The link is a long random token made at approval, is not indexed, and stops working if the request is cancelled. Anyone holding the link can open it, so share it only within your team.
+- **Files.** At most 10, at most 25 MB each. The package PDF is always first.
 - **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**.
 - **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, the multipart upload is signed over `"<X-Timestamp>."` (an empty body), as PVERP's guide asks.
-- **Sending again.** An admin or design head can press **Send design to PVERP again** on the design request page. Every attempt is shown under "Sent to the ERP" and in the API log.
+- **Making it again.** An admin or design head can press **Make final package and send to PVERP** on the design request page (for an approved request, also one stuck before its files were made). The request page shows the approved-design link, any part that could not be made, and every attempt under "Sent to the ERP".
+- **The survey's written details** (not its photos or videos) are kept with the approved design, so the package and the page still show them if PVERP is down later.
 
 ## A.8 Each step, told to PVERP (PVERP's API 2): `POST {base URL}/api/external/evergreen-design/webhook`
 
@@ -315,7 +321,7 @@ With the token set and "Tell PVERP each step" ticked (on by default), the portal
 
 ## B.1 What PVERP provides: `GET {base URL}/api/external/evergreen-design/requests/{designId}`
 
-The portal calls this whenever a designer opens a design request. It also calls it when the design project is made (for the customer's email) and, later, when an AI draft runs. Nothing from the answer is stored on the portal; a copy is kept in memory for 2 minutes so that reloading a page does not call PVERP again.
+The portal calls this whenever a designer opens a design request. It also calls it when the design project is made (for the customer's email) and, later, when an AI draft runs. Nothing from the answer is stored on the portal while the design is being made (a copy is kept in memory for 2 minutes so that reloading a page does not call PVERP again). When the customer approves, the survey's written details (no photos or videos) are kept with the approved design (A.7).
 
 **The request from the portal**
 

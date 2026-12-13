@@ -11,7 +11,7 @@ const SCRIPTS = /^(curl|Wget|python-requests|python-urllib|python-httpx|aiohttp|
 const LIMITS: [RegExp, number][] = [
   [/^\/api\/q\//, 300],
   [/^\/api\/cq\/self-quote/, 20],
-  [/^\/(q|p)\//, 60],
+  [/^\/(q|p|d)\//, 60],
   [/^\/quote/, 60],
 ];
 

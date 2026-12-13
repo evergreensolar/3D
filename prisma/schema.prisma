@@ -583,6 +583,8 @@ model SurveyRequest {
   cancelledReason String?     @db.Text
   // Final files for the ERP once the customer approves: { version, approvedAt, recordHash, summary, files: [{ kind, fileName, mimeType, sizeBytes, sha256, key }] }
   deliverables  Json?
+  // The approved-design page for PVERP (/d/<publicToken>): opens without a sign-in or OTP; made at approval
+  publicToken   String?       @unique
   // Latest successful AI draft (SurveyJson, lib/ai/survey-json.ts) with its checks
   aiDraft       Json?
   createdAt     DateTime      @default(now())

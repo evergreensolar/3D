@@ -131,3 +131,11 @@ test("sandbox keys start with evg_test_ and keep that on rotation", async () => 
   assert.equal(isTestKey(newApiKey(true).slice(0, 13)), true);
   assert.equal(isTestKey(newApiKey().slice(0, 13)), false);
 });
+
+test("structure tables are described with their tiers", async () => {
+  const { structureLinesOf } = await import("../lib/erp/final-package");
+  const block = { id: "a", kind: "param", x: 0, z: 0, facing: 180, rows: 2, cols: 3, orientation: "portrait", tilt: 15, height: 2.1, wp: 550, panelL: 2.2, panelW: 1.1, rowGap: 0, colGap: 0, removed: [] };
+  const lines = structureLinesOf({ blocks: [block, { ...block, id: "b" }] } as never, null);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^2 × 2-tier portrait table: 2 × 3 \(6 panels of 550 Wp\), 15° tilt facing S/);
+});

@@ -40,6 +40,11 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
     user.role === "SALES" ? Promise.resolve([]) : assignableDesigners(user),
   ]);
   const pv = live?.ok && !live.parsed ? pverpView(live.raw) : null;
+  // the final package (made by job erp_final once the customer approves): its page link, gaps and errors
+  const finalJob = ["APPROVED", "FINAL_READY"].includes(s.status)
+    ? await db.job.findFirst({ where: { type: "erp_final", payload: { path: "$.surveyId", equals: s.id } }, orderBy: { createdAt: "desc" }, select: { status: true, attempts: true, lastError: true, runAfter: true } })
+    : null;
+  const fin = s.deliverables as { pkg?: { link: string }; problems?: string[]; files?: unknown[] } | null;
   const linkOk = (u: string) => !!s.erpClient && !urlBlocked(s.erpClient, u, true);
   const missing = slots.filter((x) => x.required && x.state !== "stored" && x.state !== "downloading").length;
   const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
@@ -54,7 +59,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={s.status === "FINAL_READY" && !!s.deliverables && !!s.erpClient?.erpTokenEnc} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} />
       </div>
 
       {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}
@@ -211,6 +216,20 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
               ))}
             </ol>
           </section>
+          {["APPROVED", "FINAL_READY"].includes(s.status) && (
+            <section {...rv(5)} className="reveal card p-5">
+              <h2 className="font-bold text-ink">Final package</h2>
+              {fin?.pkg?.link ? (
+                <p className="mt-1 text-xs">Approved-design page (opens without sign-in or OTP; sent to PVERP):<br /><a className="break-all font-semibold text-brand-600" href={fin.pkg.link} target="_blank" rel="noopener noreferrer">{fin.pkg.link}</a></p>
+              ) : <p className="mt-1 text-xs text-muted">{s.status === "APPROVED" ? "Being made after the customer's approval." : "Made before the approved-design page existed: press “Make final package and send to PVERP”."}</p>}
+              {fin?.problems?.length ? <ul className="mt-2 list-disc pl-4 text-xs text-alert-600">{fin.problems.map((x, i) => <li key={i}>Left out: {x}</li>)}</ul> : null}
+              {finalJob && finalJob.status !== "DONE" && (
+                <p className={`mt-2 text-xs ${finalJob.status === "FAILED" ? "text-alert-600" : "text-muted"}`}>
+                  {finalJob.status === "FAILED" ? "Could not make the final files" : `Making the final files (try ${finalJob.attempts + 1})`}{finalJob.lastError ? `: ${finalJob.lastError.slice(0, 300)}` : ""}
+                </p>
+              )}
+            </section>
+          )}
           {s.deliveries.length > 0 && (
             <section {...rv(5)} className="reveal card p-5">
               <h2 className="font-bold text-ink">Sent to the ERP</h2>

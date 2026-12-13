@@ -1,6 +1,6 @@
 // Server side of the ERP link: authenticating calls, storing surveys, downloading their files, following
 // the linked project's status, building the final files and delivering webhooks (API 3).
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ErpClient, Prisma, SurveyRequest, SurveyStatus } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -274,6 +274,10 @@ export interface Deliverables {
   version: number; approvedAt: string | null; recordHash: string | null;
   summary: { capacityKwp: number | null; panelCount: number | null; annualGenerationKwh: number | null; structure: string | null };
   files: Deliverable[];
+  /** The approved-design package (facts, survey text, public page link) — newer approvals only. */
+  pkg?: { facts: import("./final-package").PackageFacts; survey: import("./final-package").SurveySnapshot | null; link: string };
+  /** Parts that could not be made. */
+  problems?: string[];
 }
 
 /** Fresh 24-hour download links for the final files. */
@@ -297,41 +301,69 @@ export async function buildFinal(surveyId: string) {
   if (!v) throw new Error("No processed design version to deliver");
   const st = storage();
   const files: Deliverable[] = [];
-  const put = async (kind: string, fileName: string, mimeType: string, buf: Buffer) => {
-    const key = `surveys/${s.id}/final/v${v.number}/${fileName}`;
-    await st.put(key, buf, { contentType: mimeType, downloadName: fileName });
-    files.push({ kind, fileName, mimeType, sizeBytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex"), key });
+  const problems: string[] = [];
+  const put = async (kind: string, fileName: string, mimeType: string, make: () => Promise<Buffer> | Buffer) => {
+    // one part failing (a missing report, an old engineering save) must not stop the rest from reaching PVERP
+    try {
+      const buf = await make();
+      const key = `surveys/${s.id}/final/v${v.number}/${fileName}`;
+      await st.put(key, buf, { contentType: mimeType, downloadName: fileName });
+      files.push({ kind, fileName, mimeType, sizeBytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex"), key });
+    } catch (e) {
+      problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`[erp] final file ${kind} for ${s.code}`, e);
+    }
   };
-  if (v.reportKey) await put("CUSTOMER_REPORT_PDF", `${p.code}-design-v${v.number}.pdf`, "application/pdf", await st.get(v.reportKey));
 
   const { savedEngineering } = await import("@/lib/engineering/store");
   const { buildSld, sldSvgString } = await import("@/lib/engineering/sld");
   const { adjustedYield } = await import("@/lib/engineering/calc");
-  const eng = savedEngineering(p, v);
+  let eng: ReturnType<typeof savedEngineering> = null;
+  try { eng = savedEngineering(p, v); } catch (e) { problems.push(`engineering: ${(e as Error).message}`); }
   let annual: number | null = null;
   if (eng) {
+    try { const y = adjustedYield(v.energyEstimate as never, eng.result, eng.design.inverter); annual = y ? Math.round(y.adjusted) : null; } catch { /* no yield */ }
+  }
+
+  // the package: approval, design, BOM, survey — and the page PVERP opens without a sign-in
+  const { packageFacts, packagePdf, surveySnapshot } = await import("./final-package");
+  const { consentText } = await import("@/lib/approval");
+  const publicToken = s.publicToken ?? randomBytes(24).toString("base64url");
+  const link = `${env.appUrl}/d/${publicToken}`;
+  const facts = packageFacts({ designId: s.code, project: p, version: v, approval, consent: approval ? consentText(p, v.number) : null, eng, annualKwh: annual });
+  let survey: import("./final-package").SurveySnapshot | null = null;
+  if (s.liveDetails && s.erpClient) {
+    try {
+      const { liveSurvey } = await import("./live");
+      const { pverpView } = await import("./pverp-view");
+      const live = await liveSurvey({ erpSurveyId: s.erpSurveyId, code: s.code, erpClient: s.erpClient }, true);
+      const view = live.ok ? pverpView(live.raw) : null;
+      if (view) survey = surveySnapshot(view);
+      else problems.push(`survey: ${live.ok ? "not in PVERP's layout" : live.error}`);
+    } catch (e) { problems.push(`survey: ${(e as Error).message}`); }
+  }
+  await put("FINAL_PACKAGE_PDF", `${p.code}-approved-design-v${v.number}.pdf`, "application/pdf", () => packagePdf(facts, survey, link));
+  if (v.reportKey) await put("CUSTOMER_REPORT_PDF", `${p.code}-design-v${v.number}.pdf`, "application/pdf", () => st.get(v.reportKey!));
+  if (eng) {
     const { design: d, result: r } = eng;
-    await put("SLD", `${p.code}-sld-v${v.number}.svg`, "image/svg+xml", Buffer.from(sldSvgString(buildSld(d, r, { code: p.code, customer: p.customerName, date: d.savedAt?.slice(0, 10) }))));
-    const csv = ["Item,Specification,Quantity,Unit", ...r.bom.map((b) => [b.item, b.spec, b.qty, b.unit].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(","))].join("\r\n");
-    await put("BOM", `${p.code}-bom-v${v.number}.csv`, "text/csv", Buffer.from(csv, "utf8"));
-    const y = adjustedYield(v.energyEstimate as never, r, d.inverter);
-    annual = y ? Math.round(y.adjusted) : null;
+    await put("SLD", `${p.code}-sld-v${v.number}.svg`, "image/svg+xml", () => Buffer.from(sldSvgString(buildSld(d, r, { code: p.code, customer: p.customerName, date: d.savedAt?.slice(0, 10) }))));
+    await put("BOM", `${p.code}-bom-v${v.number}.csv`, "text/csv", () => Buffer.from(["Item,Specification,Quantity,Unit", ...r.bom.map((b) => [b.item, b.spec, b.qty, b.unit].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(","))].join("\r\n"), "utf8"));
     const json = { project: p.code, version: v.number, module: d.module, inverter: d.inverter, inverterCount: d.inverterCount, mppts: d.mppts, dcKwp: r.dcKwp, acKw: r.acKw, panels: r.panelsUsed, bom: r.bom };
-    await put("ENGINEERING_JSON", `${p.code}-engineering-v${v.number}.json`, "application/json", Buffer.from(JSON.stringify(json, null, 2)));
+    await put("ENGINEERING_JSON", `${p.code}-engineering-v${v.number}.json`, "application/json", () => Buffer.from(JSON.stringify(json, null, 2)));
   }
   const layout = v.layout as { structureType?: string } | null;
   const d: Deliverables = {
     version: v.number, approvedAt: approval ? iso(approval.approvedAt) : null, recordHash: approval ? `sha256:${approval.recordHash}` : null,
-    summary: { capacityKwp: p.systemSizeKw, panelCount: p.panelCount ?? v.detectedPanelCount, annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null },
-    files,
+    summary: { capacityKwp: facts.capacityKw ?? p.systemSizeKw, panelCount: facts.panelCount, annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null },
+    files, pkg: { facts, survey, link }, problems,
   };
-  await db.surveyRequest.update({ where: { id: s.id }, data: { deliverables: d as unknown as Prisma.InputJsonValue } });
+  await db.surveyRequest.update({ where: { id: s.id }, data: { deliverables: d as unknown as Prisma.InputJsonValue, publicToken } });
   if (s.erpClient?.webhookUrl && s.erpClient.active)
     await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: "design.final_ready", erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
   // PVERP (a connection with PVERP's API token): the approved design and its files go to PVERP's design endpoint.
   if (s.erpClient?.erpTokenEnc && s.erpClient.active && s.erpClient.progressEvents)
     await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: DESIGN_PUSH, erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
-  await setSurveyStatus(s.id, "FINAL_READY", "system", `${files.length} final files ready`);
+  await setSurveyStatus(s.id, "FINAL_READY", "system", `${files.length} final files ready${problems.length ? ` (left out: ${problems.join("; ").slice(0, 300)})` : ""}`);
 }
 
 async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
@@ -358,33 +390,34 @@ export async function designPushForm(surveyId: string, eventId: string) {
   const d = s?.deliverables as unknown as Deliverables | null;
   if (!s || !d) throw new Error("Final files are missing");
   const kw = d.summary.capacityKwp ?? s.project?.systemSizeKw ?? null;
-  const facts = [
-    d.approvedAt ? `Approved by the customer on ${d.approvedAt.slice(0, 10)}` : "Approved by the customer",
+  const f = d.pkg?.facts;
+  const remarks = [
+    d.approvedAt ? `Approved by the customer${f?.approval ? ` (${f.approval.name})` : ""} on ${d.approvedAt.slice(0, 10)}, on video with an OTP` : "Approved by the customer",
     `design version ${d.version}`,
-    d.summary.panelCount ? `${d.summary.panelCount} panels` : null,
-    d.summary.structure ? `${String(d.summary.structure).replace(/_/g, " ").toLowerCase()} structure` : null,
+    f?.panelCount ? `${f.panelCount} × ${f.module ?? "panels"}` : d.summary.panelCount ? `${d.summary.panelCount} panels` : null,
+    f?.inverter ? `inverter ${f.inverter}` : null,
+    ...(f?.structures.length ? f.structures : d.summary.structure ? [`${d.summary.structure} structure`] : []),
     d.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh a year` : null,
     d.recordHash ? `approval record ${d.recordHash}` : null,
   ].filter(Boolean).join(" · ");
-  const st = storage();
-  // the equipment list, from the engineering JSON made at approval
-  let bom: { name: string; quantity: number; unit: string }[] | undefined;
-  const eng = d.files.find((f) => f.kind === "ENGINEERING_JSON");
-  if (eng) {
-    try {
-      const j = JSON.parse((await st.get(eng.key)).toString("utf8")) as { bom?: { item: string; spec?: string; qty: number; unit: string }[]; panels?: number; acKw?: number; module?: { wp?: number; watt?: number } };
-      bom = j.bom?.map((b) => ({ name: b.spec ? `${b.item} (${b.spec})` : b.item, quantity: b.qty, unit: b.unit }));
-    } catch { /* the files still go */ }
-  }
+  const bom = f?.bom.length ? f.bom.map((b) => ({ name: b.spec ? `${b.item} (${b.spec})` : b.item, quantity: b.qty, unit: b.unit })) : undefined;
+  // the approved-design page: 3D design, approval video, survey — opens without a sign-in or OTP
+  const page = d.pkg?.link ?? (s.publicToken ? `${env.appUrl}/d/${s.publicToken}` : null);
   const data = {
     eventId,
     designVersion: d.version,
-    summary: { capacityKw: kw, panelCount: d.summary.panelCount, annualGenerationKwh: d.summary.annualGenerationKwh, structure: d.summary.structure, approvedAt: d.approvedAt, approvalRecord: d.recordHash },
-    ...(bom?.length ? { bom } : {}),
     designTitle: `${kw != null ? `${kw} kW ` : ""}rooftop design${s.project?.code ? ` (${s.project.code} v${d.version})` : ""}`,
-    designLink: `${env.appUrl}/view/${encodeURIComponent(s.code)}`,
-    remarks: `${facts}. Final files attached: ${d.files.map((f) => f.fileName).join(", ") || "none"}.`,
+    designLink: page ?? `${env.appUrl}/view/${encodeURIComponent(s.code)}`,
+    ...(page ? { proposalPdfUrl: `${page.replace("/d/", "/api/d/")}/package`, approvalVideoUrl: `${page}#approval` } : {}),
+    summary: {
+      capacityKw: kw, panelCount: f?.panelCount ?? d.summary.panelCount, module: f?.module ?? null, inverter: f?.inverter ?? null,
+      structure: d.summary.structure, structureTables: f?.structures ?? [], annualGenerationKwh: d.summary.annualGenerationKwh,
+      approvedAt: d.approvedAt, approvedBy: f?.approval?.name ?? null, approvalRecord: d.recordHash,
+    },
+    ...(bom ? { bom } : {}),
+    remarks: `${remarks}. Final files attached: ${d.files.map((x) => x.fileName).join(", ") || "none"}.`,
   };
+  const st = storage();
   const form = new FormData();
   form.append("data", JSON.stringify(data));
   // PVERP takes at most 10 files of 25 MB each

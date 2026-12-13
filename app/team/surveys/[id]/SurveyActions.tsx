@@ -53,7 +53,7 @@ export function SurveyActions(p: {
           </button>
         )}
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && p.canPushDesign && (
-          <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "push_design" }, () => { setMsg({ ok: true, text: "Sending the design to PVERP — see “Sent to the ERP” in a minute" }); router.refresh(); })}>Send design to PVERP again</button>
+          <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "push_design" }, () => { setMsg({ ok: true, text: "Making the final package and sending it to PVERP — see “Sent to the ERP” in a minute or two" }); router.refresh(); })}>Make final package and send to PVERP</button>
         )}
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && !p.closed && (
           <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this design request being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel request</button>

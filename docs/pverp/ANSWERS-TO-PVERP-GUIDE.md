@@ -25,7 +25,12 @@ All four use the base URL entered on our ERP page (it can be changed there when 
 
 4. **Duplicate protection on create.** Confirmed. Creating a request with an `erpSurveyId` we already have returns the existing request (`200`, same `designId`) instead of making a second one. A timeout followed by a retry is safe.
 
-5. **Final design contents.** `eventId`, `designVersion`, `designTitle`, `designLink`, `remarks`, `summary { capacityKw, panelCount, annualGenerationKwh, structure, approvedAt, approvalRecord }`, `bom [{ name, quantity, unit }]`, and up to four files uploaded as `designFiles`: the design report PDF, the single-line diagram (SVG), the BOM (CSV) and the engineering JSON. Files are uploaded, not linked, so there are no link expiry or host questions. `designLink` (`https://design.evergreensolar.co.in/view/{designId}`) does not expire; it asks for a team sign-in, and your one-time sign-in link works for it.
+5. **Final design contents.** `eventId`, `designVersion`, `designTitle`, `remarks`, `summary` (capacity, panel count and model, inverter, structure, structure tables with their tiers, yearly generation, approval time, approver, approval record), `bom [{ name, quantity, unit }]`, and these links:
+   - `designLink`: the approved-design page, with the 3D design, the approval video, the BOM and the survey details. It opens without sign-in or OTP.
+   - `proposalPdfUrl`: the package PDF.
+   - `approvalVideoUrl`: the approval video on that page.
+
+   Uploaded as `designFiles`: the approved-design package PDF (approval, design, BOM, the site survey's written details), the design report PDF, the single-line diagram (SVG) and the BOM (CSV). The links do not expire; the page stops working if the request is cancelled.
 
 6. **File hosts.** None needed for API 3, since the files are uploaded. The only links we send are on `design.evergreensolar.co.in` (`designLink`, `customerLink`). For API 1 we need from you: every host your photo, video and document links use (today `pverp.s3.ap-south-1.amazonaws.com` and your Cloudflare R2 host), and links valid for **at least 1 hour**. Today's 15-minute links break while a designer is still working on the page.
 

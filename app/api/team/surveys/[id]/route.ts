@@ -81,15 +81,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
 
   if (b.action === "push_design") {
+    // makes the final package again (PDF, approved-design page, survey text) and sends it to PVERP
     if (user.role !== "ADMIN" && user.role !== "DESIGN_HEAD") return NextResponse.json({ error: "Only admins and design heads can send the design to PVERP" }, { status: 403 });
-    if (s.status !== "FINAL_READY" || !s.deliverables) return NextResponse.json({ error: "The customer has not approved a design yet (no final files)" }, { status: 409 });
-    const c = s.erpClientId ? await db.erpClient.findUnique({ where: { id: s.erpClientId }, select: { id: true, active: true, erpTokenEnc: true } }) : null;
-    if (!c?.erpTokenEnc || !c.active) return NextResponse.json({ error: "This request's ERP connection has no PVERP API token, or is switched off" }, { status: 409 });
-    const { DESIGN_PUSH } = await import("@/lib/erp/service");
-    const pending = await db.erpDelivery.findFirst({ where: { surveyId: s.id, event: DESIGN_PUSH, status: "PENDING" } });
-    if (pending) await db.erpDelivery.update({ where: { id: pending.id }, data: { nextRetryAt: new Date() } });
-    else await db.erpDelivery.create({ data: { eventId: `evt_${crypto.randomUUID()}`, event: DESIGN_PUSH, erpClientId: c.id, surveyId: s.id, payload: {} } });
-    await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by, note: "Design sent to PVERP again" } });
+    if (s.status !== "FINAL_READY" && s.status !== "APPROVED") return NextResponse.json({ error: "The customer has not approved a design yet" }, { status: 409 });
+    const c = s.erpClientId ? await db.erpClient.findUnique({ where: { id: s.erpClientId }, select: { active: true, erpTokenEnc: true, progressEvents: true } }) : null;
+    if (!c?.erpTokenEnc || !c.active || !c.progressEvents) return NextResponse.json({ error: "This request's ERP connection has no PVERP API token, is switched off, or does not tell PVERP each step" }, { status: 409 });
+    const open = await db.job.findMany({ where: { type: "erp_final", status: { in: ["PENDING", "RUNNING"] } }, select: { payload: true } });
+    if (!open.some((j) => (j.payload as { surveyId?: string }).surveyId === s.id)) await db.job.create({ data: { type: "erp_final", payload: { surveyId: s.id }, maxAttempts: 3 } });
+    await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by, note: "Final package made again and sent to PVERP" } });
     kick();
     return NextResponse.json({ ok: true });
   }

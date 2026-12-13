@@ -1,0 +1,178 @@
+// The approved design, for PVERP's team: opens with the link alone (no sign-in, no OTP). Shows the 3D design, the
+// customer's approval video and record, what was designed (panels, inverter, structure tiers, BOM) and the site
+// survey's written details. The link is a long random token made at approval; it stops working if the request is
+// cancelled. Not indexed.
+import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { db } from "@/lib/db";
+import { storage } from "@/lib/storage";
+import { Logo } from "@/components/Logo";
+import { DesignViewer } from "@/components/viewer/DesignViewer";
+import { projectDetails } from "@/lib/details";
+import { electricalView } from "@/lib/engineering/store";
+import { addressCustomer } from "@/lib/notify/address";
+import { readEstimate } from "@/lib/energy/model";
+import { mapTiles } from "@/lib/map";
+import { formatIST } from "@/lib/time";
+import type { ShadingSummary } from "@/lib/scene/shading";
+import type { Layout } from "@/lib/scene/layout";
+import type { Measure } from "@/components/viewer/Scene3D";
+import type { Deliverables } from "@/lib/erp/service";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Approved solar design", referrer: "no-referrer", robots: { index: false, follow: false } };
+
+function Rows({ rows }: { rows: { label: string; value: string }[] }) {
+  return (
+    <dl className="divide-y divide-black/5">
+      {rows.map((r, i) => (
+        <div key={i} className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
+          <dt className="shrink-0 text-muted">{r.label}</dt><dd className="text-right font-semibold text-ink">{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export default async function ApprovedDesign({ params }: { params: Promise<{ token: string }> }) {
+  const token = (await params).token;
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) notFound();
+  const s = await db.surveyRequest.findUnique({ where: { publicToken: token }, include: { project: true } });
+  if (!s?.project || s.status === "CANCELLED") notFound();
+  const p = s.project;
+  const d = s.deliverables as unknown as Deliverables | null;
+  const approval = await db.approval.findFirst({ where: { projectId: p.id }, orderBy: { approvedAt: "desc" } });
+  const v = approval
+    ? await db.designVersion.findUnique({ where: { id: approval.versionId } })
+    : await db.designVersion.findFirst({ where: { projectId: p.id, status: "READY" }, orderBy: { number: "desc" } });
+  if (!v) notFound();
+  const st = storage();
+  const hours = 6 * 3600;
+  const [modelUrl, panelsUrl, videoUrl] = await Promise.all([
+    v.modelKey ? st.getUrl(v.modelKey, { expiresInSec: hours }) : null,
+    v.panelsKey ? st.getUrl(v.panelsKey, { expiresInSec: hours }) : null,
+    approval ? st.getUrl(approval.videoKey, { expiresInSec: hours }) : null,
+  ]);
+  const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName }) })));
+  const facts = d?.pkg?.facts ?? null;
+  const survey = d?.pkg?.survey ?? null;
+  const top = [
+    ["Capacity", facts?.capacityKw != null ? `${facts.capacityKw} kWp` : p.systemSizeKw ? `${p.systemSizeKw} kWp` : null],
+    ["Panels", facts ? [facts.panelCount != null ? `${facts.panelCount} ×` : null, facts.module].filter(Boolean).join(" ") || null : null],
+    ["Inverter", facts?.inverter ?? null],
+    ["Structure", facts?.structure ?? null],
+    ["Yearly generation", d?.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh` : null],
+  ].filter((x): x is [string, string] => !!x[1]);
+
+  return (
+    <div className="min-h-dvh bg-canvas">
+      <header className="flex items-center justify-between gap-3 border-b border-black/5 bg-white/80 px-4 py-2.5 backdrop-blur-xl sm:px-6">
+        <Logo subtitle="Approved solar design" />
+        <div className="flex items-center gap-2 text-xs">
+          <span className="chip bg-money-50 text-money-600 ring-money-500/20">Approved · version {v.number}</span>
+          <span className="chip hidden bg-white text-slate-600 ring-black/5 sm:inline-flex">{s.code} · {p.code}</span>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{addressCustomer(p)}</h1>
+          <p className="mt-1 text-sm text-muted">{p.address}</p>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
+          <section className="card overflow-hidden p-0">
+            <div className="h-[520px] sm:h-[620px]">
+              {modelUrl ? (
+                <DesignViewer
+                  modelUrl={modelUrl} panelsUrl={panelsUrl}
+                  lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
+                  summary={v.shadingSummary as unknown as ShadingSummary | null}
+                  energy={readEstimate(v.energyEstimate)} kwp={p.systemSizeKw}
+                  details={projectDetails(p, v)}
+                  electrical={electricalView(p, v, addressCustomer(p))}
+                  annotations={v.annotations as unknown as Measure[] | null}
+                  heightMarks={(v.layout as unknown as Layout | null)?.heightMarks ?? null}
+                  satellite={v.designJson ? { tileUrl: mapTiles().tileUrl } : null}
+                  comments={null}
+                />
+              ) : <p className="grid h-full place-items-center text-sm text-muted">The 3D model is not available.</p>}
+            </div>
+          </section>
+
+          <aside className="space-y-4">
+            <section id="approval" className="card p-5">
+              <h2 className="font-bold text-ink">Customer&apos;s approval</h2>
+              {approval ? (
+                <>
+                  {videoUrl && <video src={videoUrl} controls playsInline preload="metadata" className="mt-3 w-full rounded-xl bg-black" />}
+                  <div className="mt-3">
+                    <Rows rows={[
+                      { label: "Approved by", value: approval.customerName },
+                      { label: "When", value: formatIST(approval.approvedAt, { dateStyle: "medium", timeStyle: "short" }) },
+                      { label: "How", value: "On video, with an OTP to the customer's mobile" },
+                      { label: "Design version", value: String(approval.versionNumber) },
+                    ]} />
+                  </div>
+                  <p className="mt-2 break-all text-[11px] text-muted">Record sha256:{approval.recordHash}</p>
+                  <blockquote className="mt-2 rounded-xl bg-canvas p-3 text-xs text-ink">{approval.consentText}</blockquote>
+                </>
+              ) : <p className="mt-2 text-sm text-muted">Approved in the portal.</p>}
+            </section>
+            {files.length > 0 && (
+              <section className="card p-5">
+                <h2 className="font-bold text-ink">Files</h2>
+                <ul className="mt-2 space-y-1.5 text-sm">
+                  {files.map((f) => (
+                    <li key={f.key}><a href={f.url} className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener noreferrer">{f.kind === "FINAL_PACKAGE_PDF" ? "Approved design package (PDF)" : f.kind === "CUSTOMER_REPORT_PDF" ? "Design report (PDF)" : f.kind === "SLD" ? "Single-line diagram" : f.kind === "BOM" ? "Bill of materials (CSV)" : f.fileName}</a> <span className="text-xs text-muted">{Math.max(1, Math.round(f.sizeBytes / 1024))} KB</span></li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </aside>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <section className="card p-5">
+            <h2 className="font-bold text-ink">System designed</h2>
+            <div className="mt-2"><Rows rows={top.map(([label, value]) => ({ label, value }))} /></div>
+            {facts?.structures.length ? (
+              <>
+                <h3 className="mt-4 text-xs font-bold uppercase tracking-wider text-muted">Structure tables</h3>
+                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-ink">{facts.structures.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              </>
+            ) : null}
+            {facts && <div className="mt-3"><Rows rows={facts.system.filter((r) => !["System size", "Panels", "Inverter", "Structure"].includes(r.label))} /></div>}
+          </section>
+          {facts?.bom.length ? (
+            <section className="card overflow-x-auto p-5">
+              <h2 className="font-bold text-ink">Bill of materials</h2>
+              <table className="mt-2 w-full text-sm">
+                <thead><tr className="text-left text-xs text-muted"><th className="py-1 pr-2">Item</th><th className="pr-2">Specification</th><th className="pr-2 text-right">Qty</th><th>Unit</th></tr></thead>
+                <tbody className="divide-y divide-black/5">{facts.bom.map((b, i) => <tr key={i}><td className="py-1.5 pr-2 font-semibold text-ink">{b.item}</td><td className="pr-2 text-muted">{b.spec}</td><td className="pr-2 text-right tabular-nums">{b.qty}</td><td>{b.unit}</td></tr>)}</tbody>
+              </table>
+            </section>
+          ) : null}
+        </div>
+
+        {survey && (
+          <section className="card p-5">
+            <h2 className="font-bold text-ink">Site survey</h2>
+            <p className="text-xs text-muted">As read from PVERP when the design was approved{survey.media ? ` · ${survey.media}` : ""}.</p>
+            <div className="mt-3 grid gap-5 md:grid-cols-2">
+              {survey.sections.map((x) => (
+                <div key={x.title}><h3 className="text-xs font-bold uppercase tracking-wider text-muted">{x.title}</h3><div className="mt-1"><Rows rows={x.rows} /></div></div>
+              ))}
+            </div>
+            {survey.notes.length > 0 && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {survey.notes.map((n) => <blockquote key={n.label} className="rounded-xl border-l-4 border-sun-400 bg-sun-50/60 px-4 py-2 text-sm whitespace-pre-line"><span className="block text-[11px] font-bold uppercase tracking-wider text-muted">{n.label}</span>{n.value}</blockquote>)}
+              </div>
+            )}
+          </section>
+        )}
+        <p className="pb-6 text-center text-[11px] text-muted">Evergreen Solar · anyone with this link can see this page; please share it only within your team.</p>
+      </main>
+    </div>
+  );
+}
