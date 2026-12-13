@@ -176,8 +176,9 @@ When creating a project, choose **Design in the portal**.
     3D says which one and Save design stops instead of saving without it.
   - **Toolbar:** every tool has its own icon; hovering one shows its name, shortcut key and what it does at once.
     The top one is the **Mouse (select)** tool: click a thing and the next tool works on it.
-  - **🔒 2D / 🔒 3D (top bar):** lock a view. A locked plan ignores every click, drag, scroll and drawing; a locked 3D
-    cannot be turned, zoomed, pulled or picked, but still shows what you draw in the plan. Click the button again, or
+  - **🔒 2D / 🔒 3D (top bar):** lock a view to make it view only. A locked 3D can still be turned, zoomed and panned
+    (and shows what you draw in the plan), but nothing there can be pulled, picked or changed; a locked plan can still
+    be panned (any drag) and zoomed, but no drawing, moving, picking or dropping works. Click the button again, or
     **Unlock** on the view, to unlock.
   - **Zoom follows the mouse:** the scroll wheel zooms in and out about the point under the mouse, in the plan and in
     the 3D.
@@ -185,6 +186,16 @@ When creating a project, choose **Design in the portal**.
     outline or the top of one drawn block) or wholly on the ground. Placing, moving, rotating or growing it so any part
     hangs over an edge is refused: it stays where it was and a red alert says why. Drag it further, fully onto the
     ground or another roof, and it goes there. Off the roof it stands on the ground in 3D.
+  - **Nothing goes into anything else:** as in real life, a structure can't run into an obstruction (tank, stair room,
+    tree …), a wall or block drawn in the sketch, or another structure on the same level. The move is refused (it
+    stays touching, not inside) with an alert to go round it another way.
+  - **🔗 Join building (top bar):** when the building is finished, join it into one piece (like a SketchUp group).
+    Push/Pull, Move, drawing, erasing and outline edits can't change it until you click **🔗 Joined** to unjoin.
+    Structures and obstructions still move. With Push/Pull on in the 3D, grabbing a structure raises or lowers only
+    that structure (its clear height; a library structure gets "Raise the structure by"), never the building.
+  - **Taking single panels out of a library structure:** select it and click a panel in the plan to take it out
+    (click again to put it back): an 8-panel model then counts 7, and that module is left out of the 3D and the saved
+    model. Works for models whose modules are named "Solar Panel …"; **Restore** brings them all back.
   - **Eraser (E), Tape measure (T), Space = select.**
   - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.
   - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen

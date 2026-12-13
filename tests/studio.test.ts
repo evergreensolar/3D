@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { newDesign, newParamBlock, OBSTACLE_PRESETS } from "@/lib/design/types";
-import { autoFillBlocks, blockCorners, blockIssues, designStats, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
+import { newDesign, newParamBlock, OBSTACLE_PRESETS, type LibraryBlock } from "@/lib/design/types";
+import { autoFillBlocks, blockCorners, blockIssues, blockProblems, blockStats, designStats, libraryModuleList, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { detectPanels, wpFromName } from "@/lib/scene/panels";
 import { measureLayout } from "@/lib/scene/layout";
@@ -168,4 +168,48 @@ test("every West Bengal tree kind builds a solid tree of about its height", asyn
     const ht = box.max.y - box.min.y;
     assert.ok(ht > s.h * 0.75 && ht < s.h * 1.35, `${s.key}: ${ht.toFixed(2)} m for ${s.h} m`);
   }
+});
+
+test("a structure can't go into an obstruction, a drawn block or another structure", () => {
+  const d = sample();
+  const b = newParamBlock(d.array, -2, 0, 1, 2);
+  d.blocks = [b];
+  assert.deepEqual(blockProblems(d, b, {}), []);
+  d.obstacles.push({ ...OBSTACLE_PRESETS.tank, id: "t", x: -2, z: 0 });
+  const p = blockProblems(d, b, {});
+  assert.equal(p[0].text, "Runs into the water tank");
+  assert.match(p[0].alert, /can't go into it\. Go round it/);
+  d.obstacles = [];
+  // another structure on the same roof, overlapping
+  const c = newParamBlock(d.array, -1.5, 0, 1, 2);
+  d.blocks.push(c);
+  assert.ok(blockIssues(d, c, {}).includes("Runs into another structure"));
+  d.blocks = [b];
+  // a block drawn on the roof and pulled up through it
+  d.sketch = { lines: [], solids: [{ id: "w", name: "Wall / block", outline: [[-3, -0.5], [-1, -0.5], [-1, 0.5], [-3, 0.5]], holes: [], h: 0.4, onRoof: true }] };
+  assert.ok(blockIssues(d, b, {}).includes("Runs into a wall or block"));
+  // a structure standing on top of a tall block is not "in" it
+  d.sketch.solids = [{ id: "m", name: "Mumty", outline: [[-4, -3], [0, -3], [0, 3], [-4, 3]], holes: [], h: 2.5, onRoof: true }];
+  assert.deepEqual(blockIssues(d, b, {}), []);
+  // on the ground, a tree on the ground is in the way; a tank on the roof is not
+  d.sketch.solids = [];
+  b.x = 20;
+  d.obstacles = [{ ...OBSTACLE_PRESETS.tank, id: "t2", x: 0, z: 0 }, { ...OBSTACLE_PRESETS.tree, id: "tr", x: 20, z: 0, onRoof: false }];
+  assert.deepEqual(blockIssues(d, b, {}).filter((x) => x.startsWith("Runs into")), ["Runs into the tree"]);
+});
+
+test("single modules of a library structure can be taken out: 8 becomes 7", () => {
+  const mods = Array.from({ length: 8 }, (_, i) => ({ x: (i % 4) * 1.2 - 1.8, z: i < 4 ? -1.1 : 1.1, w: 1.1, d: 2.2 }));
+  const t = { id: "t8", name: "8P", wp: 550, panelCount: 8, w: 4.8, d: 4.4, h: 2, cx: 0, cz: 0, minY: 0, modules: mods, panelPaths: mods.map((_, i) => `0.${i}`) };
+  const d = sample();
+  const b: LibraryBlock = { id: "L", kind: "library", templateId: "t8", x: 0, z: 0, rot: 0, repeat: 1 };
+  d.blocks = [b];
+  assert.equal(blockStats(b, { t8: t }).panels, 8);
+  b.removed = ["0:3"];
+  assert.equal(blockStats(b, { t8: t }).panels, 7);
+  assert.equal(libraryModuleList(b, t).filter((m) => m.removed).length, 1);
+  b.repeat = 2;
+  assert.equal(blockStats(b, { t8: t }).panels, 15);
+  // a model whose modules have no node paths can't lose single modules
+  assert.equal(blockStats(b, { t8: { ...t, panelPaths: [] } }).panels, 16);
 });

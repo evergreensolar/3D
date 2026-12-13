@@ -3,7 +3,7 @@
 // (drag to move, drop from the palette, click panels to remove), roof tracing and a measure tool.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
-import { blockCorners, blockIssues, faceStand, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
+import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
@@ -67,7 +67,7 @@ const poly = (pts: Pt[]) => pts.map((q) => q.join(",")).join(" ");
 const facePath = (f: { outline: Pt[]; holes: Pt[][] }) => [f.outline, ...f.holes].map((r) => `M${r.map((q) => q.join(",")).join("L")}Z`).join("");
 const PICK_COLOR = { end: "#16a34a", mid: "#06b6d4", centre: "#7c3aed", edge: "#dc2626", axis: "#2563eb", free: "#111827" } as const;
 
-export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {} }: {
+export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false }: {
   d: Design; metas: Record<string, TemplateMeta>; tool: Tool; setTool: (t: Tool) => void;
   sel: Selection; setSel: (s: Selection) => void; update: (fn: (x: Design) => Design) => void;
   tileUrl: string; snap: boolean; satellite: number; onPlace: (what: string, at: Pt) => void;
@@ -77,6 +77,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   skSel?: SkSel; setSkSel?: (s: SkSel) => void;
   /** Shade heat map of the roof (Panel layout step). */
   heat?: HeatMap | null;
+  /** View only: pan and zoom work; no tool, no picking, no moving. */
+  locked?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -99,7 +101,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   // the selected face (a drawn face, or the footprint of a selected block)
   const selFace: Face | null = useMemo(() => {
     const t = skSel?.t;
-    if (!t || t.kind === "roof") return null;
+    if (!t || t.kind === "roof" || t.kind === "struct") return null;
     const o = t.kind === "solid" ? sk.solids.find((s) => s.id === t.id) : t;
     if (!o) return null;
     const k = faceKey(o.outline);
@@ -343,7 +345,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   // drawing keys: type a length + Enter, Backspace = undo last corner, Enter / Esc = finish; Delete removes a selected corner
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea,select")) return;
+      if (locked || (e.target as HTMLElement).closest("input,textarea,select")) return;
       // Move / Rotate: tap Ctrl (Option / Alt on a Mac) to copy instead of moving, as in SketchUp
       if ((tool === "move" || tool === "rotate") && (e.key === "Control" || e.key === "Alt") && !e.repeat) { e.preventDefault(); setCopyMode((c) => !c); return; }
       // Rectangle: tap Ctrl to draw it from its centre
@@ -457,6 +459,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     let p = toM(e.clientX, e.clientY);
     const t = (e.target as Element).closest("[data-h]") as HTMLElement | null;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (locked) { drag.current = { kind: "pan", sx: e.clientX, sz: e.clientY, ox: cam.cx, oz: cam.cz, moved: false }; return; } // view only: any drag pans
     if (tool === "outline") {
       if (e.button === 2) return;
       const o = d.building.outline;
@@ -603,6 +606,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
 
   function onMove(e: React.PointerEvent) {
     const p = toM(e.clientX, e.clientY);
+    if (locked && drag.current?.kind !== "pan") return;
     if (tool === "outline") { const s = inferPoint(d.building.outline, p, cam.scale, snap, others()); setSnapInfo(s); setHover(s.p); }
     else if (tool === "measure") setHover(p);
     else if (tool === "line" || tool === "rect" || tool === "circle" || tool === "dim") { setSnapInfo(null); const k = snapPoint(p, tool === "dim" ? dimA : chain); setPick(k); setHover(k.p); }
@@ -637,13 +641,14 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved) return;
+    if (g.kind === "pan" && locked) return;
     if (g.kind === "pan") { setSel(null); if (tool === "select") setSkSel(hover ? selectAt(hover) : null); }
     else if (g.kind === "block" && g.panel) {
       const key = g.panel;
       update((q) => {
         q.blocks = q.blocks.map((b) => {
-          if (b.id !== g.id || b.kind !== "param") return b;
-          const s = new Set(b.removed);
+          if (b.id !== g.id) return b;
+          const s = new Set(b.removed ?? []);
           if (s.has(key)) s.delete(key); else s.add(key);
           return { ...b, removed: [...s] };
         });
@@ -667,7 +672,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
 
   function onDrop(e: React.DragEvent) {
     const what = e.dataTransfer.getData("text/evg-block");
-    if (!what) return;
+    if (!what || locked) return;
     e.preventDefault();
     onPlace(what, toM(e.clientX, e.clientY));
   }
@@ -687,8 +692,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   return (
     <div ref={box} className={`absolute inset-0 select-none overflow-hidden bg-slate-300 ${cursor}`} style={{ touchAction: "none" }}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel}
-      onContextMenu={(e) => { if (tool === "outline") { e.preventDefault(); if (d.building.outline.length >= 3) finishOutline(); } }}
-      onDoubleClick={() => { if (tool === "outline" && d.building.outline.length >= 3) finishOutline(); }}
+      onContextMenu={(e) => { if (tool === "outline" && !locked) { e.preventDefault(); if (d.building.outline.length >= 3) finishOutline(); } }}
+      onDoubleClick={() => { if (!locked && tool === "outline" && d.building.outline.length >= 3) finishOutline(); }}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
       {tiles.map((t) => (
         // eslint-disable-next-line @next/next/no-img-element
@@ -1054,9 +1059,16 @@ function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Rec
             fill={p.removed ? "rgba(255,255,255,0.15)" : p.flip ? "rgba(37,99,235,0.85)" : "rgba(30,58,138,0.88)"} stroke={p.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}
             strokeDasharray={p.removed ? "3 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: selected ? "pointer" : "move" }} />
         ))
-        : metas[b.templateId] && libraryModules(b, metas[b.templateId]).map((m, i) => (
-          <polygon key={i} data-h="block" data-id={b.id} points={poly(m)} fill="rgba(30,58,138,0.88)" stroke="#bfdbfe" strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
-        ))}
+        : metas[b.templateId] && (canRemoveModules(metas[b.templateId])
+          // each module can be taken out (click it when the structure is selected), like the panels of an adjustable one
+          ? libraryModuleList(b, metas[b.templateId]).map((m) => (
+            <polygon key={m.key} data-h="panel" data-id={b.id} data-key={m.key} points={poly(m.corners)}
+              fill={m.removed ? "rgba(255,255,255,0.15)" : "rgba(30,58,138,0.88)"} stroke={m.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}
+              strokeDasharray={m.removed ? "3 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: selected ? "pointer" : "move" }} />
+          ))
+          : libraryModules(b, metas[b.templateId]).map((m, i) => (
+            <polygon key={i} data-h="block" data-id={b.id} points={poly(m)} fill="rgba(30,58,138,0.88)" stroke="#bfdbfe" strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
+          )))}
     </g>
   );
 }

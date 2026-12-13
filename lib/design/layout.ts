@@ -172,13 +172,26 @@ export function libraryModules(b: LibraryBlock, t: TemplateMeta): Pt[][] {
       .map(([u, v]) => { const [dx, dz] = rot2(u, v, b.rot); return [c.x + dx, c.z + dz] as Pt; })));
 }
 
+/** Whether single modules of a library structure can be taken out (each module maps to its node in the model). */
+export const canRemoveModules = (t: TemplateMeta) => t.panelPaths.length === t.modules.length && t.modules.length > 0;
+
+/** Every module of a library block, with its key ("copy:module") and whether it was taken out. */
+export function libraryModuleList(b: LibraryBlock, t: TemplateMeta): { key: string; corners: Pt[]; center: Pt; removed: boolean }[] {
+  const gone = new Set(canRemoveModules(t) ? b.removed ?? [] : []);
+  const per = t.modules.length;
+  return libraryModules(b, t).map((corners, i) => {
+    const key = `${Math.floor(i / per)}:${i % per}`;
+    return { key, corners, center: [corners.reduce((s, p) => s + p[0], 0) / 4, corners.reduce((s, p) => s + p[1], 0) / 4] as Pt, removed: gone.has(key) };
+  });
+}
+
 export function blockStats(b: Block, metas: Record<string, TemplateMeta>) {
   if (b.kind === "param") {
     const n = b.rows * b.cols - b.removed.filter((k) => { const [r, c] = k.split(":").map(Number); return r < b.rows && c < b.cols; }).length;
     return { panels: n, wp: b.wp, kwp: (n * b.wp) / 1000 };
   }
   const t = metas[b.templateId];
-  const n = t ? t.panelCount * b.repeat : 0;
+  const n = t ? Math.max(0, t.panelCount * b.repeat - libraryModuleList(b, t).filter((m) => m.removed).length) : 0;
   return { panels: n, wp: t?.wp ?? 0, kwp: t ? (n * t.wp) / 1000 : 0 };
 }
 
@@ -186,15 +199,66 @@ export function designStats(d: Design, metas: Record<string, TemplateMeta>) {
   return d.blocks.reduce((acc, b) => { const s = blockStats(b, metas); return { panels: acc.panels + s.panels, kwp: acc.kwp + s.kwp }; }, { panels: 0, kwp: 0 });
 }
 
-/** Problems with a block's placement. */
-export function blockIssues(d: Design, b: Block, metas: Record<string, TemplateMeta>): string[] {
+/** A problem with a block's placement: a short label (shown on the structure) and the alert when a move is refused. */
+export interface BlockProblem { text: string; alert: string }
+
+const shrink = (c: Pt[], by: number): Pt[] => {
+  const cx = c.reduce((t, p) => t + p[0], 0) / c.length, cz = c.reduce((t, p) => t + p[1], 0) / c.length;
+  return c.map(([x, z]) => { const l = Math.hypot(x - cx, z - cz) || 1; const k = Math.max(0, l - by) / l; return [cx + (x - cx) * k, cz + (z - cz) * k] as Pt; });
+};
+
+/**
+ * Everything wrong with where a block stands. As in real life one thing cannot go into another: a structure may not
+ * hang over a roof edge, run into an obstruction (tank, stair room, tree …), a wall or block drawn in the sketch,
+ * or another structure on the same level.
+ */
+export function blockProblems(d: Design, b: Block, metas: Record<string, TemplateMeta>): BlockProblem[] {
   const c = blockCorners(b, metas);
-  const out: string[] = [];
+  const out: BlockProblem[] = [];
+  if (c.length < 3) return out;
   const edge = standingIssue(d, c);
-  if (edge) out.push(edge);
-  if ((d.sketch?.solids ?? []).some((s) => s.onRoof && hitsSolid(c, s))) out.push("Overlaps a wall or block drawn on the roof");
-  if (d.obstacles.some((o) => o.onRoof && !o.ignore && rectsOverlap(c, obstacleCorners(o, Math.min(0.1, o.clearance ?? 0.1))))) out.push(d.obstacles.some((o) => o.kind === "walkway" && rectsOverlap(c, obstacleCorners(o))) ? "Blocks a walkway or overlaps an obstruction" : "Overlaps an obstruction");
+  if (edge) out.push({ text: edge, alert: `${edge} — not allowed. Keep the whole structure inside the roof, or move it fully onto the ground or onto another roof.` });
+  const mid: Pt = [c.reduce((t, p) => t + p[0], 0) / c.length, c.reduce((t, p) => t + p[1], 0) / c.length];
+  const level = surfaceKey(d, mid);
+  // the height of the surface it stands on (a low wall under part of it doesn't count: it runs into that)
+  const own = (d.sketch?.solids ?? []).find((s) => s.id === level);
+  const stand = own ? solidBottom(d, own) + own.h : level === "roof" ? roofTopAt(d, mid) : 0;
+  const hasRoof = d.building.outline.length >= 3;
+  const into = (name: string) => `${name} — a structure can't go into it. Go round it, another way.`;
+  // walls and blocks drawn in the sketch that stand up through it (not the one it stands on, nor ones below it)
+  for (const s of d.sketch?.solids ?? []) {
+    if (s.id === level || s.h <= 0.02 || solidBottom(d, s) + s.h <= stand + 0.01 || !hitsSolid(c, s)) continue;
+    const name = s.name && s.name !== "Wall / block" ? s.name : "a wall or block";
+    out.push({ text: `Runs into ${name}`, alert: `⛔ Touches ${into(name)}` });
+    break;
+  }
+  // obstructions on its level: on the roof for a structure on a roof, on the ground for one on the ground
+  for (const o of d.obstacles) {
+    if (o.ignore) continue;
+    if (level === "ground" ? o.onRoof && hasRoof && !d.building.ghost : !o.onRoof) continue;
+    const oc = obstacleCorners(o, Math.min(0.1, o.clearance ?? 0.1));
+    if (!(c.length === 4 ? rectsOverlap(c, oc) : polygonsOverlap(c, oc))) continue;
+    const text = o.kind === "walkway" ? "Blocks a walkway" : `Runs into the ${o.name.toLowerCase()}`;
+    out.push({ text, alert: `⛔ Touches the ${into(o.name.toLowerCase())}` });
+    break;
+  }
+  // another structure on the same level
+  const mine = shrink(c, 0.02);
+  for (const q of d.blocks) {
+    if (q.id === b.id) continue;
+    const qc = blockCorners(q, metas);
+    if (qc.length < 3) continue;
+    const qm: Pt = [qc.reduce((t, p) => t + p[0], 0) / qc.length, qc.reduce((t, p) => t + p[1], 0) / qc.length];
+    if (surfaceKey(d, qm) !== level || !polygonsOverlap(mine, shrink(qc, 0.02))) continue;
+    out.push({ text: "Runs into another structure", alert: `⛔ Touches ${into("another structure")}` });
+    break;
+  }
   return out;
+}
+
+/** Problems with a block's placement (short labels). */
+export function blockIssues(d: Design, b: Block, metas: Record<string, TemplateMeta>): string[] {
+  return blockProblems(d, b, metas).map((p) => p.text);
 }
 
 /** A drawn block tall enough to carry panels on its top (a building drawn as a block, a stair room …). */

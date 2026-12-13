@@ -43,14 +43,16 @@ function ViewSetter({ cmd, c, r }: { cmd: { v: "top" | "front" | "iso"; n: numbe
 export type PullTarget =
   | { kind: "solid"; id: string }
   | { kind: "roof" }
-  | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number };
+  | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number }
+  /** A solar structure: pulling it raises or lowers just the structure (its clear height), never the building. */
+  | { kind: "struct"; id: string };
 /** Select tool: what is picked (in the plan or the 3D) — a block, the roof, a drawn face, or a plan line. The next tool works on it. */
 export type SkSel = { from: "plan" | "3d"; t: PullTarget | null; line?: string } | null;
 /** A height the pull can lock to (SketchUp inference): another block's top, the roof, the parapet, the ground … */
 export interface HeightRef { y: number; name: string; id?: string }
 export interface PullHandlers {
   /** Starts a pull; says where the pulled top is now and which heights it can lock to. */
-  start: (t: PullTarget) => { top: number; refs: HeightRef[] };
+  start: (t: PullTarget) => { top: number; refs: HeightRef[] } | null;
   move: (delta: number) => void;
   end: (commit: boolean) => void;
 }
@@ -66,6 +68,7 @@ function refIdOf(o: THREE.Object3D | null): string | null {
 
 function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
   for (let n = o; n; n = n.parent) {
+    if (typeof n.userData?.blockId === "string") return { kind: "struct", id: n.userData.blockId };
     if (typeof n.userData?.solidId === "string") return { kind: "solid", id: n.userData.solidId };
     if (n.userData?.pullFace) return { kind: "face", ...(n.userData.pullFace as { outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number }) };
     if (n.userData?.pull === "roof") return { kind: "roof" };
@@ -129,6 +132,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
       dir.normalize();
       // the pull follows the mouse on an upright plane through the grabbed point, facing the camera
       const info = hr.current.start(t);
+      if (!info) { if (controls) controls.enabled = true; return; } // refused (a joined building)
       op = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(dir, at), y0: ev ? at.y : NaN, sx: ev?.clientX ?? 0, sy: ev?.clientY ?? 0, moved: !ev, delta: 0,
         top0: info.top, refs: info.refs, gx: at.x, gz: at.z, snap: null, t, armed: !ev };
       show();
@@ -241,6 +245,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
 export function sameTarget(a: PullTarget, b: PullTarget) {
   if (a.kind !== b.kind) return false;
   if (a.kind === "solid" && b.kind === "solid") return a.id === b.id;
+  if (a.kind === "struct" && b.kind === "struct") return a.id === b.id;
   if (a.kind === "face" && b.kind === "face") return faceKeyOf(a.outline) === faceKeyOf(b.outline) && a.holes.length === b.holes.length;
   return true;
 }

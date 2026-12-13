@@ -7,7 +7,7 @@ import type { Design, LibraryBlock, Obstacle, ParamBlock, TemplateMeta } from ".
 import { roofHeight } from "./types";
 import { buildTree } from "./tree3d";
 import { speciesOf } from "./trees";
-import { frame, libraryCopies, paramGeometry, paramPanels, roofTopAt, solidBottom, standAt } from "./layout";
+import { canRemoveModules, frame, libraryCopies, paramGeometry, paramPanels, roofTopAt, solidBottom, standAt } from "./layout";
 import { nodeAtPath } from "@/lib/scene/panels";
 
 const D2R = Math.PI / 180;
@@ -168,14 +168,18 @@ function addLibraryBlock(parent: THREE.Group, d: Design, b: LibraryBlock, lib: L
   const item = lib[b.templateId];
   if (!item) return n;
   const { meta, object } = item;
-  for (const c of libraryCopies(b, meta)) {
+  const gone = new Set(canRemoveModules(meta) ? b.removed ?? [] : []);
+  for (const [ci, c] of libraryCopies(b, meta).entries()) {
     const copy = object.clone(true);
     // rename the modules so processing recognises them and their rating
     copy.updateMatrixWorld(true);
-    for (const path of meta.panelPaths) {
-      const node = nodeAtPath(copy, path);
-      if (node) node.name = `Solar Panel ${meta.wp}Wp#${++n}`;
-    }
+    // find every module first (taking one out changes the child indices the paths use), then rename or take out
+    const nodes = meta.panelPaths.map((path) => nodeAtPath(copy, path));
+    nodes.forEach((node, i) => {
+      if (!node) return;
+      if (gone.has(`${ci}:${i}`)) node.removeFromParent();
+      else node.name = `Solar Panel ${meta.wp}Wp#${++n}`;
+    });
     const inner = new THREE.Group();
     inner.add(copy);
     inner.position.set(-meta.cx, -meta.minY, -meta.cz);
@@ -183,7 +187,7 @@ function addLibraryBlock(parent: THREE.Group, d: Design, b: LibraryBlock, lib: L
     outer.name = meta.name.replace(/\s+/g, "_");
     outer.userData.blockId = b.id;
     outer.add(inner);
-    outer.position.set(c.x, standAt(d, [c.x, c.z]), c.z);
+    outer.position.set(c.x, standAt(d, [c.x, c.z]) + (b.lift ?? 0), c.z);
     outer.rotation.y = -b.rot * D2R;
     parent.add(outer);
   }

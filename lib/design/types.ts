@@ -74,6 +74,10 @@ export interface LibraryBlock {
   z: number;
   rot: number; // degrees clockwise from the template's own orientation
   repeat: number; // copies side by side (along the template's width)
+  /** Modules taken out, "copy:module" (module = index in the template's modules / panelPaths). */
+  removed?: string[];
+  /** Raised (or lowered) from where it stands, m. */
+  lift?: number;
 }
 
 export type Block = ParamBlock | LibraryBlock;
@@ -96,8 +100,9 @@ export interface Design {
   sketch?: import("./sketch").Sketch;
   /** The uploaded model this design builds on (its building, panels and surroundings). */
   base?: BaseModel | null;
-  /** `ghost`: the outline only marks the roof area (the building itself comes from the uploaded model). */
-  building: { outline: Pt[]; floors: number; floorHeight: number; parapet: number; roof: RoofShape; ghost?: boolean };
+  /** `ghost`: the outline only marks the roof area (the building itself comes from the uploaded model).
+   *  `joined`: the building is finished and joined into one piece (SketchUp's group): it can't be changed until unjoined. */
+  building: { outline: Pt[]; floors: number; floorHeight: number; parapet: number; roof: RoofShape; ghost?: boolean; joined?: boolean };
   obstacles: Obstacle[];
   blocks: Block[];
   array: ArraySpec;

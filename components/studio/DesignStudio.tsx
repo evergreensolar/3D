@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockCorners, blockIssues, standingIssue, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, solidBottom, standAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
@@ -140,6 +140,14 @@ export function DesignStudio(p: {
     edgeTimer.current = setTimeout(() => setEdgeAlert(null), 4500);
   });
   const guardEdges = (cur: Design, nx: Design): Design => {
+    // a joined building is one piece: nothing about it changes until it is unjoined (structures and obstructions still move)
+    if (cur.building.joined && nx.building.joined) {
+      const bld = (x: Design) => JSON.stringify([x.building, x.sketch ?? null, x.base?.hidden ?? null]);
+      if (bld(nx) !== bld(cur)) {
+        showEdgeAlert("🔗 The building is joined, so it can't be changed. Click “🔗 Joined” at the top to unjoin it first.");
+        nx = { ...nx, building: cur.building, sketch: cur.sketch, base: cur.base && nx.base ? { ...nx.base, hidden: cur.base.hidden } : nx.base };
+      }
+    }
     const before = new Map(cur.blocks.map((b) => [b.id, b]));
     const same = (a: Pt[], b: Pt[]) => a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) < 1e-6 && Math.abs(p[1] - b[i][1]) < 1e-6);
     let refused: string | null = null;
@@ -147,14 +155,14 @@ export function DesignStudio(p: {
     for (const b of nx.blocks) {
       const old = before.get(b.id), c = blockCorners(b, metas);
       if (old && same(blockCorners(old, metas), c)) { blocks.push(b); continue; }
-      const issue = standingIssue(nx, c);
-      // one already hanging over (an older design) may still be moved, so it can be brought back inside
-      if (!issue || (old && standingIssue(cur, blockCorners(old, metas)))) { blocks.push(b); continue; }
-      refused = issue;
+      const probs = blockProblems(nx, b, metas);
+      // one that already had a problem (an older design) may still be moved, so it can be brought clear
+      if (!probs.length || (old && blockProblems(cur, old, metas).length)) { blocks.push(b); continue; }
+      refused = probs[0].alert;
       if (old) blocks.push(old);
     }
     if (!refused) return nx;
-    showEdgeAlert(`⛔ ${refused} — not allowed. Keep the whole structure inside the roof, or move it fully onto the ground or onto another roof.`);
+    showEdgeAlert(refused.startsWith("⛔") ? refused : `⛔ ${refused}`);
     return { ...nx, blocks };
   };
   const update = (fn: (x: Design) => Design) => setD((cur) => {
@@ -207,17 +215,29 @@ export function DesignStudio(p: {
 
   // Push/Pull in 3D: one undo step for the whole pull, live while dragging, Esc puts it back
   const dRef = useRef(d); dRef.current = d;
+  const metasRef = useRef(metas); metasRef.current = metas;
+  const showAlertRef = useRef(showEdgeAlert); showAlertRef.current = showEdgeAlert;
   const pullOp = useRef<{ t: PullTarget; before: Design; h0: number } | null>(null);
   const pull = useMemo<PullHandlers>(() => ({
     start: (t) => {
       const cur = dRef.current, h = hist.current;
+      // a joined building can't be pulled; a structure (its panels) still goes up and down on its own
+      if (cur.building.joined && t.kind !== "struct") {
+        showAlertRef.current("🔗 The building is joined, so it can't be pulled. Grab a structure to raise or lower it, or click “🔗 Joined” at the top to unjoin the building.");
+        return null;
+      }
+      const blk = t.kind === "struct" ? cur.blocks.find((x) => x.id === t.id) : undefined;
+      if (t.kind === "struct" && !blk) return null;
       h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
       const solids = cur.sketch?.solids ?? [];
       const own = t.kind === "solid" ? solids.find((x) => x.id === t.id) : t.kind === "face" ? solidOf(solids, t) : undefined;
-      const h0 = t.kind === "roof" ? roofHeight(cur) : own?.h ?? 0;
+      const bc = blk ? blockCorners(blk, metasRef.current) : [];
+      const stand = blk && bc.length ? standAt(cur, [bc.reduce((a, q) => a + q[0], 0) / bc.length, bc.reduce((a, q) => a + q[1], 0) / bc.length]) : 0;
+      const lift = blk ? (blk.kind === "param" ? blk.height : blk.lift ?? 0) : 0;
+      const h0 = t.kind === "roof" ? roofHeight(cur) : blk ? lift : own?.h ?? 0;
       pullOp.current = { t, before: cur, h0 };
       // where the pulled top is now, and the heights it can lock to (SketchUp-style inference)
-      const top = t.kind === "roof" ? roofHeight(cur) : own ? solidBottom(cur, own) + own.h : t.kind === "face" ? faceStand(cur, t).y : 0;
+      const top = t.kind === "roof" ? roofHeight(cur) : blk ? stand + lift : own ? solidBottom(cur, own) + own.h : t.kind === "face" ? faceStand(cur, t).y : 0;
       const refs: HeightRef[] = [{ y: 0, name: "the ground", id: "ground" }];
       if (t.kind !== "roof" && cur.building.outline.length >= 3 && !cur.building.ghost) {
         refs.push({ y: roofHeight(cur), name: "the roof", id: "roof" });
@@ -237,7 +257,11 @@ export function DesignStudio(p: {
       if (!o) return;
       const x = structuredClone(o.before);
       const v = Math.round((o.h0 + delta) * 1000) / 1000;
-      if (o.t.kind === "roof") x.building.floorHeight = Math.max(0.3, v / Math.max(1, x.building.floors));
+      if (o.t.kind === "struct") {
+        // only the structure moves: an adjustable one gets a new clear height, a library one is raised
+        const id = o.t.id;
+        x.blocks = x.blocks.map((b) => (b.id !== id ? b : b.kind === "param" ? { ...b, height: Math.max(0.01, v) } : { ...b, lift: Math.max(0, v) }));
+      } else if (o.t.kind === "roof") x.building.floorHeight = Math.max(0.3, v / Math.max(1, x.building.floors));
       else if (o.t.kind === "solid") { const id = o.t.id; x.sketch!.solids = x.sketch!.solids.map((q) => (q.id === id ? { ...q, h: v } : q)); }
       else {
         const t = o.t;
@@ -316,7 +340,7 @@ export function DesignStudio(p: {
     if (!showHeat) return null;
     const centres = b.kind === "param"
       ? paramPanels(b).filter((q) => !q.removed).map((q) => ({ key: q.key, p: q.center }))
-      : metas[b.templateId] ? libraryModules(b, metas[b.templateId]).map((poly, i) => ({ key: String(i), p: [poly.reduce((t, q) => t + q[0], 0) / poly.length, poly.reduce((t, q) => t + q[1], 0) / poly.length] as Pt })) : [];
+      : metas[b.templateId] ? libraryModuleList(b, metas[b.templateId]).filter((m) => !m.removed).map((m) => ({ key: m.key, p: m.center })) : [];
     return { total: centres.length, ...shadeOnPanels(showHeat, centres) };
   };
   const shadedBlocks = showHeat ? d.blocks.map((b) => ({ b, s: shadeOf(b)! })).filter((x) => x.s.bad.length > 0) : [];
@@ -451,7 +475,7 @@ export function DesignStudio(p: {
     erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} />;
   const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
@@ -474,10 +498,10 @@ export function DesignStudio(p: {
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyOn && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
-              pulling={pull3d || tool === "pushpull"} setPulling={(on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={pull}
-              selected={skSel?.t ?? null} arm={arm} heat={showHeat}
-              onSelect={(t) => { setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
-              onRemoveShaded={({ refs, basePaths }) => update((x) => {
+              pulling={!lock3d && (pull3d || tool === "pushpull")} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
+              selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
+              onSelect={lock3d ? undefined : (t) => { if (t?.kind === "struct") { setSkSel(null); setSel({ kind: "block", id: t.id }); return; } setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
+              onRemoveShaded={lock3d ? undefined : ({ refs, basePaths }) => update((x) => {
                 // shaded studio panels are left out of their structure; shaded panels of the uploaded model are removed
                 const by = new Map<string, string[]>();
                 for (const r of refs) by.set(r.blockId, [...(by.get(r.blockId) ?? []), r.key]);
@@ -485,28 +509,31 @@ export function DesignStudio(p: {
                 if (x.base && basePaths.length) x.base.hidden = [...new Set([...x.base.hidden, ...basePaths])];
                 return x;
               })}
-              base={placed?.group ?? null} onHide={d.base ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
+              base={placed?.group ?? null} onHide={d.base && !lock3d ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
             {/* only the 3D shown: the drawing tools stay at hand (Select and Push/Pull work in the 3D; drawing opens the plan beside it) */}
-            {lock3d && <LockCover what="3D" onUnlock={() => setLock3d(false)} />}
+            {lock3d && <LockBadge what="3D" onUnlock={() => setLock3d(false)} />}
             {(!show2d || lock2d) && !lock3d && (
               <SketchToolbar tool={tool} units={d.units} setUnits={(u) => update((x) => { x.units = u; return x; })}
                 setTool={(t) => { setTool(t); if (t === "pushpull") setPull3d(true); else if (t !== "select") setView("split"); }} />
             )}
           </div>
         )}
-        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyOn && p.survey && view === "2d" && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}{lock2d && !(surveyOn && view === "2d") && <LockCover what="2D" onUnlock={() => setLock2d(false)} />}</div>}
+        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyOn && p.survey && view === "2d" && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}{lock2d && !(surveyOn && view === "2d") && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
         <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"}`}>
           {(["split", "2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}
           {show2d && (
-            <button onClick={() => setLock2d(!lock2d)} aria-pressed={lock2d} title={lock2d ? "The plan is locked: nothing you do there changes anything. Click to unlock." : "Lock the plan: clicks, drags, scrolling and drawing there do nothing until you unlock it."}
+            <button onClick={() => setLock2d(!lock2d)} aria-pressed={lock2d} title={lock2d ? "The plan is locked (view only): you can still pan and zoom, but no tool works and nothing can be picked or moved. Click to unlock." : "Lock the plan (view only): you can still pan and zoom, but drawing, moving and picking do nothing until you unlock it."}
               className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${lock2d ? "bg-amber-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{lock2d ? "🔒" : "🔓"} 2D</button>
           )}
           {show3d && (
-            <button onClick={() => setLock3d(!lock3d)} aria-pressed={lock3d} title={lock3d ? "The 3D is locked: it cannot be turned, pulled or picked. Click to unlock." : "Lock the 3D: it cannot be turned, pulled or picked (it still shows what you draw in the plan) until you unlock it."}
+            <button onClick={() => setLock3d(!lock3d)} aria-pressed={lock3d} title={lock3d ? "The 3D is locked (view only): you can still turn it, zoom and pan, but nothing can be pulled, picked or changed there. Click to unlock." : "Lock the 3D (view only): turn, zoom and pan still work and it shows what you draw in the plan, but no tool works there until you unlock it."}
               className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${lock3d ? "bg-amber-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{lock3d ? "🔒" : "🔓"} 3D</button>
           )}
+          <button onClick={() => update((x) => { x.building.joined = !x.building.joined; return x; })} aria-pressed={!!d.building.joined}
+            title={d.building.joined ? "The building is joined into one piece: Push/Pull, Move, drawing and erasing can't change it. Structures still move, and pulling a structure in 3D raises or lowers only the structure. Click to unjoin." : "Join the finished building into one piece (like a SketchUp group): it can't be changed by mistake, and pulling a structure up or down in 3D moves only the structure."}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${d.building.joined ? "bg-emerald-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🔗 {d.building.joined ? "Joined" : "Join building"}</button>
           {p.survey && (
             <button onClick={() => setSurveyOn(!surveyOn)} title={`Site survey ${p.survey.code}: shown in place of the ${view === "2d" ? "plan" : "3D"}; click Plan / 3D to go back`}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${surveyOn ? "bg-energy-500 text-white" : "text-slate-700"}`}>📋 Site survey</button>
@@ -560,13 +587,13 @@ export function DesignStudio(p: {
             <div className="pointer-events-auto max-w-[95%] rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white shadow">
               ⚠ Shade: {shadedBlocks.reduce((t, x) => t + x.s.bad.length, 0)} panel(s) in {shadedBlocks.length} structure(s) lose more than 15% of the year&apos;s sun
               {(() => { const c = [...new Set(shadedBlocks.flatMap((x) => x.s.causes))].slice(0, 3); return c.length ? ` — shade from ${c.join(", ")}` : ""; })()}.
-              {shadedBlocks.some((x) => x.b.kind === "param") && (
+              {shadedBlocks.some((x) => x.b.kind === "param" || (metas[x.b.templateId] && canRemoveModules(metas[x.b.templateId]))) && (
                 <button className="ml-2 rounded-md bg-white/20 px-2 py-0.5 underline-offset-2 hover:bg-white/30" onClick={() => update((x) => {
-                  for (const { b, s } of shadedBlocks) if (b.kind === "param") x.blocks = x.blocks.map((q) => (q.id === b.id && q.kind === "param" ? { ...q, removed: [...new Set([...q.removed, ...s.bad])] } : q));
+                  for (const { b, s } of shadedBlocks) if (b.kind === "param" || (metas[b.templateId] && canRemoveModules(metas[b.templateId]))) x.blocks = x.blocks.map((q) => (q.id === b.id ? { ...q, removed: [...new Set([...(q.removed ?? []), ...s.bad])] } : q));
                   return x;
                 })}>Leave those panels out</button>
               )}
-              {shadedBlocks.some((x) => x.b.kind === "library") && <span className="ml-2 font-normal">Move the library structure(s) to green.</span>}
+              {shadedBlocks.some((x) => x.b.kind === "library" && !(metas[x.b.templateId] && canRemoveModules(metas[x.b.templateId]))) && <span className="ml-2 font-normal">Move the library structure(s) to green.</span>}
             </div>
           </div>
         )}
@@ -694,11 +721,11 @@ function Num({ label, value, onChange, step, min, max }: { label: string; value:
 }
 
 /** Length input in the design's units (accepts 40' 6", 40 6, 12.3m). */
-function Len({ label, value, units, onChange }: { label?: string; value: number; units: Units; onChange: (m: number) => void }) {
+function Len({ label, value, units, onChange, zero }: { label?: string; value: number; units: Units; onChange: (m: number) => void; zero?: boolean }) {
   const [text, setText] = useState(fmtLen(value, units));
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(fmtLen(value, units)); setBad(false); }, [value, units]);
-  const commit = () => { const m = parseLen(text, units); if (m && m > 0) onChange(m); else setBad(true); };
+  const commit = () => { const m = parseLen(text, units); if (m != null && Number.isFinite(m) && (m > 0 || (zero && m === 0))) onChange(m); else setBad(true); };
   return (
     <label className="block">
       {label && <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>}
@@ -966,6 +993,11 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
           ) : (
             <>
               <Stepper label="Copies side by side" value={selBlock.repeat} min={1} max={20} onChange={(v) => setBlock(selBlock.id, { repeat: v })} />
+              <Len label="Raise the structure by" zero value={selBlock.lift ?? 0} units={u} onChange={(m) => setBlock(selBlock.id, { lift: Math.max(0, m) })} />
+              {metas[selBlock.templateId] && (canRemoveModules(metas[selBlock.templateId])
+                ? <p className="text-xs text-slate-500">Click a panel (when the structure is selected) to take it out; click again to put it back. The panel count and kWp follow.</p>
+                : <p className="text-xs text-slate-500">Single panels of this model can&apos;t be taken out: its modules aren&apos;t named in the file (name each one “Solar Panel …” in SketchUp and upload it again).</p>)}
+              {(selBlock.removed?.length ?? 0) > 0 && <button className="text-xs font-semibold text-brand-700" onClick={() => setBlock(selBlock.id, { removed: [] })}>Restore {selBlock.removed!.length} removed panel(s)</button>}
               <div>
                 <span className="mb-1 block text-[11px] font-medium text-slate-600">Rotate ({Math.round(selBlock.rot)}°)</span>
                 <div className="flex flex-wrap gap-1">
@@ -1277,14 +1309,13 @@ function SurveyPane({ survey, onClose }: { survey: { id: string; code: string };
 }
 
 /** Over a locked view: takes every click, drag, scroll and touch, so nothing there changes. */
-function LockCover({ what, onUnlock }: { what: string; onUnlock: () => void }) {
-  const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault(); };
+/** A locked view is view-only: it can still be turned, zoomed and panned, but no tool works and nothing can be picked. */
+function LockBadge({ what, onUnlock }: { what: string; onUnlock: () => void }) {
   return (
-    <div className="absolute inset-0 z-[35] cursor-not-allowed" onPointerDownCapture={stop} onPointerDown={stop} onWheel={(e) => e.stopPropagation()}
-      onContextMenu={stop} onDoubleClick={stop} onTouchStart={(e) => e.stopPropagation()} aria-label={`${what} locked`}>
-      <div className="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-white shadow">
-        🔒 {what} locked
-        <button className="cursor-pointer rounded-full bg-white/25 px-2 py-0.5 hover:bg-white/40" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onUnlock(); }}>Unlock</button>
+    <div className="pointer-events-none absolute inset-x-0 bottom-16 z-[35] flex justify-center">
+      <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-white shadow" role="status">
+        🔒 {what} locked — view only ({what === "3D" ? "turn, zoom and pan still work" : "pan and zoom still work"}); no tool works
+        <button className="cursor-pointer rounded-full bg-white/25 px-2 py-0.5 hover:bg-white/40" onClick={onUnlock}>Unlock</button>
       </div>
     </div>
   );
