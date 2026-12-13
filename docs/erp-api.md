@@ -194,10 +194,12 @@ The answer is `{ slot, status: "STORED", sizeBytes, sha256 }`.
 {
   "erpSurveyId": "81246CDC", "portalSurveyId": "SV-2026-000123", "status": "DESIGN_IN_PROGRESS", "route": "HUMAN",
   "currentOwner": { "role": "DESIGNER", "name": "Designer Name" },
-  "openQuestions": 0, "customerStatus": "NOT_SENT", "designVersion": 1, "portalProjectCode": "EGS-2026-0042",
+  "openQuestions": 0, "customerStatus": "NOT_SENT", "designVersion": 1, "portalProjectCode": "EGS-2026-0042", "customerLink": null,
   "updatedAt": "2026-09-16T10:40:00+05:30",
   "history": [{ "at": "2026-09-16T09:00:00+05:30", "status": "RECEIVED", "by": "erp" }]
 }
+
+`customerLink` is the link the customer opens (it asks for an OTP on their mobile); null until the design has been sent to the customer.
 ```
 
 **Many surveys at once:** `GET /surveys?updatedSince=<ISO time>&status=<status>&limit=100`.

@@ -459,6 +459,11 @@ model ErpClient {
   apiKeyPrefix  String   // first characters, to recognise the key in the admin list
   // HMAC secret for X-Signature, both directions. Must be stored readable: the portal signs with it.
   signingSecret String
+  // The secret before the last "New secret": still accepted on calls in until prevSecretUntil (rotation without downtime)
+  prevSigningSecret String?
+  prevSecretUntil   DateTime?
+  // PVERP's progress webhook ({base}/api/external/evergreen-design/webhook): send each step there (needs PVERP's token)
+  progressEvents Boolean @default(true)
   // API 3: where design.final_ready (and optionally survey.status_changed) is POSTed
   webhookUrl    String?  @db.Text
   statusEvents  Boolean  @default(false)

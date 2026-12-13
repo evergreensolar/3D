@@ -5,7 +5,7 @@ import { Chip } from "@/components/ui/kit";
 
 interface Client {
   id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string;
-  baseUrl: string; baseInUse: string; signToPverp: boolean; tokenLast4: string | null; testUntil: string | null; surveyAddr: string | null;
+  baseUrl: string; baseInUse: string; signToPverp: boolean; progressEvents: boolean; tokenLast4: string | null; testUntil: string | null; surveyAddr: string | null;
   allowedDomain: string; fileHosts: string; allowedIps: string; ipLock: boolean; resolved: string[]; seen: { ip: string; calls: number; last: string }[];
 }
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
@@ -43,6 +43,7 @@ const GROUPS: { title: string; note?: string; theirs?: boolean; rows: { what: st
       { what: "Site-survey URL: one survey's full JSON, read when a designer opens a request", method: "GET", path: "{Site-survey URL}/{erpSurveyId}" },
       { what: "Webhook URL: final files (design.final_ready), status changes, website enquiries", method: "POST", path: "{Webhook URL}" },
       { what: "Sales-team URL: read every night at 02:00", method: "GET", path: "{Sales-team URL}" },
+      { what: "Each step: received, in design, sent to customer (with the link), approved, changes asked, cancelled (JSON; Bearer PVERP API token)", method: "POST", path: "{PVERP base URL}/api/external/evergreen-design/webhook" },
       { what: "Approved design: sent when the customer approves (multipart: data JSON + designFiles; Bearer PVERP API token)", method: "POST", path: "{PVERP base URL}/api/external/evergreen-design/requests/{designId}/design" },
     ],
   },
@@ -266,7 +267,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           const token = String(f.get("erpToken") ?? "").trim();
-          const ok = await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), baseUrl: f.get("baseUrl"), signToPverp: f.get("signToPverp") === "on", ...(token ? { erpToken: token } : {}), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
+          const ok = await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), baseUrl: f.get("baseUrl"), signToPverp: f.get("signToPverp") === "on", progressEvents: f.get("progressEvents") === "on", ...(token ? { erpToken: token } : {}), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
           if (ok) { (e.target as HTMLFormElement).querySelector<HTMLInputElement>("input[name=erpToken]")!.value = ""; setNote(`${c.name}: saved.`); }
         }}>
           <div className="flex flex-wrap items-center gap-2">
@@ -285,6 +286,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="progressEvents" defaultChecked={c.progressEvents} className="h-4 w-4 accent-brand-600" />Tell PVERP each step (received, in design, sent to customer with the link, approved, changes asked, cancelled) at {"{base URL}"}/api/external/evergreen-design/webhook, and send the approved design to …/requests/{"{designId}"}/design</label>
             <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="signToPverp" defaultChecked={c.signToPverp} className="h-4 w-4 accent-brand-600" />Also send our X-Signature with the token (only if PVERP has this connection&apos;s signing secret)</label>
             <button type="button" className="btn-ghost ml-auto px-3 py-1 text-xs" disabled={busy} onClick={async () => { const j = (await call(`/api/team/erp-clients/${c.id}`, "POST", { action: "testPverp" })) as { ok: boolean; status: number | null; said: string } | null; if (j) setNote(`${j.ok ? "✓ PVERP answered" : "✗ PVERP did not answer as expected"}${j.status ? ` (HTTP ${j.status})` : ""}: ${j.said}`); }}>Test connection to PVERP</button>
           </div>
@@ -304,7 +306,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           <div className="flex flex-wrap gap-2">
             <button className="btn-primary" disabled={busy}>Save</button>
             <button type="button" className="btn-ghost" disabled={busy} onClick={async () => { if (confirm("Issue a new API key? The old key stops working at once.")) { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { rotate: "key" }); if (j) setShown({ title: `New API key for ${c.name}`, apiKey: j.apiKey }); } }}>New API key</button>
-            <button type="button" className="btn-ghost" disabled={busy} onClick={async () => { if (confirm("Issue a new signing secret? Both sides must switch to it together.")) { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { rotate: "secret" }); if (j) setShown({ title: `New signing secret for ${c.name}`, signingSecret: j.signingSecret }); } }}>New signing secret</button>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={async () => { if (confirm("Issue a new signing secret? The old one keeps working on calls from PVERP for 24 hours; the portal signs its own calls with the new one at once.")) { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { rotate: "secret" }); if (j) setShown({ title: `New signing secret for ${c.name}`, signingSecret: j.signingSecret }); } }}>New signing secret</button>
             <button type="button" className="btn-ghost text-alert-600" disabled={busy} onClick={() => call(`/api/team/erp-clients/${c.id}`, "PATCH", { active: !c.active })}>{c.active ? "Disable" : "Enable"}</button>
           </div>
         </form>
@@ -314,11 +316,12 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
         e.preventDefault();
         const form = e.currentTarget; // React clears currentTarget after an await
         const f = new FormData(form);
-        const j = await call("/api/team/erp-clients", "POST", { name: f.get("name"), webhookUrl: f.get("webhookUrl") });
+        const j = await call("/api/team/erp-clients", "POST", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), test: f.get("test") === "on" });
         if (j) { setShown({ title: `New ERP connection: ${String(f.get("name"))}`, apiKey: j.apiKey, signingSecret: j.signingSecret }); form.reset(); }
       }}>
         <label className="min-w-48 flex-1"><span className="label">{clients.length ? "Add another ERP" : "Connect the ERP"}</span><input name="name" required minLength={2} placeholder="ERP name" className="input" /></label>
         <label className="min-w-64 flex-[2]"><span className="label">Webhook URL (can be added later)</span><input name="webhookUrl" placeholder="https://…" className="input" /></label>
+        <label className="flex items-center gap-2 pb-2 text-xs"><input type="checkbox" name="test" className="h-4 w-4 accent-brand-600" />Sandbox key (evg_test_…) for PVERP&apos;s testing</label>
         <button className="btn-primary" disabled={busy}>Create key</button>
       </form>
       <section className="card p-5" aria-label="Addresses for PVERP">

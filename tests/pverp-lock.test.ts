@@ -111,3 +111,23 @@ test("approved design goes to {base}/api/external/evergreen-design/requests/{des
   const { designPushUrl } = await import("../lib/erp/service");
   assert.equal(designPushUrl({ baseUrl: "https://pverp.example.com/" }, "DR-2026-000002"), "https://pverp.example.com/api/external/evergreen-design/requests/DR-2026-000002/design");
 });
+
+test("each portal status maps to PVERP's progress event", async () => {
+  const { progressEvent } = await import("../lib/erp/service");
+  assert.equal(progressEvent("ROUTED_TO_HUMAN"), "design.received");
+  assert.equal(progressEvent("AI_DRAFTING"), "design.in_progress");
+  assert.equal(progressEvent("DESIGN_HEAD_REVIEW"), "design.in_progress");
+  assert.equal(progressEvent("SENT_TO_CUSTOMER"), "design.sent_to_customer");
+  assert.equal(progressEvent("REVISION"), "design.customer_rejected");
+  assert.equal(progressEvent("APPROVED"), "design.customer_approved");
+  assert.equal(progressEvent("CANCELLED"), "design.cancelled");
+  assert.equal(progressEvent("FINAL_READY"), null);
+});
+
+test("sandbox keys start with evg_test_ and keep that on rotation", async () => {
+  const { newApiKey, isTestKey } = await import("../lib/erp/sign");
+  assert.match(newApiKey(), /^evg_live_/);
+  assert.match(newApiKey(true), /^evg_test_/);
+  assert.equal(isTestKey(newApiKey(true).slice(0, 13)), true);
+  assert.equal(isTestKey(newApiKey().slice(0, 13)), false);
+});

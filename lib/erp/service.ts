@@ -39,7 +39,10 @@ export async function authenticateErp(req: Request, raw: Buffer): Promise<{ clie
   // Test mode (while PVERP is being built, e.g. from Postman): the API key is enough, no signature needed.
   const testing = testOpen(client);
   if (testing) noteCall(req, { test: true });
-  const bad = testing ? null : checkSignature(client.signingSecret, req.headers.get("x-timestamp"), req.headers.get("x-signature"), raw);
+  const ts = req.headers.get("x-timestamp"), sig = req.headers.get("x-signature");
+  let bad = testing ? null : checkSignature(client.signingSecret, ts, sig, raw);
+  // just after "New secret": the previous secret still works until prevSecretUntil, so PVERP can switch without downtime
+  if (bad && client.prevSigningSecret && client.prevSecretUntil && client.prevSecretUntil > new Date() && !checkSignature(client.prevSigningSecret, ts, sig, raw)) bad = null;
   if (bad) { noteCall(req, { blocked: true }); return { res: erpError(401, bad) }; }
   const now = Date.now();
   const hits = (rate().get(client.id) ?? []).filter((t) => now - t < 60_000);
@@ -134,9 +137,14 @@ const acceptBody = (s: SurveyRequest) => ({ portalSurveyId: s.code, designId: s.
 
 const withLinks = {
   engineer: { select: { name: true, erpUserId: true } },
-  project: { select: { status: true, sentToCustomerAt: true, code: true, designer: { select: { name: true } }, versions: { where: { status: "READY" as const }, orderBy: { number: "desc" as const }, take: 1, select: { number: true } } } },
+  project: { select: { id: true, status: true, sentToCustomerAt: true, code: true, shareToken: true, designer: { select: { name: true } }, versions: { where: { status: "READY" as const }, orderBy: { number: "desc" as const }, take: 1, select: { number: true } } } },
 } satisfies Prisma.SurveyRequestInclude;
 type SurveyWithLinks = Prisma.SurveyRequestGetPayload<{ include: typeof withLinks }>;
+
+/** The link the customer opens to see and approve the design (it asks for an OTP on their mobile), once sent. */
+export function customerLink(s: { project: { shareToken: string; sentToCustomerAt: Date | null } | null }) {
+  return s.project?.sentToCustomerAt ? `${env.appUrl}/p/${s.project.shareToken}` : null;
+}
 
 /** API 2 body. */
 export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; status: SurveyStatus; by: string }[]) {
@@ -151,6 +159,7 @@ export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; stat
     customerStatus: customerStatus(s.project),
     designVersion: s.project?.versions[0]?.number ?? null,
     portalProjectCode: s.project?.code ?? null,
+    customerLink: customerLink(s),
     updatedAt: iso(s.updatedAt),
     ...(history ? { history: history.map((h) => ({ at: iso(h.createdAt), status: h.status, by: h.by })) } : {}),
   };
@@ -200,10 +209,64 @@ export async function syncSurveys(projectId?: string) {
 
 export async function statusChanged(surveyId: string) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { ...withLinks, erpClient: true } });
-  if (!s?.erpClient?.webhookUrl || !s.erpClient.statusEvents || !s.erpClient.active) return;
-  await db.erpDelivery.create({
-    data: { eventId: `evt_${randomUUID()}`, event: "survey.status_changed", erpClientId: s.erpClient.id, surveyId: s.id, payload: statusView(s) as unknown as Prisma.InputJsonValue },
-  });
+  if (!s?.erpClient?.active) return;
+  if (s.erpClient.webhookUrl && s.erpClient.statusEvents)
+    await db.erpDelivery.create({
+      data: { eventId: `evt_${randomUUID()}`, event: "survey.status_changed", erpClientId: s.erpClient.id, surveyId: s.id, payload: statusView(s) as unknown as Prisma.InputJsonValue },
+    });
+  if (s.erpClient.erpTokenEnc && s.erpClient.progressEvents) await queueProgress({ ...s, erpClient: s.erpClient });
+}
+
+// ------------------------------------------------------------------ PVERP's progress webhook (their API 2)
+
+/** PVERP's event for each portal status (FINAL_READY is told by the design itself, their API 3). */
+export function progressEvent(status: SurveyStatus): string | null {
+  switch (status) {
+    case "RECEIVED": case "ROUTED_TO_HUMAN": case "WAITING_ENGINEER": return "design.received";
+    case "AI_DRAFTING": case "AI_DRAFT_READY": case "DESIGN_IN_PROGRESS": case "DESIGN_HEAD_REVIEW": return "design.in_progress";
+    case "SENT_TO_CUSTOMER": return "design.sent_to_customer";
+    case "REVISION": return "design.customer_rejected";
+    case "APPROVED": return "design.customer_approved";
+    case "CANCELLED": return "design.cancelled";
+    case "FINAL_READY": return null;
+  }
+}
+export const PROGRESS_EVENTS = ["design.received", "design.in_progress", "design.sent_to_customer", "design.customer_approved", "design.customer_rejected", "design.cancelled"];
+export const PROGRESS_PATH = "/api/external/evergreen-design/webhook";
+
+type ForProgress = SurveyWithLinks & { erpClient: ErpClient };
+/** Queues PVERP's progress event for the request's current status, once per step (a new design version is a new step). */
+async function queueProgress(s: ForProgress) {
+  const event = progressEvent(s.status);
+  if (!event) return;
+  const version = s.project?.versions[0]?.number ?? null;
+  const last = await db.erpDelivery.findFirst({ where: { surveyId: s.id, event: { in: PROGRESS_EVENTS } }, orderBy: { createdAt: "desc" }, select: { event: true, payload: true } });
+  const lastVersion = (last?.payload as { designVersion?: number | null } | null)?.designVersion ?? null;
+  if (last?.event === event && (event !== "design.sent_to_customer" || lastVersion === version)) return;
+  const base = { designVersion: version, status: s.status, customerStatus: customerStatus(s.project) };
+  const queue = (ev: string, extra: Record<string, unknown> = {}) =>
+    db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: ev, erpClientId: s.erpClient.id, surveyId: s.id, payload: { ...base, ...extra, occurredAt: new Date().toISOString() } as Prisma.InputJsonValue } });
+  if (!last && event !== "design.received") await queue("design.received");
+  const extra: Record<string, unknown> = {};
+  if (event === "design.sent_to_customer") extra.customerLink = customerLink(s);
+  if (event === "design.customer_rejected" && s.project) {
+    const asked = await db.comment.findMany({ where: { projectId: s.project.id, authorType: "CUSTOMER", parentId: null, resolvedAt: null }, orderBy: { createdAt: "desc" }, take: 5, select: { body: true } });
+    extra.reason = asked.map((c) => c.body.trim()).filter(Boolean).join(" | ").slice(0, 1000) || "The customer asked for changes";
+  }
+  if (event === "design.cancelled") extra.reason = s.cancelledReason ?? null;
+  await queue(event, extra);
+}
+
+/** POSTs one progress event to PVERP: { eventId, event, designId, erpSurveyId, designVersion, status, customerStatus, occurredAt, customerLink?, reason? }. */
+async function sendProgress(d: { eventId: string; event: string; surveyId: string; payload: unknown; erpClient: ErpClient }) {
+  const s = await db.surveyRequest.findUnique({ where: { id: d.surveyId }, select: { code: true, erpSurveyId: true } });
+  if (!s) throw new Error("The design request is gone");
+  const url = baseOf(d.erpClient) + PROGRESS_PATH;
+  const body = JSON.stringify({ eventId: d.eventId, event: d.event, designId: s.code, erpSurveyId: s.erpSurveyId, ...(d.payload as object) });
+  return erpFetch(d.erpClient, url, {
+    method: "POST", body, timeoutMs: 15_000,
+    headers: { "content-type": "application/json", "idempotency-key": d.eventId, "user-agent": "EvergreenDesignPortal/1 (progress)", ...pverpHeaders(d.erpClient, url, body) },
+  }, { what: `Progress ${d.event} to PVERP (${s.code})`, maxBytes: 200_000 });
 }
 
 export interface Deliverable { kind: string; fileName: string; mimeType: string; sizeBytes: number; sha256: string; key: string }
@@ -266,7 +329,7 @@ export async function buildFinal(surveyId: string) {
   if (s.erpClient?.webhookUrl && s.erpClient.active)
     await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: "design.final_ready", erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
   // PVERP (a connection with PVERP's API token): the approved design and its files go to PVERP's design endpoint.
-  if (s.erpClient?.erpTokenEnc && s.erpClient.active)
+  if (s.erpClient?.erpTokenEnc && s.erpClient.active && s.erpClient.progressEvents)
     await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: DESIGN_PUSH, erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
   await setSurveyStatus(s.id, "FINAL_READY", "system", `${files.length} final files ready`);
 }
@@ -282,7 +345,7 @@ async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
 }
 
 export const DESIGN_PUSH = "design.push";
-const MAX_PUSH_BYTES = 40 * 1024 * 1024;
+const MAX_PUSH_BYTES = 25 * 1024 * 1024;
 
 /** The URL a design is pushed to: {PVERP address}/api/external/evergreen-design/requests/{designId}/design. */
 export function designPushUrl(c: Pick<ErpClient, "baseUrl">, designId: string) {
@@ -303,34 +366,46 @@ export async function designPushForm(surveyId: string, eventId: string) {
     d.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh a year` : null,
     d.recordHash ? `approval record ${d.recordHash}` : null,
   ].filter(Boolean).join(" · ");
+  const st = storage();
+  // the equipment list, from the engineering JSON made at approval
+  let bom: { name: string; quantity: number; unit: string }[] | undefined;
+  const eng = d.files.find((f) => f.kind === "ENGINEERING_JSON");
+  if (eng) {
+    try {
+      const j = JSON.parse((await st.get(eng.key)).toString("utf8")) as { bom?: { item: string; spec?: string; qty: number; unit: string }[]; panels?: number; acKw?: number; module?: { wp?: number; watt?: number } };
+      bom = j.bom?.map((b) => ({ name: b.spec ? `${b.item} (${b.spec})` : b.item, quantity: b.qty, unit: b.unit }));
+    } catch { /* the files still go */ }
+  }
   const data = {
     eventId,
+    designVersion: d.version,
+    summary: { capacityKw: kw, panelCount: d.summary.panelCount, annualGenerationKwh: d.summary.annualGenerationKwh, structure: d.summary.structure, approvedAt: d.approvedAt, approvalRecord: d.recordHash },
+    ...(bom?.length ? { bom } : {}),
     designTitle: `${kw != null ? `${kw} kW ` : ""}rooftop design${s.project?.code ? ` (${s.project.code} v${d.version})` : ""}`,
     designLink: `${env.appUrl}/view/${encodeURIComponent(s.code)}`,
     remarks: `${facts}. Final files attached: ${d.files.map((f) => f.fileName).join(", ") || "none"}.`,
   };
   const form = new FormData();
   form.append("data", JSON.stringify(data));
-  const st = storage();
-  let total = 0;
-  for (const f of d.files) {
+  // PVERP takes at most 10 files of 25 MB each
+  for (const f of d.files.slice(0, 10)) {
     const buf = await st.get(f.key);
-    total += buf.length;
-    if (total > MAX_PUSH_BYTES) throw new Error("The design files are larger than 40 MB");
+    if (buf.length > MAX_PUSH_BYTES) throw new Error(`${f.fileName} is larger than 25 MB`);
     form.append("designFiles", new Blob([new Uint8Array(buf)], { type: f.mimeType }), f.fileName);
   }
   return { form, data };
 }
 
-/** POSTs the approved design to PVERP (multipart). A signature, when asked for, covers the `data` JSON. */
+/** POSTs the approved design to PVERP (multipart), their API 3. */
 export async function pushDesign(c: ErpClient, surveyId: string, eventId: string) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { code: true } });
   if (!s) throw new Error("The design request is gone");
   const url = designPushUrl(c, s.code);
-  const { form, data } = await designPushForm(surveyId, eventId);
+  const { form } = await designPushForm(surveyId, eventId);
   return erpFetch(c, url, {
     method: "POST", body: form, timeoutMs: 120_000, // fetch writes the multipart boundary itself
-    headers: { "user-agent": "EvergreenDesignPortal/1 (design)", ...pverpHeaders(c, url, JSON.stringify(data)) },
+    // PVERP: a multipart upload is signed over "<X-Timestamp>." (an empty body)
+    headers: { "idempotency-key": eventId, "user-agent": "EvergreenDesignPortal/1 (design)", ...pverpHeaders(c, url, "") },
   }, { what: `Approved design to PVERP (${s.code})`, maxBytes: 1_000_000 });
 }
 
@@ -338,13 +413,18 @@ export async function pushDesign(c: ErpClient, surveyId: string, eventId: string
 export async function runDeliveries() {
   const due = await db.erpDelivery.findMany({ where: { status: "PENDING", nextRetryAt: { lte: new Date() } }, include: { erpClient: true }, orderBy: { createdAt: "asc" }, take: 20 });
   for (const d of due) {
+    // PVERP's steps go in order: an earlier step of the same request still waiting holds the later ones back
+    if (PROGRESS_EVENTS.includes(d.event) || d.event === DESIGN_PUSH) {
+      const earlier = await db.erpDelivery.count({ where: { surveyId: d.surveyId, status: "PENDING", event: { in: PROGRESS_EVENTS }, createdAt: { lt: d.createdAt } } });
+      if (earlier) continue;
+    }
     const claimed = await db.erpDelivery.updateMany({ where: { id: d.id, status: "PENDING", attempts: d.attempts }, data: { attempts: { increment: 1 }, nextRetryAt: new Date(Date.now() + 10 * 60_000) } });
     if (!claimed.count) continue;
     const attempts = d.attempts + 1;
     let code: number | null = null, text = "";
     try {
-      if (d.event === DESIGN_PUSH) {
-        const res = await pushDesign(d.erpClient, d.surveyId, d.eventId);
+      if (d.event === DESIGN_PUSH || PROGRESS_EVENTS.includes(d.event)) {
+        const res = d.event === DESIGN_PUSH ? await pushDesign(d.erpClient, d.surveyId, d.eventId) : await sendProgress(d);
         code = res.status;
         text = res.text.slice(0, 1000);
       } else {
@@ -364,7 +444,9 @@ export async function runDeliveries() {
       text = e instanceof Error ? e.message : String(e);
     }
     const ok = code !== null && code >= 200 && code < 300;
-    const retry = ok ? null : nextRetry(attempts);
+    // PVERP: 400 / 404 / 422 mean the call itself is wrong; sending it again unchanged will not help
+    const final = (d.event === DESIGN_PUSH || PROGRESS_EVENTS.includes(d.event)) && (code === 400 || code === 404 || code === 422);
+    const retry = ok || final ? null : nextRetry(attempts);
     await db.erpDelivery.update({
       where: { id: d.id },
       data: ok

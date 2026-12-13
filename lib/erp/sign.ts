@@ -26,5 +26,7 @@ export function checkSignature(secret: string, ts: string | null, sig: string | 
 }
 
 export const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
-export const newApiKey = () => `evg_live_${randomBytes(24).toString("base64url")}`;
+/** A new API key: evg_live_… for the real connection, evg_test_… for a sandbox connection (PVERP testing). */
+export const newApiKey = (test = false) => `evg_${test ? "test" : "live"}_${randomBytes(24).toString("base64url")}`;
+export const isTestKey = (prefix: string) => prefix.startsWith("evg_test_");
 export const newSecret = () => randomBytes(32).toString("hex");

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
-import { hashKey, newApiKey, newSecret } from "@/lib/erp/sign";
+import { hashKey, isTestKey, newApiKey, newSecret } from "@/lib/erp/sign";
 import { syncClient } from "@/lib/erp/sales";
 import type { Prisma } from "@prisma/client";
 import { badIpEntries, cleanDomain, urlBlocked } from "@/lib/erp/guard";
@@ -29,6 +29,7 @@ const patch = z.object({
   erpToken: z.string().trim().max(500).optional(),
   clearErpToken: z.boolean().optional(),
   signToPverp: z.boolean().optional(),
+  progressEvents: z.boolean().optional(),
   /** Test mode: 0 switches it off, otherwise open for this many days. */
   testOpenDays: z.number().int().min(0).max(30).optional(),
 });
@@ -105,14 +106,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ cid: st
     try { return NextResponse.json(await syncClient(c)); } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 502 }); }
   }
   if (rotate === "key") {
-    const key = newApiKey();
+    const c = await db.erpClient.findUnique({ where: { id }, select: { apiKeyPrefix: true } });
+    if (!c) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const key = newApiKey(isTestKey(c.apiKeyPrefix)); // a sandbox connection stays a sandbox
     await db.erpClient.update({ where: { id }, data: { apiKeyHash: hashKey(key), apiKeyPrefix: key.slice(0, 13) } });
     return NextResponse.json({ apiKey: key });
   }
   if (rotate === "secret") {
+    // the old secret keeps working on calls in for 24 hours (or until the next rotation), so PVERP can switch over
+    const c = await db.erpClient.findUnique({ where: { id }, select: { signingSecret: true } });
+    if (!c) return NextResponse.json({ error: "Not found" }, { status: 404 });
     const secret = newSecret();
-    await db.erpClient.update({ where: { id }, data: { signingSecret: secret } });
-    return NextResponse.json({ signingSecret: secret });
+    const until = new Date(Date.now() + 24 * 3600_000);
+    await db.erpClient.update({ where: { id }, data: { signingSecret: secret, prevSigningSecret: c.signingSecret, prevSecretUntil: until } });
+    return NextResponse.json({ signingSecret: secret, previousValidUntil: until.toISOString() });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
 }

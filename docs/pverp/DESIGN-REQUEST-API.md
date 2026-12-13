@@ -261,24 +261,53 @@ When the customer approves, the portal POSTs `design.final_ready` to PVERP's web
 
 The full webhook body is in [`../erp-api.md`](../erp-api.md#5-api-3-final-files-webhook-to-the-erp).
 
-## A.7 The approved design, pushed to PVERP: `POST {base URL}/api/external/evergreen-design/requests/{designId}/design`
+## A.7 The approved design, sent to PVERP (PVERP's API 3): `POST {base URL}/api/external/evergreen-design/requests/{designId}/design`
 
-When the connection has PVERP's API token, the portal also sends the approved design and its files to PVERP itself, at the same base URL as B.1. It does this right after the customer approves (once the final files are made). It needs no webhook URL.
+When the connection has PVERP's API token, the portal sends the approved design and its files to PVERP, at the same base URL as B.1. It does this right after the customer approves and the final files are made. It needs no webhook URL.
 
 ```
-curl -X POST '{base URL}/api/external/evergreen-design/requests/DR-2026-000002/design' \
-  -H 'Authorization: Bearer pverp_evg_…' \
-  -F 'data={"eventId":"evt_…","designTitle":"3.3 kW rooftop design (EGS-2026-0412 v2)","designLink":"https://design.evergreensolar.co.in/view/DR-2026-000002","remarks":"Approved by the customer on 2026-12-13 · design version 2 · 7 panels · …. Final files attached: …"}' \
-  -F 'designFiles=@EGS-2026-0412-design-v2.pdf' -F 'designFiles=@EGS-2026-0412-sld-v2.svg' \
-  -F 'designFiles=@EGS-2026-0412-bom-v2.csv' -F 'designFiles=@EGS-2026-0412-engineering-v2.json'
+POST {base URL}/api/external/evergreen-design/requests/DR-2026-000002/design
+Authorization: Bearer pverp_evg_…
+Idempotency-Key: evt_…                       (same as data.eventId)
+Content-Type: multipart/form-data
+  data = {"eventId":"evt_…","designVersion":2,
+          "designTitle":"3.3 kW rooftop design (EGS-2026-0412 v2)",
+          "designLink":"https://design.evergreensolar.co.in/view/DR-2026-000002",
+          "summary":{"capacityKw":3.3,"panelCount":7,"annualGenerationKwh":4700,"structure":"MAN_HEIGHT","approvedAt":"…","approvalRecord":"sha256:…"},
+          "bom":[{"name":"Solar module (540 Wp mono PERC)","quantity":7,"unit":"nos"}, …],
+          "remarks":"Approved by the customer on … · design version 2 · 7 panels · …. Final files attached: …"}
+  designFiles = design report PDF, single-line diagram (SVG), BOM (CSV), engineering JSON
 ```
 
-- **`data`** is a JSON text field: `eventId`, `designTitle`, `designLink`, `remarks`.
-- **`designFiles`** are the final files, as listed in A.6: the design report PDF, the single-line diagram (SVG), the BOM (CSV) and the engineering JSON. Up to 40 MB in all.
+- **Files.** The final files from A.6, at most 10, at most 25 MB each.
 - **`designLink`** opens the design on the portal. It asks for a team sign-in first; PVERP's one-time sign-in link works too.
-- **Answer `2xx` within 2 minutes.** Anything else is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**. Ignore an `eventId` you have already stored.
-- **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, `X-Signature` covers `X-Timestamp + "." + ` the `data` JSON text.
+- **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**.
+- **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, the multipart upload is signed over `"<X-Timestamp>."` (an empty body), as PVERP's guide asks.
 - **Sending again.** An admin or design head can press **Send design to PVERP again** on the design request page. Every attempt is shown under "Sent to the ERP" and in the API log.
+
+## A.8 Each step, told to PVERP (PVERP's API 2): `POST {base URL}/api/external/evergreen-design/webhook`
+
+With the token set and "Tell PVERP each step" ticked (on by default), the portal POSTs one JSON event per step, in order, one request at a time:
+
+| Portal status | `event` |
+|---|---|
+| RECEIVED, ROUTED_TO_HUMAN, WAITING_ENGINEER | `design.received` |
+| AI_DRAFTING, AI_DRAFT_READY, DESIGN_IN_PROGRESS, DESIGN_HEAD_REVIEW | `design.in_progress` |
+| SENT_TO_CUSTOMER | `design.sent_to_customer` (with `customerLink`; sent again for each new design version) |
+| REVISION | `design.customer_rejected` (with `reason`: the customer's open comments) |
+| APPROVED | `design.customer_approved` |
+| FINAL_READY | no event: the design itself goes by A.7 |
+| CANCELLED | `design.cancelled` (with `reason`) |
+
+```json
+{ "eventId": "evt_…", "event": "design.sent_to_customer", "designId": "DR-2026-000002", "erpSurveyId": "74FF99AC",
+  "designVersion": 2, "status": "SENT_TO_CUSTOMER", "customerStatus": "SENT",
+  "customerLink": "https://design.evergreensolar.co.in/p/<token>", "occurredAt": "2026-12-13T09:00:00.000Z" }
+```
+
+`Idempotency-Key` carries the `eventId`. Retries are the same as in A.7. A later step of the same request waits until the earlier one has gone through, so PVERP never sees the steps out of order.
+
+**The customer link** asks the customer for an OTP on their own mobile before it shows anything, and it keeps working until the design team issues a new one. `GET /design-requests/{designId}` also returns it as `customerLink` once the design has been sent.
 
 ---
 
