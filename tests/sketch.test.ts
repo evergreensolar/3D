@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addLine, addLoop, copyCorners, faces, faceAt, faceKey, lineAt, moveCorners, offsetPolygon, pushPull, rectLoop, rotateAbout, hitsSolid, signedArea, type Sketch, type SketchLine } from "@/lib/design/sketch";
+import { addLine, addLoop, copyCorners, deleteShape, faces, faceAt, faceKey, lineAt, moveCorners, offsetPolygon, pushPull, rectLoop, rotateAbout, hitsSolid, signedArea, type Sketch, type SketchLine } from "@/lib/design/sketch";
 import { parseLen, fmtLen } from "@/lib/design/units";
 
 test("units: typed unit wins, bare numbers follow the design's units", () => {
@@ -121,4 +121,19 @@ test("copy a pulled square (Move + Ctrl) and make an array of 3", () => {
   assert.equal(k.solids.length, 3, "each with its block");
   assert.equal(new Set(k.solids.map((s) => s.id)).size, 3);
   assert.deepEqual(k.solids[2].outline.map((p) => p[0]).sort((a, b) => a - b), [6, 6, 8, 8]);
+});
+
+test("Select + Delete: a block and its own edges go, a shared edge stays", () => {
+  // two squares side by side sharing the edge x = 4
+  let lines: SketchLine[] = addLoop([], rectLoop([0, 0], [4, 4]));
+  lines = addLoop(lines, rectLoop([4, 0], [8, 4]));
+  const fs = faces(lines);
+  assert.equal(fs.length, 2);
+  const a = faceAt(fs, [2, 2])!;
+  const s: Sketch = { lines, solids: pushPull([], a, 3, false) };
+  const out = deleteShape(s, s.solids[0]);
+  assert.equal(out.solids.length, 0);
+  assert.equal(faces(out.lines).length, 1, "the other square is still a face");
+  assert.ok(out.lines.some((l) => l.a[0] === 4 && l.b[0] === 4), "the shared edge stays");
+  assert.ok(!out.lines.some((l) => l.a[0] === 0 && l.b[0] === 0), "the left edge is gone");
 });

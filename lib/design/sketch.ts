@@ -9,8 +9,12 @@ export interface Solid {
   id: string; name: string; outline: Pt[]; holes: Pt[][]; h: number; onRoof: boolean;
   /** Where its bottom stands, m above the ground, when it was drawn on top of another block (stacked). */
   base?: number;
+  /** Colour of the block (concrete, brick, tin sheet …). */
+  color?: string;
 }
-export interface Sketch { lines: SketchLine[]; solids: Solid[] }
+/** A dimension kept on the drawing (SketchUp's Dimension tool): the distance between two points. */
+export interface SketchDim { id: string; a: Pt; b: Pt }
+export interface Sketch { lines: SketchLine[]; solids: Solid[]; dims?: SketchDim[] }
 export interface Face { key: string; outline: Pt[]; holes: Pt[][]; area: number }
 
 const EPS = 1e-4; // 0.1 mm
@@ -250,6 +254,12 @@ export function hitsSolid(corners: Pt[], s: Solid) {
 }
 
 export const emptySketch = (): Sketch => ({ lines: [], solids: [] });
+export const dimId = () => newId();
+/** Colours for drawn blocks. */
+export const BLOCK_COLORS: { name: string; hex: string }[] = [
+  { name: "Concrete", hex: "#e9e4d8" }, { name: "Brick", hex: "#b4613f" }, { name: "Tin sheet", hex: "#9aa5b1" },
+  { name: "Steel", hex: "#6b7280" }, { name: "Wood", hex: "#a0703c" }, { name: "Glass", hex: "#93c5fd" }, { name: "Green", hex: "#6b8e23" },
+];
 
 /** Circle as a loop of straight sides (SketchUp draws circles with 24 sides by default). */
 export function circleLoop(c: Pt, r: number, sides = 24): Pt[] {
@@ -266,7 +276,7 @@ export function moveCorners(s: Sketch, corners: Pt[], to: (p: Pt) => Pt): Sketch
   let lines: SketchLine[] = [];
   for (const l of s.lines) lines = addLine(lines, m(l.a), m(l.b));
   const solids = s.solids.map((x) => ({ ...x, outline: x.outline.map(m), holes: x.holes.map((h) => h.map(m)) }));
-  return { lines, solids };
+  return { ...s, lines, solids };
 }
 
 /** Turns p about c by `deg` degrees (positive = clockwise as seen on the plan, north up). */
@@ -302,5 +312,19 @@ export function copyCorners(s: Sketch, corners: Pt[], to: (p: Pt) => Pt): Sketch
   for (const l of s.lines) if (on(l.a) && on(l.b)) lines = addLine(lines, to(l.a), to(l.b));
   const extra = s.solids.filter((x) => x.outline.every(on) && x.holes.every((h) => h.every(on)))
     .map((x) => ({ ...x, id: newId(), outline: x.outline.map((p) => rp(to(p))), holes: x.holes.map((h) => h.map((p) => rp(to(p)))) }));
-  return { lines, solids: [...s.solids, ...extra] };
+  return { ...s, lines, solids: [...s.solids, ...extra] };
+}
+
+/** Deletes a shape (Select + Delete): the block on this footprint and the edges of its outline that no other face uses. */
+export function deleteShape(s: Sketch, f: { outline: Pt[]; holes: Pt[][] }): Sketch {
+  const ek = (a: Pt, b: Pt) => [key(a), key(b)].sort().join("|");
+  const ring = (r: Pt[]) => r.map((p, i) => ek(p, r[(i + 1) % r.length]));
+  const mine = new Set(ring(f.outline));
+  const k = faceKey(f.outline);
+  const shared = new Set(faces(s.lines).filter((g) => !(g.key === k && g.holes.length === f.holes.length)).flatMap((g) => [g.outline, ...g.holes].flatMap(ring)));
+  return {
+    ...s,
+    lines: s.lines.filter((l) => !(mine.has(ek(l.a, l.b)) && !shared.has(ek(l.a, l.b)))),
+    solids: s.solids.filter((x) => !(faceKey(x.outline) === k && x.holes.length === f.holes.length)),
+  };
 }

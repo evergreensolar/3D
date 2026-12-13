@@ -19,12 +19,32 @@ import { faces as sketchFaces, solidOf } from "@/lib/design/sketch";
 import { fmtLen, parseLen, type Units } from "@/lib/design/units";
 import type { Pt } from "@/lib/design/types";
 import { typedChar } from "./PlanView";
+import { detectPanels, type Panel } from "@/lib/scene/panels";
+import { ShadingEngine } from "@/lib/scene/shading";
+
+/** A panel that can be taken out of the design: a studio structure's panel, or a part of the uploaded model. */
+export interface ShadedPanels { refs: { blockId: string; key: string }[]; basePaths: string[] }
+const SHADE_OVER = new THREE.MeshBasicMaterial({ color: "#ef4444", transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
+/** Standard views (SketchUp's Scenes → Standard views): top, front (from the south), 3D. */
+function ViewSetter({ cmd, c, r }: { cmd: { v: "top" | "front" | "iso"; n: number } | null; c: THREE.Vector3; r: number }) {
+  const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null };
+  useEffect(() => {
+    if (!cmd) return;
+    const p = cmd.v === "top" ? [c.x, c.y + r * 2.6, c.z + 0.01] : cmd.v === "front" ? [c.x, c.y + r * 0.35, c.z + r * 2.6] : [c.x + r * 1.6, c.y + r * 1.5, c.z + r * 2.3];
+    camera.position.set(p[0], p[1], p[2]);
+    if (controls) { controls.target.set(c.x, cmd.v === "top" ? c.y : c.y * 0.4, c.z); controls.update(); } else camera.lookAt(c);
+  }, [cmd]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
 
 /** What a Push/Pull in the 3D view grabs. */
 export type PullTarget =
   | { kind: "solid"; id: string }
   | { kind: "roof" }
   | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number };
+/** Select tool: what is picked (in the plan or the 3D) — a block, the roof, a drawn face, or a plan line. The next tool works on it. */
+export type SkSel = { from: "plan" | "3d"; t: PullTarget | null; line?: string } | null;
 /** A height the pull can lock to (SketchUp inference): another block's top, the roof, the parapet, the ground … */
 export interface HeightRef { y: number; name: string; id?: string }
 export interface PullHandlers {
@@ -57,27 +77,40 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number } }) {
+function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: {
+  active: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number };
+  /** A click (no drag) selects what is under the mouse, or clears the selection on empty space. */
+  onSelect?: (t: PullTarget | null) => void;
+  /** Start pulling this (selected) thing now, without grabbing it: move the mouse or type a distance. */
+  arm?: { target: PullTarget; n: number } | null;
+}) {
   const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null };
   const hr = useRef(h); hr.current = h;
+  const activeRef = useRef(active); activeRef.current = active;
+  const selRef = useRef(onSelect); selRef.current = onSelect;
+  const armFn = useRef<((t: PullTarget) => void) | null>(null);
   useEffect(() => {
-    if (!active) return;
     const el = gl.domElement;
     const rc = new THREE.Raycaster();
-    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null } | null = null;
+    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null; t: PullTarget; armed: boolean } | null = null;
+    let press: { x: number; y: number; t: PullTarget | null } | null = null; // a press that may turn out to be a click
     let typed = "";
-    const cast = (ev: PointerEvent) => {
+    const cast = (ev: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect();
       rc.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
       return rc;
     };
     const hitOf = (ev: PointerEvent) => { const r = root(); return r ? cast(ev).intersectObject(r, true).find((x) => pullTargetOf(x.object)) ?? null : null; };
-    const typedLen = () => (typed ? parseLen(typed, units) : null);
+    /** The typed distance, signed: "-" typed or pulling down = down. */
+    const typedSigned = () => {
+      const t = typed ? parseLen(typed.replace(/^-/, ""), units) : null;
+      return t == null || !op ? null : typed.startsWith("-") || op.delta < 0 ? -t : t;
+    };
     const show = () => {
       if (!op) { onInfo(null); return; }
-      const t = typedLen();
-      const v = t != null ? (op.delta < 0 ? -t : t) : op.delta;
-      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : op.snap ? `  = same height as ${op.snap}` : ""} · type a distance + Enter · Esc cancels`);
+      const t = typedSigned();
+      const v = t != null ? t : op.delta;
+      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : op.snap ? `  = same height as ${op.snap}` : ""} · ${op.armed ? "move the mouse up / down or " : ""}type a distance + Enter${op.armed ? " (-5 = down)" : ""} · Esc cancels`);
     };
     const finish = (commit: boolean) => {
       if (!op) return;
@@ -87,29 +120,45 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
       hr.current.end(commit);
       onInfo(null);
     };
-    const down = (ev: PointerEvent) => {
-      if (ev.button !== 0 || (ev.altKey && !op)) return; // Alt + drag orbits even over the building
-      if (op) { ev.stopImmediatePropagation(); finish(true); return; } // click – move – click
-      const hit = hitOf(ev);
-      if (!hit) return; // not on anything that can be pulled: orbit as usual
-      ev.stopImmediatePropagation();
-      if (controls) controls.enabled = false;
+    const begin = (t: PullTarget, at: THREE.Vector3, ev: { clientX: number; clientY: number } | null) => {
       const dir = new THREE.Vector3();
       camera.getWorldDirection(dir);
       dir.y = 0;
       if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
       dir.normalize();
       // the pull follows the mouse on an upright plane through the grabbed point, facing the camera
-      const info = hr.current.start(pullTargetOf(hit.object)!);
-      op = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(dir, hit.point), y0: hit.point.y, sx: ev.clientX, sy: ev.clientY, moved: false, delta: 0,
-        top0: info.top, refs: info.refs, gx: hit.point.x, gz: hit.point.z, snap: null };
+      const info = hr.current.start(t);
+      op = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(dir, at), y0: ev ? at.y : NaN, sx: ev?.clientX ?? 0, sy: ev?.clientY ?? 0, moved: !ev, delta: 0,
+        top0: info.top, refs: info.refs, gx: at.x, gz: at.z, snap: null, t, armed: !ev };
       show();
     };
+    // a selected thing pulled with the Push/Pull tool (P) — no need to reach it with the mouse
+    armFn.current = (t) => {
+      if (op) finish(false);
+      const r = root();
+      let obj: THREE.Object3D | null = null;
+      r?.traverse((o) => { if (!obj && pullTargetOf(o) && sameTarget(pullTargetOf(o)!, t)) obj = o; });
+      const box = obj ? new THREE.Box3().setFromObject(obj) : null;
+      const at = box && !box.isEmpty() ? new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y, (box.min.z + box.max.z) / 2) : new THREE.Vector3();
+      if (controls) controls.enabled = false;
+      begin(t, at, null);
+    };
+    const down = (ev: PointerEvent) => {
+      if (ev.button !== 0 || (ev.altKey && !op)) return; // Alt + drag orbits even over the building
+      if (op) { ev.stopImmediatePropagation(); finish(true); return; } // a pull started from the selection ends with a click
+      const hit = hitOf(ev);
+      press = { x: ev.clientX, y: ev.clientY, t: hit ? pullTargetOf(hit.object) : null };
+      if (!hit || !activeRef.current) return; // orbit as usual (a click still selects)
+      ev.stopImmediatePropagation();
+      if (controls) controls.enabled = false;
+      begin(pullTargetOf(hit.object)!, hit.point, ev);
+    };
     const move = (ev: PointerEvent) => {
-      if (!op) { if (ev.target === el && !ev.buttons) el.style.cursor = !ev.altKey && hitOf(ev) ? "ns-resize" : ""; return; }
+      if (!op) { if (ev.target === el && !ev.buttons) el.style.cursor = activeRef.current && !ev.altKey && hitOf(ev) ? "ns-resize" : ""; return; }
       if (Math.hypot(ev.clientX - op.sx, ev.clientY - op.sy) > 4) op.moved = true;
       const p = new THREE.Vector3();
       if (cast(ev).ray.intersectPlane(op.plane, p)) {
+        if (Number.isNaN(op.y0)) op.y0 = p.y; // armed: the pull starts where the mouse is now
         op.delta = Math.round((p.y - op.y0) * 100) / 100;
         op.snap = null;
         if (!typed) {
@@ -119,7 +168,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
           const id = first ? refIdOf(first.object) : null;
           const touched = id ? op.refs.find((q) => q.id === id) : undefined;
           if (touched) { op.delta = Math.round((touched.y - op.top0) * 1000) / 1000; op.snap = touched.name; }
-          else {
+          else if (!op.armed) {
             // … or come within a few pixels of a height already in the model
             const rect = el.getBoundingClientRect();
             let best: { d: number; ref: HeightRef } | null = null;
@@ -131,12 +180,22 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
             if (best) { op.delta = Math.round((best.ref.y - op.top0) * 1000) / 1000; op.snap = best.ref.name; }
           }
         }
-        const t = typedLen();
-        hr.current.move(t != null ? (op.delta < 0 ? -t : t) : op.delta);
+        const t = typedSigned();
+        hr.current.move(t != null ? t : op.delta);
         show();
       }
     };
-    const up = () => { if (op?.moved && !typed) finish(true); };
+    const up = (ev: PointerEvent) => {
+      const pr = press;
+      press = null;
+      const click = !!pr && Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) < 5;
+      if (op && !op.armed) {
+        if (op.moved && !typed) { finish(true); return; }
+        if (click && !typed) { const t = op.t; finish(false); selRef.current?.(t); } // a click selects it
+        return;
+      }
+      if (!op && click && ev.target === el) selRef.current?.(pr!.t); // click on empty space: nothing selected
+    };
     const key = (ev: KeyboardEvent) => {
       if (!op) return;
       ev.stopImmediatePropagation();
@@ -144,19 +203,19 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
       if (ev.key === "Escape") { ev.preventDefault(); finish(false); return; }
       if (ev.key === "Enter") {
         ev.preventDefault();
-        const t = typedLen();
-        if (t != null) hr.current.move(op.delta < 0 ? -t : t);
+        const t = typedSigned();
+        if (t != null) hr.current.move(t);
         finish(true);
         return;
       }
       if (ev.key === "Backspace") { ev.preventDefault(); typed = typed.slice(0, -1); }
       else {
         const ch = typedChar(ev);
-        if (ch && (/^[0-9.,'"]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)))) { ev.preventDefault(); typed = (typed + ch).slice(0, 16); }
+        if (ch && (/^[0-9.,'"]$/.test(ch) || (!typed && ch === "-") || (typed && /^[a-z ]$/i.test(ch)))) { ev.preventDefault(); typed = (typed + ch).slice(0, 16); }
         else return;
       }
-      const t = typedLen();
-      hr.current.move(t != null ? (op.delta < 0 ? -t : t) : op.delta);
+      const t = typedSigned();
+      hr.current.move(t != null ? t : op.delta);
       show();
     };
     el.addEventListener("pointerdown", down, { capture: true });
@@ -165,15 +224,26 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
     window.addEventListener("keydown", key, { capture: true });
     return () => {
       finish(false);
+      armFn.current = null;
       el.style.cursor = "";
       el.removeEventListener("pointerdown", down, { capture: true });
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", key, { capture: true });
     };
-  }, [active, camera, gl, controls, units, root, onInfo, grabbedAt]);
+  }, [camera, gl, controls, units, root, onInfo, grabbedAt]);
+  useEffect(() => { if (arm) armFn.current?.(arm.target); }, [arm?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
+
+/** The same block / roof / drawn face. */
+export function sameTarget(a: PullTarget, b: PullTarget) {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "solid" && b.kind === "solid") return a.id === b.id;
+  if (a.kind === "face" && b.kind === "face") return faceKeyOf(a.outline) === faceKeyOf(b.outline) && a.holes.length === b.holes.length;
+  return true;
+}
+const faceKeyOf = (o: Pt[]) => o.map((p) => `${Math.round(p[0] * 1000) / 1000},${Math.round(p[1] * 1000) / 1000}`).sort().join(";");
 
 // ---------------------------------------------------------------- library models (loaded once per page)
 
@@ -193,7 +263,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>)
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, setPulling, pull }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null }: {
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
@@ -207,8 +277,18 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   pulling?: boolean;
   setPulling?: (on: boolean) => void;
   pull?: PullHandlers;
+  /** Take out the panels found in shade (shade check). */
+  onRemoveShaded?: (p: ShadedPanels) => void;
+  /** What is selected (Select tool / a click in 3D): shown with an orange box. */
+  selected?: PullTarget | null;
+  onSelect?: (t: PullTarget | null) => void;
+  /** Pull the selected thing now (Push/Pull chosen with something selected). */
+  arm?: { target: PullTarget; n: number } | null;
 }) {
   const [pullInfo, setPullInfo] = useState<string | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [viewCmd, setViewCmd] = useState<{ v: "top" | "front" | "iso"; n: number } | null>(null);
+  const [shadeOn, setShadeOn] = useState(false);
   const grabbedAt = useRef(0); // when a pull last ended: that press was not a click on the uploaded model
   const sceneRef = useRef<THREE.Object3D | null>(null);
   const rootOf = useMemo(() => () => sceneRef.current, []);
@@ -293,6 +373,50 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     return sunState(istDate(y, month, 21, hour), d.site.lat, d.site.lng);
   }, [month, hour, d.site.lat, d.site.lng]);
 
+  // Shade check (as in the SketchUp tutorial: move the sun and see which modules fall in shade): every panel
+  // is ray-traced towards the sun at the chosen time; panels in shade are painted red and can be taken out.
+  const shadeEngine = useMemo(() => {
+    if (!shadeOn || !scene) return null;
+    const roots = base ? [scene, base] : [scene];
+    const all = new THREE.Object3D();
+    all.children = roots; // a view over both models for the occluders, without moving them
+    const panels: (Panel & { node: THREE.Object3D | null })[] = [];
+    for (const root of roots) for (const p of detectPanels(root)) {
+      const node = p.path != null ? nodeAtPathSafe(root, p.path) : null;
+      panels.push({ ...p, index: panels.length, node });
+    }
+    return { panels, engine: new ShadingEngine(all, panels) };
+  }, [shadeOn, scene, base]);
+  const shade = useMemo(() => {
+    if (!shadeEngine) return null;
+    if (!sun.up) return { total: shadeEngine.panels.length, count: 0, over: new THREE.Group(), refs: [], basePaths: [], fixed: 0, night: true };
+    const f = shadeEngine.engine.panelShading(sun.direction);
+    const hit = shadeEngine.panels.filter((p) => f[p.index] > 0.05);
+    const over = new THREE.Group();
+    over.userData.evgHelper = true;
+    for (const p of hit) p.node?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const x = new THREE.Mesh(m.geometry, SHADE_OVER);
+      x.matrixAutoUpdate = false; x.matrix.copy(m.matrixWorld); x.userData.evgHelper = true;
+      over.add(x);
+    });
+    const refs = hit.map((p) => p.node?.userData.panelRef).filter(Boolean) as ShadedPanels["refs"];
+    const basePaths = hit.map((p) => p.node?.userData.basePath).filter((x): x is string => typeof x === "string" && x !== "");
+    return { total: shadeEngine.panels.length, count: hit.length, over, refs, basePaths, fixed: hit.length - refs.length - basePaths.length, night: false };
+  }, [shadeEngine, sun]);
+
+  // the selected block / roof / face, outlined in orange
+  const selBox = useMemo(() => {
+    if (!selected || !scene) return null;
+    let obj: THREE.Object3D | null = null;
+    scene.traverse((o) => { const t = pullTargetOf(o); if (!obj && t && sameTarget(t, selected) && (o as THREE.Mesh).isMesh) obj = o; });
+    if (!obj) return null;
+    const b = new THREE.BoxHelper(obj, "#f97316");
+    b.userData.evgHelper = true;
+    return b;
+  }, [selected, scene]);
+
   if (!scene || !frame.current) return <div className="flex h-full items-center justify-center text-sm text-slate-600">Loading 3D…</div>;
   const { c, r } = frame.current;
   const [sx, sy, sz] = sun.direction;
@@ -302,8 +426,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const timeText = `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, "0")} ${hh < 12 ? "AM" : "PM"}`;
 
   return (
-    <div className="relative h-full w-full">
-      <Canvas key={`${frame.current.c.x.toFixed(1)},${frame.current.c.z.toFixed(1)},${frame.current.r.toFixed(1)},${fitN}`} shadows camera={{ fov: 45, position: [c.x + r * 1.6, c.y + r * 1.5, c.z + r * 2.3], near: 0.1, far: 5000 }} style={{ touchAction: "none" }}>
+    <div ref={boxRef} className="relative h-full w-full">
+      <Canvas gl={{ preserveDrawingBuffer: true }} key={`${frame.current.c.x.toFixed(1)},${frame.current.c.z.toFixed(1)},${frame.current.r.toFixed(1)},${fitN}`} shadows camera={{ fov: 45, position: [c.x + r * 1.6, c.y + r * 1.5, c.z + r * 2.3], near: 0.1, far: 5000 }} style={{ touchAction: "none" }}>
         <color attach="background" args={[sun.up ? "#a5c8ec" : "#1e293b"]} />
         <fog attach="fog" args={[sun.up ? "#cfe0f2" : "#1e293b", r * 20, 4000]} />
         <hemisphereLight args={["#dbeafe", "#7c705a", sun.up ? 0.75 : 0.25]} />
@@ -320,8 +444,11 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
             }} />
           )}
           {helper && <primitive object={helper} />}
+          {shade && <primitive object={shade.over} />}
+          {selBox && <primitive object={selBox} />}
         </Suspense>
-        {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} />}
+        <ViewSetter cmd={viewCmd} c={c} r={r} />
+        {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         <OrbitControls makeDefault target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -338,7 +465,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         </div>
       )}
       {pulling && (
-        <div className="pointer-events-none absolute inset-x-2 top-14 z-10 flex justify-center">
+        <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
             {pullInfo ?? "⇕ Drag the building, a block or a blue face up / down (or type 5m + Enter while pulling) · drag elsewhere or Alt+drag to orbit"}
           </div>
@@ -356,6 +483,41 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           {structureOnly ? "▦ Show panels" : "⌗ Structure only"}
         </button>
       </div>
+      {/* second row: standard views, picture, shade check */}
+      <div className="absolute right-2 top-11 z-10 flex flex-wrap justify-end gap-1">
+        {(["top", "front", "iso"] as const).map((v) => (
+          <button key={v} onClick={() => setViewCmd({ v, n: (viewCmd?.n ?? 0) + 1 })} title={v === "top" ? "Top view (plan)" : v === "front" ? "Front view, from the south" : "3D view"}
+            className="rounded-lg bg-white/90 px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm ring-1 ring-black/5">{v === "top" ? "Top" : v === "front" ? "Front" : "3D"}</button>
+        ))}
+        <button title="Save the 3D view as a picture (PNG)" className="rounded-lg bg-white/90 px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm ring-1 ring-black/5"
+          onClick={() => {
+            const cv = boxRef.current?.querySelector("canvas");
+            if (!cv) return;
+            const a = document.createElement("a");
+            a.href = cv.toDataURL("image/png");
+            a.download = "design-3d.png";
+            a.click();
+          }}>📷 PNG</button>
+        <button onClick={() => setShadeOn(!shadeOn)} title="Shade check: panels in shade at the time and month below turn red"
+          className={`rounded-lg px-2 py-1 text-[11px] font-semibold shadow-sm ring-1 ring-black/5 ${shadeOn ? "bg-red-600 text-white" : "bg-white/90 text-slate-700"}`}>☁ Shade check</button>
+      </div>
+      {shade && (
+        <div className="absolute inset-x-2 bottom-[68px] z-10 flex justify-center">
+          <div className="max-w-[95%] rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10">
+            {shade.total === 0 ? "No panels yet." : shade.night ? <span className="font-semibold text-slate-600">The sun is down at {timeText}, {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} 21 — move the time to daylight.</span> : shade.count === 0
+              ? <span className="font-semibold text-green-700">No panel in shade at {timeText}, {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} 21.</span>
+              : <>
+                <b className="text-red-700">{shade.count} of {shade.total} panels in shade</b> at {timeText}, {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} 21 (red). Move the time / month to check other hours.
+                {onRemoveShaded && shade.refs.length + shade.basePaths.length > 0 && (
+                  <button className="ml-2 rounded-lg bg-red-600 px-2 py-1 font-semibold text-white" onClick={() => onRemoveShaded({ refs: shade.refs, basePaths: shade.basePaths })}>
+                    Remove {shade.refs.length + shade.basePaths.length === shade.count ? "them" : `${shade.refs.length + shade.basePaths.length}`}
+                  </button>
+                )}
+                {shade.fixed > 0 && <span className="ml-2 text-slate-500">({shade.fixed} in a ready-made structure: change it in the Panel layout)</span>}
+              </>}
+          </div>
+        </div>
+      )}
 
       {/* bottom: sun position */}
       <div className={`absolute inset-x-2 bottom-2 z-10 rounded-xl bg-slate-900/80 px-3 py-2 text-white shadow backdrop-blur ${compact ? "text-[11px]" : "text-xs"}`}>
@@ -371,4 +533,12 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       </div>
     </div>
   );
+}
+
+/** nodeAtPath for a node address taken from the same root. */
+function nodeAtPathSafe(root: THREE.Object3D, path: string): THREE.Object3D | null {
+  if (path === "") return root;
+  let n: THREE.Object3D | undefined = root;
+  for (const i of path.split(".").map(Number)) { n = n?.children[i]; if (!n) return null; }
+  return n ?? null;
 }

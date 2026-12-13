@@ -111,7 +111,8 @@ When creating a project, choose **Design in the portal**.
     point (same north–south) or in line with one (same east–west), a dotted guide runs to that point (red = level,
     green = in line) and the label says so.
   - **Rectangle (R):** two corners, or type `5,3` + Enter. It snaps to a **square** when the sides are nearly equal;
-    typing one size (`5`) makes a 5 × 5 square.
+    typing one size (`5`) makes a 5 × 5 square. Tap **Ctrl** (Alt) to draw it **from the centre** out. The centre of
+    a face or block is a snap point too (purple, "Centre of face").
   - **Circle (C):** click the centre, then type the radius (24 sides, like SketchUp).
   - **Move (M):** click a line or inside a face, then click where it goes, or type a distance + Enter (→ / ← lock
     an axis). Lines joined to it stretch to follow, and a pulled block moves with its face. Tap **Ctrl** (Option /
@@ -138,6 +139,19 @@ When creating a project, choose **Design in the portal**.
       draw on top, pull again. A block drawn from the ground can become the building (**Objects → Make this the
       building**) so panels go on its top.
     Example parapet: Offset the roof by 230mm, then Push/Pull the ring up 1m. A mumty: Rectangle + Push/Pull.
+  - **Select (the mouse arrow ➚, or Space):** click a line, a face, a block or the roof, in the plan **or** in the 3D.
+    It turns orange (an orange box in the 3D). Then pick a tool and it works on that thing straight away:
+    **P** pulls it (move the mouse, or type `2` + Enter; `-1` goes down), **M** / **Q** pick it up to move / rotate
+    (click the point to move from or turn about), **F** offsets it. **Delete** removes it (a block, a face's own edges,
+    or a line); Ctrl+Z brings it back. Click empty space or press Esc and nothing is selected; everything works as
+    normal again.
+  - **Dimension (D):** click two points; the length stays on the drawing (pink). The Eraser removes it.
+  - **Several at once:** in Move or Rotate, Shift + click to add more lines or faces, then click the base point.
+  - **Colours:** each block under **Objects** has colour swatches (concrete, brick, tin sheet, steel, wood, glass,
+    green). The 3D and the saved model use them.
+  - **3D view buttons:** **Top / Front / 3D** views, **📷 PNG** saves a picture of the 3D, and **☁ Shade check**
+    paints the panels that are in shade at the chosen time and month red (as in the SketchUp solar tutorial: move the
+    sun and look). **Remove them** takes those panels out. When the sun is down it says so.
   - **Eraser (E), Tape measure (T), Space = select.**
   - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.
   - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen

@@ -89,12 +89,16 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
 
   d.obstacles.forEach((o) => scene.add(buildObstacle(o, o.onRoof ? roofTopAt(d, [o.x, o.z]) : 0, M)));
   // blocks pushed up from faces drawn in the plan (parapet ring, mumty, raised slab, wall …)
-  const solidMat = mat("Sketch_Block", "#e9e4d8");
+  const solidMats = new Map<string, THREE.Material>();
+  const solidMat = (hex = "#e9e4d8") => {
+    if (!solidMats.has(hex)) solidMats.set(hex, mat(hex === "#e9e4d8" ? "Sketch_Block" : `Sketch_Block_${hex.slice(1)}`, hex));
+    return solidMats.get(hex)!;
+  };
   for (const s of d.sketch?.solids ?? []) {
     if (s.outline.length < 3 || Math.abs(s.h) < 0.005) continue;
     const shape = new THREE.Shape(s.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
     for (const h of s.holes) shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
-    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.abs(s.h), bevelEnabled: false }), solidMat);
+    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.abs(s.h), bevelEnabled: false }), solidMat(s.color));
     mesh.rotation.x = -Math.PI / 2;
     const base = solidBottom(d, s); // on the roof, the ground, or stacked on another block
     mesh.position.y = s.h >= 0 ? base : base + s.h;
@@ -128,6 +132,7 @@ function addParamBlock(parent: THREE.Group, d: Design, b: ParamBlock, M: Record<
     const base = roofTopAt(d, p.center);
     const panel = new THREE.Group();
     panel.name = `Solar Panel ${b.wp}Wp#${++n}`;
+    panel.userData.panelRef = { blockId: b.id, key: p.key }; // so a shaded panel can be taken out
     const frameMesh = new THREE.Mesh(new THREE.BoxGeometry(g.across, 0.035, g.slope), M.frame);
     frameMesh.name = "frame";
     const glass = new THREE.Mesh(new THREE.BoxGeometry(g.across - 0.04, 0.004, g.slope - 0.04), M.glass);

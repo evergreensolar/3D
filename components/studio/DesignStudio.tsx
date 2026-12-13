@@ -14,8 +14,8 @@ import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, type Selection, type Tool } from "./PlanView";
-import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget } from "./Scene3D";
-import { faceKey, pushPull, solidOf } from "@/lib/design/sketch";
+import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
+import { BLOCK_COLORS, deleteShape, eraseLine, faceKey, pushPull, solidOf } from "@/lib/design/sketch";
 import * as THREE from "three";
 import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
 
@@ -88,6 +88,21 @@ export function DesignStudio(p: {
   const [tool, setTool] = useState<Tool>("select");
   // 3D push/pull stays on while drawing in the plan, so both views can be worked in together
   const [pull3d, setPull3d] = useState(true);
+  // Select tool: the thing picked (plan or 3D); the next tool chosen works on it, then it is let go
+  const [skSel, setSkSel] = useState<SkSel>(null);
+  const [arm, setArm] = useState<{ target: PullTarget; n: number } | null>(null);
+  useEffect(() => {
+    if (tool === "select" || !skSel) return;
+    // Push/Pull on a thing picked in the 3D: the 3D pull starts on it (the plan takes the ones picked in the plan)
+    if (tool === "pushpull" && skSel.t && (skSel.from === "3d" || view === "3d")) setArm((a) => ({ target: skSel.t!, n: (a?.n ?? 0) + 1 }));
+    setSkSel(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool]);
+  // a selected block / line that is gone (undo, erase …) is let go
+  useEffect(() => {
+    const t = skSel?.t;
+    if ((t?.kind === "solid" && !d.sketch?.solids.some((s) => s.id === t.id)) || (skSel?.line && !d.sketch?.lines.some((l) => l.id === skSel.line))) setSkSel(null);
+  }, [d.sketch, skSel]);
   const [tab, setTab] = useState<Tab>(() => ((p.initial as Design | null)?.building?.outline?.length ? "structures" : "roof"));
   const [view, setView] = useState<"split" | "2d" | "3d">("2d");
   // wide screens open with the plan and the 3D side by side
@@ -215,7 +230,7 @@ export function DesignStudio(p: {
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
       const it = getItem(d, sel);
       // SketchUp keys: L line, R rectangle, F offset, P push/pull, E eraser, T tape measure, Space select
-      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", q: "rotate", ...(it ? {} : { r: "rect", m: "move" }) };
+      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", q: "rotate", d: "dim", ...(it ? {} : { r: "rect", m: "move" }) };
       if (!mod && sk[k]) { setTool(sk[k]); if (sk[k] === "pushpull") setPull3d(true); else setView((v) => (v === "3d" ? "split" : v)); return; }
       if (!mod && k === " " && tool !== "select") { e.preventDefault(); setTool("select"); return; }
       if (mod && k === "c" && it) { clip.current = it; return; }
@@ -223,6 +238,21 @@ export function DesignStudio(p: {
       if (mod && k === "d" && it) { e.preventDefault(); addAndSelect([copyOf(it)]); return; }
       if (!mod && k === "r" && it) { setRepeatOpen(true); setTab(it.kind === "block" ? "structures" : "obstacles"); return; }
       if (!mod && k === "m" && it) { addAndSelect([mirrored(it, e.shiftKey ? "W" : "E", metas)]); return; }
+      if (skSel && !mod && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        const t = skSel.t;
+        update((x) => {
+          const s = x.sketch;
+          if (!s) return x;
+          if (skSel.line) x.sketch = { ...s, lines: eraseLine(s.lines, skSel.line) };
+          else if (t?.kind === "solid") { const b = s.solids.find((q) => q.id === t.id); if (b) x.sketch = deleteShape(s, b); }
+          else if (t?.kind === "face") x.sketch = deleteShape(s, t);
+          return x;
+        });
+        setSkSel(null);
+        return;
+      }
+      if (skSel && e.key === "Escape") { setSkSel(null); return; }
       if (!sel) return;
       const step = e.shiftKey ? 0.5 : 0.1;
       const mv: Record<string, Pt> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
@@ -282,15 +312,16 @@ export function DesignStudio(p: {
     outline: "Click each corner. Lines snap straight, 90° and 45° (red = east–west, green = north–south, pink = along the first side) and line up with other corners. Type a length and press Enter for an exact side. Click the first corner to close.",
     measure: "Click two points to measure. Click again to start a new measurement.",
     line: "Line (L): click a start point, then each next point. Snaps to endpoints (green), midpoints (cyan), edges (red) and the axes (red line = east–west, green = north–south). Type a length and press Enter for an exact line; → / ← lock an axis. Closing a loop makes a face.",
-    rect: "Rectangle (R): click one corner, then the opposite corner — or type width,depth (e.g. 5,3) and press Enter.",
+    rect: "Rectangle (R): click one corner, then the opposite corner — or type width,depth (e.g. 5,3) and press Enter. Tap Ctrl to draw from the centre.",
     offset: "Offset (F): click a face (or the roof), move the mouse inside for an inward offset or outside for an outward one, or type a distance (e.g. 230mm for a parapet wall) and click/Enter. Then Push/Pull the ring up.",
     rotate: "Rotate (Q): grab a line near the end that should turn — it turns about its other end — then move round or type degrees (45, 20, 6 …) + Enter. Or click inside a face, click the point to turn about, click where the angle starts, and turn. Snaps every 15°; Esc cancels.",
+    dim: "Dimension (D): click two points; the measurement stays on the drawing (like SketchUp's Dimension tool). Erase it with the Eraser.",
     move: "Move (M): click a line or inside a face, then click where it goes — or type a distance + Enter (→ / ← lock an axis). Lines joined to it stretch to follow.",
     pushpull: "Push/Pull (P): click a face or the roof, move the mouse up to raise it (down to lower it), or type how far — it goes that way — and press Enter. In the 3D view: press on it and drag up or down. Esc cancels; Ctrl+Z undoes.",
     erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} />;
   const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
@@ -313,6 +344,16 @@ export function DesignStudio(p: {
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={pull3d || tool === "pushpull"} setPulling={(on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={pull}
+              selected={skSel?.t ?? null} arm={arm}
+              onSelect={(t) => { setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
+              onRemoveShaded={({ refs, basePaths }) => update((x) => {
+                // shaded studio panels are left out of their structure; shaded panels of the uploaded model are removed
+                const by = new Map<string, string[]>();
+                for (const r of refs) by.set(r.blockId, [...(by.get(r.blockId) ?? []), r.key]);
+                x.blocks = x.blocks.map((b) => (b.kind === "param" && by.has(b.id) ? { ...b, removed: [...new Set([...b.removed, ...by.get(b.id)!])] } : b));
+                if (x.base && basePaths.length) x.base.hidden = [...new Set([...x.base.hidden, ...basePaths])];
+                return x;
+              })}
               base={placed?.group ?? null} onHide={d.base ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
           </div>
         )}
@@ -808,6 +849,13 @@ function SketchBlocks({ d, update, setTool }: { d: Design; update: (fn: (x: Desi
           <input className="input px-2 py-1.5 text-xs" value={s.name} onChange={(e) => set(s.id, { name: e.target.value.slice(0, 60) })} aria-label="Block name" />
           <Len label="Height" value={Math.max(0.001, s.h)} units={d.units} onChange={(m) => set(s.id, { h: m })} />
           <button className="pb-2 text-xs font-semibold text-red-600" onClick={() => update((x) => { x.sketch!.solids = x.sketch!.solids.filter((q) => q.id !== s.id); return x; })}>Delete</button>
+          <div className="col-span-3 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+            Colour:
+            {BLOCK_COLORS.map((c) => (
+              <button key={c.hex} title={c.name} aria-label={c.name} onClick={() => set(s.id, { color: c.hex })}
+                className={`h-5 w-5 rounded-full ring-1 ring-black/15 ${(s.color ?? "#e9e4d8") === c.hex ? "outline outline-2 outline-offset-1 outline-brand-600" : ""}`} style={{ background: c.hex }} />
+            ))}
+          </div>
           {s.base != null ? (
             <div className="col-span-3 flex items-center gap-2 text-[11px] text-slate-600">
               Stands on another block, {fmtLen(s.base, d.units)} above the ground ·
