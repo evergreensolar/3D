@@ -35,12 +35,14 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: top, bevelEnabled: false }), M.wall);
     body.rotation.x = -Math.PI / 2;
     body.name = "Building";
+    body.userData.pull = "roof"; // Push/Pull in the 3D view changes the roof height
     scene.add(body);
     if (!sloped) {
       const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.15, bevelEnabled: false }), M.roof);
       slab.rotation.x = -Math.PI / 2;
       slab.position.y = top - 0.15 + 0.001;
       slab.name = "Roof_Slab";
+      slab.userData.pull = "roof";
       scene.add(slab);
       if (d.building.parapet > 0) {
         const par = new THREE.Group();

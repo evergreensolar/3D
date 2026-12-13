@@ -5,7 +5,7 @@
 // the panels to inspect the mounting.
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import type { Design, TemplateMeta } from "@/lib/design/types";
@@ -15,6 +15,127 @@ import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
+import { faces as sketchFaces, faceKey } from "@/lib/design/sketch";
+import { fmtLen, parseLen, type Units } from "@/lib/design/units";
+import type { Pt } from "@/lib/design/types";
+import { typedChar } from "./PlanView";
+
+/** What a Push/Pull in the 3D view grabs. */
+export type PullTarget =
+  | { kind: "solid"; id: string }
+  | { kind: "roof" }
+  | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean };
+export interface PullHandlers { start: (t: PullTarget) => void; move: (delta: number) => void; end: (commit: boolean) => void }
+
+function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
+  for (let n = o; n; n = n.parent) {
+    if (typeof n.userData?.solidId === "string") return { kind: "solid", id: n.userData.solidId };
+    if (n.userData?.pullFace) return { kind: "face", ...(n.userData.pullFace as { outline: Pt[]; holes: Pt[][]; onRoof: boolean }) };
+    if (n.userData?.pull === "roof") return { kind: "roof" };
+  }
+  return null;
+}
+
+/**
+ * SketchUp's Push/Pull in 3D: press on a block, the roof or a drawn face and drag up or down (or click, move,
+ * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
+ * Esc puts it back. Orbiting still works when you press on anything else.
+ */
+function PullTool({ active, root, units, h, onInfo }: { active: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void }) {
+  const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null };
+  const hr = useRef(h); hr.current = h;
+  useEffect(() => {
+    if (!active) return;
+    const el = gl.domElement;
+    const rc = new THREE.Raycaster();
+    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number } | null = null;
+    let typed = "";
+    const cast = (ev: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      rc.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+      return rc;
+    };
+    const hitOf = (ev: PointerEvent) => { const r = root(); return r ? cast(ev).intersectObject(r, true).find((x) => pullTargetOf(x.object)) ?? null : null; };
+    const typedLen = () => (typed ? parseLen(typed, units) : null);
+    const show = () => {
+      if (!op) { onInfo(null); return; }
+      const t = typedLen();
+      const v = t != null ? (op.delta < 0 ? -t : t) : op.delta;
+      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : ""} · type a distance + Enter · Esc cancels`);
+    };
+    const finish = (commit: boolean) => {
+      if (!op) return;
+      op = null; typed = "";
+      if (controls) controls.enabled = true;
+      hr.current.end(commit);
+      onInfo(null);
+    };
+    const down = (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
+      if (op) { ev.stopImmediatePropagation(); finish(true); return; } // click – move – click
+      const hit = hitOf(ev);
+      if (!hit) return; // not on anything that can be pulled: orbit as usual
+      ev.stopImmediatePropagation();
+      if (controls) controls.enabled = false;
+      const dir = new THREE.Vector3();
+      camera.getWorldDirection(dir);
+      dir.y = 0;
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+      dir.normalize();
+      // the pull follows the mouse on an upright plane through the grabbed point, facing the camera
+      op = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(dir, hit.point), y0: hit.point.y, sx: ev.clientX, sy: ev.clientY, moved: false, delta: 0 };
+      hr.current.start(pullTargetOf(hit.object)!);
+      show();
+    };
+    const move = (ev: PointerEvent) => {
+      if (!op) { el.style.cursor = hitOf(ev) ? "ns-resize" : ""; return; }
+      if (Math.hypot(ev.clientX - op.sx, ev.clientY - op.sy) > 4) op.moved = true;
+      const p = new THREE.Vector3();
+      if (cast(ev).ray.intersectPlane(op.plane, p)) {
+        op.delta = Math.round((p.y - op.y0) * 100) / 100;
+        const t = typedLen();
+        hr.current.move(t != null ? (op.delta < 0 ? -t : t) : op.delta);
+        show();
+      }
+    };
+    const up = () => { if (op?.moved && !typed) finish(true); };
+    const key = (ev: KeyboardEvent) => {
+      if (!op) return;
+      ev.stopImmediatePropagation();
+      if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); return; }
+      if (ev.key === "Escape") { ev.preventDefault(); finish(false); return; }
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        const t = typedLen();
+        if (t != null) hr.current.move(op.delta < 0 ? -t : t);
+        finish(true);
+        return;
+      }
+      if (ev.key === "Backspace") { ev.preventDefault(); typed = typed.slice(0, -1); }
+      else {
+        const ch = typedChar(ev);
+        if (ch && (/^[0-9.,'"]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)))) { ev.preventDefault(); typed = (typed + ch).slice(0, 16); }
+        else return;
+      }
+      const t = typedLen();
+      hr.current.move(t != null ? (op.delta < 0 ? -t : t) : op.delta);
+      show();
+    };
+    el.addEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", key, { capture: true });
+    return () => {
+      finish(false);
+      el.style.cursor = "";
+      el.removeEventListener("pointerdown", down, { capture: true });
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key, { capture: true });
+    };
+  }, [active, camera, gl, controls, units, root, onInfo]);
+  return null;
+}
 
 // ---------------------------------------------------------------- library models (loaded once per page)
 
@@ -34,7 +155,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>)
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, setPulling, pull }: {
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
@@ -44,7 +165,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   base?: THREE.Object3D | null;
   /** Remove a part of the uploaded model (its address in the file). */
   onHide?: (path: string) => void;
+  /** Push/Pull tool on: grab blocks, the roof or drawn faces and drag them up or down. */
+  pulling?: boolean;
+  setPulling?: (on: boolean) => void;
+  pull?: PullHandlers;
 }) {
+  const [pullInfo, setPullInfo] = useState<string | null>(null);
+  const sceneRef = useRef<THREE.Object3D | null>(null);
+  const rootOf = useMemo(() => () => sceneRef.current, []);
   const [part, setPart] = useState<THREE.Object3D | null>(null);
   useEffect(() => setPart(null), [base]);
   const helper = useMemo(() => (part ? new THREE.BoxHelper(part, "#f97316") : null), [part]);
@@ -90,8 +218,25 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         o.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) m.material = RED; });
       });
     }
+    // drawn faces not pulled yet: faint, so they can be seen — and grabbed — in 3D
+    const pulled = new Set((d.sketch?.solids ?? []).map((x) => faceKey(x.outline)));
+    const ol = d.building.outline;
+    for (const f of sketchFaces(d.sketch?.lines ?? [])) {
+      if (pulled.has(f.key)) continue;
+      const shape = new THREE.Shape(f.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+      for (const hole of f.holes) shape.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(x, -z))));
+      const onRoof = ol.length < 3 || f.outline.some((q) => pointInPolygon(q, ol));
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: "#3b82f6", transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2;
+      const cx = f.outline.reduce((t, q) => t + q[0], 0) / f.outline.length, cz = f.outline.reduce((t, q) => t + q[1], 0) / f.outline.length;
+      m.position.y = (onRoof ? roofTopAt(d, [cx, cz]) : 0) + 0.025;
+      m.userData.pullFace = { outline: f.outline, holes: f.holes, onRoof };
+      m.name = "Sketch_Face";
+      s.add(m);
+    }
     return s;
   }, [d, lib, badKey]);
+  sceneRef.current = scene;
   useEffect(() => {
     scene?.traverse((o) => { if (/^Solar Panel /.test(o.name)) o.visible = !structureOnly; });
   }, [scene, structureOnly]);
@@ -132,13 +277,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           <primitive object={scene} />
           {base && (
             <primitive object={base} onClick={(e: { stopPropagation: () => void; object: THREE.Object3D; delta: number }) => {
-              if (!onHide || e.delta > 4) return; // a drag to orbit is not a click
+              if (!onHide || pulling || e.delta > 4) return; // a drag to orbit is not a click
               e.stopPropagation();
               setPart(e.object);
             }} />
           )}
           {helper && <primitive object={helper} />}
         </Suspense>
+        {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} />}
         <OrbitControls makeDefault target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -154,8 +300,19 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           </div>
         </div>
       )}
+      {pulling && (
+        <div className="pointer-events-none absolute inset-x-2 top-14 z-10 flex justify-center">
+          <div className="max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
+            {pullInfo ?? "Push/Pull: press on a block, the roof or a blue drawn face and drag up or down. Or click it, move, and type how far (e.g. 5 or 5m) + Enter. Drag anywhere else to orbit."}
+          </div>
+        </div>
+      )}
       {/* top-right: structure-only toggle */}
       <div className="absolute right-2 top-2 z-10 flex gap-1">
+        {setPulling && (
+          <button onClick={() => setPulling(!pulling)} title="Push/Pull (P): grab and drag up or down"
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-sm ring-1 ring-black/5 ${pulling ? "bg-brand-600 text-white" : "bg-white/95 text-slate-700"}`}>⇕ Push/Pull</button>
+        )}
         <button onClick={() => setFitN(fitN + 1)} title="Fit the view to the building" className="rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm ring-1 ring-black/5">⤢ Fit</button>
         <button onClick={() => setStructureOnly(!structureOnly)} title="Hide the panels to inspect the mounting structure"
           className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-sm ring-1 ring-black/5 ${structureOnly ? "bg-slate-900 text-white" : "bg-white/95 text-slate-700"}`}>

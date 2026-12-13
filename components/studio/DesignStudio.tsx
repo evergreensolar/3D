@@ -13,8 +13,9 @@ import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
-import { DRAW_TOOLS, PlanView, type Selection, type Tool } from "./PlanView";
-import { Preview3D, libraryFor } from "./Scene3D";
+import { DRAW_TOOLS, keyLetter, PlanView, type Selection, type Tool } from "./PlanView";
+import { Preview3D, libraryFor, type PullHandlers, type PullTarget } from "./Scene3D";
+import { faceKey, pushPull } from "@/lib/design/sketch";
 import * as THREE from "three";
 import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
 
@@ -106,6 +107,44 @@ export function DesignStudio(p: {
   });
   const undo = () => setD((cur) => { const h = hist.current, prev = h.past.pop(); if (!prev) return cur; h.future.push(cur); h.at = 0; return prev; });
   const redo = () => setD((cur) => { const h = hist.current, next = h.future.pop(); if (!next) return cur; h.past.push(cur); h.at = 0; return next; });
+  // Push/Pull in 3D: one undo step for the whole pull, live while dragging, Esc puts it back
+  const dRef = useRef(d); dRef.current = d;
+  const pullOp = useRef<{ t: PullTarget; before: Design; h0: number } | null>(null);
+  const pull = useMemo<PullHandlers>(() => ({
+    start: (t) => {
+      const cur = dRef.current, h = hist.current;
+      h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
+      const h0 = t.kind === "solid" ? cur.sketch?.solids.find((x) => x.id === t.id)?.h ?? 0 : t.kind === "roof" ? roofHeight(cur) : 0;
+      pullOp.current = { t, before: cur, h0 };
+    },
+    move: (delta) => {
+      const o = pullOp.current;
+      if (!o) return;
+      const x = structuredClone(o.before);
+      const v = Math.round((o.h0 + delta) * 1000) / 1000;
+      if (o.t.kind === "roof") x.building.floorHeight = Math.max(0.3, v / Math.max(1, x.building.floors));
+      else if (o.t.kind === "solid") { const id = o.t.id; x.sketch!.solids = x.sketch!.solids.map((q) => (q.id === id ? { ...q, h: v } : q)); }
+      else {
+        const t = o.t;
+        x.sketch = x.sketch ?? { lines: [], solids: [] };
+        x.sketch.solids = pushPull(x.sketch.solids, { key: faceKey(t.outline), outline: t.outline, holes: t.holes, area: 0 }, v, t.onRoof, "Wall / block");
+      }
+      setD(x);
+    },
+    end: (commit) => {
+      const o = pullOp.current;
+      pullOp.current = null;
+      if (!o) return;
+      if (!commit) { hist.current.past.pop(); setD(o.before); return; }
+      // a block pushed all the way down is gone
+      setD((cur) => {
+        if (o.t.kind !== "solid" || !cur.sketch) return cur;
+        const id = o.t.id;
+        const s = cur.sketch.solids.find((q) => q.id === id);
+        return s && Math.abs(s.h) < 0.005 ? { ...cur, sketch: { ...cur.sketch, solids: cur.sketch.solids.filter((q) => q.id !== id) } } : cur;
+      });
+    },
+  }), []);
   const clip = useRef<Item | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [help, setHelp] = useState(false);
@@ -141,17 +180,24 @@ export function DesignStudio(p: {
   // keyboard: Arka-style shortcuts, delete / nudge the selected item
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea,select")) return;
-      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      // the letter whatever the keyboard layout (Ctrl+Z also works with a Bengali layout on)
+      const k = keyLetter(e);
+      const inField = (e.target as HTMLElement).closest("input,textarea,[contenteditable=true]");
+      // undo / redo / save work everywhere except while typing in a text box (there the box undoes its text)
+      if (mod && !inField) {
+        if (k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+        if (k === "y") { e.preventDefault(); redo(); return; }
+        if (k === "s") { e.preventDefault(); if (!saving) save(); return; }
+      }
+      if (inField || (e.target as HTMLElement).closest("select")) return;
       if (DRAW_TOOLS.includes(tool) && !mod) return; // the plan handles typed lengths while drawing
-      if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-      if (mod && k === "y") { e.preventDefault(); redo(); return; }
       if (!mod && (k === "2" || k === "3")) { setView((v) => (v === (k === "2" ? "2d" : "3d") ? "split" : k === "2" ? "2d" : "3d")); return; }
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
       const it = getItem(d, sel);
       // SketchUp keys: L line, R rectangle, F offset, P push/pull, E eraser, T tape measure, Space select
-      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", ...(it ? {} : { r: "rect" }) };
-      if (!mod && sk[k]) { setTool(sk[k]); setView((v) => (v === "3d" ? "split" : v)); return; }
+      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", ...(it ? {} : { r: "rect" }) };
+      if (!mod && sk[k]) { setTool(sk[k]); if (sk[k] !== "pushpull") setView((v) => (v === "3d" ? "split" : v)); return; }
       if (!mod && k === " " && tool !== "select") { e.preventDefault(); setTool("select"); return; }
       if (mod && k === "c" && it) { clip.current = it; return; }
       if (mod && k === "v" && clip.current) { e.preventDefault(); const c = copyOf(clip.current); clip.current = c; addAndSelect([c]); return; }
@@ -219,7 +265,7 @@ export function DesignStudio(p: {
     line: "Line (L): click a start point, then each next point. Snaps to endpoints (green), midpoints (cyan), edges (red) and the axes (red line = east–west, green = north–south). Type a length and press Enter for an exact line; → / ← lock an axis. Closing a loop makes a face.",
     rect: "Rectangle (R): click one corner, then the opposite corner — or type width,depth (e.g. 5,3) and press Enter.",
     offset: "Offset (F): click a face (or the roof), move inward or type a distance (e.g. 230mm for a parapet wall) and click/Enter. Then Push/Pull the ring up.",
-    pushpull: "Push/Pull (P): click a face, move the mouse up to raise it (down to sink it) or type the height and press Enter. Pull the same face again to change it; 0 removes it.",
+    pushpull: "Push/Pull (P): click a face or the roof, move the mouse up to raise it (down to lower it), or type how far — it goes that way — and press Enter. In the 3D view: press on it and drag up or down. Esc cancels; Ctrl+Z undoes.",
     erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
@@ -245,6 +291,7 @@ export function DesignStudio(p: {
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
+              pulling={tool === "pushpull"} setPulling={(on) => setTool(on ? "pushpull" : "select")} pull={pull}
               base={placed?.group ?? null} onHide={d.base ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
           </div>
         )}

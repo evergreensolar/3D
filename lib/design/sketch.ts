@@ -240,3 +240,8 @@ export function hitsSolid(corners: Pt[], s: Solid) {
 }
 
 export const emptySketch = (): Sketch => ({ lines: [], solids: [] });
+
+/** Circle as a loop of straight sides (SketchUp draws circles with 24 sides by default). */
+export function circleLoop(c: Pt, r: number, sides = 24): Pt[] {
+  return Array.from({ length: sides }, (_, i) => rp([c[0] + r * Math.cos((2 * Math.PI * i) / sides), c[1] + r * Math.sin((2 * Math.PI * i) / sides)]));
+}

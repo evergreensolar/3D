@@ -108,11 +108,18 @@ When creating a project, choose **Design in the portal**.
     axes: red = east–west, green = north–south. The live label shows the length and the compass direction. Type a
     length and press Enter for an exact line. → locks east–west, ← locks north–south. Lines split where they cross,
     and a closed loop becomes a face.
-  - **Rectangle (R):** two corners, or type `5,3` + Enter.
+  - **Rectangle (R):** two corners, or type `5,3` + Enter. It snaps to a **square** when the sides are nearly equal;
+    typing one size (`5`) makes a 5 × 5 square.
+  - **Circle (C):** click the centre, then type the radius (24 sides, like SketchUp).
   - **Offset (F):** click a face (or the roof) and type a distance, e.g. `230mm`.
-  - **Push/Pull (P):** click a face, move up or type a height. Pull the same face again to change it; 0 removes it.
+  - **Push/Pull (P):** in the **3D view**, press on a block, the roof or a blue drawn face and drag up or down. Or
+    click it, move, then type how far (`5` or `5m`) + Enter. The distance goes the way you were pulling (down =
+    lower). Esc puts it back.
+    - The same works in the plan by moving the mouse up or down. Pulling the roof changes the building's height.
+    - A block pushed all the way down is removed.
     Example parapet: Offset the roof by 230mm, then Push/Pull the ring up 1m. A mumty: Rectangle + Push/Pull.
-  - **Eraser (E), Tape measure (T), Space = select.** Click a face with Select to use it as the roof outline.
+  - **Eraser (E), Tape measure (T), Space = select.**
+  - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.
   - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen
     unit. A unit typed with the number always wins (`5.5m`, `5500mm`, `55cm`, `18'`, `6"`).
   - Pulled blocks cast shade, keep panels away (auto-fill and red warnings), and are listed under **Objects**, where
