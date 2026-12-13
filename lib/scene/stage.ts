@@ -58,8 +58,9 @@ export function prepareModel(root: THREE.Object3D) {
       mesh.castShadow = !seeThrough;
       mesh.receiveShadow = true;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      // SketchUp often exports single faces; make every face cast a shadow.
-      mats.forEach((m) => { m.shadowSide = THREE.DoubleSide; });
+      // SketchUp often exports single faces (and faces turned the wrong way round); make every face cast a shadow,
+      // and draw solid faces from both sides so a wall seen from its back (a parapet from the roof) doesn't vanish.
+      mats.forEach((m) => { m.shadowSide = THREE.DoubleSide; if (!seeThrough && m.side === THREE.FrontSide) m.side = THREE.DoubleSide; });
     } else if ((o as THREE.LineSegments).isLineSegments) {
       o.castShadow = false;
     }

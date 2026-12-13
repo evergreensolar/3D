@@ -3,7 +3,7 @@
 // (drag to move, drop from the palette, click panels to remove), roof tracing and a measure tool.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
-import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
+import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, paramLegs, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
@@ -1059,7 +1059,12 @@ function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Rec
             fill={p.removed ? "rgba(255,255,255,0.15)" : p.flip ? "rgba(37,99,235,0.85)" : "rgba(30,58,138,0.88)"} stroke={p.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}
             strokeDasharray={p.removed ? "3 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: selected ? "pointer" : "move" }} />
         ))
-        : metas[b.templateId] && (canRemoveModules(metas[b.templateId])
+        : null}
+      {/* where the legs stand (selected raised structure): they must stay clear of anything it goes over */}
+      {selected && b.kind === "param" && paramLegs(b).map(({ p }, i) => (
+        <circle key={`leg${i}`} cx={p[0]} cy={p[1]} r={0.07} fill="#111827" stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+      ))}
+      {b.kind === "library" && (metas[b.templateId] && (canRemoveModules(metas[b.templateId])
           // each module can be taken out (click it when the structure is selected), like the panels of an adjustable one
           ? libraryModuleList(b, metas[b.templateId]).map((m) => (
             <polygon key={m.key} data-h="panel" data-id={b.id} data-key={m.key} points={poly(m.corners)}
@@ -1068,7 +1073,7 @@ function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Rec
           ))
           : libraryModules(b, metas[b.templateId]).map((m, i) => (
             <polygon key={i} data-h="block" data-id={b.id} points={poly(m)} fill="rgba(30,58,138,0.88)" stroke="#bfdbfe" strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
-          )))}
+          ))))}
     </g>
   );
 }

@@ -1,7 +1,7 @@
 // Automatic panel layout: fills the roof outline with rows of panels facing the chosen
 // direction, keeping the edge setback and staying clear of rooftop obstructions.
 import type { ArraySpec, Block, Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } from "./types";
-import { roofHeight, uid } from "./types";
+import { ROUND_KINDS, roofHeight, uid } from "./types";
 import { hitsSolid, inFace, interiorPoint, polygonsOverlap, solidOf, type Solid } from "./sketch";
 
 const D2R = Math.PI / 180;
@@ -125,6 +125,25 @@ export function paramGeometry(b: ParamBlock) {
   return { across, slope, depth, W, D, front };
 }
 
+/** Where the legs of a raised adjustable structure stand (plan), and which are the tall back legs. Same as in 3D. */
+export function paramLegs(b: ParamBlock): { p: Pt; high: boolean }[] {
+  if (b.height <= 0.25) return [];
+  const g = paramGeometry(b);
+  const { f, r } = frame(b.facing);
+  const half = g.depth / 2 - 0.1;
+  const out: { p: Pt; high: boolean }[] = [];
+  for (const q of paramPanels(b)) {
+    if (q.removed) continue;
+    const lo = q.flip ? -half : half; // low edge on the side the panel faces
+    for (const s of [-1, 1]) for (const [dv, high] of [[lo, false], [-lo, true]] as const) {
+      const a = s * (g.across / 2 - 0.08);
+      out.push({ p: [q.center[0] + r[0] * a + f[0] * dv, q.center[1] + r[1] * a + f[1] * dv], high });
+    }
+  }
+  return out;
+}
+const legSquare = (p: Pt, h = 0.03): Pt[] => [[p[0] - h, p[1] - h], [p[0] + h, p[1] - h], [p[0] + h, p[1] + h], [p[0] - h, p[1] + h]];
+
 /** Panels of an adjustable block in plan (row 0 = front, facing side). */
 export function paramPanels(b: ParamBlock): PlacedPanel[] {
   const g = paramGeometry(b);
@@ -238,8 +257,21 @@ export function blockProblems(d: Design, b: Block, metas: Record<string, Templat
     if (level === "ground" ? o.onRoof && hasRoof && !d.building.ghost : !o.onRoof) continue;
     const oc = obstacleCorners(o, Math.min(0.1, o.clearance ?? 0.1));
     if (!(c.length === 4 ? rectsOverlap(c, oc) : polygonsOverlap(c, oc))) continue;
-    const text = o.kind === "walkway" ? "Blocks a walkway" : `Runs into the ${o.name.toLowerCase()}`;
-    out.push({ text, alert: `⛔ Touches the ${into(o.name.toLowerCase())}` });
+    const nm = o.name.toLowerCase();
+    if (o.kind === "walkway") { out.push({ text: "Blocks a walkway", alert: `⛔ Touches the ${into(nm)}` }); break; }
+    // a raised structure may go over it (panels above a water tank) when no leg stands on it and the panels clear its top
+    if (b.kind === "param" && b.height > 0.25) {
+      const m = Math.min(0.1, o.clearance ?? 0.1);
+      const round = ROUND_KINDS.includes(o.kind);
+      const onIt = paramLegs(b).some(({ p }) => round ? Math.hypot(p[0] - o.x, p[1] - o.z) < o.w / 2 + m + 0.03 : rectsOverlap(legSquare(p), obstacleCorners(o, m)));
+      if (onIt) { out.push({ text: `A leg stands on the ${nm}`, alert: `⛔ A leg would stand on the ${nm}. The structure can go over it, but its legs can't: move it so the legs are clear of the ${nm}.` }); break; }
+      const top = (o.onRoof ? standAt(d, [o.x, o.z]) : 0) + o.h;
+      const under = stand + b.height; // the lowest edge of the panels
+      if (under >= top + 0.1) continue;
+      out.push({ text: `Too low to go over the ${nm}`, alert: `⛔ The structure is too low to go over the ${nm}: its panels need to be at least ${(top + 0.1 - stand).toFixed(2)} m up (now ${b.height.toFixed(2)} m). Raise it, or go round the ${nm}.` });
+      break;
+    }
+    out.push({ text: `Runs into the ${nm}`, alert: `⛔ Touches the ${into(nm)}` });
     break;
   }
   // another structure on the same level

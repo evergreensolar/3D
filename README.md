@@ -189,6 +189,9 @@ When creating a project, choose **Design in the portal**.
   - **Nothing goes into anything else:** as in real life, a structure can't run into an obstruction (tank, stair room,
     tree …), a wall or block drawn in the sketch, or another structure on the same level. The move is refused (it
     stays touching, not inside) with an alert to go round it another way.
+    A raised structure may go **over** an obstruction (panels above a water tank) when none of its legs stands on it
+    and its panels are at least 10 cm above its top; otherwise the alert says which (a leg on it, or too low and how
+    high it needs to be). The legs of the selected structure show as dots on the plan; the 3D legs stand there.
   - **🔗 Join building (top bar):** when the building is finished, join it into one piece (like a SketchUp group).
     Push/Pull, Move, drawing, erasing and outline edits can't change it until you click **🔗 Joined** to unjoin.
     Structures and obstructions still move. With Push/Pull on in the 3D, grabbing a structure raises or lowers only
@@ -196,6 +199,10 @@ When creating a project, choose **Design in the portal**.
   - **Taking single panels out of a library structure:** select it and click a panel in the plan to take it out
     (click again to put it back): an 8-panel model then counts 7, and that module is left out of the 3D and the saved
     model. Works for models whose modules are named "Solar Panel …"; **Restore** brings them all back.
+  - **Parapet ring drawn with Offset + Push/Pull:** its inside walls now always face the roof (before, a ring whose
+    inner edge ran the same way round as the outer one lost its inside walls, so the far parapet showed only as a
+    thin line). Models are also drawn from both sides in the viewer, so a wall seen from its back never vanishes.
+    Designs saved before this need **Save design** once more for the saved model to pick up the fix.
   - **Eraser (E), Tape measure (T), Space = select.**
   - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.
   - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen

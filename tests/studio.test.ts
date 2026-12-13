@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, type LibraryBlock } from "@/lib/design/types";
-import { autoFillBlocks, blockCorners, blockIssues, blockProblems, blockStats, designStats, libraryModuleList, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, blockProblems, blockStats, designStats, libraryModuleList, paramLegs, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { detectPanels, wpFromName } from "@/lib/scene/panels";
 import { measureLayout } from "@/lib/scene/layout";
@@ -173,6 +174,7 @@ test("every West Bengal tree kind builds a solid tree of about its height", asyn
 test("a structure can't go into an obstruction, a drawn block or another structure", () => {
   const d = sample();
   const b = newParamBlock(d.array, -2, 0, 1, 2);
+  b.height = 0.15; // flush on the roof: nothing can go under it
   d.blocks = [b];
   assert.deepEqual(blockProblems(d, b, {}), []);
   d.obstacles.push({ ...OBSTACLE_PRESETS.tank, id: "t", x: -2, z: 0 });
@@ -212,4 +214,50 @@ test("single modules of a library structure can be taken out: 8 becomes 7", () =
   assert.equal(blockStats(b, { t8: t }).panels, 15);
   // a model whose modules have no node paths can't lose single modules
   assert.equal(blockStats(b, { t8: { ...t, panelPaths: [] } }).panels, 16);
+});
+
+test("a parapet ring drawn with its hole the same way round still shows its inside walls", () => {
+  for (const same of [true, false]) {
+    const d = newDesign(22.6, 88.4, 615);
+    const hole: [number, number][] = [[-4.77, -3.77], [4.77, -3.77], [4.77, 3.77], [-4.77, 3.77]];
+    d.sketch = { lines: [], solids: [{ id: "r", name: "Parapet", outline: [[-5, -4], [5, -4], [5, 4], [-5, 4]], holes: [same ? hole : [...hole].reverse()], h: 1, onRoof: false }] };
+    const scene = buildDesignScene(d);
+    const mesh = scene.getObjectByName("Parapet") as THREE.Mesh;
+    (mesh.material as THREE.Material).side = THREE.FrontSide; // only faces turned towards the eye count
+    // from the middle of the roof, every inside wall is seen (not culled)
+    for (const dir of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+      const hit = new THREE.Raycaster(new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(dir[0], 0, dir[1])).intersectObject(mesh)[0];
+      assert.ok(hit && hit.face!.normal.clone().transformDirection(mesh.matrixWorld).dot(new THREE.Vector3(dir[0], 0, dir[1])) < 0, `inside wall towards ${dir} (${same ? "same" : "opposite"} winding)`);
+    }
+  }
+});
+
+test("a raised structure may go over a water tank when no leg stands on it and the panels clear its top", () => {
+  const d = sample();
+  const b = newParamBlock(d.array, 0, 0, 2, 4); // 2 rows × 4, raised
+  b.height = 2;
+  d.blocks = [b];
+  // a 1.2 m tank under the middle, clear of the legs: allowed
+  const legs = paramLegs(b);
+  assert.ok(legs.length > 0);
+  const free = (x: number, z: number) => legs.every(({ p }) => Math.hypot(p[0] - x, p[1] - z) > 0.6 + 0.2);
+  let spot: [number, number] | null = null;
+  for (let x = -2; x <= 2 && !spot; x += 0.05) for (let z = -2; z <= 2 && !spot; z += 0.05) if (free(x, z)) spot = [x, z];
+  assert.ok(spot, "there is room between the legs");
+  d.obstacles = [{ ...OBSTACLE_PRESETS.tank, id: "t", x: spot![0], z: spot![1] }];
+  assert.deepEqual(blockIssues(d, b, {}), []);
+  // too low: the panels would hit the tank
+  b.height = 1.3;
+  assert.ok(blockIssues(d, b, {}).includes("Too low to go over the water tank"));
+  b.height = 2;
+  // a leg on the tank: refused
+  d.obstacles = [{ ...OBSTACLE_PRESETS.tank, id: "t", x: legs[0].p[0], z: legs[0].p[1] }];
+  const pr = blockProblems(d, b, {});
+  assert.equal(pr[0].text, "A leg stands on the water tank");
+  assert.match(pr[0].alert, /legs can't/);
+  // 3D legs stand where the plan says
+  const scene = buildDesignScene(d);
+  const legMeshes: THREE.Object3D[] = [];
+  scene.traverse((o) => { if (o.name === "Leg") legMeshes.push(o); });
+  assert.equal(legMeshes.length, legs.length);
 });

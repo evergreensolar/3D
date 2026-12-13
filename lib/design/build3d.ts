@@ -3,11 +3,11 @@
 // exactly like an uploaded model and reads each panel's rating from its name.
 import * as THREE from "three";
 import { ShapeUtils } from "three";
-import type { Design, LibraryBlock, Obstacle, ParamBlock, TemplateMeta } from "./types";
+import type { Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } from "./types";
 import { roofHeight } from "./types";
 import { buildTree } from "./tree3d";
 import { speciesOf } from "./trees";
-import { canRemoveModules, frame, libraryCopies, paramGeometry, paramPanels, roofTopAt, solidBottom, standAt } from "./layout";
+import { canRemoveModules, libraryCopies, paramGeometry, paramLegs, paramPanels, roofTopAt, solidBottom, standAt } from "./layout";
 import { nodeAtPath } from "@/lib/scene/panels";
 
 const D2R = Math.PI / 180;
@@ -33,7 +33,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   const sloped = d.building.roof.type === "mono";
 
   if (poly.length >= 3 && !d.building.ghost) {
-    const shape = new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const shape = planShape(poly, []);
     const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: top, bevelEnabled: false }), M.wall);
     body.rotation.x = -Math.PI / 2;
     body.name = "Building";
@@ -98,8 +98,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   };
   for (const s of d.sketch?.solids ?? []) {
     if (s.outline.length < 3 || Math.abs(s.h) < 0.005) continue;
-    const shape = new THREE.Shape(s.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
-    for (const h of s.holes) shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
+    const shape = planShape(s.outline, s.holes);
     const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.abs(s.h), bevelEnabled: false }), solidMat(s.color));
     mesh.rotation.x = -Math.PI / 2;
     const base = solidBottom(d, s); // on the roof, the ground, or stacked on another block
@@ -121,9 +120,27 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   return scene;
 }
 
+/**
+ * A plan outline (with holes) as a shape to extrude. The outline goes one way round and every hole the other:
+ * three.js only fixes the holes' direction when it has to turn the outline round, so a ring drawn with its hole
+ * the same way round (a parapet made with Offset + Push/Pull) got inside walls facing into the wall — invisible
+ * from the roof, leaving only the top edge of the far parapet showing.
+ */
+export function planShape(outline: Pt[], holes: Pt[][]) {
+  const v = (pts: Pt[]) => pts.map(([x, z]) => new THREE.Vector2(x, -z));
+  let o = v(outline);
+  if (THREE.ShapeUtils.isClockWise(o)) o = o.reverse();
+  const shape = new THREE.Shape(o);
+  for (const h of holes) {
+    let p = v(h);
+    if (!THREE.ShapeUtils.isClockWise(p)) p = p.reverse();
+    shape.holes.push(new THREE.Path(p));
+  }
+  return shape;
+}
+
 function addParamBlock(parent: THREE.Group, d: Design, b: ParamBlock, M: Record<string, THREE.Material>, n: number) {
   const g = paramGeometry(b);
-  const { f, r } = frame(b.facing);
   const tilt = b.tilt * D2R;
   const rise = g.slope * Math.sin(tilt);
   const block = new THREE.Group();
@@ -146,19 +163,14 @@ function addParamBlock(parent: THREE.Group, d: Design, b: ParamBlock, M: Record<
     panel.rotation.x = tilt;
     panel.position.set(p.center[0], base + b.height + rise / 2 + 0.05, p.center[1]);
     block.add(panel);
-    if (b.height > 0.25) {
-      const half = g.depth / 2 - 0.1;
-      for (const s of [-1, 1]) {
-        // low edge on the side the panel faces; an east–west odd row faces the other way
-        const lo = p.flip ? -half : half;
-        for (const [dv, h] of [[lo, b.height], [-lo, b.height + rise]] as const) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.06), M.steel);
-          leg.position.set(p.center[0] + r[0] * s * (g.across / 2 - 0.08) + f[0] * dv, base + h / 2, p.center[1] + r[1] * s * (g.across / 2 - 0.08) + f[1] * dv);
-          leg.name = "Leg";
-          block.add(leg);
-        }
-      }
-    }
+  }
+  // legs where the plan checks them (clear of anything the structure goes over)
+  for (const { p, high } of paramLegs(b)) {
+    const h = high ? b.height + rise : b.height;
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.06), M.steel);
+    leg.position.set(p[0], standAt(d, p) + h / 2, p[1]);
+    leg.name = "Leg";
+    block.add(leg);
   }
   parent.add(block);
   return n;
