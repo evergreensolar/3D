@@ -466,6 +466,13 @@ model ErpClient {
   usersUrl      String?  @db.Text
   // Where the portal reads one site survey (signed GET), with {erpSurveyId} in it, for design requests
   surveyUrl     String?  @db.Text
+  // Lock to PVERP. allowedDomain: every address the portal calls (and every file link it opens) must be on this
+  // domain or one of its subdomains; fileHosts adds other hosts PVERP keeps files on. ipLock: calls in are
+  // accepted only from allowedIps (addresses / CIDR ranges) or from the addresses PVERP's own host names point to.
+  allowedDomain String?
+  fileHosts     String?  @db.Text
+  allowedIps    String?  @db.Text
+  ipLock        Boolean  @default(false)
   usersSyncedAt DateTime?
   usersSyncNote String?  @db.Text
   active        Boolean  @default(true)
@@ -993,4 +1000,47 @@ model Quote3DDelivery {
   updatedAt    DateTime       @updatedAt
 
   @@index([status, nextRetryAt])
+}
+
+/** Every call between the portal and the ERP, both ways: what came in, what went out, when, the answer. Kept 90 days. */
+model ApiLog {
+  id          String   @id @default(cuid())
+  at          DateTime @default(now())
+  direction   String   // IN (ERP → portal) | OUT (portal → ERP)
+  erpClientId String?
+  clientName  String?
+  what        String?  // e.g. "Design request", "Webhook design.final_ready"
+  method      String
+  url         String   @db.Text // path for calls in, address for calls out (query values hidden)
+  status      Int?     // HTTP status; empty when there was no answer
+  ok          Boolean
+  blocked     Boolean  @default(false) // refused by the PVERP lock, the key or the signature
+  ms          Int
+  ip          String?  // caller (calls in)
+  ipChain     String?  @db.Text
+  error       String?  @db.Text
+  reqBody     String?  @db.MediumText
+  resBody     String?  @db.MediumText
+  reqBytes    Int?
+  resBytes    Int?
+
+  @@index([at])
+  @@index([erpClientId, at])
+  @@index([direction, at])
+}
+
+/** Every sign-in and sign-out: staff (password, PVERP), site engineers and customers (OTP). Kept a year. */
+model LoginLog {
+  id        String   @id @default(cuid())
+  at        DateTime @default(now())
+  kind      String   // STAFF_PASSWORD | PVERP_SSO | FIELD_OTP | CUSTOMER_OTP | QUOTE_OTP | QUOTE_CODE | QUOTE_MOBILE | SIGN_OUT
+  ok        Boolean
+  userId    String?
+  who       String?  // name / e-mail for staff, masked mobile for customers
+  detail    String?  @db.Text // project / quote code, or why it failed
+  ip        String?
+  userAgent String?  @db.Text
+
+  @@index([at])
+  @@index([userId, at])
 }

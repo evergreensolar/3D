@@ -3,6 +3,9 @@
 // public, redirects are followed by hand (max 3) and checked the same way, and the size is capped.
 import { lookup } from "node:dns/promises";
 import net from "node:net";
+import type { ErpClient } from "@prisma/client";
+import { logFileFetch } from "./apilog";
+import { urlBlocked } from "./guard";
 
 export function isPrivateIp(ip: string): boolean {
   if (net.isIPv4(ip)) {
@@ -24,12 +27,30 @@ async function checkUrl(u: URL) {
   if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error("File URL points to a private network address");
 }
 
-export async function safeDownload(url: string, maxBytes: number, timeoutMs = 120_000): Promise<{ buf: Buffer; contentType: string | null }> {
+/** Whose file it is: the link must be on that ERP's domain (when locked), and the download goes into the API log. */
+export interface Via { client: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts">; what: string }
+
+export async function safeDownload(url: string, maxBytes: number, timeoutMs = 120_000, via?: Via): Promise<{ buf: Buffer; contentType: string | null }> {
+  if (!via) return download(url, maxBytes, timeoutMs);
+  const t0 = performance.now();
+  try {
+    const r = await download(url, maxBytes, timeoutMs, via);
+    await logFileFetch(via.client, url, via.what, t0, { status: r.status, bytes: r.buf.length });
+    return r;
+  } catch (e) {
+    await logFileFetch(via.client, url, via.what, t0, { error: e instanceof Error ? e.message : String(e), blocked: /not on .* talks to PVERP/.test(String(e)) });
+    throw e;
+  }
+}
+
+async function download(url: string, maxBytes: number, timeoutMs: number, via?: Via): Promise<{ buf: Buffer; contentType: string | null; status: number }> {
   let u = new URL(url);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     for (let hop = 0; ; hop++) {
+      const why = via ? urlBlocked(via.client, u.toString(), true) : null;
+      if (why) throw new Error(why);
       await checkUrl(u);
       const res = await fetch(u, { redirect: "manual", signal: ctl.signal, headers: { "user-agent": "EvergreenDesignPortal/1 (survey files)" } });
       if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
@@ -50,7 +71,7 @@ export async function safeDownload(url: string, maxBytes: number, timeoutMs = 12
         if (total > maxBytes) { await reader.cancel(); throw new Error(`File is larger than ${Math.round(maxBytes / 1048576)} MB`); }
         chunks.push(value);
       }
-      return { buf: Buffer.concat(chunks), contentType: res.headers.get("content-type") };
+      return { buf: Buffer.concat(chunks), contentType: res.headers.get("content-type"), status: res.status };
     }
   } finally {
     clearTimeout(timer);

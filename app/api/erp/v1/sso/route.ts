@@ -1,10 +1,11 @@
 // ERP server → portal: a one-time sign-in link for one of the ERP's users (docs/erp-api.md §8).
 import { authenticateErp, erpError, rawBody } from "@/lib/erp/service";
 import { issueTicket, SsoError, ssoRequest } from "@/lib/erp/sso";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const raw = await rawBody(req, 16 * 1024);
   if (!raw) return erpError(413, "Body too large (max 16 KB)");
   const auth = await authenticateErp(req, raw);
@@ -22,3 +23,5 @@ export async function POST(req: Request) {
     return erpError(500, "Internal error");
   }
 }
+
+export const POST = withApiLog(handlePOST);

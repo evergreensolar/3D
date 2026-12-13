@@ -11,6 +11,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/password";
 import { signatureHeaders } from "@/lib/erp/sign";
+import { erpFetch } from "./apilog";
 
 /** CRM statuses that close a lead: such leads are never moved to another salesperson. */
 export const CLOSED_ERP_STATUS = ["LOST", "WON", "CLOSED", "DEAD", "CONVERTED", "CANCELLED", "DUPLICATE"];
@@ -157,10 +158,9 @@ export async function pullErpUsers(client: ErpClient): Promise<SyncResult> {
   if (!client.usersUrl) throw new Error("No sales-team URL set for this ERP");
   const u = new URL(client.usersUrl);
   if (u.protocol !== "https:" && process.env.ERP_ALLOW_HTTP_FILES !== "true") throw new Error("The sales-team URL must be https");
-  const res = await fetch(u, { signal: AbortSignal.timeout(20_000), headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (sales sync)", ...signatureHeaders(client.signingSecret, "") } });
+  const res = await erpFetch(client, u.toString(), { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (sales sync)", ...signatureHeaders(client.signingSecret, "") } }, { what: "Sales-team list", maxBytes: 2_000_000 });
   if (!res.ok) throw new Error(`Sales-team URL answered HTTP ${res.status}`);
-  const text = await res.text();
-  if (text.length > 2_000_000) throw new Error("Sales-team list too large");
+  const text = res.text;
   const p = usersPush.safeParse({ complete: true, ...JSON.parse(text) });
   if (!p.success) throw new Error(`Sales-team list not valid: ${p.error.issues[0]?.path.join(".")} ${p.error.issues[0]?.message}`);
   // An empty list would deactivate everybody: treat it as a mistake.

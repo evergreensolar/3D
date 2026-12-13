@@ -7,6 +7,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { signatureHeaders } from "@/lib/erp/sign";
+import { erpFetch } from "@/lib/erp/apilog";
 import { nextRetry } from "@/lib/erp/status";
 import { newShareToken, nextProjectCode } from "@/lib/projects";
 import { buildBom, unmappedChoices, type PriceResult } from "../engine";
@@ -105,12 +106,12 @@ export async function runQuoteDeliveries() {
     try {
       if (!d.erpClient.webhookUrl) throw new Error("No webhook URL set for this ERP");
       const body = JSON.stringify(d.event.startsWith("inquiry.") ? await inquiryPayload(d.quoteId, d.event, d.eventId) : await quotePayload(d.quoteId, d.event, d.eventId));
-      const res = await fetch(d.erpClient.webhookUrl, {
-        method: "POST", body, signal: AbortSignal.timeout(10_000),
+      const res = await erpFetch(d.erpClient, d.erpClient.webhookUrl, {
+        method: "POST", body, timeoutMs: 10_000,
         headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (quote webhook)", ...signatureHeaders(d.erpClient.signingSecret, body) },
-      });
+      }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
       code = res.status;
-      text = (await res.text().catch(() => "")).slice(0, 1000);
+      text = res.text.slice(0, 1000);
     } catch (e) {
       text = e instanceof Error ? e.message : String(e);
     }

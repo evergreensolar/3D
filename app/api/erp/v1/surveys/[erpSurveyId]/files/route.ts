@@ -4,11 +4,12 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { authenticateErp, erpError, rawBody, storeSurveyFile, surveyForClient } from "@/lib/erp/service";
 import { MAX_FILE_BYTES, SLOT_RE, slotType } from "@/lib/erp/schema";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
   const raw = await rawBody(req, MAX_FILE_BYTES.VIDEO + 1024 * 1024);
   if (!raw) return erpError(413, "File too large", { maxBytes: MAX_FILE_BYTES.VIDEO });
   const auth = await authenticateErp(req, raw);
@@ -39,3 +40,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ erpSurv
   const f = await db.surveyFile.findUniqueOrThrow({ where: { id: row.id } });
   return NextResponse.json({ slot, status: f.status, sizeBytes: f.storedBytes, sha256: f.storedSha256 });
 }
+
+export const POST = withApiLog(handlePOST);

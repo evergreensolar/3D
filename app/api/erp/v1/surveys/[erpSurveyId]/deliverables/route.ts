@@ -1,11 +1,12 @@
 // Fresh 24-hour download links for the final files of an approved design.
 import { NextResponse } from "next/server";
 import { authenticateErp, deliverableLinks, erpError, iso, surveyForClient, type Deliverables } from "@/lib/erp/service";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
+async function handleGET(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
   const auth = await authenticateErp(req, Buffer.alloc(0));
   if ("res" in auth) return auth.res;
   const s = await surveyForClient(auth.client.id, decodeURIComponent((await params).erpSurveyId));
@@ -17,3 +18,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ erpSurve
     summary: d.summary, files: await deliverableLinks(d), linksExpireAt: iso(new Date(Date.now() + 24 * 3600_000)),
   });
 }
+
+export const GET = withApiLog(handleGET);

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { authenticateErp, erpError, rawBody } from "@/lib/erp/service";
 import { assignQuote } from "@/lib/erp/sales";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ const body = z.object({
   note: z.string().max(500).optional(),
 });
 
-export async function POST(req: Request, { params }: { params: Promise<{ erpInquiryId: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ erpInquiryId: string }> }) {
   const raw = await rawBody(req, 16 * 1024);
   if (!raw) return erpError(413, "Body too large");
   const auth = await authenticateErp(req, raw);
@@ -39,3 +40,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ erpInqu
   }
   return Response.json({ ok: true, quotes: quotes.length });
 }
+
+export const POST = withApiLog(handlePOST);

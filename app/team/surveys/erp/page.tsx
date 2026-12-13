@@ -10,6 +10,7 @@ import { formatIST } from "@/lib/time";
 import { ErpAdmin } from "./ErpAdmin";
 import { passwordAdminsOnly } from "@/lib/erp/sso";
 import { nextInTurn, rotation } from "@/lib/erp/sales";
+import { pverpAddresses } from "@/lib/erp/guard";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "ERP connection" };
@@ -23,6 +24,9 @@ export default async function ErpPage() {
     db.erpClient.findMany({ orderBy: { createdAt: "asc" }, include: { _count: { select: { surveys: true } } } }),
     db.erpDelivery.findMany({ orderBy: { createdAt: "desc" }, take: 50, include: { survey: { select: { id: true, code: true } } } }),
   ]);
+  // Lock to PVERP: where calls came from in the last 30 days, and the addresses PVERP's host names point to.
+  const seen = await db.apiLog.groupBy({ by: ["erpClientId", "ip"], where: { direction: "IN", erpClientId: { in: clients.map((c) => c.id) }, ip: { not: null }, at: { gt: new Date(Date.now() - 30 * 86_400_000) } }, _count: { _all: true }, _max: { at: true } });
+  const resolved = Object.fromEntries(await Promise.all(clients.map(async (c) => [c.id, await pverpAddresses(c).catch(() => [])] as const)));
   const fmt = (d: Date | null) => (d ? formatIST(d, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—");
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
@@ -35,7 +39,9 @@ export default async function ErpPage() {
           ssoOnly={ssoOnly}
           site={{ current: env.appUrl, fromSetting: !!siteUrlOverride(), envUrl: (process.env.APP_URL || "").replace(/\/$/, ""), here: requestOrigin(await headers()) }}
           sellers={sellers.map((u) => ({ id: u.id, name: u.name, email: u.email, erpUserId: u.erpUserId, next: u.id === nextId, open: openBy.find((x) => x.createdById === u.id)?._count._all ?? 0 }))}
-          clients={clients.map((c) => ({ id: c.id, name: c.name, prefix: c.apiKeyPrefix, webhookUrl: c.webhookUrl ?? "", statusEvents: c.statusEvents, active: c.active, lastUsed: fmt(c.lastUsedAt), surveys: c._count.surveys, usersUrl: c.usersUrl ?? "", surveyUrl: c.surveyUrl ?? "", usersSynced: fmt(c.usersSyncedAt), usersNote: c.usersSyncNote ?? "" }))}
+          clients={clients.map((c) => ({ id: c.id, name: c.name, prefix: c.apiKeyPrefix, webhookUrl: c.webhookUrl ?? "", statusEvents: c.statusEvents, active: c.active, lastUsed: fmt(c.lastUsedAt), surveys: c._count.surveys, usersUrl: c.usersUrl ?? "", surveyUrl: c.surveyUrl ?? "", usersSynced: fmt(c.usersSyncedAt), usersNote: c.usersSyncNote ?? "",
+            allowedDomain: c.allowedDomain ?? "", fileHosts: c.fileHosts ?? "", allowedIps: c.allowedIps ?? "", ipLock: c.ipLock, resolved: resolved[c.id] ?? [],
+            seen: seen.filter((x) => x.erpClientId === c.id).sort((a, b) => b._count._all - a._count._all).slice(0, 10).map((x) => ({ ip: x.ip!, calls: x._count._all, last: fmt(x._max.at) })) }))}
           deliveries={deliveries.map((d) => ({ id: d.id, event: d.event, status: d.status, attempts: d.attempts, lastStatus: d.lastStatus, lastResponse: d.lastResponse?.slice(0, 200) ?? null, next: d.status === "PENDING" ? fmt(d.nextRetryAt) : null, at: fmt(d.createdAt), surveyId: d.survey.id, surveyCode: d.survey.code }))}
         />
       </div>

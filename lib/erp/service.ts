@@ -12,6 +12,8 @@ import { routeSurvey } from "./routing";
 import { aiAvailable } from "@/lib/ai/settings";
 import { currentOwner, customerStatus, nextRetry, statusFromProject, TERMINAL } from "./status";
 import { safeDownload } from "./fetch";
+import { erpFetch, noteCall } from "./apilog";
+import { callerIp, inboundBlocked } from "./guard";
 
 // ------------------------------------------------------------------ auth
 
@@ -26,11 +28,15 @@ export const erpError = (status: number, error: string, extra: Record<string, un
 export async function authenticateErp(req: Request, raw: Buffer): Promise<{ client: ErpClient } | { res: NextResponse }> {
   const auth = req.headers.get("authorization") ?? "";
   const key = auth.match(/^Bearer\s+(\S+)$/i)?.[1];
-  if (!key) return { res: erpError(401, "Missing Authorization: Bearer <API key>") };
+  if (!key) { noteCall(req, { blocked: true }); return { res: erpError(401, "Missing Authorization: Bearer <API key>") }; }
   const client = await db.erpClient.findUnique({ where: { apiKeyHash: hashKey(key) } });
-  if (!client || !client.active) return { res: erpError(401, "Unknown or disabled API key") };
+  if (!client || !client.active) { noteCall(req, { blocked: true }); return { res: erpError(401, "Unknown or disabled API key") }; }
+  noteCall(req, { client });
+  // Lock to PVERP: with the address lock on, only PVERP's servers get past this point.
+  const refused = await inboundBlocked(client, callerIp(req).ip);
+  if (refused) { noteCall(req, { blocked: true }); return { res: erpError(403, refused) }; }
   const bad = checkSignature(client.signingSecret, req.headers.get("x-timestamp"), req.headers.get("x-signature"), raw);
-  if (bad) return { res: erpError(401, bad) };
+  if (bad) { noteCall(req, { blocked: true }); return { res: erpError(401, bad) }; }
   const now = Date.now();
   const hits = (rate().get(client.id) ?? []).filter((t) => now - t < 60_000);
   if (hits.length >= RATE_PER_MIN) {
@@ -281,12 +287,12 @@ export async function runDeliveries() {
       const body = JSON.stringify(d.event === "design.final_ready"
         ? await finalPayload(d.surveyId, d.eventId, new Date())
         : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object) });
-      const res = await fetch(d.erpClient.webhookUrl, {
-        method: "POST", body, signal: AbortSignal.timeout(10_000),
+      const res = await erpFetch(d.erpClient, d.erpClient.webhookUrl, {
+        method: "POST", body, timeoutMs: 10_000,
         headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...signatureHeaders(d.erpClient.signingSecret, body) },
-      });
+      }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
       code = res.status;
-      text = (await res.text().catch(() => "")).slice(0, 1000);
+      text = res.text.slice(0, 1000);
     } catch (e) {
       text = e instanceof Error ? e.message : String(e);
     }
@@ -308,14 +314,16 @@ const MAX_FILE_ATTEMPTS = 4;
 /** Job survey_files: downloads every pending file of a survey into the portal's storage. */
 export async function downloadSurveyFiles(surveyId: string) {
   const files = await db.surveyFile.findMany({ where: { surveyId, status: "PENDING" } });
+  const owner = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { code: true, erpClient: { select: { id: true, name: true, allowedDomain: true, fileHosts: true } } } });
   let left = 0;
   for (const f of files) {
     try {
-      const { buf, contentType } = await safeDownload(f.sourceUrl!, MAX_FILE_BYTES[f.type as keyof typeof MAX_FILE_BYTES] ?? MAX_FILE_BYTES.PHOTO);
+      const via = owner?.erpClient ? { client: owner.erpClient, what: `Survey file ${f.slot} (${owner.code})` } : undefined;
+      const { buf, contentType } = await safeDownload(f.sourceUrl!, MAX_FILE_BYTES[f.type as keyof typeof MAX_FILE_BYTES] ?? MAX_FILE_BYTES.PHOTO, 120_000, via);
       await storeSurveyFile(f.id, buf, f.mimeType || contentType || "application/octet-stream", "erp");
     } catch (e) {
       const attempts = f.attempts + 1;
-      const final = attempts >= MAX_FILE_ATTEMPTS || /sha256|private network|must be https/i.test(String(e));
+      const final = attempts >= MAX_FILE_ATTEMPTS || /sha256|private network|must be https|talks to PVERP/i.test(String(e));
       if (!final) left++;
       await db.surveyFile.update({ where: { id: f.id }, data: { attempts, error: (e instanceof Error ? e.message : String(e)).slice(0, 500), status: final ? "FAILED" : "PENDING" } });
     }

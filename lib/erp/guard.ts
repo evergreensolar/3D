@@ -1,0 +1,125 @@
+// Lock to PVERP: the portal talks to PVERP and to nobody else.
+//  - Out: every address the portal calls (webhook, site-survey, sales-team URL) and every file link it opens or
+//    shows must be on the connection's domain (or a subdomain), or on one of the extra file hosts.
+//  - In: with the address lock on, a call is accepted only from the listed addresses / ranges, or from an address
+//    that PVERP's own host names point to. The API key and the signature are still checked on every call.
+import { lookup } from "node:dns/promises";
+import net from "node:net";
+import type { ErpClient } from "@prisma/client";
+
+export type LockFields = Pick<ErpClient, "allowedDomain" | "fileHosts" | "allowedIps" | "ipLock" | "webhookUrl" | "usersUrl" | "surveyUrl">;
+
+const splitList = (s: string | null | undefined) => (s ?? "").split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+
+/** "https://www.PVERP.com/x" or "pverp.com." → "pverp.com"; null when it is not a host name. */
+export function cleanDomain(input: string): string | null {
+  let d = input.trim().toLowerCase();
+  if (!d) return null;
+  if (/^[a-z]+:\/\//.test(d)) { try { d = new URL(d).hostname; } catch { return null; } }
+  d = d.replace(/^\*\./, "").replace(/\.$/, "").replace(/^www\./, "");
+  return /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d) ? d : null;
+}
+
+export const hostOn = (host: string, domain: string) => {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return h === domain || h.endsWith(`.${domain}`);
+};
+
+/** Hosts the portal may call or open files on; null = not locked (no domain set). */
+export function allowedHosts(c: Pick<ErpClient, "allowedDomain" | "fileHosts">, files = false): string[] | null {
+  if (!c.allowedDomain) return null;
+  return [c.allowedDomain, ...(files ? splitList(c.fileHosts).map((h) => cleanDomain(h)).filter((h): h is string => !!h) : [])];
+}
+
+/** Why a URL may not be called, or null when it may. */
+export function urlBlocked(c: Pick<ErpClient, "allowedDomain" | "fileHosts">, url: string, files = false): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return "Not a valid address"; }
+  const hosts = allowedHosts(c, files);
+  if (!hosts) return null;
+  if (u.protocol !== "https:" && process.env.ERP_ALLOW_HTTP_FILES !== "true") return `Only https addresses are called (${u.protocol.replace(":", "")} refused)`;
+  return hosts.some((d) => hostOn(u.hostname, d)) ? null : `${u.hostname} is not on ${hosts.join(" / ")} — the portal only talks to PVERP`;
+}
+
+// ------------------------------------------------------------------ addresses of calls in
+
+/**
+ * The caller's address. The proxy in front of the app appends the address it saw to X-Forwarded-For, so the
+ * entry TRUST_PROXY_HOPS from the right (default 1: the last one) is the one a caller cannot fake.
+ */
+export function callerIp(req: { headers: Headers }): { ip: string | null; chain: string | null } {
+  const fwd = req.headers.get("x-forwarded-for");
+  const real = req.headers.get("x-real-ip")?.trim() || null;
+  const list = (fwd ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const hops = Math.max(1, Number(process.env.TRUST_PROXY_HOPS) || 1);
+  const ip = list.length ? list[Math.max(0, list.length - hops)] : real;
+  const chain = [fwd ? `x-forwarded-for: ${fwd}` : null, real ? `x-real-ip: ${real}` : null].filter(Boolean).join(" · ") || null;
+  return { ip: ip ? normIp(ip) : null, chain: chain ? chain.slice(0, 500) : null };
+}
+
+const normIp = (ip: string) => {
+  const v = ip.trim().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(v) ? v.slice(7) : v;
+};
+
+/** Entries the address list accepts: an IPv4 / IPv6 address or a CIDR range. Returns the bad ones. */
+export function badIpEntries(list: string): string[] {
+  return splitList(list).filter((e) => {
+    const [a, bits] = e.split("/");
+    const t = net.isIP(a);
+    if (!t) return true;
+    if (bits === undefined) return false;
+    const n = Number(bits);
+    return !/^\d+$/.test(bits) || n < (t === 4 ? 8 : 16) || n > (t === 4 ? 32 : 128);
+  });
+}
+
+export function ipInList(ip: string, list: string[]): boolean {
+  const v = normIp(ip);
+  const t = net.isIP(v);
+  if (!t) return false;
+  const bl = new net.BlockList();
+  for (const e of list) {
+    const [a, bits] = e.split("/");
+    const et = net.isIP(a);
+    if (!et) continue;
+    try {
+      if (bits === undefined) bl.addAddress(a, et === 4 ? "ipv4" : "ipv6");
+      else bl.addSubnet(a, Number(bits), et === 4 ? "ipv4" : "ipv6");
+    } catch { /* skip a bad entry */ }
+  }
+  return bl.check(v, t === 4 ? "ipv4" : "ipv6");
+}
+
+const g = globalThis as unknown as { __erpDns?: Map<string, { at: number; ips: string[] }> };
+const dnsCache = () => (g.__erpDns ??= new Map());
+
+/** Addresses PVERP's own host names point to: its domain and the hosts of its URLs on that domain (5-minute cache). */
+export async function pverpAddresses(c: LockFields): Promise<string[]> {
+  if (!c.allowedDomain) return [];
+  const hosts = new Set<string>([c.allowedDomain, `www.${c.allowedDomain}`]);
+  for (const u of [c.webhookUrl, c.usersUrl, c.surveyUrl]) {
+    try { const h = new URL(u!.replace("{erpSurveyId}", "x")).hostname.toLowerCase(); if (hostOn(h, c.allowedDomain)) hosts.add(h); } catch { /* no URL */ }
+  }
+  const out = new Set<string>();
+  for (const h of hosts) {
+    const hit = dnsCache().get(h);
+    let ips: string[] | null = hit && Date.now() - hit.at < 300_000 ? hit.ips : null;
+    if (!ips) {
+      ips = await lookup(h, { all: true }).then((r) => r.map((x) => normIp(x.address)), () => []);
+      if (dnsCache().size > 200) dnsCache().clear();
+      dnsCache().set(h, { at: Date.now(), ips });
+    }
+    for (const ip of ips) out.add(ip);
+  }
+  return [...out];
+}
+
+/** Why a call from `ip` is refused for this connection, or null when it is accepted. */
+export async function inboundBlocked(c: LockFields, ip: string | null): Promise<string | null> {
+  if (!c.ipLock) return null;
+  if (!ip) return "The caller's address is unknown, and this API accepts calls only from PVERP's servers";
+  if (ipInList(ip, splitList(c.allowedIps))) return null;
+  if ((await pverpAddresses(c)).includes(normIp(ip))) return null;
+  return `Calls from ${ip} are not accepted: this API answers only PVERP's servers. Ask Evergreen to allow this address if it is PVERP's.`;
+}

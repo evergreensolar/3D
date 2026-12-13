@@ -2,11 +2,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { authenticateErp, erpError, rawBody, setSurveyStatus, statusView, surveyForClient } from "@/lib/erp/service";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
   const raw = await rawBody(req, 16 * 1024);
   if (!raw) return erpError(413, "Body too large");
   const auth = await authenticateErp(req, raw);
@@ -21,3 +22,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ erpSurv
   await db.erpDelivery.updateMany({ where: { surveyId: s.id, status: "PENDING", event: "design.final_ready" }, data: { status: "FAILED", lastResponse: "Survey cancelled" } });
   return NextResponse.json(statusView((await surveyForClient(auth.client.id, id))!));
 }
+
+export const POST = withApiLog(handlePOST);

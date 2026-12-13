@@ -4,13 +4,14 @@ import { NextResponse } from "next/server";
 import type { SurveyStatus } from "@prisma/client";
 import { acceptSurvey, authenticateErp, erpError, listForClient, rawBody, statusView } from "@/lib/erp/service";
 import { crossCheck, surveySchema, zodErrors } from "@/lib/erp/schema";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const STATUSES: SurveyStatus[] = ["RECEIVED", "ROUTED_TO_HUMAN", "AI_DRAFTING", "WAITING_ENGINEER", "AI_DRAFT_READY", "DESIGN_IN_PROGRESS", "DESIGN_HEAD_REVIEW", "SENT_TO_CUSTOMER", "REVISION", "APPROVED", "FINAL_READY", "CANCELLED"];
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const raw = await rawBody(req, 1024 * 1024);
   if (!raw) return erpError(413, "Body larger than 1 MB — send files as URLs, not inline");
   const auth = await authenticateErp(req, raw);
@@ -35,7 +36,7 @@ export async function POST(req: Request) {
   }
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authenticateErp(req, Buffer.alloc(0));
   if ("res" in auth) return auth.res;
   const q = new URL(req.url).searchParams;
@@ -48,3 +49,6 @@ export async function GET(req: Request) {
   const items = rows.slice(0, take).map((s) => statusView(s));
   return NextResponse.json({ items, hasMore: rows.length > take, nextUpdatedSince: items.length ? items[items.length - 1].updatedAt : since });
 }
+
+export const POST = withApiLog(handlePOST);
+export const GET = withApiLog(handleGET);

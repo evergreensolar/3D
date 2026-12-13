@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { normaliseMobile } from "@/lib/validation";
 import { sendFieldOtp, verifyFieldOtp } from "@/lib/auth/field";
 import { clientMeta } from "@/lib/request";
+import { logLogin, maskMobile } from "@/lib/loginlog";
+import { db } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -16,6 +18,8 @@ export async function POST(req: Request) {
   }
   if (b.action === "verify") {
     const r = await verifyFieldOtp(mobile, String(b.code ?? ""));
+    const eng = await db.user.findFirst({ where: { role: "SITE_ENGINEER", phone: mobile }, select: { id: true, name: true } });
+    await logLogin({ kind: "FIELD_OTP", ok: r.ok, userId: eng?.id, who: `${eng?.name ?? "Unknown"} (${maskMobile(mobile)})`, detail: r.ok ? "Site engineer" : r.error, req });
     return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 400 });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });

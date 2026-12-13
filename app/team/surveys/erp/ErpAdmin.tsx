@@ -3,7 +3,10 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Chip } from "@/components/ui/kit";
 
-interface Client { id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string }
+interface Client {
+  id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string;
+  allowedDomain: string; fileHosts: string; allowedIps: string; ipLock: boolean; resolved: string[]; seen: { ip: string; calls: number; last: string }[];
+}
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
 interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
 
@@ -100,6 +103,53 @@ function Secret({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** Lock to PVERP: its domain for every call out, its addresses for every call in. */
+function Lock({ c, busy, call, setNote }: { c: Client; busy: boolean; call: (u: string, m: string, b: unknown) => Promise<unknown>; setNote: (s: string) => void }) {
+  const [ips, setIps] = useState(c.allowedIps);
+  const locked = !!c.allowedDomain;
+  const accepted = (ip: string) => c.resolved.includes(ip) || ips.split(/[\s,;]+/).includes(ip);
+  return (
+    <form className={`card space-y-3 p-5 ${locked && c.ipLock ? "ring-2 ring-money-500/40" : "ring-2 ring-sun-500"}`} aria-label={`Lock ${c.name} to PVERP`} onSubmit={async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.currentTarget);
+      const ok = await call(`/api/team/erp-clients/${c.id}`, "PATCH", { allowedDomain: f.get("allowedDomain"), fileHosts: f.get("fileHosts"), allowedIps: ips, ipLock: f.get("ipLock") === "on" });
+      if (ok) setNote(`${c.name}: lock saved.`);
+    }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-bold text-ink">Lock to PVERP · {c.name}</h2>
+        <Chip tone={locked ? "money" : "alert"}>{locked ? `calls out: only ${c.allowedDomain}` : "calls out: not locked"}</Chip>
+        <Chip tone={c.ipLock ? "money" : "alert"}>{c.ipLock ? "calls in: only PVERP's addresses" : "calls in: key + signature only"}</Chip>
+      </div>
+      <p className="text-sm text-muted">Every call in must carry this connection&apos;s API key and signature. The lock adds: the portal calls and opens files only on PVERP&apos;s domain, and answers calls only from PVERP&apos;s servers. Everything is written to the <a className="font-semibold text-brand-600" href="/team/logs">API log</a>.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label><span className="label">PVERP&apos;s domain (its subdomains count too)</span><input name="allowedDomain" defaultValue={c.allowedDomain} placeholder="pverp.com" className="input" /></label>
+        <label><span className="label">Other hosts PVERP keeps photos / files on (optional)</span><input name="fileHosts" defaultValue={c.fileHosts.replace(/\n/g, ", ")} placeholder="pverp-files.s3.ap-south-1.amazonaws.com" className="input" /></label>
+      </div>
+      <label className="block"><span className="label">PVERP&apos;s server addresses (IP or range, one per line)</span>
+        <textarea value={ips} onChange={(e) => setIps(e.target.value)} rows={2} placeholder={"203.0.113.10\n198.51.100.0/24"} className="input font-mono text-xs" /></label>
+      <p className="text-xs text-muted">Also accepted: the addresses PVERP&apos;s domain and URLs point to{c.resolved.length ? <>: <code>{c.resolved.join(", ")}</code></> : " (enter the domain to see them)"}.</p>
+      {c.seen.length > 0 && (
+        <div className="text-xs">
+          <div className="font-semibold text-muted uppercase">Calls in came from (last 30 days)</div>
+          <ul className="mt-1 flex flex-wrap gap-2">
+            {c.seen.map((s) => (
+              <li key={s.ip} className="flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 ring-1 ring-slate-200">
+                <code>{s.ip}</code><span className="text-muted">{s.calls} calls · {s.last}</span>
+                {accepted(s.ip) ? <span className="text-money-600">✓ allowed</span> : <button type="button" className="font-semibold text-brand-600" onClick={() => setIps((v) => (v.trim() ? `${v.trim()}\n${s.ip}` : s.ip))}>Allow</button>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" name="ipLock" defaultChecked={c.ipLock} className="h-4 w-4 accent-brand-600" />
+        <b>Accept calls only from PVERP&apos;s addresses</b> — any other address gets 403 and is logged as refused
+      </label>
+      <button className="btn-primary" disabled={busy}>Save lock</button>
+    </form>
+  );
+}
+
 interface Site { current: string; fromSetting: boolean; envUrl: string; here: string | null }
 
 export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[]; site: Site }) {
@@ -190,6 +240,8 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           </ol>
         )}
       </section>
+
+      {clients.map((c) => <Lock key={`lock-${c.id}`} c={c} busy={busy} call={call} setNote={setNote} />)}
 
       {clients.map((c) => (
         <form key={c.id} className="card space-y-3 p-5" onSubmit={async (e) => {

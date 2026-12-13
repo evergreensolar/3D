@@ -4,6 +4,7 @@ import { startTeamSession } from "@/lib/auth/session";
 import { consumeTicket } from "@/lib/erp/sso";
 import { clientMeta } from "@/lib/request";
 import { sameOrigin } from "@/modules/configurator-quote/server/http";
+import { logLogin, maskMobile } from "@/lib/loginlog";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,8 @@ export async function POST(req: Request) {
   const got = await consumeTicket(ticket, clientMeta(req).ip);
   // Relative redirects: always back to this same site, whatever host name it is reached by.
   const go = (path: string) => new NextResponse(null, { status: 303, headers: { location: path, "cache-control": "no-store" } });
-  if (!got) return go("/sso/expired");
+  if (!got) { await logLogin({ kind: "PVERP_SSO", ok: false, detail: "Link expired, already used or not valid", req }); return go("/sso/expired"); }
   await startTeamSession(got.user);
+  await logLogin({ kind: "PVERP_SSO", ok: true, userId: got.user.id, who: `${got.user.name} <${got.user.email}>`, detail: got.user.role, req });
   return go(got.next);
 }

@@ -5,6 +5,8 @@ import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { hashKey, newApiKey, newSecret } from "@/lib/erp/sign";
 import { syncClient } from "@/lib/erp/sales";
+import type { Prisma } from "@prisma/client";
+import { badIpEntries, cleanDomain, urlBlocked } from "@/lib/erp/guard";
 
 const patch = z.object({
   name: z.string().trim().min(2).max(80).optional(),
@@ -14,6 +16,11 @@ const patch = z.object({
   /** Where one site survey is read for a design request; {erpSurveyId} is replaced (or the id is added at the end). */
   surveyUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
   active: z.boolean().optional(),
+  /** Lock to PVERP: its domain (every address called and every file link must be on it), more file hosts, caller addresses. */
+  allowedDomain: z.string().trim().max(253).optional(),
+  fileHosts: z.string().trim().max(2000).optional(),
+  allowedIps: z.string().trim().max(4000).optional(),
+  ipLock: z.boolean().optional(),
 });
 
 async function admin() {
@@ -24,9 +31,39 @@ async function admin() {
 export async function PATCH(req: Request, { params }: { params: Promise<{ cid: string }> }) {
   if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
   const p = patch.safeParse(await req.json().catch(() => ({})));
-  if (!p.success) return NextResponse.json({ error: "Check the webhook / sales-team / site-survey URL" }, { status: 400 });
-  const { webhookUrl, usersUrl, surveyUrl, ...rest } = p.data;
-  await db.erpClient.update({ where: { id: (await params).cid }, data: { ...rest, ...(webhookUrl !== undefined ? { webhookUrl: webhookUrl || null } : {}), ...(usersUrl !== undefined ? { usersUrl: usersUrl || null } : {}), ...(surveyUrl !== undefined ? { surveyUrl: surveyUrl || null } : {}) } });
+  if (!p.success) return NextResponse.json({ error: "Check the webhook / sales-team / site-survey URL and the lock fields" }, { status: 400 });
+  const { webhookUrl, usersUrl, surveyUrl, allowedDomain, fileHosts, allowedIps, ...rest } = p.data;
+  const id = (await params).cid;
+  const cur = await db.erpClient.findUnique({ where: { id } });
+  if (!cur) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const data: Prisma.ErpClientUpdateInput = { ...rest };
+  if (webhookUrl !== undefined) data.webhookUrl = webhookUrl || null;
+  if (usersUrl !== undefined) data.usersUrl = usersUrl || null;
+  if (surveyUrl !== undefined) data.surveyUrl = surveyUrl || null;
+  if (allowedDomain !== undefined) {
+    const d = allowedDomain ? cleanDomain(allowedDomain) : null;
+    if (allowedDomain && !d) return NextResponse.json({ error: "PVERP's domain: write it like pverp.com" }, { status: 400 });
+    data.allowedDomain = d;
+  }
+  if (fileHosts !== undefined) {
+    const list = fileHosts.split(/[\s,;]+/).filter(Boolean);
+    const bad = list.filter((h) => !cleanDomain(h));
+    if (bad.length) return NextResponse.json({ error: `Not a host name: ${bad.slice(0, 3).join(", ")}` }, { status: 400 });
+    data.fileHosts = list.map((h) => cleanDomain(h)).join("\n") || null;
+  }
+  if (allowedIps !== undefined) {
+    const bad = badIpEntries(allowedIps);
+    if (bad.length) return NextResponse.json({ error: `Not an address or range: ${bad.slice(0, 3).join(", ")}` }, { status: 400 });
+    data.allowedIps = allowedIps.split(/[\s,;]+/).filter(Boolean).join("\n") || null;
+  }
+  // With a domain set, every address the portal calls must be on it.
+  const next = { ...cur, ...(data as Partial<typeof cur>) };
+  for (const [label, u] of [["Webhook URL", next.webhookUrl], ["Sales-team URL", next.usersUrl], ["Site-survey URL", next.surveyUrl]] as const) {
+    const why = u ? urlBlocked(next, u.replace("{erpSurveyId}", "x")) : null;
+    if (why) return NextResponse.json({ error: `${label}: ${why}` }, { status: 400 });
+  }
+  if (next.ipLock && !next.allowedIps && !next.allowedDomain) return NextResponse.json({ error: "To accept calls only from PVERP, enter PVERP's domain or its server addresses first" }, { status: 400 });
+  await db.erpClient.update({ where: { id }, data });
   return NextResponse.json({ ok: true });
 }
 

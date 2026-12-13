@@ -11,6 +11,8 @@ import { normaliseMobile } from "@/lib/validation";
 import { canonical, crossCheck, expectedSlots, ROOF_TYPES, slotLabel, slotType, SYSTEM_TYPES, surveySchema, zodErrors, type FieldError, type SurveyPayload } from "./schema";
 import { routeSurvey } from "./routing";
 import { signatureHeaders } from "./sign";
+import { erpFetch } from "./apilog";
+import { urlBlocked } from "./guard";
 import type { SlotView } from "./view";
 
 const mobile = z.string().transform((v, ctx) => {
@@ -137,7 +139,7 @@ export function surveyUrlFor(template: string, erpSurveyId: string): string {
   return template.includes("{erpSurveyId}") ? template.replaceAll("{erpSurveyId}", id) : `${template.replace(/\/+$/, "")}/${id}`;
 }
 
-export interface LiveFile { slot: string; type: string; url: string | null; mimeType: string | null }
+export interface LiveFile { slot: string; type: string; url: string | null; mimeType: string | null; blocked?: string }
 export type LiveDetails =
   | { ok: true; raw: unknown; parsed: SurveyPayload | null; issues: FieldError[]; files: LiveFile[]; fetchedAt: Date }
   | { ok: false; error: string };
@@ -161,21 +163,25 @@ function looseFiles(raw: unknown): LiveFile[] {
 }
 
 /** Reads one survey from the ERP (signed GET). `fresh` skips the 2-minute cache. Never stored. */
-export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId"> & { erpClient: Pick<ErpClient, "surveyUrl" | "signingSecret"> | null }, fresh = false): Promise<LiveDetails> {
+export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId"> & { erpClient: Pick<ErpClient, "id" | "name" | "surveyUrl" | "signingSecret" | "allowedDomain" | "fileHosts"> | null }, fresh = false): Promise<LiveDetails> {
   if (!s.erpClient?.surveyUrl) return { ok: false, error: "No site-survey URL is set for this ERP (Design requests → ERP connection)" };
   const url = surveyUrlFor(s.erpClient.surveyUrl, s.erpSurveyId);
   const hit = cache().get(url);
   if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.v;
   let v: LiveDetails;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (site survey)", ...signatureHeaders(s.erpClient.signingSecret, "") } });
+    // Logged without its contents: the survey's details stay in PVERP.
+    const res = await erpFetch(s.erpClient, url, { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (site survey)", ...signatureHeaders(s.erpClient.signingSecret, "") } }, { what: `Site survey ${s.erpSurveyId}`, keepBody: false, maxBytes: MAX_JSON });
     if (!res.ok) throw new Error(res.status === 404 ? "The ERP does not know this survey (HTTP 404)" : `The ERP answered HTTP ${res.status}`);
-    const body = await res.text();
-    if (body.length > MAX_JSON) throw new Error("The survey JSON is larger than 2 MB");
+    const body = res.text;
     const raw = JSON.parse(body) as unknown;
     const p = surveySchema.safeParse(raw);
     const issues = p.success ? crossCheck(p.data).errors : zodErrors(p.error);
-    v = { ok: true, raw, parsed: p.success ? p.data : null, issues, files: p.success ? p.data.files.map((f) => ({ slot: f.slot, type: f.type, url: f.url ?? null, mimeType: f.mimeType })) : looseFiles(raw), fetchedAt: new Date() };
+    const files = p.success ? p.data.files.map((f) => ({ slot: f.slot, type: f.type, url: f.url ?? null, mimeType: f.mimeType })) : looseFiles(raw);
+    // Lock to PVERP: a link to any other site is neither shown nor opened.
+    const client = s.erpClient;
+    const checked = files.map((f): LiveFile => { const why = f.url ? urlBlocked(client, f.url, true) : null; return why ? { ...f, url: null, blocked: why } : f; });
+    v = { ok: true, raw, parsed: p.success ? p.data : null, issues, files: checked, fetchedAt: new Date() };
   } catch (e) {
     const msg = e instanceof Error
       ? e.name === "TimeoutError" ? "The ERP did not answer within 20 seconds"
@@ -200,17 +206,17 @@ export function liveSlotViews(d: Extract<LiveDetails, { ok: true }>): SlotView[]
     return {
       slot, label: slotLabel(slot), type: f?.type ?? slotType(slot), required,
       state: f?.url ? "stored" : "missing", url: f?.url ?? null, mimeType: f?.mimeType ?? null,
-      error: f && !f.url ? "No link in the ERP's survey" : null, by: f?.url ? "erp-live" : null, bytes: null,
+      error: f && !f.url ? (f.blocked ? `Not opened: ${f.blocked}` : "No link in the ERP's survey") : null, by: f?.url ? "erp-live" : null, bytes: null,
     };
   });
 }
 
 /** The ERP's survey as the AI and the team pages use it: stored (older full surveys) or read live. */
-export async function surveyDetails(id: string, fresh = false): Promise<{ payload: SurveyPayload | null; live: LiveDetails | null }> {
-  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, erpClient: { select: { surveyUrl: true, signingSecret: true } } } });
+export async function surveyDetails(id: string, fresh = false): Promise<{ payload: SurveyPayload | null; live: LiveDetails | null; client?: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts"> | null }> {
+  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, erpClient: { select: { id: true, name: true, surveyUrl: true, signingSecret: true, allowedDomain: true, fileHosts: true } } } });
   if (!s) return { payload: null, live: null };
   if (!s.liveDetails) return { payload: s.payload as unknown as SurveyPayload | null, live: null };
   const live = await liveSurvey(s, fresh);
-  return { payload: live.ok ? live.parsed : null, live };
+  return { payload: live.ok ? live.parsed : null, live, client: s.erpClient };
 }
 

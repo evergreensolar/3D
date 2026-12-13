@@ -4,6 +4,7 @@ import { verifyOtp } from "@/lib/auth/otp";
 import { startCustomerSession } from "@/lib/auth/session";
 import { logEvent } from "@/lib/projects";
 import { clientMeta } from "@/lib/request";
+import { logLogin, maskMobile } from "@/lib/loginlog";
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -11,6 +12,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   if (!project) return NextResponse.json({ error: "This link is not valid." }, { status: 404 });
   const { code } = (await req.json().catch(() => ({}))) as { code?: string };
   const r = await verifyOtp(project, "VIEW_ACCESS", String(code ?? ""));
+  await logLogin({ kind: "CUSTOMER_OTP", ok: r.ok, who: `${project.customerName} (${maskMobile(project.customerMobile)})`, detail: `Project ${project.code}${r.ok ? "" : ` · ${r.error}`}`, req });
   if (!r.ok) return NextResponse.json(r, { status: 400 });
   await startCustomerSession(project.id, project.customerMobile);
   await logEvent(project.id, "customer.verified", "customer", clientMeta(req));

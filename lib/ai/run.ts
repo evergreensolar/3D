@@ -6,7 +6,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import { expectedSlots, MAX_FILE_BYTES, type SurveyPayload } from "@/lib/erp/schema";
-import { safeDownload } from "@/lib/erp/fetch";
+import { safeDownload, type Via } from "@/lib/erp/fetch";
 import { surveyDetails } from "@/lib/erp/live";
 import { setSurveyStatus } from "@/lib/erp/service";
 import { callProvider, errText, type AiImage } from "./providers";
@@ -30,9 +30,9 @@ async function storedSources(surveyId: string): Promise<ImageSource[]> {
 }
 
 /** A design request's photos, downloaded from the ERP into memory for this one draft: never stored. */
-function liveSources(files: { slot: string; type: string; url: string | null; mimeType: string | null }[]): ImageSource[] {
+function liveSources(files: { slot: string; type: string; url: string | null; mimeType: string | null }[], client: Via["client"] | null | undefined): ImageSource[] {
   return files.filter((f) => f.url && (f.type === "PHOTO" || f.type === "SKETCH") && (f.mimeType ?? "image/").startsWith("image/"))
-    .map((f) => ({ slot: f.slot, mimeType: f.mimeType ?? "image/jpeg", sha: null, get: async () => (await safeDownload(f.url!, MAX_FILE_BYTES.PHOTO, 60_000)).buf }));
+    .map((f) => ({ slot: f.slot, mimeType: f.mimeType ?? "image/jpeg", sha: null, get: async () => (await safeDownload(f.url!, MAX_FILE_BYTES.PHOTO, 60_000, client ? { client, what: `Photo ${f.slot} for the AI draft` } : undefined)).buf }));
 }
 
 async function loadImages(sources: ImageSource[]): Promise<{ images: AiImage[]; hashes: { slot: string; sha: string }[] }> {
@@ -83,9 +83,9 @@ export async function runAiDraft(surveyId: string, by = "system"): Promise<{ ok:
   if (!providers.length) { await toHuman("No AI provider is set up — goes to the designer queue"); return { ok: false, error: "No AI provider has a key and model" }; }
 
   // a design request: the survey and its photos are read from the ERP for this draft only
-  const { payload: p, live } = await surveyDetails(s.id, true);
+  const { payload: p, live, client } = await surveyDetails(s.id, true);
   if (!p) { await toHuman(`Survey details could not be read${live && !live.ok ? ` (${live.error})` : ""} — goes to the designer queue`); return { ok: false, error: live && !live.ok ? live.error : "No survey details" }; }
-  const { images, hashes } = await loadImages(live?.ok ? liveSources(live.files) : await storedSources(s.id));
+  const { images, hashes } = await loadImages(live?.ok ? liveSources(live.files, client) : await storedSources(s.id));
   if (!images.length) { await toHuman("No roof photos to draft from — goes to the designer queue"); return { ok: false, error: "No photos stored for this survey" }; }
   const prompt = userPrompt(p, images.map((i) => i.slot));
   const hash = inputHash(p, hashes);

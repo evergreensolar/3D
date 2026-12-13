@@ -44,6 +44,8 @@ X-Signature: sha256=<hex>               HMAC-SHA256(secret, X-Timestamp + "." + 
 
 The webhook calls the portal sends you (API 3) carry the same two headers, signed with the same secret. Check them on every call.
 
+**Lock to the ERP:** the admin can lock a connection to the ERP's domain and server addresses (Design requests → ERP connection → Lock to PVERP). Then the portal calls only https addresses on that domain (and opens file links only there or on the extra file hosts listed), and answers `403` to calls from any other address. Every call in and out is written to the API log (Admin → Logs).
+
 **Rate limit:** 120 requests a minute per connection. Above that the portal answers `429` with a `Retry-After` header.
 
 ## 2. Common rules
@@ -167,6 +169,7 @@ The webhook calls the portal sends you (API 3) carry the same two headers, signe
 | --- | --- |
 | 400 | `{ error, errors: [{ field, message }] }`. `field` is a path such as `roof.edges[1].lengthM` or `files` |
 | 401 | `{ error }`: bad key, signature or timestamp |
+| 403 | `{ error }`: the call came from an address that is not the ERP's (the admin turned on the address lock) |
 | 409 | `{ error, portalSurveyId }`: same id, different content |
 | 413 | `{ error, slot, maxBytes }` |
 | 429 | `Retry-After` header |

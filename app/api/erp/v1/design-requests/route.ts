@@ -5,12 +5,13 @@ import { NextResponse } from "next/server";
 import { acceptDesign, authenticateErp, erpError, rawBody } from "@/lib/erp/service";
 import { designRequestSchema } from "@/lib/erp/live";
 import { zodErrors } from "@/lib/erp/schema";
+import { withApiLog } from "@/lib/erp/apilog";
 export { GET } from "../surveys/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const raw = await rawBody(req, 64 * 1024);
   if (!raw) return erpError(413, "Body larger than 64 KB — the survey details stay in your system");
   const auth = await authenticateErp(req, raw);
@@ -31,3 +32,5 @@ export async function POST(req: Request) {
     return erpError(500, "Could not store the design request — send it again with the same erpSurveyId");
   }
 }
+
+export const POST = withApiLog(handlePOST);

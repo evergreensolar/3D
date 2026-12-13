@@ -64,6 +64,8 @@ difference between **cleaning regularly and never cleaning**. The model and its 
 The new-project form can be pre-filled from a URL, for example when opened from the ERP:
 `/team/projects/new?customerName=…&customerMobile=…&address=…&latitude=…&longitude=…&panelWattage=550`.
 
+**Lock to PVERP and logs.** On the ERP connection page an admin enters PVERP's domain and server addresses: the portal then calls and opens files only on that domain and answers API calls only from those addresses (`403` otherwise). Every API call both ways (with its body, secrets hidden; survey details read from PVERP only as a size) and every sign-in / sign-out (team password, PVERP, site engineer OTP, customer OTP) is on Admin → Logs (`/team/logs`), which also shows the database name. API log kept `API_LOG_DAYS` (90), sign-in log `LOGIN_LOG_DAYS` (365). Behind more than one proxy, set `TRUST_PROXY_HOPS` so the caller's real address is read.
+
 **Design requests from PVERP.** PVERP asks for a design with `POST /api/erp/v1/design-requests`. It sends the
 survey id plus the customer, roof and kW for the list, and gets back a **design id** (`DR-2026-000123`). It tracks the
 design with `GET /api/erp/v1/design-requests/{designId}`.

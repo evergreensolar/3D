@@ -2,11 +2,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { authenticateErp, erpError, statusView, surveyForClient } from "@/lib/erp/service";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
+async function handleGET(req: Request, { params }: { params: Promise<{ erpSurveyId: string }> }) {
   const auth = await authenticateErp(req, Buffer.alloc(0));
   if ("res" in auth) return auth.res;
   const s = await surveyForClient(auth.client.id, decodeURIComponent((await params).erpSurveyId));
@@ -15,3 +16,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ erpSurve
   const history = withHistory ? await db.surveyEvent.findMany({ where: { surveyId: s.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true, status: true, by: true } }) : undefined;
   return NextResponse.json(statusView(s, history));
 }
+
+export const GET = withApiLog(handleGET);

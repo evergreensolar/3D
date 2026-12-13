@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { authenticateErp, erpError, rawBody } from "@/lib/erp/service";
 import { createFromErp, erpQuoteSchema } from "@/modules/configurator-quote/server/erp";
 import { QuoteError } from "@/modules/configurator-quote/server/quotes";
+import { withApiLog } from "@/lib/erp/apilog";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,7 @@ const view = (q: { id: string; code: string; status: string; erpInquiryId: strin
   validUntil: q.validUntil?.toISOString() ?? null, finalizedAt: q.finalizedAt?.toISOString() ?? null, createdAt: q.createdAt.toISOString(),
 });
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const raw = await rawBody(req, 64 * 1024);
   if (!raw) return erpError(413, "Body too large (max 64 KB)");
   const auth = await authenticateErp(req, raw);
@@ -34,7 +35,7 @@ export async function POST(req: Request) {
 }
 
 /** GET ?erpInquiryId=… → the quotes of that inquiry, newest first. */
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const auth = await authenticateErp(req, Buffer.alloc(0));
   if ("res" in auth) return auth.res;
   const inquiry = new URL(req.url).searchParams.get("erpInquiryId");
@@ -42,3 +43,6 @@ export async function GET(req: Request) {
   const list = await db.quote3D.findMany({ where: { erpClientId: auth.client.id, erpInquiryId: inquiry }, include: { currentVersion: true }, orderBy: { createdAt: "desc" }, take: 50 });
   return Response.json({ quotes: list.map(view) });
 }
+
+export const POST = withApiLog(handlePOST);
+export const GET = withApiLog(handleGET);

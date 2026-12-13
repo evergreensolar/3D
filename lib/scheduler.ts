@@ -20,6 +20,8 @@ export async function runScheduledJob(type: string, payload: unknown) {
 }
 const g = globalThis as unknown as { __evgScheduler?: ReturnType<typeof setInterval> };
 
+let lastPrune = 0;
+
 export async function runDueJobs() {
   if (running) return;
   running = true;
@@ -31,6 +33,7 @@ export async function runDueJobs() {
     await runDeliveries().catch((e) => console.error("[scheduler] erp deliveries", e));
     await import("@/modules/configurator-quote/server/erp").then((m) => m.runQuoteDeliveries()).catch((e) => console.error("[scheduler] quote deliveries", e));
     await import("@/lib/erp/sales").then((m) => m.nightlySalesSync()).catch((e) => console.error("[scheduler] sales sync", e));
+    if (Date.now() - lastPrune > 3600_000) { lastPrune = Date.now(); await import("@/lib/erp/apilog").then((m) => m.pruneLogs()).catch((e) => console.error("[scheduler] log cleanup", e)); }
   } finally {
     running = false;
   }

@@ -70,6 +70,10 @@ Every call goes **server to server**, in both directions. The API key and the si
 4. The PVERP developer gives the admin two addresses, and the admin enters them on the same page:
    - **Site-survey URL** (Part B). For example `https://pverp.example.com/api/evergreen/site-surveys/{erpSurveyId}`. The portal puts the survey id in place of `{erpSurveyId}`; without it, the id is added at the end.
    - **Webhook URL**, for the final files (section A.6).
+5. **Lock to PVERP.** The admin enters PVERP's domain (for example `pverp.com`) and, best, the public IP address(es) of the PVERP server that makes the calls. Then:
+   - the portal calls only addresses on that domain or its subdomains (https only), and opens photo/file links only there or on hosts the admin adds (for example PVERP's S3 bucket);
+   - with "Accept calls only from PVERP's addresses" on, a call from any other address gets `403` even with the right key. Tell the admin the IP address(es) your server sends from; the portal also accepts the addresses PVERP's own host names point to.
+6. Every call both ways is written to the portal's **API log** (Admin → Logs) with its answer, so problems can be traced from either side.
 
 ## 3. Signing
 
@@ -183,6 +187,7 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
 | --- | --- | --- |
 | `400` | `{ "error", "errors": [{ "field": "customer.lat", "message": "…" }] }` | Show the messages and fix those fields |
 | `401` | Wrong key, wrong signature, or clock more than 5 minutes off | Check the key, the secret, the signing and NTP |
+| `403` | The call came from an address that is not PVERP's (the lock is on) | Send from PVERP's server, or ask the admin to add its IP address |
 | `409` | The customer has already approved this design (`{ "error", "designId", "status" }`), or this survey was sent earlier as a full survey | Nothing to send; track it with `designId` |
 | `413` | Body over 64 KB | Send only the fields above; the survey stays in PVERP |
 | `429` | Too many requests | Wait for `Retry-After` seconds |
@@ -443,6 +448,8 @@ Every file is one entry in `files[]`:
 
 **Part B: PVERP's site-survey endpoint**
 - [ ] Every call checked for a valid signature; anything else refused with `401`.
+- [ ] All URLs (site-survey, webhook, sales-team) and file links on PVERP's domain, https; other file hosts given to the admin.
+- [ ] The server's outgoing IP address(es) given to the admin for the lock.
 - [ ] The whole survey answered within 20 s: metres, not feet; `null` or nothing, **never `0`**, for things that do not exist (no parapet → `"parapetHeightM": null`).
 - [ ] Fresh https links for every photo, video and document, valid for at least 1 hour.
 - [ ] Every other answer from the survey form included in `additional`.
