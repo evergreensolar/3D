@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS } from "@/lib/design/types";
-import { autoFillBlocks, blockIssues, designStats, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, designStats, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { detectPanels, wpFromName } from "@/lib/scene/panels";
 import { measureLayout } from "@/lib/scene/layout";
@@ -42,8 +42,31 @@ test("block outside the roof is flagged; +/- panels changes the count", () => {
   assert.deepEqual(blockIssues(d, b, {}), []);
   b.cols = 4; b.removed = ["0:0"];
   assert.equal(designStats(d, {}).panels, 7);
-  b.x = 20;
-  assert.ok(blockIssues(d, b, {}).includes("Goes outside the roof"));
+  b.x = 4; // half over the edge
+  assert.ok(blockIssues(d, b, {}).includes("Hangs over the roof edge"));
+});
+
+test("a structure stands wholly on one roof or wholly on the ground, never over an edge", () => {
+  const d = sample();
+  const b = newParamBlock(d.array, 0, 0, 2, 3);
+  const corners = () => blockCorners(b, {});
+  assert.equal(standingIssue(d, corners()), null); // inside the roof
+  b.x = 5; assert.equal(standingIssue(d, corners()), "Hangs over the roof edge");
+  b.x = 20; assert.equal(standingIssue(d, corners()), null); // fully on the ground
+  assert.equal(standAt(d, [20, 0]), 0); // and it stands on the ground, not at roof height
+  // another roof: a 6 m block drawn on the ground next to the building
+  d.sketch = { lines: [], solids: [{ id: "s1", name: "Shed", outline: [[15, -4], [25, -4], [25, 4], [15, 4]], holes: [], h: 6, onRoof: false }] };
+  assert.equal(standingIssue(d, corners()), null);
+  assert.equal(standAt(d, [20, 0]), 6);
+  b.x = 15; assert.equal(standingIssue(d, corners()), "Hangs over the roof edge"); // half on the shed, half on the ground
+  // a big structure on the ground with the roof poking into its middle
+  const big = newParamBlock(d.array, 0, 0, 20, 30);
+  assert.equal(standingIssue(d, blockCorners(big, {})), "Hangs over the roof edge");
+  // L-shaped roof: corners all inside, but the notch cuts through the structure
+  const l = sample();
+  l.building.outline = [[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]];
+  assert.equal(standingIssue(l, [[3, 3], [6, 3], [6, 3.8], [3.8, 3.8], [3.8, 6], [3, 6]]), null);
+  assert.equal(standingIssue(l, [[3, 3], [6, 3], [6, 6], [3, 6]]), "Hangs over the roof edge");
 });
 
 test("studio model goes through the normal pipeline, with Wp from panel names", () => {

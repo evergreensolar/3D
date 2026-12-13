@@ -2,7 +2,7 @@
 // direction, keeping the edge setback and staying clear of rooftop obstructions.
 import type { ArraySpec, Block, Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } from "./types";
 import { roofHeight, uid } from "./types";
-import { hitsSolid, inFace, interiorPoint, solidOf, type Solid } from "./sketch";
+import { hitsSolid, inFace, interiorPoint, polygonsOverlap, solidOf, type Solid } from "./sketch";
 
 const D2R = Math.PI / 180;
 
@@ -190,10 +190,51 @@ export function designStats(d: Design, metas: Record<string, TemplateMeta>) {
 export function blockIssues(d: Design, b: Block, metas: Record<string, TemplateMeta>): string[] {
   const c = blockCorners(b, metas);
   const out: string[] = [];
-  if (d.building.outline.length >= 3 && !c.every((p) => pointInPolygon(p, d.building.outline))) out.push("Goes outside the roof");
+  const edge = standingIssue(d, c);
+  if (edge) out.push(edge);
   if ((d.sketch?.solids ?? []).some((s) => s.onRoof && hitsSolid(c, s))) out.push("Overlaps a wall or block drawn on the roof");
   if (d.obstacles.some((o) => o.onRoof && !o.ignore && rectsOverlap(c, obstacleCorners(o, Math.min(0.1, o.clearance ?? 0.1))))) out.push(d.obstacles.some((o) => o.kind === "walkway" && rectsOverlap(c, obstacleCorners(o))) ? "Blocks a walkway or overlaps an obstruction" : "Overlaps an obstruction");
   return out;
+}
+
+/** A drawn block tall enough to carry panels on its top (a building drawn as a block, a stair room …). */
+const ROOF_BLOCK_H = 0.5;
+
+/** What a point stands on: the highest drawn block over it, the roof, or the ground. */
+function surfaceKey(d: Design, p: Pt): string {
+  let best = "", top = -Infinity;
+  for (const s of d.sketch?.solids ?? []) {
+    if (s.h <= ROOF_BLOCK_H || !inFace(p, s)) continue;
+    const y = solidBottom(d, s) + s.h;
+    if (y > top) { top = y; best = s.id; }
+  }
+  if (best) return best;
+  const ol = d.building.outline;
+  return ol.length >= 3 && pointInPolygon(p, ol) ? "roof" : "ground";
+}
+
+/**
+ * A structure must stand wholly on one surface: inside one roof (the roof outline or the top of one drawn block),
+ * or wholly on the ground. Any part hanging over an edge is refused. Returns the problem, or null when it is fine.
+ */
+export function standingIssue(d: Design, corners: Pt[]): string | null {
+  if (corners.length < 3) return null;
+  const keys = new Set(corners.map((p) => surfaceKey(d, p)));
+  if (keys.size > 1) return keys.has("ground") ? "Hangs over the roof edge" : "Hangs over the edge of a roof or block";
+  const k = [...keys][0];
+  const strictlyIn = (v: Pt) => pointInPolygon(v, corners);
+  const ol = d.building.outline;
+  if (k === "ground") {
+    // all corners on the ground, but a roof could still poke into the middle of a big structure
+    // (standing inside the ring of a boundary wall drawn as a block is fine)
+    if (ol.length >= 3 && polygonsOverlap(corners, ol)) return "Hangs over the roof edge";
+    if ((d.sketch?.solids ?? []).some((s) => s.h > ROOF_BLOCK_H && hitsSolid(corners, s))) return "Hangs over the edge of a roof or block";
+    return null;
+  }
+  // corners all on one roof, but a notch of an L-shaped roof (or a hole) could still cut through it
+  const own = k === "roof" ? [ol] : (() => { const s = d.sketch!.solids.find((x) => x.id === k)!; return [s.outline, ...s.holes]; })();
+  if (own.some((r) => r.some(strictlyIn))) return "Hangs over the roof edge";
+  return null;
 }
 
 /** Roof surface height at a point (flat or single-slope roof). */
@@ -239,7 +280,9 @@ export function standAt(d: Design, p: Pt): number {
   const block = blockTopAt(d, p);
   const roof = roofTopAt(d, p);
   if (ol.length >= 3 && pointInPolygon(p, ol)) return Math.max(block, roof);
-  return Number.isFinite(block) ? block : roof;
+  if (Number.isFinite(block)) return block;
+  // outside a drawn roof outline, with no block under it: on the ground (the uploaded-model "ghost" outline excepted)
+  return ol.length >= 3 && !d.building.ghost ? 0 : roof;
 }
 
 export function roofTopAt(d: Design, p: Pt): number {

@@ -21,19 +21,19 @@ export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle
 export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase" | "move" | "rotate" | "dim";
 export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "move", "rotate", "dim", "outline"];
 const isDraw = (t: Tool): t is DrawTool => t !== "outline" && DRAW_TOOLS.includes(t);
-/** Toolbar: tool, icon, name, shortcut. */
-export const SKETCH_TOOLBAR: { tool: Tool; icon: string; name: string; key: string }[] = [
-  { tool: "select", icon: "➚", name: "Select — click a thing, then pick a tool for it", key: "Space" },
-  { tool: "line", icon: "✎", name: "Line", key: "L" },
-  { tool: "rect", icon: "▭", name: "Rectangle / square", key: "R" },
-  { tool: "circle", icon: "◯", name: "Circle", key: "C" },
-  { tool: "move", icon: "✥", name: "Move", key: "M" },
-  { tool: "rotate", icon: "⟳", name: "Rotate", key: "Q" },
-  { tool: "offset", icon: "⧈", name: "Offset (in or out)", key: "F" },
-  { tool: "pushpull", icon: "⇕", name: "Push/Pull", key: "P" },
-  { tool: "erase", icon: "⌫", name: "Eraser", key: "E" },
-  { tool: "measure", icon: "📏", name: "Tape measure", key: "T" },
-  { tool: "dim", icon: "↔", name: "Dimension (stays on the drawing)", key: "D" },
+/** Toolbar: tool, name, shortcut, and what it does (shown at once when the mouse is over it). */
+export const SKETCH_TOOLBAR: { tool: Tool; name: string; key: string; tip: string }[] = [
+  { tool: "select", name: "Mouse (select)", key: "Space", tip: "Click a line, face, block or the roof to pick it; then the tool you choose works on it. Click empty space to let go." },
+  { tool: "line", name: "Line", key: "L", tip: "Click point to point; type a length + Enter." },
+  { tool: "rect", name: "Rectangle / square", key: "R", tip: "Two corners, or type 5,3 + Enter. Tap Ctrl to draw from the centre." },
+  { tool: "circle", name: "Circle", key: "C", tip: "Click the centre, then type the radius." },
+  { tool: "move", name: "Move", key: "M", tip: "Pick a line or face, then where it goes. Tap Ctrl to copy." },
+  { tool: "rotate", name: "Rotate", key: "Q", tip: "Turn a line or face; type the degrees + Enter." },
+  { tool: "offset", name: "Offset", key: "F", tip: "A face or the roof, in or out (parapet: 230mm)." },
+  { tool: "pushpull", name: "Push/Pull", key: "P", tip: "Raise or lower a face or block; type how far." },
+  { tool: "erase", name: "Eraser", key: "E", tip: "Click a line, block or dimension to remove it." },
+  { tool: "measure", name: "Tape measure", key: "T", tip: "Click two points to measure." },
+  { tool: "dim", name: "Dimension", key: "D", tip: "Click two points; the length stays on the drawing." },
 ];
 const TOOL_KEYS: Record<string, Tool> = { l: "line", r: "rect", c: "circle", m: "move", q: "rotate", f: "offset", p: "pushpull", e: "erase", t: "measure", d: "dim", " ": "select" };
 /** The character typed into a length, whatever the keyboard layout (a Bengali layout gives ১ for 1). */
@@ -653,9 +653,13 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   }
 
   function onWheel(e: React.WheelEvent) {
-    const [mx, mz] = toM(e.clientX, e.clientY);
-    const k = Math.exp(-e.deltaY * 0.0015);
+    // zoom about the point under the mouse (worked out from the latest view, so quick trackpad scrolls don't drift)
+    const r = box.current?.getBoundingClientRect();
+    if (!r) return;
+    const sx = e.clientX - r.left - size.w / 2, sy = e.clientY - r.top - size.h / 2; // same frame as toM / toS
+    const k = Math.exp(-(e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) * 0.0015);
     setCam((c) => {
+      const mx = c.cx + sx / c.scale, mz = c.cz + sy / c.scale;
       const scale = Math.min(120, Math.max(0.5, c.scale * k));
       return { scale, cx: mx - (mx - c.cx) * (c.scale / scale), cz: mz - (mz - c.cz) * (c.scale / scale) };
     });
@@ -999,14 +1003,41 @@ export function SketchToolbar({ tool, setTool, units, setUnits }: { tool: Tool; 
   return (
     <div className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       {SKETCH_TOOLBAR.map((t) => (
-        <button key={t.tool} onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} title={`${t.name} (${t.key})`} aria-label={t.name}
-          className={`flex h-9 w-9 items-center justify-center rounded-lg text-base ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{t.icon}</button>
+        <div key={t.tool} className="group relative">
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} aria-label={t.name}
+            className={`flex h-9 w-9 items-center justify-center rounded-lg ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}><ToolIcon tool={t.tool} /></button>
+          {/* the name comes up at once on hover (a browser tooltip waits a second) */}
+          <span role="tooltip" className="pointer-events-none invisible absolute left-full top-1/2 z-50 ml-2 w-max max-w-[220px] -translate-y-1/2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:visible group-hover:opacity-100">
+            <b>{t.name}</b> <kbd className="ml-1 rounded bg-white/20 px-1 font-sans text-[10px]">{t.key}</kbd>
+            <span className="mt-0.5 block text-white/75">{t.tip}</span>
+          </span>
+        </div>
       ))}
       <select value={units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); setUnits(u); }} title="Units for typed lengths" className="mt-1 w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
         <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
       </select>
     </div>
   );
+}
+
+/** Toolbar pictures, drawn to be read at a glance (24 × 24, stroke icons). */
+function ToolIcon({ tool }: { tool: Tool }) {
+  const p = { fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  const g: Record<string, React.ReactNode> = {
+    // a mouse pointer
+    select: <path {...p} fill="currentColor" fillOpacity={0.15} d="M5 3l14 7.5-6.2 1.6 3.7 6.4-2.6 1.5-3.7-6.4L5.6 18z" />,
+    line: <><path {...p} d="M4 20L20 4" /><circle cx="4" cy="20" r="2" fill="currentColor" /><circle cx="20" cy="4" r="2" fill="currentColor" /></>,
+    rect: <rect {...p} x="3.5" y="6" width="17" height="12" rx="1" />,
+    circle: <><circle {...p} cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="1.4" fill="currentColor" /></>,
+    move: <path {...p} d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />,
+    rotate: <><path {...p} d="M20 12a8 8 0 1 1-2.4-5.7" /><path {...p} d="M20 4v4.5h-4.5" /></>,
+    offset: <><rect {...p} x="3" y="3" width="18" height="18" rx="1" /><rect {...p} x="7.5" y="7.5" width="9" height="9" rx="0.5" strokeDasharray="2.5 2" /></>,
+    pushpull: <><path {...p} d="M4 15l8 4 8-4-8-4z" /><path {...p} d="M12 3v8M9 6l3-3 3 3" /></>,
+    erase: <><path {...p} d="M8.5 20H20M4.6 14.6l8.8-8.8a2 2 0 0 1 2.8 0l2.9 2.9a2 2 0 0 1 0 2.8L11.3 20H8.6l-4-4a1 1 0 0 1 0-1.4z" /><path {...p} d="M9 10l5 5" /></>,
+    measure: <><rect {...p} x="2.5" y="8" width="19" height="8" rx="1.5" /><path {...p} d="M6.5 8v3M10 8v4M13.5 8v3M17 8v4" /></>,
+    dim: <path {...p} d="M3 8v8M21 8v8M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" />,
+  };
+  return <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>{g[tool] ?? null}</svg>;
 }
 
 function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Record<string, TemplateMeta>; selected: boolean }) {

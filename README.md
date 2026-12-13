@@ -174,6 +174,17 @@ When creating a project, choose **Design in the portal**.
   - **No roof outline, building pulled up from a block:** structures stand on the top of the block under them (and on
     the roof when it is drawn), in 3D and in the saved model. If a library structure's 3D model cannot be loaded, the
     3D says which one and Save design stops instead of saving without it.
+  - **Toolbar:** every tool has its own icon; hovering one shows its name, shortcut key and what it does at once.
+    The top one is the **Mouse (select)** tool: click a thing and the next tool works on it.
+  - **🔒 2D / 🔒 3D (top bar):** lock a view. A locked plan ignores every click, drag, scroll and drawing; a locked 3D
+    cannot be turned, zoomed, pulled or picked, but still shows what you draw in the plan. Click the button again, or
+    **Unlock** on the view, to unlock.
+  - **Zoom follows the mouse:** the scroll wheel zooms in and out about the point under the mouse, in the plan and in
+    the 3D.
+  - **No structure over a roof edge:** a structure (its whole panel area) must stand wholly inside one roof (the roof
+    outline or the top of one drawn block) or wholly on the ground. Placing, moving, rotating or growing it so any part
+    hangs over an edge is refused: it stays where it was and a red alert says why. Drag it further, fully onto the
+    ground or another roof, and it goes there. Off the roof it stands on the ground in 3D.
   - **Eraser (E), Tape measure (T), Space = select.**
   - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.
   - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen

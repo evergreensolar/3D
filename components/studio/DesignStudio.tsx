@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, solidBottom, standAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, standingIssue, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
@@ -102,7 +102,7 @@ export function DesignStudio(p: {
   useEffect(() => {
     if (tool === "select" || !skSel) return;
     // Push/Pull on a thing picked in the 3D: the 3D pull starts on it (the plan takes the ones picked in the plan)
-    if (tool === "pushpull" && skSel.t && (skSel.from === "3d" || view === "3d")) setArm((a) => ({ target: skSel.t!, n: (a?.n ?? 0) + 1 }));
+    if (tool === "pushpull" && skSel.t && !lock3d && (skSel.from === "3d" || view === "3d")) setArm((a) => ({ target: skSel.t!, n: (a?.n ?? 0) + 1 }));
     setSkSel(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
@@ -115,6 +115,9 @@ export function DesignStudio(p: {
   const [view, setView0] = useState<"split" | "2d" | "3d">("2d");
   // the site survey shown in place of the 3D (or of the only view shown); choosing a view brings the views back
   const [surveyOn, setSurveyOn] = useState(false);
+  // Lock a view: nothing done in it changes the design or moves it (it still shows the changes made in the other)
+  const [lock2d, setLock2d] = useState(false);
+  const [lock3d, setLock3d] = useState(false);
   const setView: typeof setView0 = (v) => { setSurveyOn(false); setView0(v); };
   // wide screens open with the plan and the 3D side by side
   useEffect(() => { if (window.innerWidth >= 1100) setView("split"); }, []);
@@ -127,11 +130,38 @@ export function DesignStudio(p: {
 
   // undo / redo: every change pushes the previous design (rapid changes such as a drag count as one step)
   const hist = useRef<{ past: Design[]; future: Design[]; at: number }>({ past: [], future: [], at: 0 });
+  // A structure may not hang over a roof edge: a change that would leave one partly off its roof (or partly on
+  // the ground) is refused and the structure stays where it was. Wholly on the ground or wholly on another roof is fine.
+  const [edgeAlert, setEdgeAlert] = useState<string | null>(null);
+  const edgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showEdgeAlert = (msg: string) => queueMicrotask(() => {
+    setEdgeAlert(msg);
+    if (edgeTimer.current) clearTimeout(edgeTimer.current);
+    edgeTimer.current = setTimeout(() => setEdgeAlert(null), 4500);
+  });
+  const guardEdges = (cur: Design, nx: Design): Design => {
+    const before = new Map(cur.blocks.map((b) => [b.id, b]));
+    const same = (a: Pt[], b: Pt[]) => a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) < 1e-6 && Math.abs(p[1] - b[i][1]) < 1e-6);
+    let refused: string | null = null;
+    const blocks: Block[] = [];
+    for (const b of nx.blocks) {
+      const old = before.get(b.id), c = blockCorners(b, metas);
+      if (old && same(blockCorners(old, metas), c)) { blocks.push(b); continue; }
+      const issue = standingIssue(nx, c);
+      // one already hanging over (an older design) may still be moved, so it can be brought back inside
+      if (!issue || (old && standingIssue(cur, blockCorners(old, metas)))) { blocks.push(b); continue; }
+      refused = issue;
+      if (old) blocks.push(old);
+    }
+    if (!refused) return nx;
+    showEdgeAlert(`⛔ ${refused} — not allowed. Keep the whole structure inside the roof, or move it fully onto the ground or onto another roof.`);
+    return { ...nx, blocks };
+  };
   const update = (fn: (x: Design) => Design) => setD((cur) => {
     const h = hist.current, now = Date.now();
     if (now - h.at > 400) { h.past.push(cur); if (h.past.length > 80) h.past.shift(); }
     h.at = now; h.future = [];
-    return fn(structuredClone(cur));
+    return guardEdges(cur, fn(structuredClone(cur)));
   });
   const undo = () => setD((cur) => { const h = hist.current, prev = h.past.pop(); if (!prev) return cur; h.future.push(cur); h.at = 0; return prev; });
   const redo = () => setD((cur) => { const h = hist.current, next = h.future.pop(); if (!next) return cur; h.past.push(cur); h.at = 0; return next; });
@@ -350,7 +380,7 @@ export function DesignStudio(p: {
         return;
       }
       if (skSel && e.key === "Escape") { setSkSel(null); return; }
-      if (!sel) return;
+      if (!sel || lock2d) return; // nudging / deleting a structure is plan work
       const step = e.shiftKey ? 0.5 : 0.1;
       const mv: Record<string, Pt> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -457,17 +487,26 @@ export function DesignStudio(p: {
               })}
               base={placed?.group ?? null} onHide={d.base ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
             {/* only the 3D shown: the drawing tools stay at hand (Select and Push/Pull work in the 3D; drawing opens the plan beside it) */}
-            {!show2d && (
+            {lock3d && <LockCover what="3D" onUnlock={() => setLock3d(false)} />}
+            {(!show2d || lock2d) && !lock3d && (
               <SketchToolbar tool={tool} units={d.units} setUnits={(u) => update((x) => { x.units = u; return x; })}
                 setTool={(t) => { setTool(t); if (t === "pushpull") setPull3d(true); else if (t !== "select") setView("split"); }} />
             )}
           </div>
         )}
-        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyOn && p.survey && view === "2d" && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}</div>}
+        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyOn && p.survey && view === "2d" && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}{lock2d && !(surveyOn && view === "2d") && <LockCover what="2D" onUnlock={() => setLock2d(false)} />}</div>}
         <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"}`}>
           {(["split", "2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}
+          {show2d && (
+            <button onClick={() => setLock2d(!lock2d)} aria-pressed={lock2d} title={lock2d ? "The plan is locked: nothing you do there changes anything. Click to unlock." : "Lock the plan: clicks, drags, scrolling and drawing there do nothing until you unlock it."}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${lock2d ? "bg-amber-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{lock2d ? "🔒" : "🔓"} 2D</button>
+          )}
+          {show3d && (
+            <button onClick={() => setLock3d(!lock3d)} aria-pressed={lock3d} title={lock3d ? "The 3D is locked: it cannot be turned, pulled or picked. Click to unlock." : "Lock the 3D: it cannot be turned, pulled or picked (it still shows what you draw in the plan) until you unlock it."}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${lock3d ? "bg-amber-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{lock3d ? "🔒" : "🔓"} 3D</button>
+          )}
           {p.survey && (
             <button onClick={() => setSurveyOn(!surveyOn)} title={`Site survey ${p.survey.code}: shown in place of the ${view === "2d" ? "plan" : "3D"}; click Plan / 3D to go back`}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${surveyOn ? "bg-energy-500 text-white" : "text-slate-700"}`}>📋 Site survey</button>
@@ -501,6 +540,14 @@ export function DesignStudio(p: {
                 <b className="text-brand-700">Step {stepIdx + 1} · {STEPS[stepIdx]?.label}:</b> {STEPS[stepIdx]?.hint}
               </div>
             )}
+          </div>
+        )}
+        {edgeAlert && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-40 flex justify-center px-3">
+            <div role="alert" className="pointer-events-auto flex max-w-[95%] items-start gap-2 rounded-xl bg-red-700 px-3 py-2 text-xs font-semibold text-white shadow-lg ring-2 ring-red-300">
+              <span>{edgeAlert}</span>
+              <button className="ml-1 rounded px-1 text-white/80 hover:bg-white/20" aria-label="Close" onClick={() => setEdgeAlert(null)}>✕</button>
+            </div>
           </div>
         )}
         {warnings > 0 && (
@@ -1225,6 +1272,20 @@ function SurveyPane({ survey, onClose }: { survey: { id: string; code: string };
         <button className="rounded-md px-2 py-0.5 font-semibold text-slate-600 hover:bg-white" onClick={onClose} aria-label="Close the site survey">✕</button>
       </div>
       <iframe src={`/team/surveys/${survey.id}?embed=1`} title={`Site survey ${survey.code}`} className="min-h-0 w-full flex-1 border-0" />
+    </div>
+  );
+}
+
+/** Over a locked view: takes every click, drag, scroll and touch, so nothing there changes. */
+function LockCover({ what, onUnlock }: { what: string; onUnlock: () => void }) {
+  const stop = (e: React.SyntheticEvent) => { e.stopPropagation(); e.preventDefault(); };
+  return (
+    <div className="absolute inset-0 z-[35] cursor-not-allowed" onPointerDownCapture={stop} onPointerDown={stop} onWheel={(e) => e.stopPropagation()}
+      onContextMenu={stop} onDoubleClick={stop} onTouchStart={(e) => e.stopPropagation()} aria-label={`${what} locked`}>
+      <div className="absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-white shadow">
+        🔒 {what} locked
+        <button className="cursor-pointer rounded-full bg-white/25 px-2 py-0.5 hover:bg-white/40" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onUnlock(); }}>Unlock</button>
+      </div>
     </div>
   );
 }

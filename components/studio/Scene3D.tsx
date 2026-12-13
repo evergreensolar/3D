@@ -491,7 +491,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
         {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
-        <OrbitControls makeDefault target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
+        <OrbitControls makeDefault zoomToCursor target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
       {part && onHide && (
