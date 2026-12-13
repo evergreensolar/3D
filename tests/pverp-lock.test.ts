@@ -139,3 +139,19 @@ test("structure tables are described with their tiers", async () => {
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^2 × 2-tier portrait table: 2 × 3 \(6 panels of 550 Wp\), 15° tilt facing S/);
 });
+
+test("electrical summary: conservative generation, dust scenario and caveats", async () => {
+  const { electricalOf } = await import("@/lib/erp/final-package");
+  const { DEFAULT_ASSUMPTIONS } = await import("@/lib/energy/model");
+  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, days: 30, clean: 100, dirty: 100 * (1 - DEFAULT_ASSUMPTIONS.soilingDirtyPct[i] / 100) / 0.95, noShade: 102, poa: 140 }));
+  const sum = (k: "clean" | "dirty" | "noShade") => months.reduce((t, m) => t + m[k], 0);
+  const e = { hours: [], months, profile: [], annual: { clean: sum("clean"), dirty: sum("dirty"), noShade: sum("noShade") }, performanceRatio: 0.7, assumptions: DEFAULT_ASSUMPTIONS, method: "", rev: 3 };
+  const el = electricalOf({ eng: null, estimate: e as never, kwp: 3, adjusted: null })!;
+  assert.equal(el.generation!.cleaned, 3600);
+  assert.ok(el.generation!.notCleaned < el.generation!.cleaned);
+  assert.equal(el.generation!.months[3].dustPct, 24, "April dust without cleaning");
+  assert.ok(el.losses.some((l) => /Dust/.test(l.label) && l.pct === 5));
+  assert.ok(el.losses.some((l) => /margin/i.test(l.label)));
+  assert.ok(el.totalLossPct > 20);
+  assert.ok(el.caveats.some((c) => /not final or guaranteed/.test(c)) && el.caveats.some((c) => /15–20 %/.test(c)));
+});

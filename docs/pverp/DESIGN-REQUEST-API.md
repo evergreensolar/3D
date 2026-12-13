@@ -277,7 +277,14 @@ Content-Type: multipart/form-data
           "approvalVideoUrl":"https://design.evergreensolar.co.in/d/<token>#approval",
           "summary":{"capacityKw":3.3,"panelCount":6,"module":"Waaree … · 550 Wp · Mono PERC","inverter":"Growatt … · 3 kW · single phase",
                      "structure":"Elevated structure","structureTables":["2-tier portrait table: 2 × 3 (6 panels of 550 Wp), 15° tilt facing S, 2.1 m clear height"],
-                     "annualGenerationKwh":4700,"approvedAt":"…","approvedBy":"…","approvalRecord":"sha256:…"},
+                     "annualGenerationKwh":4700,"approvedAt":"…","approvedBy":"…","approvalRecord":"sha256:…",
+                     "generation":{"cleanedKwhPerYear":4700,"notCleanedKwhPerYear":4250,"kwhPerKwp":1130,"estimate":"conservative, not guaranteed"},
+                     "losses":[{"label":"Shade on the panels (3D model, panel by panel)","pct":0.5,"inTotal":true},
+                               {"label":"String effect of shade (series wiring)","pct":0.8,"inTotal":true},
+                               {"label":"Dust with regular cleaning","pct":5,"inTotal":true}, …],
+                     "totalLossPct":34.6,
+                     "electrical":[{"label":"DC/AC ratio","value":"1.10"},{"label":"MPPT 1","value":"1 string × up to 9 panels · …"}, …],
+                     "caveats":["These are engineering estimates, not final or guaranteed figures. …", …]},
           "bom":[{"name":"Solar module (Waaree 550 Wp)","quantity":6,"unit":"nos"}, …],
           "remarks":"Approved by the customer (…) on …, on video with an OTP · design version 2 · 6 × … · inverter … · 2-tier … . Final files attached: …"}
   designFiles = approved-design package PDF (approval, panels, inverter, structure tables with tiers, BOM, the site survey's
@@ -285,6 +292,7 @@ Content-Type: multipart/form-data
 ```
 
 - **`designLink` is the approved-design page.** It opens with the link alone, with no sign-in and no OTP. It shows the 3D design, the customer's approval video and record, what was designed, the BOM and the site survey's details. The link is a long random token made at approval, is not indexed, and stops working if the request is cancelled. Anyone holding the link can open it, so share it only within your team.
+- **Generation and losses.** `annualGenerationKwh` is a conservative estimate with the panels cleaned every 1–2 weeks; it already holds a 5 % margin for a weaker-than-average year. `generation.notCleanedKwhPerYear` is the same system never cleaned (dust takes 15–24 % in the dry months). `losses` lists every loss from sunlight on the panels to units at the meter (3D shade, the string effect of shade, dust, glass reflection, low light, temperature, MPPT voltage, clipping, inverter, cables, other losses, the weak-year margin). `inTotal: false` rows (cable drop at full sun) are shown but not counted again in `totalLossPct`. These figures are estimates, not a guarantee: show the `caveats` with them. The package PDF and the approved-design page carry the same tables, the electrical parameters (strings, MPPT voltages, cables, protection, earthing) and a month-by-month table.
 - **Files.** At most 10, at most 25 MB each. The package PDF is always first.
 - **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**.
 - **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, the multipart upload is signed over `"<X-Timestamp>."` (an empty body), as PVERP's guide asks.

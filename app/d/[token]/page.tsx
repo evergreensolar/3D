@@ -18,6 +18,7 @@ import type { ShadingSummary } from "@/lib/scene/shading";
 import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import type { Deliverables } from "@/lib/erp/service";
+import type { Electrical } from "@/lib/erp/final-package";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Approved solar design", referrer: "no-referrer", robots: { index: false, follow: false } };
@@ -31,6 +32,54 @@ function Rows({ rows }: { rows: { label: string; value: string }[] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+function ElectricalCard({ el }: { el: Electrical }) {
+  const g = el.generation;
+  const groups: [string, { label: string; value: string }[]][] = [["Electrical parameters", el.params], ["Strings and MPPT", el.mppts], ["Cables", el.cables], ["Protection", el.protection], ["Earthing", el.earthing]];
+  return (
+    <section className="card p-5">
+      <h2 className="font-bold text-ink">Electrical engineering</h2>
+      <div className="mt-2 grid gap-x-8 gap-y-4 md:grid-cols-2">
+        {groups.filter(([, r]) => r.length).map(([t, r]) => (
+          <div key={t}><h3 className="text-xs font-bold uppercase tracking-wider text-muted">{t}</h3><Rows rows={r} /></div>
+        ))}
+      </div>
+      {el.losses.length ? (
+        <div className="mt-5 overflow-x-auto">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-muted">Losses: from sunlight on the panels to units at the meter</h3>
+          <table className="mt-1 w-full text-sm">
+            <thead><tr className="text-left text-xs text-muted"><th className="py-1 pr-2">Loss</th><th className="pr-2 text-right">%</th><th>How it comes about</th></tr></thead>
+            <tbody className="divide-y divide-black/5">
+              {el.losses.map((l, i) => (
+                <tr key={i}><td className="py-1.5 pr-2 font-semibold text-ink">{l.label}</td><td className="pr-2 text-right tabular-nums">{l.pct < 0 ? `+${Math.abs(l.pct)}` : l.pct}</td><td className="text-muted">{l.note}{l.inTotal ? "" : " (not added again in the total)"}</td></tr>
+              ))}
+              <tr><td className="py-1.5 pr-2 font-bold text-ink">All losses together</td><td className="pr-2 text-right font-bold tabular-nums">{el.totalLossPct}</td><td className="text-muted">Each loss applies to what is left after the ones before it</td></tr>
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {g && (
+        <div className="mt-5">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-muted">Generation estimate (conservative)</h3>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl bg-emerald-50 p-3"><div className="text-xs text-emerald-800">Cleaned every 1–2 weeks</div><div className="text-lg font-bold text-emerald-900">≈ {g.cleaned.toLocaleString("en-IN")} kWh / year</div><div className="text-xs text-emerald-800">{g.perKwp.toLocaleString("en-IN")} kWh per kWp</div></div>
+            <div className="rounded-xl bg-amber-50 p-3"><div className="text-xs text-amber-800">Never cleaned</div><div className="text-lg font-bold text-amber-900">≈ {g.notCleaned.toLocaleString("en-IN")} kWh / year</div><div className="text-xs text-amber-800">{Math.round((1 - g.notCleaned / Math.max(1, g.cleaned)) * 100)} % less: dust</div></div>
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-xs text-muted"><th className="py-1 pr-2">Month</th><th className="pr-2 text-right">Cleaned (kWh)</th><th className="pr-2 text-right">Not cleaned (kWh)</th><th className="text-right">Dust loss if not cleaned</th></tr></thead>
+              <tbody className="divide-y divide-black/5">{g.months.map((m) => <tr key={m.month}><td className="py-1 pr-2">{m.month}</td><td className="pr-2 text-right tabular-nums">{m.cleaned.toLocaleString("en-IN")}</td><td className="pr-2 text-right tabular-nums">{m.notCleaned.toLocaleString("en-IN")}</td><td className={`text-right tabular-nums ${m.dustPct >= 15 ? "font-semibold text-amber-700" : ""}`}>{m.dustPct} %</td></tr>)}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        <div className="font-bold">Please note: estimates, not final figures</div>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{el.caveats.map((c, i) => <li key={i}>{c}</li>)}</ul>
+      </div>
+    </section>
   );
 }
 
@@ -61,7 +110,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
     ["Panels", facts ? [facts.panelCount != null ? `${facts.panelCount} ×` : null, facts.module].filter(Boolean).join(" ") || null : null],
     ["Inverter", facts?.inverter ?? null],
     ["Structure", facts?.structure ?? null],
-    ["Yearly generation", d?.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh` : null],
+    ["Yearly generation", d?.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh with regular cleaning (conservative estimate)` : null],
   ].filter((x): x is [string, string] => !!x[1]);
 
   return (
@@ -154,6 +203,8 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
             </section>
           ) : null}
         </div>
+
+        {facts?.electrical && <ElectricalCard el={facts.electrical} />}
 
         {survey && (
           <section className="card p-5">

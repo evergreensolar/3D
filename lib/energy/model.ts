@@ -35,6 +35,8 @@ export interface EnergyAssumptions {
   cellRiseC: number;
   /** Other losses: mismatch, DC/AC cabling, first-year degradation, grid outages and downtime (%). */
   otherLossPct: number;
+  /** Safety margin for a weaker-than-average year (P90-style, %): the figures shown are what a poor year still gives. */
+  marginPct?: number;
   /** Inverter efficiency (%). */
   inverterEffPct: number;
   /** Ground reflectance. */
@@ -43,10 +45,11 @@ export interface EnergyAssumptions {
 
 export const DEFAULT_ASSUMPTIONS: EnergyAssumptions = {
   soilingDirtyPct: [16, 19, 22, 24, 20, 8, 4, 4, 5, 9, 13, 15],
-  soilingCleanPct: 3,
+  soilingCleanPct: 5,
   tempCoeffPctPerC: -0.37,
   cellRiseC: 25,
-  otherLossPct: 10,
+  otherLossPct: 12,
+  marginPct: 5,
   inverterEffPct: 97,
   albedo: 0.2,
 };
@@ -193,7 +196,7 @@ export function acPerKwp(poa: number, tempC: number, soilingPct: number, a: Ener
   if (poa <= 0) return 0;
   const cell = tempC + (a.cellRiseC * poa) / 1000;
   const temp = 1 + (a.tempCoeffPctPerC / 100) * (cell - 25);
-  return (poa / 1000) * temp * (1 - soilingPct / 100) * (1 - a.otherLossPct / 100) * (a.inverterEffPct / 100);
+  return (poa / 1000) * temp * (1 - soilingPct / 100) * (1 - a.otherLossPct / 100) * (a.inverterEffPct / 100) * (1 - (a.marginPct ?? 0) / 100);
 }
 
 /**
@@ -272,25 +275,30 @@ export function estimateEnergy(o: {
 const round1 = (x: number) => Math.round(x * 10) / 10;
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
-/** Revision 2: sunshine lowered 7.5 % for haze, other losses 8 → 10 %, dust 2 → 3 % washed and up to 24 % unwashed. */
-export const MODEL_REV = 2;
+/**
+ * Revision 2: sunshine lowered 7.5 % for haze, other losses 8 → 10 %, dust 2 → 3 % washed and up to 24 % unwashed.
+ * Revision 3 (conservative, so a customer is never promised more than a poor year gives): dust with regular washing
+ * 3 → 5 %, other losses 10 → 12 % (grid outages and first-year degradation), and a 5 % margin for a weaker year.
+ */
+export const MODEL_REV = 3;
 const GHI_CUT = 0.925;
 
 /**
- * A stored estimate, brought up to the current revision. Estimates saved before revision 2 read too high; rather
- * than ray-trace every old project again, their figures are rescaled by the same corrections (the shading in them
- * is unchanged, so the result matches a fresh run to within about 1 %).
+ * A stored estimate, brought up to the current revision. Older estimates read too high; rather than ray-trace every
+ * old project again, their figures are rescaled by the same corrections (the shading in them is unchanged, so the
+ * result matches a fresh run to within about 1 %).
  */
 export function readEstimate(json: unknown): EnergyEstimate | null {
   const e = (json ?? null) as EnergyEstimate | null;
   if (!e || !Array.isArray(e.months) || (e.rev ?? 1) >= MODEL_REV) return e;
   const o = e.assumptions, n = DEFAULT_ASSUMPTIONS;
   const keep = (pct: number) => 1 - pct / 100;
-  const loss = keep(n.otherLossPct) / keep(o.otherLossPct);
-  const kc = GHI_CUT * loss * (keep(n.soilingCleanPct) / keep(o.soilingCleanPct));
+  const ghi = (e.rev ?? 1) < 2 ? GHI_CUT : 1; // the haze cut came with revision 2
+  const loss = (keep(n.otherLossPct) / keep(o.otherLossPct)) * (keep(n.marginPct ?? 0) / keep(o.marginPct ?? 0));
+  const kc = ghi * loss * (keep(n.soilingCleanPct) / keep(o.soilingCleanPct));
   const months = e.months.map((m, i) => {
-    const kd = GHI_CUT * loss * (keep(n.soilingDirtyPct[i]) / keep(o.soilingDirtyPct[i] ?? 0));
-    return { ...m, clean: m.clean * kc, dirty: m.dirty * kd, noShade: m.noShade * kc, poa: m.poa * GHI_CUT };
+    const kd = ghi * loss * (keep(n.soilingDirtyPct[i]) / keep(o.soilingDirtyPct[i] ?? 0));
+    return { ...m, clean: m.clean * kc, dirty: m.dirty * kd, noShade: m.noShade * kc, poa: m.poa * ghi };
   });
   const sum = (f: (m: EnergyEstimate["months"][number]) => number) => months.reduce((t, m) => t + f(m), 0);
   const annual = { clean: sum((m) => m.clean), dirty: sum((m) => m.dirty), noShade: sum((m) => m.noShade) };
@@ -298,9 +306,9 @@ export function readEstimate(json: unknown): EnergyEstimate | null {
   return {
     ...e, months, annual,
     profile: e.profile.map((r) => r.map((x) => x * kc)),
-    profileClear: e.profileClear?.map((r) => r.map((x) => (x * kc) / GHI_CUT)), // a clear day has no haze cut
+    profileClear: e.profileClear?.map((r) => r.map((x) => (x * kc) / ghi)), // a clear day has no haze cut
     performanceRatio: poa > 0 ? Math.round((annual.clean / poa) * 1000) / 1000 : e.performanceRatio,
-    assumptions: { ...o, soilingDirtyPct: n.soilingDirtyPct, soilingCleanPct: n.soilingCleanPct, otherLossPct: n.otherLossPct },
+    assumptions: { ...o, soilingDirtyPct: n.soilingDirtyPct, soilingCleanPct: n.soilingCleanPct, otherLossPct: n.otherLossPct, marginPct: n.marginPct },
     rev: MODEL_REV,
   };
 }

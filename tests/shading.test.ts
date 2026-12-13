@@ -55,7 +55,7 @@ test("sample model: layout measurement and generation estimate", async () => {
     shadeAt: (m, h) => engine.panelShading(sunState(istDate(SIM_YEAR, m, 21, h), LAT, LNG).direction),
   });
   // West Bengal: roughly 3.6–4.3 units per kWp per day
-  assert.ok(e.annual.clean > 1300 && e.annual.clean < 1600, `clean ${e.annual.clean}`);
+  assert.ok(e.annual.clean > 1100 && e.annual.clean < 1450, `clean ${e.annual.clean} (conservative rev 3)`);
   assert.ok(e.annual.dirty < e.annual.clean && e.annual.clean <= e.annual.noShade, JSON.stringify(e.annual));
   assert.ok(e.annual.clean / e.annual.dirty > 1.04, "cleaning is worth several percent");
   assert.ok(e.months[3].clean > e.months[6].clean, "April generates more than monsoon July");

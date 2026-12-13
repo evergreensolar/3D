@@ -320,17 +320,25 @@ export async function buildFinal(surveyId: string) {
   const { adjustedYield } = await import("@/lib/engineering/calc");
   let eng: ReturnType<typeof savedEngineering> = null;
   try { eng = savedEngineering(p, v); } catch (e) { problems.push(`engineering: ${(e as Error).message}`); }
+  const { readEstimate } = await import("@/lib/energy/model");
+  // older estimates are brought to the current (conservative) model revision before anything is quoted
+  let estimate: import("@/lib/energy/model").EnergyEstimate | null = null;
+  try { estimate = readEstimate(v.energyEstimate); } catch (e) { problems.push(`generation: ${(e as Error).message}`); }
   let annual: number | null = null;
-  if (eng) {
-    try { const y = adjustedYield(v.energyEstimate as never, eng.result, eng.design.inverter); annual = y ? Math.round(y.adjusted) : null; } catch { /* no yield */ }
+  let adjusted: number | null = null;
+  if (eng && estimate) {
+    try { const y = adjustedYield(estimate, eng.result, eng.design.inverter); adjusted = y ? y.adjusted : null; } catch { /* no yield */ }
   }
+  if (adjusted == null && estimate && p.systemSizeKw) adjusted = estimate.annual.clean * p.systemSizeKw;
+  if (adjusted != null) annual = Math.round(adjusted);
 
   // the package: approval, design, BOM, survey — and the page PVERP opens without a sign-in
-  const { packageFacts, packagePdf, surveySnapshot } = await import("./final-package");
+  const { packageFacts, packagePdf, surveySnapshot, electricalOf } = await import("./final-package");
   const { consentText } = await import("@/lib/approval");
   const publicToken = s.publicToken ?? randomBytes(24).toString("base64url");
   const link = `${env.appUrl}/d/${publicToken}`;
-  const facts = packageFacts({ designId: s.code, project: p, version: v, approval, consent: approval ? consentText(p, v.number) : null, eng, annualKwh: annual });
+  const facts = packageFacts({ designId: s.code, project: p, version: v, approval, consent: approval ? consentText(p, v.number) : null, eng, annualKwh: annual,
+    electrical: (() => { try { return electricalOf({ eng, estimate, kwp: p.systemSizeKw, adjusted }); } catch (e) { problems.push(`electrical: ${(e as Error).message}`); return null; } })() });
   let survey: import("./final-package").SurveySnapshot | null = null;
   if (s.liveDetails && s.erpClient) {
     try {
@@ -385,6 +393,17 @@ export function designPushUrl(c: Pick<ErpClient, "baseUrl">, designId: string) {
 }
 
 /** The approved design for PVERP: `data` (eventId, designTitle, designLink, remarks) and the final files as `designFiles`. */
+/** The electrical summary PVERP keeps with the design: generation scenarios, every loss, and the caveats. */
+export function electricalSummary(el: import("./final-package").Electrical) {
+  return {
+    generation: el.generation ? { cleanedKwhPerYear: el.generation.cleaned, notCleanedKwhPerYear: el.generation.notCleaned, kwhPerKwp: el.generation.perKwp, estimate: "conservative, not guaranteed" } : null,
+    losses: el.losses.map((l) => ({ label: l.label, pct: l.pct, inTotal: l.inTotal })),
+    totalLossPct: el.totalLossPct,
+    electrical: [...el.params, ...el.mppts, ...el.cables, ...el.protection].map((r) => ({ label: r.label, value: r.value })),
+    caveats: el.caveats,
+  };
+}
+
 export async function designPushForm(surveyId: string, eventId: string) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { project: { select: { code: true, systemSizeKw: true } } } });
   const d = s?.deliverables as unknown as Deliverables | null;
@@ -413,6 +432,7 @@ export async function designPushForm(surveyId: string, eventId: string) {
       capacityKw: kw, panelCount: f?.panelCount ?? d.summary.panelCount, module: f?.module ?? null, inverter: f?.inverter ?? null,
       structure: d.summary.structure, structureTables: f?.structures ?? [], annualGenerationKwh: d.summary.annualGenerationKwh,
       approvedAt: d.approvedAt, approvedBy: f?.approval?.name ?? null, approvalRecord: d.recordHash,
+      ...(f?.electrical ? electricalSummary(f.electrical) : {}),
     },
     ...(bom ? { bom } : {}),
     remarks: `${remarks}. Final files attached: ${d.files.map((x) => x.fileName).join(", ") || "none"}.`,

@@ -11,6 +11,7 @@ import { compassPoint } from "@/lib/scene/sun";
 import type { Layout } from "@/lib/scene/layout";
 import type { Design } from "@/lib/design/types";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
+import type { EnergyEstimate } from "@/lib/energy/model";
 import { pdfText } from "@/lib/report/engineering";
 import { formatIST } from "@/lib/time";
 import type { PverpView } from "./pverp-view";
@@ -28,6 +29,91 @@ export interface PackageFacts {
   system: Row[];
   bom: { item: string; spec: string; qty: number; unit: string }[];
   approval: { at: string; name: string; recordHash: string; consent: string; videoBytes: number } | null;
+  /** Electrical engineering: parameters, every loss, generation with and without cleaning. Absent in older packages. */
+  electrical?: Electrical | null;
+}
+
+export interface LossRow { label: string; pct: number; note: string; inTotal: boolean }
+export interface Electrical {
+  params: Row[];
+  mppts: Row[];
+  cables: Row[];
+  protection: Row[];
+  earthing: Row[];
+  losses: LossRow[];
+  /** All losses in the total combined (multiplied), %. */
+  totalLossPct: number;
+  generation: {
+    /** kWh a year with the panels cleaned every 1–2 weeks (the figure we quote). */
+    cleaned: number; notCleaned: number; perKwp: number;
+    months: { month: string; cleaned: number; notCleaned: number; dustPct: number }[];
+  } | null;
+  /** Why the figures are an estimate and not a promise. */
+  caveats: string[];
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const r1 = (x: number) => Math.round(x * 10) / 10;
+
+export const GENERATION_CAVEATS = [
+  "These are engineering estimates, not final or guaranteed figures. Real generation depends on the weather of each year, dust, grid availability and upkeep.",
+  "Dust: with cleaning every 1–2 weeks we allow 5 %. Panels left uncleaned lose 15–20 % in the dry months (up to about 24 % in April), more near roads, construction or industry; a single season without cleaning can cost more than every other loss together.",
+  "Shade on one panel pulls down its whole string (panels in series carry one current); the string effect is counted above. New shade (a new building, tree growth, a water tank, clothes lines) lowers generation further.",
+  "Grid outages and voltage trips stop a grid-tied inverter; a poor monsoon or a hazy winter can give 5–10 % less than an average year. Panels also age about 0.5 % a year.",
+  "To stay on the safe side the yearly figure already includes a 5 % margin for a weaker-than-average year, so in most years the system should do a little better than shown.",
+];
+
+/** Electrical parameters, the full loss list and conservative generation for the package. */
+export function electricalOf(o: { eng: { design: EngineeringDesign; result: EngineeringResult } | null; estimate: EnergyEstimate | null; kwp: number | null; adjusted: number | null }): Electrical | null {
+  const { eng, estimate: e } = o;
+  if (!eng && !e) return null;
+  const r = eng?.result, d = eng?.design, a = e?.assumptions;
+  const params: Row[] = [], mppts: Row[] = [], cables: Row[] = [], protection: Row[] = [], earthing: Row[] = [];
+  if (r && d) {
+    const inv = d.inverter;
+    params.push(
+      { label: "DC capacity", value: `${r1(r.dcKwp)} kWp (${r.panelsUsed} × ${d.module.wp} Wp)` },
+      { label: "AC capacity", value: `${r1(r.acKw)} kW (${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${inv.acKw} kW, ${inv.phase === 3 ? "three phase" : "single phase"})` },
+      { label: "DC/AC ratio", value: r.dcAcRatio.toFixed(2) },
+      { label: "Inverter DC window", value: `MPPT ${inv.mpptMinV}–${inv.mpptMaxV} V, start ${inv.startV} V, max ${inv.maxDcV} V, ${inv.mpptCount} MPPT, ${inv.effPct} % efficiency` },
+      { label: "Panels per string", value: `${r.stringRange.min}–${r.stringRange.max} allowed, ${r.stringRange.rec} recommended` },
+    );
+    if (d.module.voc != null) params.push({ label: "Module", value: `Voc ${d.module.voc} V, Vmp ${d.module.vmp} V, Isc ${d.module.isc} A, Imp ${d.module.imp} A, ${d.module.tkPmax} %/°C` });
+    for (const m of r.mppts.filter((x) => x.strings > 0)) {
+      const n = inv.mpptCount || 1;
+      mppts.push({ label: `${d.inverterCount > 1 ? `Inverter ${Math.floor(m.index / n) + 1} · ` : ""}MPPT ${(m.index % n) + 1}`, value: `${m.strings} string${m.strings > 1 ? "s" : ""} × up to ${m.seriesMax} panels · ${r1(m.kwp)} kWp · Voc ${Math.round(m.vocCold)} V at the coldest morning · Vmp ${Math.round(m.vmpHot)}–${Math.round(m.vmpCold)} V · ${r1(m.impTotal)} A (Isc ${r1(m.iscTotal)} A)${m.fuseA ? ` · ${m.fuseA} A string fuses` : ""} · ${m.isolatorA} A isolator` });
+    }
+    for (const c of r.cables) cables.push({ label: c.label, value: [c.spec || `${c.mm2} mm²`, c.lengthM > 0 ? `${c.lengthM} m` : null, c.designA > 0 ? `${r1(c.designA)} A design current, ${c.dropPct.toFixed(2)} % voltage drop` : null].filter(Boolean).join(", ") });
+    const pr = r.protection;
+    protection.push(...rows([["DC surge protection", pr.dcSpd], ["AC surge protection", pr.acSpd], ["AC breaker", pr.acMcb], ["DC isolator", pr.dcIsolator], ["Residual current", pr.rccb], ["String fuses", pr.fuses]]));
+    for (const x of r.earthing) earthing.push({ label: x.pit, value: `${x.purpose}: ${x.connects.join(", ")} (${x.conductor})` });
+  }
+  const losses: LossRow[] = [];
+  if (e && e.annual.noShade > 0) losses.push({ label: "Shade on the panels (3D model, panel by panel)", pct: r1((1 - e.annual.clean / e.annual.noShade) * 100), note: "Ray-traced through the year from the 3D model: parapet, tank, stair room, trees, neighbours", inTotal: true });
+  if (r?.stringShade) losses.push({ label: "String effect of shade (series wiring)", pct: r1(r.stringShade.extraPct), note: `A shaded panel limits the current of its whole string: ${r1(r.stringShade.panelLossPct)} % panel by panel becomes ${r1(r.stringShade.stringLossPct)} % as wired`, inTotal: true });
+  if (a) losses.push({ label: "Dust with regular cleaning", pct: a.soilingCleanPct, note: "Cleaned every 1–2 weeks; without cleaning see the monthly table (15–24 % in the dry months)", inTotal: true });
+  for (const l of r?.losses ?? []) {
+    const cable = /cable/i.test(l.label);
+    losses.push({ label: l.label, pct: r1(l.pct), note: cable ? `${l.note} · at full sun; the yearly energy share is inside "other losses"` : l.note, inTotal: !cable });
+  }
+  if (!r && a) losses.push({ label: "Panel temperature, inverter", pct: r1(100 - a.inverterEffPct), note: `${a.inverterEffPct} % inverter efficiency; temperature is inside the hourly model`, inTotal: true });
+  if (a) {
+    losses.push({ label: "Other losses", pct: a.otherLossPct, note: "Cable energy loss, first-year degradation (LID), grid outages and inverter trips, downtime", inTotal: true });
+    if (a.marginPct) losses.push({ label: "Safety margin for a weak year", pct: a.marginPct, note: "Poor monsoon, hazy winter: what a below-average year still gives", inTotal: true });
+  }
+  if (r?.bifacial?.gainPct) losses.push({ label: "Rear-side gain (bifacial)", pct: -r1(r.bifacial.gainPct), note: `Light reflected from a ${r.bifacial.surface} under the panels`, inTotal: true });
+  const keep = losses.filter((l) => l.inTotal).reduce((k, l) => k * (1 - l.pct / 100), 1);
+  let generation: Electrical["generation"] = null;
+  const kwp = r?.dcKwp ?? o.kwp;
+  if (e && kwp) {
+    const cleaned = o.adjusted ?? e.annual.clean * kwp;
+    const k = e.annual.clean > 0 ? cleaned / (e.annual.clean * kwp) : 1;
+    generation = {
+      cleaned: Math.round(cleaned), notCleaned: Math.round(e.annual.dirty * kwp * k), perKwp: Math.round(cleaned / kwp),
+      months: e.months.map((m, i) => ({ month: MONTHS[i], cleaned: Math.round(m.clean * kwp * k), notCleaned: Math.round(m.dirty * kwp * k), dustPct: e.assumptions.soilingDirtyPct[i] ?? 0 })),
+    };
+  }
+  return { params, mppts, cables, protection, earthing, losses, totalLossPct: r1((1 - keep) * 100), generation, caveats: GENERATION_CAVEATS };
 }
 
 export interface SurveySnapshot { readAt: string; sections: Section[]; notes: Row[]; media: string | null }
@@ -55,7 +141,7 @@ export function structureLinesOf(design: Design | null | undefined, layout: Layo
 
 export function packageFacts(o: {
   designId: string; project: Project; version: DesignVersion; approval: Approval | null; consent: string | null;
-  eng: { design: EngineeringDesign; result: EngineeringResult } | null; annualKwh: number | null;
+  eng: { design: EngineeringDesign; result: EngineeringResult } | null; annualKwh: number | null; electrical?: Electrical | null;
 }): PackageFacts {
   const { project: p, version: v, eng } = o;
   const layout = v.layout as unknown as Layout | null;
@@ -70,6 +156,7 @@ export function packageFacts(o: {
     structures: structureLinesOf(studio, layout),
     system: projectDetails(p, v).filter((r) => r.label !== "Customer" && r.label !== "Address"),
     bom: eng?.result.bom ?? [],
+    electrical: o.electrical ?? null,
     approval: o.approval ? { at: o.approval.approvedAt.toISOString(), name: o.approval.customerName, recordHash: `sha256:${o.approval.recordHash}`, consent: o.consent ?? o.approval.consentText, videoBytes: o.approval.videoBytes } : null,
   };
 }
@@ -148,11 +235,55 @@ export async function packagePdf(f: PackageFacts, survey: SurveySnapshot | null,
     ["Panels", [f.panelCount != null ? `${f.panelCount} ×` : null, f.module].filter(Boolean).join(" ") || null],
     ["Inverter", f.inverter],
     ["Structure", f.structure],
-    ["Yearly generation", f.annualKwh != null ? `about ${f.annualKwh.toLocaleString("en-IN")} kWh` : null],
+    ["Yearly generation", f.annualKwh != null ? `about ${f.annualKwh.toLocaleString("en-IN")} kWh with regular cleaning (conservative estimate, not a guarantee)` : null],
   ];
   top.forEach(([l, v]) => v && row(l, v));
   f.structures.forEach((s, i) => row(i ? "" : "Structure tables", s));
   f.system.filter((r) => !["System size", "Panels", "Inverter", "Structure"].includes(r.label)).forEach((r) => row(r.label, r.value));
+
+  const el = f.electrical;
+  if (el) {
+    if (el.params.length) { heading("Electrical parameters"); el.params.forEach((r) => row(r.label, r.value)); }
+    if (el.mppts.length) { heading("Strings and MPPT"); el.mppts.forEach((r) => row(r.label, r.value)); }
+    if (el.cables.length) { heading("Cables"); el.cables.forEach((r) => row(r.label, r.value)); }
+    if (el.protection.length) { heading("Protection"); el.protection.forEach((r) => row(r.label, r.value)); }
+    if (el.earthing.length) { heading("Earthing"); el.earthing.forEach((r) => row(r.label, r.value)); }
+    if (el.losses.length) {
+      heading("Losses: from sunlight on the panels to units at the meter");
+      const cx = [40, 300, 350];
+      const line = (a: string, b: string, c: string, bold = false, color = "#111827") => {
+        doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.8);
+        const h = Math.max(doc.heightOfString(T(a), { width: 254 }), doc.heightOfString(T(c), { width: 40 + W - 350 }), 11);
+        room(h + 4); const y = doc.y;
+        doc.fill(color).text(T(a), cx[0], y, { width: 254 }); doc.text(T(b), cx[1], y, { width: 44, align: "right" }); doc.fill(MUTED).text(T(c), cx[2], y, { width: 40 + W - 350 });
+        doc.y = y + h + 3; doc.moveTo(40, doc.y - 1).lineTo(40 + W, doc.y - 1).lineWidth(0.5).strokeColor(RULE).stroke();
+      };
+      line("Loss", "%", "How it comes about", true, MUTED);
+      for (const l of el.losses) line(l.label, l.pct < 0 ? `+${Math.abs(l.pct)}` : String(l.pct), l.inTotal ? l.note : `${l.note} (not added again in the total)`);
+      line("All losses together (combined)", String(el.totalLossPct), "Each loss applies to what is left after the ones before it", true);
+    }
+    const g = el.generation;
+    if (g) {
+      heading("Generation estimate (conservative)");
+      row("Cleaned every 1–2 weeks", `about ${g.cleaned.toLocaleString("en-IN")} kWh a year (${g.perKwp.toLocaleString("en-IN")} kWh per kWp)`);
+      row("Never cleaned", `about ${g.notCleaned.toLocaleString("en-IN")} kWh a year (${Math.round((1 - g.notCleaned / Math.max(1, g.cleaned)) * 100)} % less)`);
+      const cx = [40, 130, 250, 370];
+      doc.font("Helvetica-Bold").fontSize(8.8).fill(MUTED); room(14);
+      let y = doc.y; ["Month", "Cleaned (kWh)", "Not cleaned (kWh)", "Dust loss if not cleaned"].forEach((h, i) => doc.text(h, cx[i], y, { width: 115 }));
+      doc.y = y + 12;
+      for (const mo of g.months) {
+        doc.font("Helvetica").fontSize(8.8).fill("#111827"); room(13); y = doc.y;
+        doc.text(mo.month, cx[0], y); doc.text(mo.cleaned.toLocaleString("en-IN"), cx[1], y); doc.text(mo.notCleaned.toLocaleString("en-IN"), cx[2], y);
+        doc.fill(mo.dustPct >= 15 ? "#b45309" : "#111827").text(`${mo.dustPct} %`, cx[3], y);
+        doc.y = y + 12;
+      }
+    }
+    room(110); heading("Please note: estimates, not final figures");
+    for (const c of el.caveats) {
+      doc.font("Helvetica").fontSize(9); const h = doc.heightOfString(T(c), { width: W - 12 }); room(h + 6);
+      const y = doc.y; doc.fill(SUN).text("•", 40, y); doc.fill("#111827").text(T(c), 52, y, { width: W - 12 }); doc.y = y + h + 4;
+    }
+  }
 
   if (f.bom.length) {
     heading("Bill of materials");
