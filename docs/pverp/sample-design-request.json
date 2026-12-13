@@ -1,0 +1,27 @@
+{
+  "erpSurveyId": "81246CDC",
+  "erpProjectId": "PRJ-2026-0412",
+  "customer": {
+    "name": "Customer Name",
+    "mobile": "9830012345",
+    "email": "customer@example.com",
+    "address": "12 Lake Road, Howrah, West Bengal 711101",
+    "lat": 22.5958,
+    "lng": 88.2636
+  },
+  "system": {
+    "type": "ON_GRID",
+    "capacityKw": 3.3
+  },
+  "roof": {
+    "type": "RCC",
+    "floors": 2,
+    "multiLevel": false,
+    "shadeFromNeighbourOrTree": false
+  },
+  "note": "Customer wants the design this week.",
+  "requestedBy": {
+    "erpUserId": "U-102",
+    "name": "Sales Person"
+  }
+}

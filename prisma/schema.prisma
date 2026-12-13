@@ -464,6 +464,8 @@ model ErpClient {
   statusEvents  Boolean  @default(false)
   // Where the portal reads PVERP's sales team every night (GET, signed); null = the ERP pushes it
   usersUrl      String?  @db.Text
+  // Where the portal reads one site survey (signed GET), with {erpSurveyId} in it, for design requests
+  surveyUrl     String?  @db.Text
   usersSyncedAt DateTime?
   usersSyncNote String?  @db.Text
   active        Boolean  @default(true)
@@ -524,9 +526,14 @@ model SurveyRequest {
   erpClient     ErpClient?    @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
   erpSurveyId   String        @unique
   erpProjectId  String?
-  // The API 1 body as received (metres), and its hash for idempotency
-  payload       Json
+  // The API 1 body as received (metres), and its hash for idempotency. null for a design request: its survey
+  // details stay in the ERP and are read from there (ErpClient.surveyUrl) whenever someone opens it.
+  payload       Json?
   payloadHash   String
+  // true = a design request: details, photos and videos are shown live from the ERP, never copied here
+  liveDetails   Boolean       @default(false)
+  // What the ERP asked for with the design request (free text)
+  requestNote   String?       @db.Text
   status        SurveyStatus  @default(RECEIVED)
   route         SurveyRoute
   routeReason   String        // TIN_SHED, ROOF_NOT_SUPPORTED, RCC_SIMPLE, RCC_COMPLEX …

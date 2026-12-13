@@ -64,12 +64,19 @@ difference between **cleaning regularly and never cleaning**. The model and its 
 The new-project form can be pre-filled from a URL, for example when opened from the ERP:
 `/team/projects/new?customerName=…&customerMobile=…&address=…&latitude=…&longitude=…&panelWattage=550`.
 
-**Site surveys from PVERP** come in through `POST /api/erp/v1/surveys`. The developer handoff is in
-`docs/pverp/`: [`SITE-SURVEY-API.md`](docs/pverp/SITE-SURVEY-API.md) lists every field, and the folder has a full
-`sample-survey.json` and working `send-survey.php` / `send-survey.mjs` examples. Besides the measured fields, a
-survey can carry the connection details (DISCOM, consumer no., sanctioned load, phase, meter…), the engineer's
-`notes` and an `additional` block with every other answer from PVERP's form. The designer sees all of them under
-**More from the survey**.
+**Design requests from PVERP.** PVERP asks for a design with `POST /api/erp/v1/design-requests`. It sends the
+survey id plus the customer, roof and kW for the list, and gets back a **design id** (`DR-2026-000123`). It tracks the
+design with `GET /api/erp/v1/design-requests/{designId}`.
+
+The survey itself is **not stored**: the measurements, obstacles, electrical details, notes, photos and videos stay in
+PVERP. When a designer opens the request, the portal reads them from PVERP's site-survey endpoint (a signed GET, URL
+set under **Surveys → ERP connection**). It shows them with photos and videos straight from PVERP's links, plus the
+full JSON. A 2-minute memory cache saves repeat calls. If PVERP cannot be reached, the page says so and offers
+**Read again**. When the project is made, the customer's email is read from PVERP; an AI draft (later) reads the photos
+into memory only.
+
+The developer handoff is in `docs/pverp/`: [`DESIGN-REQUEST-API.md`](docs/pverp/DESIGN-REQUEST-API.md), samples, PHP
+and Node senders, and a PHP example of PVERP's endpoint. The older `POST /surveys`, which keeps a copy, still works.
 
 ## 3a. Design Studio (no SketchUp needed)
 

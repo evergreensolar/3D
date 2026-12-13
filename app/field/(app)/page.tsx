@@ -15,7 +15,7 @@ export default async function MySurveys() {
     include: { files: { select: { slot: true, status: true } } },
   });
   const rows = surveys.map((s) => {
-    const need = expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot))
+    const need = !s.payload ? 0 : expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot))
       .filter((e) => e.required && !s.files.some((f) => f.slot === e.slot && (f.status === "STORED" || f.status === "PENDING"))).length;
     return { s, need, open: !["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status) };
   });

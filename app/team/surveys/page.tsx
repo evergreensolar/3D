@@ -62,15 +62,15 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           <tbody className="divide-y divide-slate-100">
             {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-muted">No surveys here.</td></tr>}
             {rows.map((s) => {
-              const exp = expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot)).filter((e) => e.required);
+              const exp = s.payload ? expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot)).filter((e) => e.required) : [];
               const have = exp.filter((e) => s.files.some((f) => f.slot === e.slot && f.status === "STORED")).length;
               const failed = s.files.filter((f) => f.status === "FAILED").length;
               return (
                 <tr key={s.id} className="hover:bg-canvas">
-                  <td className="px-4 py-2.5"><Link href={`/team/surveys/${s.id}`} className="font-semibold text-brand-600">{s.code}</Link><div className="text-[11px] text-muted">ERP {s.erpSurveyId}</div></td>
+                  <td className="px-4 py-2.5"><Link href={`/team/surveys/${s.id}`} className="font-semibold text-brand-600">{s.code}</Link><div className="text-[11px] text-muted">{s.liveDetails ? "Design request · " : ""}ERP {s.erpSurveyId}</div></td>
                   <td className="px-3"><div className="font-medium text-ink">{s.customerName}</div><div className="max-w-[220px] truncate text-[11px] text-muted">{s.address}</div></td>
                   <td className="px-3"><div>{s.roofType.replace(/_/g, " ")} · {s.capacityKw} kW</div><div className="text-[11px] text-muted">{s.aiEligible ? "AI-eligible" : "Designer"}{s.mandatoryReview ? " · review needed" : ""}</div></td>
-                  <td className="px-3"><span className={have < exp.length ? "text-alert-600" : "text-money-600"}>{have}/{exp.length}</span>{failed > 0 && <div className="text-[11px] text-alert-600">{failed} failed</div>}</td>
+                  <td className="px-3">{s.liveDetails ? <span className="text-xs text-muted">In the ERP</span> : <><span className={have < exp.length ? "text-alert-600" : "text-money-600"}>{have}/{exp.length}</span>{failed > 0 && <div className="text-[11px] text-alert-600">{failed} failed</div>}</>}</td>
                   <td className="px-3 text-xs">{s.engineer?.name ?? "—"}</td>
                   <td className="px-3"><Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip>{s.project && <div className="text-[11px] text-muted">{s.project.code}{s.project.designer ? ` · ${s.project.designer.name}` : ""}</div>}</td>
                   <td className="px-3 text-xs text-muted">{formatIST(s.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</td>

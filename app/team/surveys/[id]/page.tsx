@@ -7,6 +7,7 @@ import { Chip, rv } from "@/components/ui/kit";
 import type { SurveyPayload } from "@/lib/erp/schema";
 import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
 import { slotViews } from "@/lib/erp/view";
+import { liveSlotViews, liveSurvey } from "@/lib/erp/live";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
 import { AiDraftPanel } from "./AiDraftPanel";
@@ -20,15 +21,20 @@ const m = (v: number | null | undefined) => (v == null ? "—" : `${v} m`);
 /** A value from the ERP's `additional` block, as text. */
 const show = (v: unknown): string => (v == null ? "—" : typeof v === "boolean" ? (v ? "Yes" : "No") : Array.isArray(v) ? v.map(show).join(", ") : String(v));
 
-export default async function SurveyPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SurveyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ fresh?: string }> }) {
   const user = await requireTeamUser();
   const s = await db.surveyRequest.findUnique({
     where: { id: (await params).id },
-    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { name: true } } },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { name: true, surveyUrl: true, signingSecret: true } } },
   });
   if (!s) notFound();
-  const p = s.payload as unknown as SurveyPayload;
-  const [slots, designers] = await Promise.all([slotViews(p, s.files), user.role === "SALES" ? Promise.resolve([]) : assignableDesigners(user)]);
+  // A design request: the survey is read from the ERP now (never stored). An older full survey: stored here.
+  const live = s.liveDetails ? await liveSurvey(s, (await searchParams).fresh === "1") : null;
+  const p = live ? (live.ok ? live.parsed : null) : (s.payload as unknown as SurveyPayload | null);
+  const [slots, designers] = await Promise.all([
+    live ? (live.ok ? liveSlotViews(live) : []) : p ? slotViews(p, s.files) : Promise.resolve([]),
+    user.role === "SALES" ? Promise.resolve([]) : assignableDesigners(user),
+  ]);
   const missing = slots.filter((x) => x.required && x.state !== "stored" && x.state !== "downloading").length;
   const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
   const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
@@ -37,16 +43,42 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
       <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Surveys</Link>
       <div {...rv(0)} className="reveal mt-2 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="eyebrow">{s.code} · ERP {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : ""}</p>
+          <p className="eyebrow">{s.liveDetails ? "Design request " : ""}{s.code} · ERP survey {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : ""}</p>
           <h1 className="mt-1 flex flex-wrap items-center gap-2 text-3xl font-bold tracking-tight text-ink">{s.customerName} <Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip></h1>
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
+          {s.liveDetails && (
+            <section {...rv(1)} className={`reveal card p-5 ${live && !live.ok ? "ring-2 ring-alert-500/40" : ""}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold text-ink">Site survey from {s.erpClient?.name ?? "the ERP"}</h2>
+                <Link href={`/team/surveys/${s.id}?fresh=1`} className="btn-ghost text-xs">Read again</Link>
+              </div>
+              {live?.ok
+                ? <p className="mt-1 text-xs text-muted">Read live from the ERP at {fmt(live.fetchedAt)}. Not stored on the portal: photos and videos open from the ERP&apos;s links.</p>
+                : <p className="mt-1 text-sm text-alert-600">Could not read the survey: {live?.error}. The request itself is safe; try again in a moment.</p>}
+              {s.requestNote && <p className="mt-3 text-sm whitespace-pre-line"><span className="text-xs font-semibold text-muted uppercase">With the request</span><br />{s.requestNote}</p>}
+              {live?.ok && live.issues.length > 0 && (
+                <div className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
+                  <b>{live.parsed ? "Still to come from the ERP" : "The ERP's survey is not in the agreed format, so it is shown as sent"}:</b>
+                  <ul className="mt-1 list-disc pl-4">{live.issues.slice(0, 12).map((i, k) => <li key={k}><code>{i.field}</code> {i.message}</li>)}</ul>
+                </div>
+              )}
+              {live?.ok && (
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-xs font-semibold text-brand-600">Everything the ERP sent (JSON)</summary>
+                  <pre className="mt-2 max-h-[480px] overflow-auto rounded-xl bg-canvas p-3 text-[11px] leading-relaxed">{JSON.stringify(live.raw, null, 2)}</pre>
+                </details>
+              )}
+            </section>
+          )}
+
+          {p && (
           <section {...rv(1)} className="reveal card p-5">
             <h2 className="font-bold text-ink">Roof and system</h2>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
@@ -78,8 +110,9 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
               </div>
             </div>
           </section>
+          )}
 
-          {(() => {
+          {p && (() => {
             const e = p.electrical;
             const conn = ([
               ["DISCOM", e.discom], ["Consumer no.", e.consumerNumber], ["Sanctioned load", e.sanctionedLoadKw != null ? `${e.sanctionedLoadKw} kW` : null],
@@ -116,6 +149,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
               runs={s.aiRuns.map((r) => ({ provider: r.provider, model: r.model, status: r.status, error: r.error, costInr: r.costInr, durationMs: r.durationMs, at: fmt(r.createdAt) }))} />
           </div>
 
+          {(!live || (live.ok && slots.length > 0)) && (
           <section {...rv(2)} className="reveal card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold text-ink">Photos and files</h2>
@@ -137,6 +171,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
               ))}
             </ul>
           </section>
+          )}
         </div>
 
         <aside className="space-y-4">

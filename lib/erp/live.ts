@@ -1,0 +1,211 @@
+// Design requests (docs/pverp/DESIGN-REQUEST-API.md). The ERP asks for a design against one of its site surveys and
+// gets a design id to track it by. The portal keeps only what its lists and workflow need (customer, place, roof, kW,
+// status); the survey itself (measurements, obstacles, photos, videos, everything in the ERP's JSON) stays in the ERP
+// and is read from ErpClient.surveyUrl whenever someone opens the request. Nothing from it is written to the database
+// or to storage: a short in-memory cache only saves repeat calls while a designer is looking at it.
+import { createHash } from "node:crypto";
+import type { ErpClient, SurveyRequest, SurveyStatus } from "@prisma/client";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { normaliseMobile } from "@/lib/validation";
+import { canonical, crossCheck, expectedSlots, ROOF_TYPES, slotLabel, slotType, SYSTEM_TYPES, surveySchema, zodErrors, type FieldError, type SurveyPayload } from "./schema";
+import { routeSurvey } from "./routing";
+import { signatureHeaders } from "./sign";
+import type { SlotView } from "./view";
+
+const mobile = z.string().transform((v, ctx) => {
+  const n = normaliseMobile(v);
+  if (!n) ctx.addIssue({ code: "custom", message: "Enter a valid 10-digit mobile number" });
+  return n ?? "";
+});
+const text = (max: number, what: string) => z.string({ message: `${what} is required` }).trim().min(1, `${what} is required`).max(max);
+
+/** POST /design-requests: what the portal keeps for its lists. The survey itself is read from the ERP. */
+export const designRequestSchema = z.object({
+  erpSurveyId: z.string().trim().min(1).max(64).regex(/^[\w.\-:]+$/, "Letters, digits, . - _ : only"),
+  erpProjectId: z.string().trim().max(64).nullish(),
+  customer: z.object({
+    name: text(120, "Customer name"),
+    mobile,
+    email: z.string().trim().email().max(200).nullish(),
+    address: text(500, "Address"),
+    lat: z.number().min(-90).max(90).refine((v) => v !== 0, "Latitude is required"),
+    lng: z.number().min(-180).max(180).refine((v) => v !== 0, "Longitude is required"),
+  }),
+  system: z.object({
+    type: z.enum(SYSTEM_TYPES).nullish(),
+    capacityKw: z.number().positive("Capacity must be more than 0").max(10000),
+  }),
+  roof: z.object({
+    type: z.enum(ROOF_TYPES),
+    floors: z.number().int().min(1).max(60).nullish(),
+    multiLevel: z.boolean().nullish(),
+    /** A neighbouring building or a tree shades the roof (makes an RCC roof "complex"). */
+    shadeFromNeighbourOrTree: z.boolean().nullish(),
+  }),
+  /** Anything the requester wants the designer to know. */
+  note: z.string().trim().max(2000).nullish(),
+  requestedBy: z.object({ erpUserId: z.string().trim().max(64).nullish(), name: z.string().trim().max(120).nullish() }).nullish(),
+});
+export type DesignRequest = z.infer<typeof designRequestSchema>;
+
+const CLOSED: SurveyStatus[] = ["APPROVED", "FINAL_READY"];
+
+async function nextDesignCode() {
+  const prefix = `DR-${new Date().getFullYear()}-`;
+  const last = await db.surveyRequest.findFirst({ where: { code: { startsWith: prefix } }, orderBy: { code: "desc" }, select: { code: true } });
+  return prefix + String((last ? parseInt(last.code.slice(prefix.length), 10) : 0) + 1).padStart(6, "0");
+}
+
+export const designBody = (s: SurveyRequest) => ({
+  designId: s.code, erpSurveyId: s.erpSurveyId,
+  status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status,
+  route: s.route, routeReason: s.routeReason, routeNote: s.routeNote,
+});
+
+function listFields(r: DesignRequest) {
+  return {
+    erpProjectId: r.erpProjectId ?? null, customerName: r.customer.name, customerMobile: r.customer.mobile, address: r.customer.address,
+    latitude: r.customer.lat, longitude: r.customer.lng, roofType: r.roof.type, capacityKw: r.system.capacityKw,
+    requestNote: [r.note, r.requestedBy?.name ? `Requested by ${r.requestedBy.name}${r.requestedBy.erpUserId ? ` (${r.requestedBy.erpUserId})` : ""}` : null].filter(Boolean).join("\n") || null,
+  };
+}
+
+export type DesignResult = { status: 202 | 200 | 409; body: Record<string, unknown> };
+
+/**
+ * A design request, idempotent on erpSurveyId: sending it again updates the list fields of an open request
+ * (200, same design id), asks again for a cancelled one, and is refused once the customer has approved.
+ */
+export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, aiNow: () => Promise<{ ok: boolean; why?: string }>, onChange: (id: string) => Promise<void>): Promise<DesignResult> {
+  const hash = createHash("sha256").update(canonical(r)).digest("hex");
+  const ai = await aiNow();
+  const route = routeSurvey(
+    { roof: { type: r.roof.type, multiLevel: !!r.roof.multiLevel } as SurveyPayload["roof"], obstacles: r.roof.shadeFromNeighbourOrTree ? [{ kind: "NEIGHBOUR" } as SurveyPayload["obstacles"][number]] : [] },
+    ai.ok, ai.why,
+  );
+  const fresh: SurveyStatus = route.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN";
+  const existing = await db.surveyRequest.findUnique({ where: { erpSurveyId: r.erpSurveyId } });
+  if (existing) {
+    if (existing.erpClientId !== client.id || !existing.liveDetails)
+      return { status: 409, body: { error: "This erpSurveyId was already sent as a full survey", designId: existing.code } };
+    if (CLOSED.includes(existing.status)) return { status: 409, body: { error: "The customer has already approved this design", designId: existing.code, status: existing.status } };
+    if (existing.payloadHash === hash && existing.status !== "CANCELLED") return { status: 200, body: designBody(existing) };
+    const reopen = existing.status === "CANCELLED";
+    const status: SurveyStatus = reopen ? (existing.projectId ? "DESIGN_IN_PROGRESS" : fresh) : existing.status;
+    const s = await db.surveyRequest.update({
+      where: { id: existing.id },
+      data: {
+        ...listFields(r), payloadHash: hash, status, cancelledReason: reopen ? null : existing.cancelledReason,
+        // the route follows the new roof details until a designer has taken it (an AI draft already running is kept)
+        ...(existing.projectId || (!reopen && existing.status !== "ROUTED_TO_HUMAN") ? {} : { route: route.route, routeReason: route.reason, routeNote: route.note, aiEligible: route.aiEligible, mandatoryReview: route.mandatoryReview }),
+        events: { create: { status, by: "erp", note: reopen ? "Requested again" : "Request details updated" } },
+      },
+    });
+    if (reopen || status !== existing.status) await onChange(s.id);
+    return { status: 200, body: designBody(s) };
+  }
+  const status = fresh;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const s = await db.surveyRequest.create({
+        data: {
+          code: await nextDesignCode(), erpClientId: client.id, erpSurveyId: r.erpSurveyId, liveDetails: true, payloadHash: hash,
+          status, route: route.route, routeReason: route.reason, routeNote: route.note, aiEligible: route.aiEligible, mandatoryReview: route.mandatoryReview,
+          ...listFields(r),
+          events: { create: [{ status: "RECEIVED", by: "erp", note: "Design request" }, { status, by: "system", note: route.note }] },
+        },
+      });
+      await onChange(s.id);
+      return { status: 202, body: designBody(s) };
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") {
+        const again = await db.surveyRequest.findUnique({ where: { erpSurveyId: r.erpSurveyId } });
+        if (again) return { status: 200, body: designBody(again) };
+        if (attempt < 3) continue; // design code race
+      }
+      throw e;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ reading the survey from the ERP
+
+/** The ERP's survey address for one survey: {erpSurveyId} replaced, or the id added as a path segment. */
+export function surveyUrlFor(template: string, erpSurveyId: string): string {
+  const id = encodeURIComponent(erpSurveyId);
+  return template.includes("{erpSurveyId}") ? template.replaceAll("{erpSurveyId}", id) : `${template.replace(/\/+$/, "")}/${id}`;
+}
+
+export interface LiveFile { slot: string; type: string; url: string | null; mimeType: string | null }
+export type LiveDetails =
+  | { ok: true; raw: unknown; parsed: SurveyPayload | null; issues: FieldError[]; files: LiveFile[]; fetchedAt: Date }
+  | { ok: false; error: string };
+
+const CACHE_MS = 2 * 60_000;
+const MAX_JSON = 2 * 1024 * 1024;
+const g = globalThis as unknown as { __liveSurvey?: Map<string, { at: number; v: LiveDetails }> };
+const cache = () => (g.__liveSurvey ??= new Map());
+
+/** Files as the ERP listed them, even when the rest of its JSON does not match the format. */
+function looseFiles(raw: unknown): LiveFile[] {
+  const list = (raw as { files?: unknown })?.files;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((f) => {
+    const o = f as Record<string, unknown>;
+    const slot = typeof o?.slot === "string" ? o.slot.slice(0, 60) : null;
+    if (!slot) return [];
+    const url = typeof o.url === "string" && /^https?:\/\//i.test(o.url) ? o.url : null;
+    return [{ slot, type: typeof o.type === "string" ? o.type : slotType(slot), url, mimeType: typeof o.mimeType === "string" ? o.mimeType : null }];
+  });
+}
+
+/** Reads one survey from the ERP (signed GET). `fresh` skips the 2-minute cache. Never stored. */
+export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId"> & { erpClient: Pick<ErpClient, "surveyUrl" | "signingSecret"> | null }, fresh = false): Promise<LiveDetails> {
+  if (!s.erpClient?.surveyUrl) return { ok: false, error: "No site-survey URL is set for this ERP (Surveys → ERP connection)" };
+  const url = surveyUrlFor(s.erpClient.surveyUrl, s.erpSurveyId);
+  const hit = cache().get(url);
+  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.v;
+  let v: LiveDetails;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (site survey)", ...signatureHeaders(s.erpClient.signingSecret, "") } });
+    if (!res.ok) throw new Error(res.status === 404 ? "The ERP does not know this survey (HTTP 404)" : `The ERP answered HTTP ${res.status}`);
+    const body = await res.text();
+    if (body.length > MAX_JSON) throw new Error("The survey JSON is larger than 2 MB");
+    const raw = JSON.parse(body) as unknown;
+    const p = surveySchema.safeParse(raw);
+    const issues = p.success ? crossCheck(p.data).errors : zodErrors(p.error);
+    v = { ok: true, raw, parsed: p.success ? p.data : null, issues, files: p.success ? p.data.files.map((f) => ({ slot: f.slot, type: f.type, url: f.url ?? null, mimeType: f.mimeType })) : looseFiles(raw), fetchedAt: new Date() };
+  } catch (e) {
+    const msg = e instanceof Error ? (e.name === "TimeoutError" ? "The ERP did not answer within 20 seconds" : e instanceof SyntaxError ? "The ERP did not send JSON" : e.message) : String(e);
+    v = { ok: false, error: msg };
+  }
+  const c = cache();
+  if (c.size > 500) c.clear();
+  if (v.ok) c.set(url, { at: Date.now(), v });
+  return v;
+}
+
+/** Photo and file slots from the ERP's live list: shown straight from the ERP's links. */
+export function liveSlotViews(d: Extract<LiveDetails, { ok: true }>): SlotView[] {
+  const present = d.files.map((f) => f.slot);
+  const expected = d.parsed ? expectedSlots(d.parsed, present) : present.map((slot) => ({ slot, required: false }));
+  return expected.map(({ slot, required }) => {
+    const f = d.files.find((x) => x.slot === slot);
+    return {
+      slot, label: slotLabel(slot), type: f?.type ?? slotType(slot), required,
+      state: f?.url ? "stored" : "missing", url: f?.url ?? null, mimeType: f?.mimeType ?? null,
+      error: f && !f.url ? "No link in the ERP's survey" : null, by: f?.url ? "erp-live" : null, bytes: null,
+    };
+  });
+}
+
+/** The ERP's survey as the AI and the team pages use it: stored (older full surveys) or read live. */
+export async function surveyDetails(id: string, fresh = false): Promise<{ payload: SurveyPayload | null; live: LiveDetails | null }> {
+  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, erpClient: { select: { surveyUrl: true, signingSecret: true } } } });
+  if (!s) return { payload: null, live: null };
+  if (!s.liveDetails) return { payload: s.payload as unknown as SurveyPayload | null, live: null };
+  const live = await liveSurvey(s, fresh);
+  return { payload: live.ok ? live.parsed : null, live };
+}
+

@@ -9,11 +9,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ erpSurve
   const auth = await authenticateErp(req, Buffer.alloc(0));
   if ("res" in auth) return auth.res;
   const s = await surveyForClient(auth.client.id, decodeURIComponent((await params).erpSurveyId));
-  if (!s) return erpError(404, "Survey not found");
+  if (!s) return erpError(404, "No design request or survey with this id");
   const d = s.deliverables as unknown as Deliverables | null;
   if (!d) return erpError(409, "Final files are not ready — the customer has not approved the design yet", { status: s.status });
   return NextResponse.json({
-    erpSurveyId: s.erpSurveyId, portalSurveyId: s.code, designVersion: d.version, approval: { approvedAt: d.approvedAt, recordHash: d.recordHash },
+    designId: s.code, erpSurveyId: s.erpSurveyId, portalSurveyId: s.code, designVersion: d.version, approval: { approvedAt: d.approvedAt, recordHash: d.recordHash },
     summary: d.summary, files: await deliverableLinks(d), linksExpireAt: iso(new Date(Date.now() + 24 * 3600_000)),
   });
 }

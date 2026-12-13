@@ -13,7 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ erpSurv
   if ("res" in auth) return auth.res;
   const id = decodeURIComponent((await params).erpSurveyId);
   const s = await surveyForClient(auth.client.id, id);
-  if (!s) return erpError(404, "Survey not found");
+  if (!s) return erpError(404, "No design request or survey with this id");
   if (s.status === "APPROVED" || s.status === "FINAL_READY") return erpError(409, "The customer has already approved this design", { status: s.status });
   let reason: string | null = null;
   try { reason = raw.length ? String((JSON.parse(raw.toString("utf8")) as { reason?: unknown }).reason ?? "").slice(0, 500) || null : null; } catch { return erpError(400, "Body is not valid JSON"); }

@@ -1,7 +1,7 @@
 <?php
-// Sends one completed site survey from PVERP to the Evergreen Design Portal.
-// PHP 7.4+ with the curl extension. Usage: php send-survey.php sample-survey.json
-// Set the three values below from Surveys -> ERP connection in the portal (keep the key and secret on the server only).
+// PVERP -> Evergreen Design Portal: ask for a design against a site survey, then track it by its design id.
+// PHP 7.4+ with the curl extension. Usage: php send-design-request.php sample-design-request.json
+// EVG_API_KEY and EVG_SIGNING_SECRET come from Surveys -> ERP connection in the portal (server side only).
 
 $BASE_URL = getenv('EVG_PORTAL_URL') ?: 'https://design.evergreensolar.co.in/api/erp/v1';
 $API_KEY  = getenv('EVG_API_KEY');         // evg_live_...
@@ -28,20 +28,20 @@ function portal_call(string $method, string $path, string $body = ''): array {
     return ['status' => $code, 'body' => json_decode($res, true)];
 }
 
-$survey = json_decode(file_get_contents($argv[1] ?? 'sample-survey.json'), true);
-$body   = json_encode($survey, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$request = json_decode(file_get_contents($argv[1] ?? 'sample-design-request.json'), true);
+$body    = json_encode($request, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-// 1. Send the survey. On a network error or 5xx, send the same body again (safe: erpSurveyId makes it idempotent).
+// 1. Ask for the design. On a network error or 5xx, send the same body again (safe: one design per erpSurveyId).
 for ($try = 1; $try <= 4; $try++) {
-    $r = portal_call('POST', '/surveys', $body);
+    $r = portal_call('POST', '/design-requests', $body);
     if ($r['status'] !== 0 && $r['status'] < 500) break;
     sleep(2 ** $try);
 }
-echo "POST /surveys -> HTTP {$r['status']}\n" . json_encode($r['body'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n";
-if ($r['status'] !== 202) exit(1);   // 400: fix the fields listed in body.errors; 401: key, secret or clock
+echo "POST /design-requests -> HTTP {$r['status']}\n" . json_encode($r['body'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n";
+if ($r['status'] !== 202 && $r['status'] !== 200) exit(1);   // 400: fix body.errors; 401: key, secret or clock
 
-// Store $r['body']['portalSurveyId'] against the survey in PVERP.
+$designId = $r['body']['designId'];   // store this against the survey in PVERP
 
-// 2. Read the status and current owner.
-$s = portal_call('GET', '/surveys/' . rawurlencode($survey['erpSurveyId']) . '/status');
-echo "GET status -> HTTP {$s['status']}: {$s['body']['status']} (with {$s['body']['currentOwner']['role']})\n";
+// 2. Track it.
+$s = portal_call('GET', '/design-requests/' . rawurlencode($designId));
+echo "GET /design-requests/$designId -> HTTP {$s['status']}: {$s['body']['status']} (with {$s['body']['currentOwner']['role']})\n";

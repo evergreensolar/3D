@@ -120,7 +120,7 @@ export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise
   }
 }
 
-const acceptBody = (s: SurveyRequest) => ({ portalSurveyId: s.code, erpSurveyId: s.erpSurveyId, status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status, route: s.route, routeReason: s.routeReason, routeNote: s.routeNote });
+const acceptBody = (s: SurveyRequest) => ({ portalSurveyId: s.code, designId: s.code, erpSurveyId: s.erpSurveyId, status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status, route: s.route, routeReason: s.routeReason, routeNote: s.routeNote });
 
 const withLinks = {
   engineer: { select: { name: true, erpUserId: true } },
@@ -131,6 +131,7 @@ type SurveyWithLinks = Prisma.SurveyRequestGetPayload<{ include: typeof withLink
 /** API 2 body. */
 export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; status: SurveyStatus; by: string }[]) {
   return {
+    designId: s.code,
     erpSurveyId: s.erpSurveyId,
     portalSurveyId: s.code,
     status: s.status,
@@ -145,8 +146,9 @@ export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; stat
   };
 }
 
-export async function surveyForClient(clientId: string, erpSurveyId: string) {
-  return db.surveyRequest.findFirst({ where: { erpSurveyId, erpClientId: clientId }, include: withLinks });
+/** One survey or design request of this ERP, by its erpSurveyId or by the portal's design id (DR-… / SV-…). */
+export async function surveyForClient(clientId: string, id: string) {
+  return db.surveyRequest.findFirst({ where: { erpClientId: clientId, OR: [{ erpSurveyId: id }, { code: id.toUpperCase() }] }, include: withLinks });
 }
 export async function listForClient(clientId: string, where: Prisma.SurveyRequestWhereInput, take: number) {
   return db.surveyRequest.findMany({ where: { ...where, erpClientId: clientId }, include: withLinks, orderBy: { updatedAt: "asc" }, take });
@@ -186,7 +188,7 @@ export async function syncSurveys(projectId?: string) {
 
 // ------------------------------------------------------------------ webhooks (API 3)
 
-async function statusChanged(surveyId: string) {
+export async function statusChanged(surveyId: string) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { ...withLinks, erpClient: true } });
   if (!s?.erpClient?.webhookUrl || !s.erpClient.statusEvents || !s.erpClient.active) return;
   await db.erpDelivery.create({
@@ -261,7 +263,7 @@ async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
   const d = s?.deliverables as unknown as Deliverables | null;
   if (!s || !d) throw new Error("Final files are missing");
   return {
-    event: "design.final_ready", eventId, sentAt: iso(sentAt), erpSurveyId: s.erpSurveyId, portalSurveyId: s.code, designVersion: d.version,
+    event: "design.final_ready", eventId, sentAt: iso(sentAt), designId: s.code, erpSurveyId: s.erpSurveyId, portalSurveyId: s.code, designVersion: d.version,
     approval: { approvedAt: d.approvedAt, recordHash: d.recordHash }, summary: d.summary, files: await deliverableLinks(d),
   };
 }
@@ -325,7 +327,7 @@ export async function downloadSurveyFiles(surveyId: string) {
 /** Required slots with no stored (or downloading) file. */
 export async function missingSlots(surveyId: string) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { files: true } });
-  if (!s) return [];
+  if (!s?.payload) return []; // a design request: its files are in the ERP
   return expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot))
     .filter((e) => e.required && !s.files.some((f) => f.slot === e.slot && (f.status === "STORED" || f.status === "PENDING")))
     .map((e) => e.slot);
@@ -365,4 +367,12 @@ export async function storeSurveyFile(fileId: string, buf: Buffer, mimeType: str
 /** Runs the scheduler's ERP work now instead of waiting for its next minute. */
 export function kick() {
   setTimeout(() => { import("@/lib/scheduler").then((m) => m.runDueJobs()).catch(() => {}); }, 200);
+}
+
+/** POST /design-requests: a design asked for against one of the ERP's site surveys (details stay in the ERP). */
+export async function acceptDesign(client: ErpClient, r: import("./live").DesignRequest) {
+  const { acceptDesignRequest } = await import("./live");
+  const res = await acceptDesignRequest(client, r, aiAvailable, statusChanged);
+  if (res.status !== 409) kick();
+  return res;
 }

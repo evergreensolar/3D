@@ -47,12 +47,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const team = await teamIds(user);
       const designerId = b.designerId || (user.role === "DESIGNER" ? user.id : null);
       if (designerId && team && !team.includes(designerId)) return NextResponse.json({ error: "You can only assign designers in your team" }, { status: 403 });
-      const pl = s.payload as { customer?: { email?: string | null } };
+      let email = (s.payload as { customer?: { email?: string | null } } | null)?.customer?.email ?? null;
+      if (!email && s.liveDetails) {
+        // a design request's survey is in the ERP: read the customer's email from there (never stored with the survey)
+        const { live } = await (await import("@/lib/erp/live")).surveyDetails(s.id);
+        const e = live?.ok ? (live.raw as { customer?: { email?: unknown } } | null)?.customer?.email : null;
+        if (typeof e === "string" && e.includes("@")) email = e.trim().slice(0, 200);
+      }
       for (let attempt = 0; ; attempt++) {
         try {
           const p = await db.project.create({
             data: {
-              code: await nextProjectCode(), customerName: s.customerName, customerMobile: s.customerMobile, customerEmail: pl.customer?.email ?? null,
+              code: await nextProjectCode(), customerName: s.customerName, customerMobile: s.customerMobile, customerEmail: email,
               address: s.address, latitude: s.latitude, longitude: s.longitude, northOffsetDeg: 0,
               shareToken: newShareToken(), designerId: designerId ?? user.id, createdById: user.id,
             },

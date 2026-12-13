@@ -11,6 +11,8 @@ const patch = z.object({
   webhookUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
   statusEvents: z.boolean().optional(),
   usersUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
+  /** Where one site survey is read for a design request; {erpSurveyId} is replaced (or the id is added at the end). */
+  surveyUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
   active: z.boolean().optional(),
 });
 
@@ -22,9 +24,9 @@ async function admin() {
 export async function PATCH(req: Request, { params }: { params: Promise<{ cid: string }> }) {
   if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
   const p = patch.safeParse(await req.json().catch(() => ({})));
-  if (!p.success) return NextResponse.json({ error: "Check the webhook / sales-team URL" }, { status: 400 });
-  const { webhookUrl, usersUrl, ...rest } = p.data;
-  await db.erpClient.update({ where: { id: (await params).cid }, data: { ...rest, ...(webhookUrl !== undefined ? { webhookUrl: webhookUrl || null } : {}), ...(usersUrl !== undefined ? { usersUrl: usersUrl || null } : {}) } });
+  if (!p.success) return NextResponse.json({ error: "Check the webhook / sales-team / site-survey URL" }, { status: 400 });
+  const { webhookUrl, usersUrl, surveyUrl, ...rest } = p.data;
+  await db.erpClient.update({ where: { id: (await params).cid }, data: { ...rest, ...(webhookUrl !== undefined ? { webhookUrl: webhookUrl || null } : {}), ...(usersUrl !== undefined ? { usersUrl: usersUrl || null } : {}), ...(surveyUrl !== undefined ? { surveyUrl: surveyUrl || null } : {}) } });
   return NextResponse.json({ ok: true });
 }
 

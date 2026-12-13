@@ -129,3 +129,29 @@ test("optional extras: connection details, notes and the ERP's other form fields
   huge.additional = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`k${i}`, i]));
   assert.ok(!surveySchema.safeParse(huge).success);
 });
+
+test("design request: only list fields, survey address from a template, live files shown from the ERP's links", async () => {
+  const { designRequestSchema, surveyUrlFor, liveSlotViews } = await import("@/lib/erp/live");
+  const req = {
+    erpSurveyId: "81246CDC", erpProjectId: "PRJ-2026-0412",
+    customer: { name: "Customer Name", mobile: "9830012345", address: "12 Lake Road, Howrah 711101", lat: 22.5958, lng: 88.2636 },
+    system: { capacityKw: 3.3 }, roof: { type: "RCC", floors: 2 }, note: "Customer wants it this week",
+  };
+  const ok = designRequestSchema.safeParse(req);
+  assert.ok(ok.success, JSON.stringify(ok.error?.issues));
+  assert.equal(ok.data!.customer.mobile, "+919830012345");
+  const bad = designRequestSchema.safeParse({ ...req, system: { capacityKw: 0 }, roof: { type: "THATCH" } });
+  assert.deepEqual(zodErrors(bad.error!).map((e) => e.field).sort(), ["roof.type", "system.capacityKw"]);
+
+  assert.equal(surveyUrlFor("https://erp.example/api/surveys/{erpSurveyId}/full", "A B"), "https://erp.example/api/surveys/A%20B/full");
+  assert.equal(surveyUrlFor("https://erp.example/api/surveys/", "81246CDC"), "https://erp.example/api/surveys/81246CDC");
+
+  const parsed = surveySchema.parse(sample());
+  const views = liveSlotViews({ ok: true, raw: sample(), parsed, issues: [], fetchedAt: new Date(), files: parsed.files.map((f) => ({ slot: f.slot, type: f.type, url: f.slot === "COMPASS" ? null : f.url ?? null, mimeType: f.mimeType })) });
+  const compass = views.find((v) => v.slot === "COMPASS")!;
+  assert.equal(compass.state, "missing");
+  assert.equal(views.find((v) => v.slot === "ROOF_CORNER_1")!.url, "https://erp.example/f/ROOF_CORNER_1?sig=1"); // straight from the ERP
+  // JSON that is not in the agreed format still shows whatever files it lists
+  const loose = liveSlotViews({ ok: true, raw: {}, parsed: null, issues: [], fetchedAt: new Date(), files: [{ slot: "ROOF_PHOTO", type: "PHOTO", url: "https://erp.example/x.jpg", mimeType: "image/jpeg" }] });
+  assert.deepEqual(loose.map((v) => [v.slot, v.state]), [["ROOF_PHOTO", "stored"]]);
+});

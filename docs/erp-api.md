@@ -2,13 +2,15 @@
 
 This document is for the ERP vendor. It covers how the ERP sends a completed site survey to the design portal, how it follows the design, and how it receives the final files once the customer approves.
 
-**For the PVERP developer:** the site survey API on its own, with every field, working PHP and Node examples and a full sample body, is in [`pverp/SITE-SURVEY-API.md`](pverp/SITE-SURVEY-API.md).
+**For the PVERP developer:** PVERP asks for designs with **design requests**: it sends the survey id and gets a design id to track; the survey itself stays in PVERP and the portal reads it live from PVERP's site-survey endpoint. Everything for that (both directions, every field, working PHP and Node examples, samples) is in [`pverp/DESIGN-REQUEST-API.md`](pverp/DESIGN-REQUEST-API.md). The full-survey push below (API 1) still works for an ERP that wants the portal to keep a copy.
 
 **Base URL:** `https://<portal domain>/api/erp/v1`. The admin sees the exact URL under **Surveys → ERP connection**.
 
 | # | Direction | Purpose | Call |
 | --- | --- | --- | --- |
-| 1 | ERP → portal | Push a completed survey | `POST /surveys` |
+| 0 | ERP → portal | Ask for a design against a survey (details stay in the ERP); track and cancel it by design id | `POST /design-requests` · `GET /design-requests/{designId}` · `POST /design-requests/{designId}/cancel` |
+| 0 | portal → ERP | Read one site survey live (never stored) | `GET <your site-survey URL>/{erpSurveyId}` |
+| 1 | ERP → portal | Push a completed survey (the portal keeps a copy) | `POST /surveys` |
 | 2 | ERP → portal | Status and current owner | `GET /surveys/{erpSurveyId}/status` · `GET /surveys?updatedSince=…` |
 | 3 | portal → ERP | Final files after approval | `POST <your webhook URL>`, event `design.final_ready` |
 | — | ERP → portal | Fresh download links for the final files | `GET /surveys/{erpSurveyId}/deliverables` |

@@ -1,11 +1,13 @@
 // AI drafting of one survey: tries the enabled providers in priority order (1st, then 2nd, then 3rd) until
 // one returns a valid Survey JSON. Every attempt is logged in AiRun with its tokens and cost, which feeds
 // the cost page. If all fail (or the month's budget is used up) the survey goes to the designer queue.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
-import { expectedSlots, type SurveyPayload } from "@/lib/erp/schema";
+import { expectedSlots, MAX_FILE_BYTES, type SurveyPayload } from "@/lib/erp/schema";
+import { safeDownload } from "@/lib/erp/fetch";
+import { surveyDetails } from "@/lib/erp/live";
 import { setSurveyStatus } from "@/lib/erp/service";
 import { callProvider, errText, type AiImage } from "./providers";
 import { checkDraft, inputHash, PROMPT_VERSION, userPrompt, type SurveyJson } from "./survey-json";
@@ -18,9 +20,23 @@ const MAX_IMAGES = 24;
 
 export interface AiDraft { json: SurveyJson; checks: { ok: boolean; text: string }[]; provider: string; model: string; batchId: string; at: string; promptVersion: string }
 
-async function loadImages(surveyId: string): Promise<{ images: AiImage[]; hashes: { slot: string; sha: string }[] }> {
+/** A photo to send: stored on the portal (older full surveys) or read from the ERP's link (design requests). */
+interface ImageSource { slot: string; mimeType: string; sha: string | null; get(): Promise<Buffer> }
+
+async function storedSources(surveyId: string): Promise<ImageSource[]> {
   const files = await db.surveyFile.findMany({ where: { surveyId, status: "STORED", type: { in: ["PHOTO", "SKETCH"] } } });
-  const picked = files.filter((f) => f.storageKey && f.mimeType.startsWith("image/") && !["DB_METER", "ELECTRICITY_BILL"].includes(f.slot))
+  return files.filter((f) => f.storageKey && f.mimeType.startsWith("image/"))
+    .map((f) => ({ slot: f.slot, mimeType: f.mimeType, sha: f.storedSha256, get: () => storage().get(f.storageKey!) }));
+}
+
+/** A design request's photos, downloaded from the ERP into memory for this one draft: never stored. */
+function liveSources(files: { slot: string; type: string; url: string | null; mimeType: string | null }[]): ImageSource[] {
+  return files.filter((f) => f.url && (f.type === "PHOTO" || f.type === "SKETCH") && (f.mimeType ?? "image/").startsWith("image/"))
+    .map((f) => ({ slot: f.slot, mimeType: f.mimeType ?? "image/jpeg", sha: null, get: async () => (await safeDownload(f.url!, MAX_FILE_BYTES.PHOTO, 60_000)).buf }));
+}
+
+async function loadImages(sources: ImageSource[]): Promise<{ images: AiImage[]; hashes: { slot: string; sha: string }[] }> {
+  const picked = sources.filter((f) => !["DB_METER", "ELECTRICITY_BILL"].includes(f.slot))
     .sort((a, b) => rank(a.slot) - rank(b.slot) || a.slot.localeCompare(b.slot)).slice(0, MAX_IMAGES);
   type Sharp = (b: Buffer) => { rotate(): { resize(o: object): { jpeg(o: object): { toBuffer(): Promise<Buffer> } } } };
   let sharp: Sharp | null = null;
@@ -29,7 +45,8 @@ async function loadImages(surveyId: string): Promise<{ images: AiImage[]; hashes
   const hashes: { slot: string; sha: string }[] = [];
   for (const f of picked) {
     try {
-      let buf = await storage().get(f.storageKey!);
+      let buf = await f.get();
+      const sha = f.sha ?? createHash("sha256").update(buf).digest("hex");
       let mime = f.mimeType as AiImage["mimeType"];
       if (sharp) {
         // 1568 px is the largest size the models look at without scaling down themselves
@@ -37,7 +54,7 @@ async function loadImages(surveyId: string): Promise<{ images: AiImage[]; hashes
         mime = "image/jpeg";
       } else if (!["image/jpeg", "image/png", "image/webp"].includes(mime) || buf.length > 4.5 * 1024 * 1024) continue;
       images.push({ slot: f.slot, mimeType: mime, base64: buf.toString("base64") });
-      hashes.push({ slot: f.slot, sha: f.storedSha256 ?? "" });
+      hashes.push({ slot: f.slot, sha });
     } catch (e) {
       console.error("[ai] image", f.slot, e);
     }
@@ -65,8 +82,10 @@ export async function runAiDraft(surveyId: string, by = "system"): Promise<{ ok:
   };
   if (!providers.length) { await toHuman("No AI provider is set up — goes to the designer queue"); return { ok: false, error: "No AI provider has a key and model" }; }
 
-  const p = s.payload as unknown as SurveyPayload;
-  const { images, hashes } = await loadImages(s.id);
+  // a design request: the survey and its photos are read from the ERP for this draft only
+  const { payload: p, live } = await surveyDetails(s.id, true);
+  if (!p) { await toHuman(`Survey details could not be read${live && !live.ok ? ` (${live.error})` : ""} — goes to the designer queue`); return { ok: false, error: live && !live.ok ? live.error : "No survey details" }; }
+  const { images, hashes } = await loadImages(live?.ok ? liveSources(live.files) : await storedSources(s.id));
   if (!images.length) { await toHuman("No roof photos to draft from — goes to the designer queue"); return { ok: false, error: "No photos stored for this survey" }; }
   const prompt = userPrompt(p, images.map((i) => i.slot));
   const hash = inputHash(p, hashes);
@@ -104,7 +123,8 @@ export async function queueAiDrafts() {
   const queued = new Set(jobs.map((j) => (j.payload as { surveyId?: string }).surveyId));
   for (const s of waiting) {
     if (queued.has(s.id)) continue;
-    if (!(await filesReady(s.id, s.payload as unknown as SurveyPayload))) continue;
+    // design requests: the photos are in the ERP, read when the draft runs
+    if (s.payload && !(await filesReady(s.id, s.payload as unknown as SurveyPayload))) continue;
     await db.job.create({ data: { type: "ai_draft", payload: { surveyId: s.id }, maxAttempts: 2 } });
   }
 }

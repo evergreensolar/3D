@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Chip } from "@/components/ui/kit";
 
-interface Client { id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; usersSynced: string; usersNote: string }
+interface Client { id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string }
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
 interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
 
@@ -148,7 +148,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
         <form key={c.id} className="card space-y-3 p-5" onSubmit={async (e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
-          await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl") });
+          await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
         }}>
           <div className="flex flex-wrap items-center gap-2">
             <input name="name" defaultValue={c.name} className="input w-auto font-semibold" />
@@ -159,6 +159,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
             <label><span className="label">Webhook URL (API 3 — final files)</span><input name="webhookUrl" defaultValue={c.webhookUrl} placeholder="https://erp.example.com/hooks/evergreen" className="input" /></label>
             <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="statusEvents" defaultChecked={c.statusEvents} className="h-4 w-4 accent-brand-600" />Also send status changes</label>
           </div>
+          <label className="block"><span className="label">Site-survey URL (design requests: read live when a designer opens one, signed GET, never stored)</span><input name="surveyUrl" defaultValue={c.surveyUrl} placeholder="https://erp.example.com/api/evergreen/site-surveys/{erpSurveyId}" className="input" /></label>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
             <label><span className="label">Sales-team URL (read every night, signed GET)</span><input name="usersUrl" defaultValue={c.usersUrl} placeholder="https://erp.example.com/api/evergreen/sales-team" className="input" /></label>
             <div className="flex items-end pb-1">

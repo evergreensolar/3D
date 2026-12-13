@@ -12,7 +12,7 @@ export const metadata = { title: "Survey" };
 export default async function FieldSurvey({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireFieldUser();
   const s = await db.surveyRequest.findFirst({ where: { id: (await params).id, engineerId: user.id }, include: { files: true } });
-  if (!s) notFound();
+  if (!s?.payload) notFound(); // design requests have no engineer on the portal: their files are in the ERP
   const p = s.payload as unknown as SurveyPayload;
   const slots = await slotViews(p, s.files);
   const open = !["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);

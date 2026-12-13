@@ -10,7 +10,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ erpSurve
   const auth = await authenticateErp(req, Buffer.alloc(0));
   if ("res" in auth) return auth.res;
   const s = await surveyForClient(auth.client.id, decodeURIComponent((await params).erpSurveyId));
-  if (!s) return erpError(404, "Survey not found");
+  if (!s) return erpError(404, "No design request or survey with this id");
   const withHistory = new URL(req.url).searchParams.get("include") === "history";
   const history = withHistory ? await db.surveyEvent.findMany({ where: { surveyId: s.id }, orderBy: { createdAt: "asc" }, select: { createdAt: true, status: true, by: true } }) : undefined;
   return NextResponse.json(statusView(s, history));
