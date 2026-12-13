@@ -107,7 +107,9 @@ When creating a project, choose **Design in the portal**.
   - **Line (L):** click point to point. It snaps to endpoints (green), midpoints (cyan), edges (red square) and the
     axes: red = east–west, green = north–south. The live label shows the length and the compass direction. Type a
     length and press Enter for an exact line. → locks east–west, ← locks north–south. Lines split where they cross,
-    and a closed loop becomes a face.
+    and a closed loop becomes a face. A slanted line also lines up with other points: when its end is level with a
+    point (same north–south) or in line with one (same east–west), a dotted guide runs to that point (red = level,
+    green = in line) and the label says so.
   - **Rectangle (R):** two corners, or type `5,3` + Enter. It snaps to a **square** when the sides are nearly equal;
     typing one size (`5`) makes a 5 × 5 square.
   - **Circle (C):** click the centre, then type the radius (24 sides, like SketchUp).

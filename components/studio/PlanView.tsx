@@ -175,8 +175,17 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       for (const [a, b] of edges) { const o = onSegment(raw, a, b); if (o.dist < tol && (!e || o.dist < e.dist)) e = { q: o.q, dist: o.dist }; }
       if (from) {
         const s2 = inferPoint([from], raw, cam.scale, true, pts.map((x) => x.p));
-        setSnapInfo(s2);
-        if (s2.guides.length && !e) return { p: s2.p, kind: "axis", label: s2.guides[0].kind === "ew" ? "On red axis (east–west)" : s2.guides[0].kind === "ns" ? "On green axis (north–south)" : s2.guides[0].kind === "align" ? "From point" : "45°" };
+        if (s2.guides.length && !e) {
+          setSnapInfo(s2);
+          // why it snapped: the direction, and/or lined up with another point (a dotted guide runs to it)
+          const dir = s2.guides.find((g) => g.kind !== "align"), al = s2.guides.filter((g) => g.kind === "align");
+          const words = [
+            dir && (dir.kind === "ew" ? "On red axis (east–west)" : dir.kind === "ns" ? "On green axis (north–south)" : "45°"),
+            ...al.map((g) => (Math.abs(g.from[1] - g.to[1]) < 1e-6 ? "Level with point (same north–south)" : "In line with point (same east–west)")),
+          ].filter(Boolean);
+          return { p: s2.p, kind: "axis", label: words.join(" · ") };
+        }
+        setSnapInfo(null);
       }
       if (e) return { p: rp(e.q), kind: "edge", label: "On edge" };
     }
@@ -659,6 +668,16 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             return r ? <><circle cx={chain[0]} cy={chain[1]} r={r} fill="rgba(59,130,246,0.15)" stroke="#0f172a" strokeWidth={1.6} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
               <line x1={chain[0]} y1={chain[1]} x2={chain[0] + r} y2={chain[1]} stroke="#64748b" strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" pointerEvents="none" /></> : null;
           })()}
+          {/* inference guides while drawing: dotted line to the point it lines up with (red = east–west, green = north–south) */}
+          {(tool === "line" || tool === "rect" || tool === "circle" || ((tool === "move" || tool === "rotate") && xf)) && pick?.kind === "axis" && snapInfo?.guides.filter((g) => g.kind === "align").map((g, k) => {
+            const level = Math.abs(g.from[1] - g.to[1]) < 1e-6;
+            return (
+              <g key={`ag${k}`} pointerEvents="none">
+                <line x1={g.from[0]} y1={g.from[1]} x2={g.to[0]} y2={g.to[1]} stroke={level ? GUIDE.ew : GUIDE.ns} strokeWidth={1.6} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+                <circle cx={g.from[0]} cy={g.from[1]} r={5 / cam.scale} fill="none" stroke={level ? GUIDE.ew : GUIDE.ns} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+              </g>
+            );
+          })}
           {(tool === "line" || tool === "rect" || tool === "circle" || ((tool === "move" || tool === "rotate") && xf)) && pick && (
             pick.kind === "edge"
               ? <rect x={pick.p[0] - 4 / cam.scale} y={pick.p[1] - 4 / cam.scale} width={8 / cam.scale} height={8 / cam.scale} fill={PICK_COLOR.edge} stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />

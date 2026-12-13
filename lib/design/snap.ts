@@ -56,14 +56,20 @@ export function inferPoint(pts: Pt[], raw: Pt, pxPerM: number, on = true, others
   }
 
   // line up with another corner (same x or same z)
-  const cands = [...pts.slice(0, -1), ...others];
+  // (not the start point itself; the nearest one in line wins)
+  const cands = [...pts.slice(0, -1), ...others].filter((q) => Math.abs(q[0] - last[0]) > 1e-6 || Math.abs(q[1] - last[1]) > 1e-6);
+  const nearest = (i: 0 | 1, at: Pt) => {
+    let v: Pt | null = null;
+    for (const q of cands) if (Math.abs(q[i] - at[i]) < tol && (!v || Math.abs(q[i] - at[i]) < Math.abs(v[i] - at[i]) - 1e-9 || (Math.abs(q[i] - v[i]) < 1e-9 && Math.hypot(q[0] - at[0], q[1] - at[1]) < Math.hypot(v[0] - at[0], v[1] - at[1])))) v = q;
+    return v;
+  };
   const horizontal = best && best.a % 180 === 0, vertical = best && best.a % 180 === 90;
   if (!best || horizontal) {
-    const v = cands.find((q) => Math.abs(q[0] - p[0]) < tol);
+    const v = nearest(0, p);
     if (v) { p = [v[0], horizontal ? last[1] : p[1]]; out.guides.push({ from: v, to: p, kind: "align" }); }
   }
   if (!best || vertical) {
-    const v = cands.find((q) => Math.abs(q[1] - p[1]) < tol);
+    const v = nearest(1, p);
     if (v) { p = [vertical ? last[0] : p[0], v[1]]; out.guides.push({ from: v, to: p, kind: "align" }); }
   }
   if (best && !horizontal && !vertical) {
