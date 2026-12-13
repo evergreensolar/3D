@@ -7,7 +7,7 @@ import { blockCorners, blockIssues, libraryModules, obstacleCorners, paramPanels
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
-import { addLine, addLoop, depthInside, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineTo, offsetPolygon, onSegment, pushPull, rectLoop, rp, circleLoop, type Face } from "@/lib/design/sketch";
+import { addLine, addLoop, depthInside, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { maxImageryZoom } from "@/lib/design/imagery";
 
@@ -15,20 +15,23 @@ const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" 
 
 export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle:${ObstacleKind}` | `place:block:${string}`;
 /** SketchUp-style drawing tools (they take typed lengths, so single keys do not trigger shortcuts while active). */
-export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase";
-export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "outline"];
+export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase" | "move" | "rotate";
+export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "move", "rotate", "outline"];
+const isDraw = (t: Tool): t is DrawTool => t !== "outline" && DRAW_TOOLS.includes(t);
 /** Toolbar: tool, icon, name, shortcut. */
 export const SKETCH_TOOLBAR: { tool: Tool; icon: string; name: string; key: string }[] = [
   { tool: "select", icon: "➚", name: "Select", key: "Space" },
   { tool: "line", icon: "✎", name: "Line", key: "L" },
   { tool: "rect", icon: "▭", name: "Rectangle / square", key: "R" },
   { tool: "circle", icon: "◯", name: "Circle", key: "C" },
-  { tool: "offset", icon: "⧈", name: "Offset", key: "F" },
+  { tool: "move", icon: "✥", name: "Move", key: "M" },
+  { tool: "rotate", icon: "⟳", name: "Rotate", key: "Q" },
+  { tool: "offset", icon: "⧈", name: "Offset (in or out)", key: "F" },
   { tool: "pushpull", icon: "⇕", name: "Push/Pull", key: "P" },
   { tool: "erase", icon: "⌫", name: "Eraser", key: "E" },
   { tool: "measure", icon: "📏", name: "Tape measure", key: "T" },
 ];
-const TOOL_KEYS: Record<string, Tool> = { l: "line", r: "rect", c: "circle", f: "offset", p: "pushpull", e: "erase", t: "measure", " ": "select" };
+const TOOL_KEYS: Record<string, Tool> = { l: "line", r: "rect", c: "circle", m: "move", q: "rotate", f: "offset", p: "pushpull", e: "erase", t: "measure", " ": "select" };
 /** The character typed into a length, whatever the keyboard layout (a Bengali layout gives ১ for 1). */
 export function typedChar(e: KeyboardEvent): string | null {
   const c = e.code ?? "";
@@ -43,6 +46,8 @@ export function typedChar(e: KeyboardEvent): string | null {
 export const keyLetter = (e: KeyboardEvent) => (e.code?.startsWith("Key") ? e.code.slice(3).toLowerCase() : e.code === "Space" ? " " : e.key.toLowerCase());
 type Pick = { p: Pt; kind: "end" | "mid" | "edge" | "axis" | "free"; label?: string };
 type Op = { face: Face; sy: number; h0: number; fromOutline?: boolean } | null;
+/** Move / Rotate in progress: the corners that go, the base point (move) or pivot and reference (rotate). */
+type Xf = { corners: Pt[]; lines: string[]; base: Pt | null; ref: Pt | null } | null;
 export type Selection = { kind: "block" | "obstacle"; id: string } | null;
 
 const R = 6378137;
@@ -89,7 +94,44 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const faceUnder = (p: Pt): (Face & { fromOutline?: boolean }) | null => faceAt(fs, p) ?? (roofFace && pointInPolygon(p, roofFace.outline) ? { ...roofFace, fromOutline: true } : null);
   const setSketch = (fn: (s: NonNullable<Design["sketch"]>) => void) => update((q) => { q.sketch = q.sketch ?? emptySketch(); fn(q.sketch); return q; });
   const pendingOp = useRef<Op>(null); // "Push/Pull…" on a selected face starts the tool on that face
-  useEffect(() => { setChain(null); setOp(pendingOp.current); pendingOp.current = null; setLock(null); setPick(null); setSelFace(null); }, [tool]);
+  const [xf, setXf] = useState<Xf>(null); // move / rotate
+  useEffect(() => { setChain(null); setOp(pendingOp.current); pendingOp.current = null; setLock(null); setPick(null); setSelFace(null); setXf(null); }, [tool]);
+  /** What a click picks for Move / Rotate: a line (near p) or a drawn face (p inside it). */
+  const grabAt = (p: Pt): { line: SketchLine | null; face: Face | null } => {
+    const line = lineAt(sk.lines, p, 8 / cam.scale);
+    return { line, face: line ? null : faceAt(fs, p) };
+  };
+  const linesOn = (corners: Pt[]) => { const k = new Set(corners.map((q) => `${q[0]},${q[1]}`)); return sk.lines.filter((l) => k.has(`${l.a[0]},${l.a[1]}`) || k.has(`${l.b[0]},${l.b[1]}`)).map((l) => l.id); };
+  /** Move: where the base point goes — the snapped point, or the typed distance along the mouse direction. */
+  const moveTo = (): Pt | null => {
+    if (!xf?.base || !pick) return null;
+    const len = typed ? parseLen(typed, d.units) : null;
+    return len && len > 0 ? lineTo(xf.base, pick.p, len) : pick.p;
+  };
+  /** Rotate: the angle in degrees (+ = clockwise on the plan) — from the mouse (snaps every 15°), or typed. */
+  const rotAngle = (): number | null => {
+    if (!xf?.base || !xf.ref || !pick) return null;
+    const ang = (a: Pt, b: Pt) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+    let a = ((ang(xf.base, pick.p) - ang(xf.base, xf.ref)) * 180) / Math.PI;
+    a = ((a + 540) % 360) - 180;
+    const t = typed ? parseFloat(typed.replace(/^-/, "")) : NaN;
+    if (Number.isFinite(t)) return typed.startsWith("-") || a < 0 ? -t : t;
+    if (snap) { const q = Math.round(a / 15) * 15; if (Math.abs(a - q) < 2.5) a = q; }
+    return Math.round(a * 10) / 10;
+  };
+  const xfMap = (): ((p: Pt) => Pt) | null => {
+    if (!xf?.base) return null;
+    if (tool === "move") { const to = moveTo(); return to ? (p) => [p[0] + to[0] - xf.base![0], p[1] + to[1] - xf.base![1]] : null; }
+    const a = rotAngle();
+    return a == null ? null : (p) => rotateAbout(p, xf.base!, a);
+  };
+  const commitXf = () => {
+    const f = xfMap();
+    if (!xf || !f) return;
+    const corners = xf.corners;
+    update((q) => { q.sketch = moveCorners(q.sketch ?? emptySketch(), corners, f); return q; });
+    setXf(null); setTyped("");
+  };
 
   /** Snap like SketchUp: endpoints and midpoints first, then a point on an edge, then the axes. */
   const snapPoint = (raw: Pt, from: Pt | null): Pick => {
@@ -148,11 +190,13 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const t = typed ? parseLen(typed, d.units) : null;
     return t && t > 0 ? t : Math.hypot(pick.p[0] - chain[0], pick.p[1] - chain[1]);
   };
+  /** Offset distance: positive = inward, negative = outward (the side the mouse is on, like SketchUp; "-" typed = outward). */
   const offsetDist = (): number | null => {
     if (!op) return null;
-    const t = typed ? parseLen(typed, d.units) : null;
-    if (t) return t;
-    return hover ? Math.max(0.01, depthInside(hover, op.face.outline)) : null;
+    const side = hover ? depthInside(hover, op.face.outline) : 1;
+    const t = typed ? parseLen(typed.replace(/^-/, ""), d.units) : null;
+    if (t) return typed.startsWith("-") || side < 0 ? -t : t;
+    return hover ? (side < 0 ? Math.min(-0.01, side) : Math.max(0.01, side)) : null;
   };
   /** New height: where the mouse has pulled it, or the typed distance in the direction pulled (like SketchUp). */
   const pullHeight = (): number | null => {
@@ -191,17 +235,17 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input,textarea,select") || e.ctrlKey || e.metaKey) return;
       const o = d.building.outline;
-      if (tool === "line" || tool === "rect" || tool === "circle" || tool === "offset" || tool === "pushpull" || tool === "erase") {
+      if (isDraw(tool)) {
         const k = e.key;
         const kl = keyLetter(e);
-        if (!typed && TOOL_KEYS[kl] && !(kl === " " && (chain || op))) { e.preventDefault(); setTool(TOOL_KEYS[kl]); return; }
+        if (!typed && TOOL_KEYS[kl] && !(kl === " " && (chain || op || xf))) { e.preventDefault(); setTool(TOOL_KEYS[kl]); return; }
         if (k === "ArrowRight") { e.preventDefault(); setLock((x) => (x === "ew" ? null : "ew")); return; }
         if (k === "ArrowLeft") { e.preventDefault(); setLock((x) => (x === "ns" ? null : "ns")); return; }
         if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); setLock(null); return; }
         const ch = typedChar(e);
         if (ch && (/^[0-9.,;'"\-]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)))) { e.preventDefault(); setTyped((t) => (t + ch).slice(0, 20)); return; }
         if (k === "Backspace") { e.preventDefault(); setTyped((t) => t.slice(0, -1)); return; }
-        if (k === "Escape") { e.preventDefault(); if (chain || op || typed) { setChain(null); setOp(null); setTyped(""); setLock(null); } else setTool("select"); return; }
+        if (k === "Escape") { e.preventDefault(); if (chain || op || xf || typed) { setChain(null); setOp(null); setXf(null); setTyped(""); setLock(null); } else setTool("select"); return; }
         if (k === "Enter") {
           e.preventDefault();
           if (tool === "line" && chain) { const end = lineEnd(); if (end && typed) { setSketch((q) => { q.lines = addLine(q.lines, chain, end); }); setChain(end); setTyped(""); } else { setChain(null); setTyped(""); } }
@@ -209,6 +253,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           else if (tool === "circle" && chain) { const r = circleR(); if (r && r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, circleLoop(chain, r)); }); setChain(null); setTyped(""); }
           else if (tool === "offset" && op) commitOffset();
           else if (tool === "pushpull" && op) commitPull();
+          else if ((tool === "move" || tool === "rotate") && xf) commitXf();
         }
         return;
       }
@@ -337,6 +382,31 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       setTyped("");
       return;
     }
+    if (tool === "move" || tool === "rotate") {
+      if (e.button === 2) return;
+      if (!xf) {
+        const g = grabAt(p);
+        if (g.line) {
+          const { a, b } = g.line;
+          const nearA = Math.hypot(p[0] - a[0], p[1] - a[1]) < Math.hypot(p[0] - b[0], p[1] - b[1]);
+          if (tool === "rotate") {
+            // grab a line by one end: it turns about the other end
+            const [end, pivot] = nearA ? [a, b] : [b, a];
+            setXf({ corners: [end], lines: [g.line.id], base: pivot, ref: end });
+          } else setXf({ corners: [a, b], lines: [g.line.id], base: snapPoint(p, null).p, ref: null });
+        } else if (g.face) {
+          const corners = [...g.face.outline, ...g.face.holes.flat()];
+          setXf({ corners, lines: linesOn(corners), base: tool === "move" ? snapPoint(p, null).p : null, ref: null });
+        }
+        setTyped("");
+        return;
+      }
+      const k = snapPoint(p, xf.base);
+      if (!xf.base) { setXf({ ...xf, base: k.p }); return; } // rotate: the pivot
+      if (tool === "rotate" && !xf.ref) { if (Math.hypot(k.p[0] - xf.base[0], k.p[1] - xf.base[1]) > 0.01) setXf({ ...xf, ref: k.p }); return; }
+      commitXf();
+      return;
+    }
     if (tool === "offset" || tool === "pushpull") {
       if (op) { if (tool === "offset") commitOffset(); else commitPull(); return; }
       const f = faceUnder(p);
@@ -396,6 +466,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (tool === "outline") { const s = inferPoint(d.building.outline, p, cam.scale, snap, others()); setSnapInfo(s); setHover(s.p); }
     else if (tool === "measure") setHover(p);
     else if (tool === "line" || tool === "rect" || tool === "circle") { setSnapInfo(null); const k = snapPoint(p, chain); setPick(k); setHover(k.p); }
+    else if ((tool === "move" || tool === "rotate") && xf) { setSnapInfo(null); const k = snapPoint(p, xf.base); setPick(k); setHover(k.p); }
     else { setHover(p); setClientY(e.clientY); }
     const g = drag.current;
     if (!g) return;
@@ -506,6 +577,28 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             const dist = offsetDist(), inner = dist ? offsetPolygon(op.face.outline, dist) : null;
             return inner ? <polygon points={poly(inner)} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null;
           })()}
+          {(tool === "move" || tool === "rotate") && (() => {
+            // what is picked (orange), and where it goes (dashed blue)
+            const ids = new Set(xf ? xf.lines : (() => { if (!hover) return []; const g = grabAt(hover); return g.line ? [g.line.id] : g.face ? linesOn([...g.face.outline, ...g.face.holes.flat()]) : []; })());
+            const f = xfMap(), set = new Set((xf?.corners ?? []).map((q) => `${q[0]},${q[1]}`));
+            const m = (q: Pt): Pt => (f && set.has(`${q[0]},${q[1]}`) ? f(q) : q);
+            const R0 = 34 / cam.scale;
+            return (
+              <>
+                {sk.lines.filter((l) => ids.has(l.id)).map((l) => <line key={`h${l.id}`} x1={l.a[0]} y1={l.a[1]} x2={l.b[0]} y2={l.b[1]} stroke="#f97316" strokeWidth={3.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />)}
+                {f && sk.lines.filter((l) => set.has(`${l.a[0]},${l.a[1]}`) || set.has(`${l.b[0]},${l.b[1]}`)).map((l) => { const a = m(l.a), b = m(l.b); return <line key={`p${l.id}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#2563eb" strokeWidth={2.2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" />; })}
+                {tool === "rotate" && xf?.base && (
+                  <>
+                    <circle cx={xf.base[0]} cy={xf.base[1]} r={R0} fill="rgba(37,99,235,0.08)" stroke="#2563eb" strokeWidth={1.2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                    {Array.from({ length: 24 }, (_, i) => { const a = (i * Math.PI) / 12, r1 = i % 6 === 0 ? R0 * 0.7 : R0 * 0.85; return <line key={`t${i}`} x1={xf.base![0] + Math.cos(a) * r1} y1={xf.base![1] + Math.sin(a) * r1} x2={xf.base![0] + Math.cos(a) * R0} y2={xf.base![1] + Math.sin(a) * R0} stroke="#2563eb" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />; })}
+                    {(xf.ref ?? pick?.p) && <line x1={xf.base[0]} y1={xf.base[1]} x2={(xf.ref ?? pick!.p)[0]} y2={(xf.ref ?? pick!.p)[1]} stroke="#64748b" strokeWidth={1.2} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />}
+                    {xf.ref && f && <line x1={xf.base[0]} y1={xf.base[1]} x2={f(xf.ref)[0]} y2={f(xf.ref)[1]} stroke="#2563eb" strokeWidth={1.6} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
+                  </>
+                )}
+                {tool === "move" && xf?.base && f && (() => { const to = f(xf.base); return <line x1={xf.base[0]} y1={xf.base[1]} x2={to[0]} y2={to[1]} stroke="#2563eb" strokeWidth={1.4} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />; })()}
+              </>
+            );
+          })()}
           {tool === "line" && chain && (() => {
             const end = lineEnd();
             if (!end) return null;
@@ -522,7 +615,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             return r ? <><circle cx={chain[0]} cy={chain[1]} r={r} fill="rgba(59,130,246,0.15)" stroke="#0f172a" strokeWidth={1.6} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
               <line x1={chain[0]} y1={chain[1]} x2={chain[0] + r} y2={chain[1]} stroke="#64748b" strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" pointerEvents="none" /></> : null;
           })()}
-          {(tool === "line" || tool === "rect" || tool === "circle") && pick && (
+          {(tool === "line" || tool === "rect" || tool === "circle" || ((tool === "move" || tool === "rotate") && xf)) && pick && (
             pick.kind === "edge"
               ? <rect x={pick.p[0] - 4 / cam.scale} y={pick.p[1] - 4 / cam.scale} width={8 / cam.scale} height={8 / cam.scale} fill={PICK_COLOR.edge} stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
               : <circle cx={pick.p[0]} cy={pick.p[1]} r={(pick.kind === "free" ? 3 : 5.5) / cam.scale} fill={PICK_COLOR[pick.kind]} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
@@ -607,20 +700,22 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           return end ? label([(chain[0] + end[0]) / 2, (chain[1] + end[1]) / 2], `${isSquare(chain, end) ? "Square " : ""}${fmtLen(Math.abs(end[0] - chain[0]), d.units)} × ${fmtLen(Math.abs(end[1] - chain[1]), d.units)}`, "rr", isSquare(chain, end) ? "#047857" : "#1e3a8a") : null;
         })()}
         {tool === "circle" && chain && (() => { const r = circleR(); return r ? label([chain[0] + r / 2, chain[1]], `Radius ${fmtLen(r, d.units)} · Ø ${fmtLen(2 * r, d.units)}`, "cr", "#1e3a8a") : null; })()}
-        {(tool === "line" || tool === "rect" || tool === "circle") && pick?.label && (() => {
+        {(tool === "line" || tool === "rect" || tool === "circle" || ((tool === "move" || tool === "rotate") && xf)) && pick?.label && (() => {
           const [x, y] = toS(pick.p);
           return <text x={x + 12} y={y - 12} fontSize={11} fontWeight={700} fill={PICK_COLOR[pick.kind]} stroke="#fff" strokeWidth={3.5} paintOrder="stroke" style={{ pointerEvents: "none" }}>{pick.label}</text>;
         })()}
         {tool === "pushpull" && op && hover && label(hover, `${(pullHeight() ?? 0) >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(pullHeight() ?? 0), d.units)}`, "pp", "#1e3a8a")}
-        {tool === "offset" && op && hover && label(hover, `Offset ${fmtLen(offsetDist() ?? 0, d.units)}`, "of", "#1e3a8a")}
+        {tool === "offset" && op && hover && (() => { const v = offsetDist() ?? 0; return label(hover, `Offset ${fmtLen(Math.abs(v), d.units)} ${v < 0 ? "outside" : "inside"}`, "of", "#1e3a8a"); })()}
+        {tool === "rotate" && xf?.base && xf.ref && pick && (() => { const a = rotAngle() ?? 0; return label(pick.p, `${Math.abs(a)}° ${a >= 0 ? "⟳ clockwise" : "⟲ anticlockwise"}`, "ra", "#1e3a8a"); })()}
+        {tool === "move" && xf?.base && pick && (() => { const to = moveTo(); return to ? label(to, `Move ${fmtLen(Math.hypot(to[0] - xf.base![0], to[1] - xf.base![1]), d.units)}`, "mv", "#1e3a8a") : null; })()}
       </svg>
-      {(tool === "line" || tool === "rect" || tool === "circle" || tool === "offset" || tool === "pushpull") && (
+      {(tool === "line" || tool === "rect" || tool === "circle" || tool === "offset" || tool === "pushpull" || tool === "move" || tool === "rotate") && (
         <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 w-max max-w-[92%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
-          <span className="text-white/60">{tool === "rect" ? "Dimensions:" : tool === "circle" ? "Radius:" : tool === "offset" ? "Distance:" : tool === "pushpull" ? "Height:" : "Length:"}</span>{" "}
+          <span className="text-white/60">{tool === "rect" ? "Dimensions:" : tool === "circle" ? "Radius:" : tool === "offset" || tool === "move" ? "Distance:" : tool === "pushpull" ? "Height:" : tool === "rotate" ? "Angle:" : "Length:"}</span>{" "}
           <b className="font-mono">{typed || (tool === "rect" ? "type 5,3 (or 5 for a square)" : "type a number")}</b>{" "}
-          <span className="text-white/60">({d.units === "ft" ? "feet" : d.units === "mm" ? "mm" : "metres"}) ↵</span>
+          <span className="text-white/60">({tool === "rotate" ? "degrees" : d.units === "ft" ? "feet" : d.units === "mm" ? "mm" : "metres"}) ↵</span>
           {lock && <span className="ml-2 rounded bg-white/15 px-1.5">{lock === "ew" ? "Locked east–west (→)" : "Locked north–south (←)"}</span>}
-          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Move in/out or type · click to finish" : "Click a face (or the roof) first") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
+          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face" : !xf.base ? "Click the point to turn about" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15°") : tool === "move" ? (!xf ? "Click a line or inside a face to pick it up" : "Move and click, or type a distance + Enter · → / ← lock an axis") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
         </div>
       )}
       {tool === "select" && selFace && (

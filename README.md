@@ -111,11 +111,19 @@ When creating a project, choose **Design in the portal**.
   - **Rectangle (R):** two corners, or type `5,3` + Enter. It snaps to a **square** when the sides are nearly equal;
     typing one size (`5`) makes a 5 × 5 square.
   - **Circle (C):** click the centre, then type the radius (24 sides, like SketchUp).
-  - **Offset (F):** click a face (or the roof) and type a distance, e.g. `230mm`.
+  - **Move (M):** click a line or inside a face, then click where it goes, or type a distance + Enter (→ / ← lock
+    an axis). Lines joined to it stretch to follow, and a pulled block moves with its face.
+  - **Rotate (Q):** grab a line near the end that should turn. It turns about its other end. Move round, or type
+    the degrees (`45`, `20`, `6`) + Enter; the protractor snaps every 15°. For a face: click inside it, click the
+    point to turn about, click where the angle starts, then turn.
+  - **Offset (F):** click a face (or the roof). Mouse inside = inward offset, outside = outward. Type a distance,
+    e.g. `230mm`.
   - **Push/Pull (P):** in the **3D view**, press on a block, the roof or a blue drawn face and drag up or down. Or
     click it, move, then type how far (`5` or `5m`) + Enter. The distance goes the way you were pulling (down =
     lower). Esc puts it back.
     - The same works in the plan by moving the mouse up or down. Pulling the roof changes the building's height.
+    - In **2D + 3D** the 3D Push/Pull stays on while you draw in the plan with any tool, so you can draw in 2D and
+      raise or lower in 3D without switching. Drag elsewhere (or Alt + drag) to orbit; the ⇕ button turns it off.
     - A block pushed all the way down is removed.
     Example parapet: Offset the roof by 230mm, then Push/Pull the ring up 1m. A mumty: Rectangle + Push/Pull.
   - **Eraser (E), Tape measure (T), Space = select.**

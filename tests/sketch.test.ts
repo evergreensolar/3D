@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addLine, addLoop, faces, faceAt, offsetPolygon, pushPull, rectLoop, hitsSolid, signedArea, type SketchLine } from "@/lib/design/sketch";
+import { addLine, addLoop, faces, faceAt, faceKey, lineAt, moveCorners, offsetPolygon, pushPull, rectLoop, rotateAbout, hitsSolid, signedArea, type Sketch, type SketchLine } from "@/lib/design/sketch";
 import { parseLen, fmtLen } from "@/lib/design/units";
 
 test("units: typed unit wins, bare numbers follow the design's units", () => {
@@ -58,4 +58,29 @@ test("offset inward makes a ring: parapet face with the roof as a hole", () => {
   assert.equal(pushPull(solids, ring, 1.2, true)[0].h, 1.2);
   assert.equal(pushPull(solids, ring, 0, true).length, 0);
   assert.equal(offsetPolygon(outer, 5), null, "too large an offset");
+});
+
+test("offset outward, rotate a line about its end, rotate and move a face with its block", () => {
+  const sq = rectLoop([0, 0], [4, 4]);
+  const out = offsetPolygon(sq, -0.5)!;
+  assert.ok(Math.abs(Math.abs(signedArea(out)) - 25) < 1e-6, "5 × 5 outside the 4 × 4 square");
+  // one line, its east end grabbed and turned 45° about the west end
+  let s: Sketch = { lines: addLine([], [0, 0], [10, 0]), solids: [] };
+  s = moveCorners(s, [[10, 0]], (p) => rotateAbout(p, [0, 0], 45));
+  assert.equal(s.lines.length, 1);
+  const end = s.lines[0].a[0] === 0 && s.lines[0].a[1] === 0 ? s.lines[0].b : s.lines[0].a;
+  assert.ok(Math.abs(end[0] - 7.071) < 0.002 && Math.abs(end[1] - 7.071) < 0.002, `${end}`);
+  assert.ok(lineAt(s.lines, [3.5, 3.5], 0.1));
+  // a pulled square turned 90° about its corner, then moved 2 m east: the block goes with it
+  let k: Sketch = { lines: addLoop([], sq), solids: [] };
+  const f = faces(k.lines)[0];
+  k.solids = pushPull(k.solids, f, 1.5, true);
+  k = moveCorners(k, sq, (p) => rotateAbout(p, [0, 0], 90));
+  const f2 = faces(k.lines)[0];
+  assert.equal(faceKey(k.solids[0].outline), f2.key, "the block follows the face");
+  assert.ok(f2.outline.every((p) => p[0] <= 1e-3 && p[1] >= -1e-3), "now west of the pivot");
+  const corners = f2.outline;
+  k = moveCorners(k, corners, (p) => [p[0] + 2, p[1]]);
+  assert.equal(faceKey(k.solids[0].outline), faces(k.lines)[0].key);
+  assert.equal(k.solids[0].h, 1.5);
 });

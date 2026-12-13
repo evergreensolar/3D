@@ -245,3 +245,29 @@ export const emptySketch = (): Sketch => ({ lines: [], solids: [] });
 export function circleLoop(c: Pt, r: number, sides = 24): Pt[] {
   return Array.from({ length: sides }, (_, i) => rp([c[0] + r * Math.cos((2 * Math.PI * i) / sides), c[1] + r * Math.sin((2 * Math.PI * i) / sides)]));
 }
+
+/**
+ * Moves the given corners to new places, with every line and block corner on them (SketchUp's Move / Rotate:
+ * lines joined to a moved corner stretch to follow it). Lines are re-joined, so new crossings split as usual.
+ */
+export function moveCorners(s: Sketch, corners: Pt[], to: (p: Pt) => Pt): Sketch {
+  const set = new Set(corners.map(key));
+  const m = (p: Pt): Pt => (set.has(key(p)) ? rp(to(p)) : p);
+  let lines: SketchLine[] = [];
+  for (const l of s.lines) lines = addLine(lines, m(l.a), m(l.b));
+  const solids = s.solids.map((x) => ({ ...x, outline: x.outline.map(m), holes: x.holes.map((h) => h.map(m)) }));
+  return { lines, solids };
+}
+
+/** Turns p about c by `deg` degrees (positive = clockwise as seen on the plan, north up). */
+export function rotateAbout(p: Pt, c: Pt, deg: number): Pt {
+  const a = (deg * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a), x = p[0] - c[0], z = p[1] - c[1];
+  return [c[0] + x * cs - z * sn, c[1] + x * sn + z * cs];
+}
+
+/** The line nearest p within tol, if any. */
+export function lineAt(lines: SketchLine[], p: Pt, tol: number): SketchLine | null {
+  let best: { l: SketchLine; d: number } | null = null;
+  for (const l of lines) { const d = onSegment(p, l.a, l.b).dist; if (d < tol && (!best || d < best.d)) best = { l, d }; }
+  return best?.l ?? null;
+}

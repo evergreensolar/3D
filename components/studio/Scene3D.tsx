@@ -41,7 +41,7 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, root, units, h, onInfo }: { active: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void }) {
+function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number } }) {
   const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null };
   const hr = useRef(h); hr.current = h;
   useEffect(() => {
@@ -66,12 +66,13 @@ function PullTool({ active, root, units, h, onInfo }: { active: boolean; root: (
     const finish = (commit: boolean) => {
       if (!op) return;
       op = null; typed = "";
+      grabbedAt.current = Date.now();
       if (controls) controls.enabled = true;
       hr.current.end(commit);
       onInfo(null);
     };
     const down = (ev: PointerEvent) => {
-      if (ev.button !== 0) return;
+      if (ev.button !== 0 || (ev.altKey && !op)) return; // Alt + drag orbits even over the building
       if (op) { ev.stopImmediatePropagation(); finish(true); return; } // click – move – click
       const hit = hitOf(ev);
       if (!hit) return; // not on anything that can be pulled: orbit as usual
@@ -88,7 +89,7 @@ function PullTool({ active, root, units, h, onInfo }: { active: boolean; root: (
       show();
     };
     const move = (ev: PointerEvent) => {
-      if (!op) { el.style.cursor = hitOf(ev) ? "ns-resize" : ""; return; }
+      if (!op) { if (ev.target === el && !ev.buttons) el.style.cursor = !ev.altKey && hitOf(ev) ? "ns-resize" : ""; return; }
       if (Math.hypot(ev.clientX - op.sx, ev.clientY - op.sy) > 4) op.moved = true;
       const p = new THREE.Vector3();
       if (cast(ev).ray.intersectPlane(op.plane, p)) {
@@ -133,7 +134,7 @@ function PullTool({ active, root, units, h, onInfo }: { active: boolean; root: (
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", key, { capture: true });
     };
-  }, [active, camera, gl, controls, units, root, onInfo]);
+  }, [active, camera, gl, controls, units, root, onInfo, grabbedAt]);
   return null;
 }
 
@@ -171,6 +172,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   pull?: PullHandlers;
 }) {
   const [pullInfo, setPullInfo] = useState<string | null>(null);
+  const grabbedAt = useRef(0); // when a pull last ended: that press was not a click on the uploaded model
   const sceneRef = useRef<THREE.Object3D | null>(null);
   const rootOf = useMemo(() => () => sceneRef.current, []);
   const [part, setPart] = useState<THREE.Object3D | null>(null);
@@ -277,14 +279,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           <primitive object={scene} />
           {base && (
             <primitive object={base} onClick={(e: { stopPropagation: () => void; object: THREE.Object3D; delta: number }) => {
-              if (!onHide || pulling || e.delta > 4) return; // a drag to orbit is not a click
+              if (!onHide || Date.now() - grabbedAt.current < 500 || e.delta > 4) return; // a drag to orbit (or a pull) is not a click
               e.stopPropagation();
               setPart(e.object);
             }} />
           )}
           {helper && <primitive object={helper} />}
         </Suspense>
-        {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} />}
+        {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} />}
         <OrbitControls makeDefault target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -302,8 +304,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       )}
       {pulling && (
         <div className="pointer-events-none absolute inset-x-2 top-14 z-10 flex justify-center">
-          <div className="max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
-            {pullInfo ?? "Push/Pull: press on a block, the roof or a blue drawn face and drag up or down. Or click it, move, and type how far (e.g. 5 or 5m) + Enter. Drag anywhere else to orbit."}
+          <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
+            {pullInfo ?? "⇕ Drag the building, a block or a blue face up / down (or type 5m + Enter while pulling) · drag elsewhere or Alt+drag to orbit"}
           </div>
         </div>
       )}
