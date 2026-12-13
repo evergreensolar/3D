@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { ShapeUtils } from "three";
 import type { Design, LibraryBlock, Obstacle, ParamBlock, TemplateMeta } from "./types";
 import { roofHeight } from "./types";
-import { frame, libraryCopies, paramGeometry, paramPanels, roofTopAt } from "./layout";
+import { frame, libraryCopies, paramGeometry, paramPanels, roofTopAt, solidBottom } from "./layout";
 import { nodeAtPath } from "@/lib/scene/panels";
 
 const D2R = Math.PI / 180;
@@ -96,8 +96,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     for (const h of s.holes) shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
     const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.abs(s.h), bevelEnabled: false }), solidMat);
     mesh.rotation.x = -Math.PI / 2;
-    const cx = s.outline.reduce((t, q) => t + q[0], 0) / s.outline.length, cz = s.outline.reduce((t, q) => t + q[1], 0) / s.outline.length;
-    const base = s.onRoof ? roofTopAt(d, [cx, cz]) : 0;
+    const base = solidBottom(d, s); // on the roof, the ground, or stacked on another block
     mesh.position.y = s.h >= 0 ? base : base + s.h;
     mesh.name = (s.name || "Block").replace(/\s+/g, "_");
     mesh.userData.solidId = s.id;

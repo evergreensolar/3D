@@ -2,7 +2,7 @@
 // direction, keeping the edge setback and staying clear of rooftop obstructions.
 import type { ArraySpec, Block, Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } from "./types";
 import { roofHeight, uid } from "./types";
-import { hitsSolid } from "./sketch";
+import { hitsSolid, inFace, interiorPoint, solidOf, type Solid } from "./sketch";
 
 const D2R = Math.PI / 180;
 
@@ -197,6 +197,41 @@ export function blockIssues(d: Design, b: Block, metas: Record<string, TemplateM
 }
 
 /** Roof surface height at a point (flat or single-slope roof). */
+/** Where a drawn block's bottom stands, m above the ground: stacked on another block, on the roof, or on the ground. */
+export function solidBottom(d: Design, s: Solid): number {
+  if (s.base != null) return s.base;
+  if (!s.onRoof) return 0;
+  return roofTopAt(d, interiorPoint(s));
+}
+
+/**
+ * What a face drawn in the plan stands on, as SketchUp does: the top of the highest block under it (draw on a
+ * block, pull, draw again on top …), else the roof when it is inside the roof outline, else the ground.
+ */
+export function faceStand(d: Design, f: { outline: Pt[]; holes: Pt[][] }): { onRoof: boolean; base?: number; y: number } {
+  const p = interiorPoint(f);
+  const ol = d.building.outline;
+  const onRoof = ol.length >= 3 && pointInPolygon(p, ol);
+  const floor = onRoof ? roofTopAt(d, p) : 0;
+  const own = solidOf(d.sketch?.solids ?? [], f);
+  if (own) { const y = solidBottom(d, own); return { onRoof: own.onRoof, base: own.base, y }; }
+  const top = blockTopAt(d, p);
+  return top > floor + 1e-3 ? { onRoof, base: top, y: top } : { onRoof, y: floor };
+}
+
+/** The top of the highest drawn block over this point (−∞ when none). */
+export function blockTopAt(d: Design, p: Pt): number {
+  let top = -Infinity;
+  for (const s of d.sketch?.solids ?? []) if (s.h > 0.005 && inFace(p, s)) top = Math.max(top, solidBottom(d, s) + s.h);
+  return top;
+}
+
+/** Height of the surface at a point seen from above: a drawn block, the roof, or the ground. */
+export function surfaceAt(d: Design, p: Pt): number {
+  const ol = d.building.outline;
+  return Math.max(blockTopAt(d, p), ol.length >= 3 && pointInPolygon(p, ol) ? roofTopAt(d, p) : 0);
+}
+
 export function roofTopAt(d: Design, p: Pt): number {
   const top = roofHeight(d);
   const roof = d.building.roof;

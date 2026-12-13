@@ -84,3 +84,29 @@ test("offset outward, rotate a line about its end, rotate and move a face with i
   assert.equal(faceKey(k.solids[0].outline), faces(k.lines)[0].key);
   assert.equal(k.solids[0].h, 1.5);
 });
+
+test("draw on the ground, pull, draw on top, pull again: blocks stack", async () => {
+  const { newDesign } = await import("@/lib/design/types");
+  const { faceStand, solidBottom } = await import("@/lib/design/layout");
+  const d = newDesign(22.57, 88.36, 550);
+  d.building.outline = []; // nothing drawn as the roof: faces stand on the ground
+  d.sketch = { lines: addLoop([], rectLoop([0, 0], [10, 6])), solids: [] };
+  const f0 = faces(d.sketch.lines)[0];
+  assert.deepEqual(faceStand(d, f0), { onRoof: false, y: 0 });
+  d.sketch.solids = pushPull(d.sketch.solids, f0, 3, false);
+  assert.equal(solidBottom(d, d.sketch.solids[0]), 0, "on the ground, not on a first floor");
+  // a smaller rectangle on top of it
+  d.sketch.lines = addLoop(d.sketch.lines, rectLoop([2, 2], [5, 4]));
+  const top = faces(d.sketch.lines).find((f) => !f.holes.length && f.area < 10)!;
+  const st = faceStand(d, top);
+  assert.equal(st.y, 3); assert.equal(st.base, 3);
+  d.sketch.solids = pushPull(d.sketch.solids, top, 2.5, st.onRoof, "Room", st.base);
+  const room = d.sketch.solids.find((s) => s.name === "Room")!;
+  assert.equal(solidBottom(d, room), 3);
+  // and once more on top of that
+  d.sketch.lines = addLoop(d.sketch.lines, rectLoop([3, 2.5], [4, 3.5]));
+  const tank = faces(d.sketch.lines).find((f) => !f.holes.length && f.area < 1.5)!;
+  assert.equal(faceStand(d, tank).y, 5.5);
+  // re-pulling a block keeps where it stands
+  assert.equal(faceStand(d, top).y, 3);
+});

@@ -5,7 +5,11 @@ import type { Pt } from "./types";
 
 export interface SketchLine { id: string; a: Pt; b: Pt }
 /** A face pulled up into a block: its footprint (with holes) from `base` (m above the roof, or ground) up by `h`. */
-export interface Solid { id: string; name: string; outline: Pt[]; holes: Pt[][]; h: number; onRoof: boolean }
+export interface Solid {
+  id: string; name: string; outline: Pt[]; holes: Pt[][]; h: number; onRoof: boolean;
+  /** Where its bottom stands, m above the ground, when it was drawn on top of another block (stacked). */
+  base?: number;
+}
 export interface Sketch { lines: SketchLine[]; solids: Solid[] }
 export interface Face { key: string; outline: Pt[]; holes: Pt[][]; area: number }
 
@@ -201,11 +205,17 @@ export function addLoop(lines: SketchLine[], loop: Pt[]): SketchLine[] {
 /** Rectangle from one corner to the opposite one, sides along east–west and north–south. */
 export const rectLoop = (a: Pt, b: Pt): Pt[] => [rp(a), rp([b[0], a[1]]), rp(b), rp([a[0], b[1]])];
 
-/** Push/pull: the solid on this face (same footprint), changed or new; height 0 removes it. */
-export function pushPull(solids: Solid[], f: Face, h: number, onRoof: boolean, name = "Wall / block"): Solid[] {
+/** The block pulled from this face (same footprint and number of holes), if any. */
+export const solidOf = (solids: Solid[], f: { outline: Pt[]; holes: Pt[][] }) => {
+  const k = faceKey(f.outline);
+  return solids.find((s) => faceKey(s.outline) === k && s.holes.length === f.holes.length) ?? null;
+};
+
+/** Push/pull: the solid on this face (same footprint), changed or new; height 0 removes it. A new one stands at `base` when given (on top of another block). */
+export function pushPull(solids: Solid[], f: Face, h: number, onRoof: boolean, name = "Wall / block", base?: number): Solid[] {
   const i = solids.findIndex((s) => faceKey(s.outline) === f.key && s.holes.length === f.holes.length);
   if (Math.abs(h) < 0.005) return i >= 0 ? solids.filter((_, k) => k !== i) : solids;
-  const s: Solid = i >= 0 ? { ...solids[i], h: r3(h) } : { id: newId(), name, outline: f.outline.map(rp), holes: f.holes.map((x) => x.map(rp)), h: r3(h), onRoof };
+  const s: Solid = i >= 0 ? { ...solids[i], h: r3(h) } : { id: newId(), name, outline: f.outline.map(rp), holes: f.holes.map((x) => x.map(rp)), h: r3(h), onRoof, ...(base != null ? { base: r3(base) } : {}) };
   return i >= 0 ? solids.map((x, k) => (k === i ? s : x)) : [...solids, s];
 }
 
@@ -270,4 +280,16 @@ export function lineAt(lines: SketchLine[], p: Pt, tol: number): SketchLine | nu
   let best: { l: SketchLine; d: number } | null = null;
   for (const l of lines) { const d = onSegment(p, l.a, l.b).dist; if (d < tol && (!best || d < best.d)) best = { l, d }; }
   return best?.l ?? null;
+}
+
+/** A point surely inside the face (not in a hole): its centre when that is inside, else just in from an edge. */
+export function interiorPoint(f: { outline: Pt[]; holes: Pt[][] }): Pt {
+  const o = f.outline, c: Pt = [o.reduce((t, q) => t + q[0], 0) / o.length, o.reduce((t, q) => t + q[1], 0) / o.length];
+  if (inFace(c, f)) return c;
+  for (const step of [0.02, 0.005, 0.001]) for (let i = 0; i < o.length; i++) {
+    const a = o[i], b = o[(i + 1) % o.length], m: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+    for (const sg of [1, -1]) { const p: Pt = [m[0] - (dz / l) * step * sg, m[1] + (dx / l) * step * sg]; if (inFace(p, f)) return p; }
+  }
+  return c;
 }

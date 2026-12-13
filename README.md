@@ -125,6 +125,10 @@ When creating a project, choose **Design in the portal**.
     - In **2D + 3D** the 3D Push/Pull stays on while you draw in the plan with any tool, so you can draw in 2D and
       raise or lower in 3D without switching. Drag elsewhere (or Alt + drag) to orbit; the ⇕ button turns it off.
     - A block pushed all the way down is removed.
+    - What you draw stands on what is under it: the ground (outside the roof, or when no roof is drawn yet), the
+      roof, or the top of a block already pulled. So you can build floor by floor: draw on the ground, pull 3m,
+      draw on top, pull again. A block drawn from the ground can become the building (**Objects → Make this the
+      building**) so panels go on its top.
     Example parapet: Offset the roof by 230mm, then Push/Pull the ring up 1m. A mumty: Rectangle + Push/Pull.
   - **Eraser (E), Tape measure (T), Space = select.**
   - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.

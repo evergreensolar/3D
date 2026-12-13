@@ -9,13 +9,13 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import type { Design, TemplateMeta } from "@/lib/design/types";
-import { pointInPolygon, roofTopAt } from "@/lib/design/layout";
+import { faceStand, surfaceAt } from "@/lib/design/layout";
 import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
-import { faces as sketchFaces, faceKey } from "@/lib/design/sketch";
+import { faces as sketchFaces, solidOf } from "@/lib/design/sketch";
 import { fmtLen, parseLen, type Units } from "@/lib/design/units";
 import type { Pt } from "@/lib/design/types";
 import { typedChar } from "./PlanView";
@@ -24,13 +24,13 @@ import { typedChar } from "./PlanView";
 export type PullTarget =
   | { kind: "solid"; id: string }
   | { kind: "roof" }
-  | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean };
+  | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number };
 export interface PullHandlers { start: (t: PullTarget) => void; move: (delta: number) => void; end: (commit: boolean) => void }
 
 function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
   for (let n = o; n; n = n.parent) {
     if (typeof n.userData?.solidId === "string") return { kind: "solid", id: n.userData.solidId };
-    if (n.userData?.pullFace) return { kind: "face", ...(n.userData.pullFace as { outline: Pt[]; holes: Pt[][]; onRoof: boolean }) };
+    if (n.userData?.pullFace) return { kind: "face", ...(n.userData.pullFace as { outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number }) };
     if (n.userData?.pull === "roof") return { kind: "roof" };
   }
   return null;
@@ -200,8 +200,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     const ln = d.sketch?.lines ?? [];
     if (ln.length) {
       const pos: number[] = [];
-      const yAt = (p: [number, number]) => (d.building.outline.length >= 3 && pointInPolygon(p, d.building.outline) ? roofTopAt(d, p) : 0) + 0.03;
-      for (const l of ln) pos.push(l.a[0], yAt(l.a), l.a[1], l.b[0], yAt(l.b), l.b[1]);
+      // each line on what is under it: a block top, the roof or the ground
+      for (const l of ln) { const y = surfaceAt(d, [(l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2]) + 0.03; pos.push(l.a[0], y, l.a[1], l.b[0], y, l.b[1]); }
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
       const edges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#0f172a" }));
@@ -221,18 +221,16 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       });
     }
     // drawn faces not pulled yet: faint, so they can be seen — and grabbed — in 3D
-    const pulled = new Set((d.sketch?.solids ?? []).map((x) => faceKey(x.outline)));
-    const ol = d.building.outline;
+    const solids = d.sketch?.solids ?? [];
     for (const f of sketchFaces(d.sketch?.lines ?? [])) {
-      if (pulled.has(f.key)) continue;
+      if (solidOf(solids, f)) continue;
       const shape = new THREE.Shape(f.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
       for (const hole of f.holes) shape.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(x, -z))));
-      const onRoof = ol.length < 3 || f.outline.some((q) => pointInPolygon(q, ol));
+      const st = faceStand(d, f); // on the ground, the roof, or the top of a block (stacking)
       const m = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: "#3b82f6", transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
       m.rotation.x = -Math.PI / 2;
-      const cx = f.outline.reduce((t, q) => t + q[0], 0) / f.outline.length, cz = f.outline.reduce((t, q) => t + q[1], 0) / f.outline.length;
-      m.position.y = (onRoof ? roofTopAt(d, [cx, cz]) : 0) + 0.025;
-      m.userData.pullFace = { outline: f.outline, holes: f.holes, onRoof };
+      m.position.y = st.y + 0.025;
+      m.userData.pullFace = { outline: f.outline, holes: f.holes, onRoof: st.onRoof, base: st.base };
       m.name = "Sketch_Face";
       s.add(m);
     }

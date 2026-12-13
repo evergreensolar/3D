@@ -3,7 +3,7 @@
 // (drag to move, drop from the palette, click panels to remove), roof tracing and a measure tool.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
-import { blockCorners, blockIssues, libraryModules, obstacleCorners, paramPanels } from "@/lib/design/layout";
+import { blockCorners, blockIssues, faceStand, libraryModules, obstacleCorners, paramPanels } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
@@ -206,7 +206,6 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (t != null) return Math.round((op.h0 + (typed.startsWith("-") || moved < -1e-6 ? -t : t)) * 1000) / 1000;
     return Math.round((op.h0 + moved) * 100) / 100;
   };
-  const onRoofAt = (f: Face) => d.building.outline.length < 3 || pointInPolygon(f.outline[0], d.building.outline) || f.outline.some((q) => pointInPolygon(q, d.building.outline)) || f.key === "roof";
   const commitOffset = () => {
     const dist = offsetDist();
     if (!op || !dist) return;
@@ -222,7 +221,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const h = pullHeight();
     if (!op || h == null) return;
     const f = op.fromOutline ? null : op.face;
-    if (f) setSketch((k) => { k.solids = pushPull(k.solids, f, h, onRoofAt(f), "Wall / block"); });
+    if (f) { const st = faceStand(d, f); setSketch((k) => { k.solids = pushPull(k.solids, f, h, st.onRoof, "Wall / block", st.base); }); }
     // the roof itself: the building gets taller or lower
     else if (!d.building.ghost) update((q) => { q.building.floorHeight = Math.max(0.3, Math.round((h / Math.max(1, q.building.floors)) * 1000) / 1000); return q; });
     setOp(null); setTyped("");
@@ -682,7 +681,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         {sk.solids.map((x) => {
           const c: Pt = [x.outline.reduce((t, q) => t + q[0], 0) / x.outline.length, x.outline.reduce((t, q) => t + q[1], 0) / x.outline.length];
           const at: Pt = x.holes.length ? x.outline[0] : c;
-          return label(at, `${x.h >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(x.h), d.units)}`, `s${x.id}`, "#292524");
+          return label(at, `${x.h >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(x.h), d.units)}${x.base != null ? ` (on a block, from ${fmtLen(x.base, d.units)})` : ""}`, `s${x.id}`, "#292524");
         })}
         {(tool === "line" || tool === "pushpull" || tool === "erase") && sk.lines.length < 200 && sk.lines.map((l) => {
           const len = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]);

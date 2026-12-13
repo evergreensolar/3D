@@ -129,7 +129,7 @@ export function DesignStudio(p: {
       else {
         const t = o.t;
         x.sketch = x.sketch ?? { lines: [], solids: [] };
-        x.sketch.solids = pushPull(x.sketch.solids, { key: faceKey(t.outline), outline: t.outline, holes: t.holes, area: 0 }, v, t.onRoof, "Wall / block");
+        x.sketch.solids = pushPull(x.sketch.solids, { key: faceKey(t.outline), outline: t.outline, holes: t.holes, area: 0 }, v, t.onRoof, "Wall / block", t.base);
       }
       setD(x);
     },
@@ -781,17 +781,36 @@ function SketchBlocks({ d, update, setTool }: { d: Design; update: (fn: (x: Desi
         <span className="text-[11px] text-slate-500">{lines} line{lines === 1 ? "" : "s"} · {solids.length} block{solids.length === 1 ? "" : "s"}</span>
       </div>
       <div className="flex flex-wrap gap-1">
-        {([["line", "✎ Line"], ["rect", "▭ Rectangle"], ["offset", "⧈ Offset"], ["pushpull", "⇕ Push/Pull"], ["erase", "⌫ Eraser"]] as const).map(([t, l]) => (
+        {([["line", "✎ Line"], ["rect", "▭ Rectangle"], ["circle", "◯ Circle"], ["move", "✥ Move"], ["rotate", "⟳ Rotate"], ["offset", "⧈ Offset"], ["pushpull", "⇕ Push/Pull"], ["erase", "⌫ Eraser"]] as const).map(([t, l]) => (
           <button key={t} className="btn-secondary px-2 py-1 text-xs" onClick={() => setTool(t)}>{l}</button>
         ))}
       </div>
-      <p className="text-[11px] leading-snug text-slate-500">Parapet: Offset (F) the roof by the wall thickness (e.g. 230mm), then Push/Pull (P) the ring up (e.g. 1m). Mumty or any block: draw a Rectangle (R) and Push/Pull it.</p>
+      <p className="text-[11px] leading-snug text-slate-500">Parapet: Offset (F) the roof by the wall thickness (e.g. 230mm), then Push/Pull (P) the ring up (e.g. 1m). Mumty or any block: draw a Rectangle (R) and Push/Pull it. Draw on top of a block to build on it (floor by floor). Drawn from the ground with no roof yet? Pull it to the building height and press “Make this the building”.</p>
       {solids.map((s) => (
         <div key={s.id} className="grid grid-cols-[1fr_110px_auto] items-end gap-2 rounded-lg bg-white p-2 ring-1 ring-slate-200">
           <input className="input px-2 py-1.5 text-xs" value={s.name} onChange={(e) => set(s.id, { name: e.target.value.slice(0, 60) })} aria-label="Block name" />
           <Len label="Height" value={Math.max(0.001, s.h)} units={d.units} onChange={(m) => set(s.id, { h: m })} />
           <button className="pb-2 text-xs font-semibold text-red-600" onClick={() => update((x) => { x.sketch!.solids = x.sketch!.solids.filter((q) => q.id !== s.id); return x; })}>Delete</button>
-          <label className="col-span-3 flex items-center gap-2 text-[11px] text-slate-600"><input type="checkbox" checked={s.onRoof} onChange={(e) => set(s.id, { onRoof: e.target.checked })} /> Stands on the roof (untick: on the ground)</label>
+          {s.base != null ? (
+            <div className="col-span-3 flex items-center gap-2 text-[11px] text-slate-600">
+              Stands on another block, {fmtLen(s.base, d.units)} above the ground ·
+              <button className="font-semibold text-brand-700 underline" onClick={() => update((x) => { x.sketch!.solids = x.sketch!.solids.map((q) => { if (q.id !== s.id) return q; const { base: _b, ...rest } = q; void _b; return rest; }); return x; })}>Put it down</button>
+            </div>
+          ) : (
+            <label className="col-span-3 flex items-center gap-2 text-[11px] text-slate-600"><input type="checkbox" checked={s.onRoof} onChange={(e) => set(s.id, { onRoof: e.target.checked })} /> Stands on the roof (untick: on the ground)</label>
+          )}
+          {d.building.outline.length < 3 && !s.onRoof && s.base == null && s.h > 0 && !s.holes.length && (
+            <button className="col-span-3 rounded-lg bg-brand-50 px-2 py-1.5 text-left text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200"
+              onClick={() => update((x) => {
+                // the block drawn from the ground becomes the building: its top is the roof for the panels
+                const floors = Math.max(1, Math.round(s.h / 3));
+                x.building.outline = s.outline.map((q) => [q[0], q[1]] as Pt);
+                x.building.floors = floors;
+                x.building.floorHeight = Math.round((s.h / floors) * 1000) / 1000;
+                x.sketch!.solids = x.sketch!.solids.filter((q) => q.id !== s.id);
+                return x;
+              })}>🏠 Make this the building (its top becomes the roof for panels)</button>
+          )}
         </div>
       ))}
       {lines > 0 && <button className="text-[11px] font-semibold text-slate-500 underline" onClick={() => { if (confirm("Remove all drawn lines? Pulled blocks stay.")) update((x) => { x.sketch!.lines = []; return x; }); }}>Clear all lines</button>}
