@@ -64,6 +64,13 @@ difference between **cleaning regularly and never cleaning**. The model and its 
 The new-project form can be pre-filled from a URL, for example when opened from the ERP:
 `/team/projects/new?customerName=…&customerMobile=…&address=…&latitude=…&longitude=…&panelWattage=550`.
 
+**Site surveys from PVERP** come in through `POST /api/erp/v1/surveys`. The developer handoff is in
+`docs/pverp/`: [`SITE-SURVEY-API.md`](docs/pverp/SITE-SURVEY-API.md) lists every field, and the folder has a full
+`sample-survey.json` and working `send-survey.php` / `send-survey.mjs` examples. Besides the measured fields, a
+survey can carry the connection details (DISCOM, consumer no., sanctioned load, phase, meter…), the engineer's
+`notes` and an `additional` block with every other answer from PVERP's form. The designer sees all of them under
+**More from the survey**.
+
 ## 3a. Design Studio (no SketchUp needed)
 
 When creating a project, choose **Design in the portal**.

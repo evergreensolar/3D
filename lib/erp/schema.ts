@@ -15,6 +15,7 @@ export const EARTHING_SURFACES = ["SOIL", "ROCK", "CONCRETE", "OTHER"] as const;
 export const LA_TYPES = ["STANDARD", "ESE", "NONE"] as const;
 export const FILE_TYPES = ["PHOTO", "SKETCH", "VIDEO", "DOCUMENT"] as const;
 export const CORNERS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
+export const PHASES = ["SINGLE", "THREE"] as const;
 
 /** Largest file accepted per type (bytes). */
 export const MAX_FILE_BYTES: Record<(typeof FILE_TYPES)[number], number> = {
@@ -58,6 +59,19 @@ const mobile = z.string().transform((v, ctx) => {
   return n ?? "";
 });
 const str = (max: number, what: string) => z.string({ message: `${what} is required` }).trim().min(1, `${what} is required`).max(max);
+
+/**
+ * `additional`: everything else the ERP's survey form holds, so nothing the engineer wrote is lost. Keys are the
+ * ERP's own labels; values are text, numbers, yes/no, lists of those, or one level of grouping. Shown to the
+ * designer as it is; the portal does not read it for pricing or routing.
+ */
+const scalar = z.union([z.string().max(2000), z.number().finite(), z.boolean(), z.null()]);
+const leaf = z.union([scalar, z.array(scalar).max(100)]);
+const label = z.string().trim().min(1).max(80);
+const additionalSchema = z
+  .record(label, z.union([leaf, z.record(label, leaf).refine((o) => Object.keys(o).length <= 100, "At most 100 entries in a group")]))
+  .refine((o) => Object.keys(o).length <= 200, "At most 200 entries in additional")
+  .refine((o) => JSON.stringify(o).length <= 64 * 1024, "additional is larger than 64 KB");
 
 const fileSchema = z.object({
   slot: z.string().regex(SLOT_RE, "Unknown slot name"),
@@ -121,7 +135,19 @@ export const surveySchema = z.object({
     earthingSurface: z.enum(EARTHING_SURFACES),
     lightningArrester: z.enum(LA_TYPES),
     dbToRoofDistanceM: pos("DB to roof distance"),
+    // Optional: the connection as the engineer found it
+    discom: z.string().trim().max(120).nullish(),
+    consumerNumber: z.string().trim().max(60).nullish(),
+    sanctionedLoadKw: z.number().positive("Use null when not known, not 0").max(10000).nullish(),
+    connectionPhase: z.enum(PHASES).nullish(),
+    meterType: z.string().trim().max(120).nullish(),
+    averageMonthlyUnitsKwh: z.number().positive("Use null when not known, not 0").max(1_000_000).nullish(),
+    inverterLocation: z.string().trim().max(300).nullish(),
+    acCableRunM: z.number().positive("Use null when not known, not 0").max(5000).nullish(),
   }),
+  /** The engineer's own remarks, as written. */
+  notes: z.string().trim().max(4000).nullish(),
+  additional: additionalSchema.nullish(),
   files: z.array(fileSchema).min(1).max(120),
 });
 

@@ -107,3 +107,25 @@ test("webhook retries 1 min → 24 h, then stop; private addresses blocked", () 
   for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1"]) assert.ok(isPrivateIp(ip), ip);
   for (const ip of ["8.8.8.8", "103.21.244.1", "2606:4700::1111"]) assert.ok(!isPrivateIp(ip), ip);
 });
+
+test("optional extras: connection details, notes and the ERP's other form fields are kept", () => {
+  const full = sample() as Record<string, unknown> & { electrical: Record<string, unknown> };
+  full.electrical = { ...full.electrical, discom: "WBSEDCL", consumerNumber: "123456789", sanctionedLoadKw: 5, connectionPhase: "SINGLE", meterType: "Net meter", averageMonthlyUnitsKwh: 320, inverterLocation: "Ground floor stair wall", acCableRunM: 12 };
+  full.notes = "Owner wants panels away from the water tank.";
+  full.additional = { "Roof access": "Through the staircase", "Shadow at 3 pm": true, "Panels the customer prefers": ["Waaree", "Premier"], "Load details": { "AC units": 2, "Pump HP": 1.5 } };
+  const r = surveySchema.safeParse(full);
+  assert.ok(r.success, JSON.stringify(r.error?.issues));
+  assert.equal(r.data!.electrical.discom, "WBSEDCL");
+  assert.deepEqual(r.data!.additional!["Load details"], { "AC units": 2, "Pump HP": 1.5 });
+  assert.notEqual(surveyHash(r.data!), surveyHash(surveySchema.parse(sample()))); // extras are part of the content
+
+  const zero = sample() as { electrical: Record<string, unknown> };
+  zero.electrical.sanctionedLoadKw = 0;
+  assert.ok(zodErrors(surveySchema.safeParse(zero).error!).some((e) => e.field === "electrical.sanctionedLoadKw"));
+  const deep = sample() as Record<string, unknown>;
+  deep.additional = { a: { b: { c: 1 } } }; // only one level of grouping
+  assert.ok(!surveySchema.safeParse(deep).success);
+  const huge = sample() as Record<string, unknown>;
+  huge.additional = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`k${i}`, i]));
+  assert.ok(!surveySchema.safeParse(huge).success);
+});

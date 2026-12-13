@@ -1,0 +1,248 @@
+{
+  "erpSurveyId": "81246CDC",
+  "erpProjectId": "PRJ-2026-0412",
+  "customer": {
+    "name": "Customer Name",
+    "mobile": "9830012345",
+    "email": "customer@example.com",
+    "address": "12 Lake Road, Howrah, West Bengal 711101",
+    "lat": 22.5958,
+    "lng": 88.2636
+  },
+  "system": {
+    "type": "ON_GRID",
+    "capacityKw": 3.3,
+    "structureRequired": "STANDARD"
+  },
+  "roof": {
+    "type": "RCC",
+    "floors": 2,
+    "floorHeightM": 3.05,
+    "parapetHeightM": 0.9,
+    "slopeDeg": 0,
+    "northBearingDeg": 12,
+    "multiLevel": false,
+    "edges": [
+      {
+        "label": "A",
+        "lengthM": 10.2
+      },
+      {
+        "label": "B",
+        "lengthM": 4.7
+      },
+      {
+        "label": "C",
+        "lengthM": 10.2
+      },
+      {
+        "label": "D",
+        "lengthM": 4.7
+      }
+    ],
+    "diagonals": [
+      {
+        "from": "A-B",
+        "to": "C-D",
+        "lengthM": 11.23
+      }
+    ]
+  },
+  "obstacles": [
+    {
+      "kind": "STAIR",
+      "name": "Staircase room",
+      "widthM": 3.7,
+      "depthM": 2.6,
+      "heightM": 2.4,
+      "heightSource": "MEASURED",
+      "distanceFromCornerM": {
+        "corner": "A",
+        "alongEdgeM": 0,
+        "inwardM": 0
+      },
+      "onRoof": true
+    },
+    {
+      "kind": "TANK",
+      "name": "Water tank 1000 L",
+      "widthM": 1.1,
+      "depthM": 1.1,
+      "heightM": 1.4,
+      "heightSource": "MARKER_PHOTO",
+      "distanceFromCornerM": {
+        "corner": "C",
+        "alongEdgeM": 1.5,
+        "inwardM": 0.6
+      },
+      "onRoof": true
+    }
+  ],
+  "survey": {
+    "scheduledAt": "2026-12-12T11:00:00+05:30",
+    "completedAt": "2026-12-12T12:40:00+05:30",
+    "engineer": {
+      "erpUserId": "E-117",
+      "name": "Engineer Name",
+      "mobile": "9700012345"
+    }
+  },
+  "electrical": {
+    "earthingSurface": "SOIL",
+    "lightningArrester": "STANDARD",
+    "dbToRoofDistanceM": 14,
+    "discom": "WBSEDCL",
+    "consumerNumber": "112233445566",
+    "sanctionedLoadKw": 5,
+    "connectionPhase": "SINGLE",
+    "meterType": "Electronic, single phase",
+    "averageMonthlyUnitsKwh": 320,
+    "inverterLocation": "Ground floor, stair wall",
+    "acCableRunM": 12
+  },
+  "notes": "Owner wants the panels away from the water tank. Roof was waterproofed in 2025.",
+  "additional": {
+    "Roof access": "Through the staircase",
+    "Shadow seen at 3 pm": true,
+    "Brands the customer asked about": [
+      "Waaree",
+      "Premier"
+    ],
+    "Load details": {
+      "AC units": 2,
+      "Pump (HP)": 1.5,
+      "Geyser": true
+    },
+    "Lead source": "Facebook ad"
+  },
+  "files": [
+    {
+      "slot": "ROOF_CORNER_1",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/roof_corner_1.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "ROOF_CORNER_2",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/roof_corner_2.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "ROOF_CORNER_3",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/roof_corner_3.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "ROOF_CORNER_4",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/roof_corner_4.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "HORIZON_NORTH",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/horizon_north.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "HORIZON_EAST",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/horizon_east.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "HORIZON_SOUTH",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/horizon_south.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "HORIZON_WEST",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/horizon_west.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "COMPASS",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/compass.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "DB_METER",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/db_meter.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "OBSTACLE_1",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/obstacle_1.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "OBSTACLE_2",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/obstacle_2.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "SKETCH",
+      "type": "SKETCH",
+      "url": "https://pverp.example.com/files/81246CDC/sketch.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "ELECTRICITY_BILL",
+      "type": "DOCUMENT",
+      "url": "https://pverp.example.com/files/81246CDC/bill.pdf?sig=abc123",
+      "mimeType": "application/pdf",
+      "sizeBytes": 210344,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "WALKAROUND",
+      "type": "VIDEO",
+      "url": "https://pverp.example.com/files/81246CDC/walkaround.mp4?sig=abc123",
+      "mimeType": "video/mp4",
+      "sizeBytes": 52428800,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    },
+    {
+      "slot": "EXTRA_METER_CLOSEUP",
+      "type": "PHOTO",
+      "url": "https://pverp.example.com/files/81246CDC/meter2.jpg?sig=abc123",
+      "mimeType": "image/jpeg",
+      "sizeBytes": 842113,
+      "sha256": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea"
+    }
+  ]
+}

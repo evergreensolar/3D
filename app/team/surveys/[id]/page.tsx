@@ -17,6 +17,8 @@ export const metadata = { title: "Survey" };
 
 const fmt = (d: Date) => formatIST(d, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const m = (v: number | null | undefined) => (v == null ? "—" : `${v} m`);
+/** A value from the ERP's `additional` block, as text. */
+const show = (v: unknown): string => (v == null ? "—" : typeof v === "boolean" ? (v ? "Yes" : "No") : Array.isArray(v) ? v.map(show).join(", ") : String(v));
 
 export default async function SurveyPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireTeamUser();
@@ -76,6 +78,38 @@ export default async function SurveyPage({ params }: { params: Promise<{ id: str
               </div>
             </div>
           </section>
+
+          {(() => {
+            const e = p.electrical;
+            const conn = ([
+              ["DISCOM", e.discom], ["Consumer no.", e.consumerNumber], ["Sanctioned load", e.sanctionedLoadKw != null ? `${e.sanctionedLoadKw} kW` : null],
+              ["Phase", e.connectionPhase ? `${e.connectionPhase.toLowerCase()} phase` : null], ["Meter", e.meterType], ["Monthly units", e.averageMonthlyUnitsKwh != null ? `${e.averageMonthlyUnitsKwh} kWh` : null],
+              ["Inverter place", e.inverterLocation], ["AC cable run", e.acCableRunM != null ? `${e.acCableRunM} m` : null],
+            ] as [string, string | null | undefined][]).filter(([, v]) => v != null && v !== "");
+            const more = Object.entries(p.additional ?? {});
+            if (!conn.length && !more.length && !p.notes) return null;
+            return (
+              <section {...rv(1)} className="reveal card p-5">
+                <h2 className="font-bold text-ink">More from the survey</h2>
+                {conn.length > 0 && (
+                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+                    {conn.map(([k, v]) => <div key={k}><dt className="text-[11px] text-muted">{k}</dt><dd className="font-semibold break-words text-ink">{v}</dd></div>)}
+                  </dl>
+                )}
+                {p.notes && <p className="mt-3 text-sm whitespace-pre-line"><span className="text-xs font-semibold text-muted uppercase">Engineer&apos;s notes</span><br />{p.notes}</p>}
+                {more.length > 0 && (
+                  <table className="mt-3 w-full text-sm">
+                    <tbody>
+                      {more.flatMap(([k, v]) => v && typeof v === "object" && !Array.isArray(v)
+                        ? [<tr key={k}><th colSpan={2} className="pt-2 text-left text-xs font-semibold text-muted uppercase">{k}</th></tr>,
+                          ...Object.entries(v).map(([k2, v2]) => <tr key={`${k}.${k2}`} className="border-t border-black/5"><td className="py-1 pr-3 text-muted">{k2}</td><td className="py-1 font-medium break-words text-ink">{show(v2)}</td></tr>)]
+                        : [<tr key={k} className="border-t border-black/5"><td className="py-1 pr-3 text-muted">{k}</td><td className="py-1 font-medium break-words text-ink">{show(v)}</td></tr>])}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+            );
+          })()}
 
           <div {...rv(2)} className="reveal">
             <AiDraftPanel draft={s.aiDraft as unknown as AiDraft | null} totalInr={s.aiRuns.reduce((t, r) => t + r.costInr, 0)}

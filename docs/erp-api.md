@@ -2,6 +2,8 @@
 
 This document is for the ERP vendor. It covers how the ERP sends a completed site survey to the design portal, how it follows the design, and how it receives the final files once the customer approves.
 
+**For the PVERP developer:** the site survey API on its own, with every field, working PHP and Node examples and a full sample body, is in [`pverp/SITE-SURVEY-API.md`](pverp/SITE-SURVEY-API.md).
+
 **Base URL:** `https://<portal domain>/api/erp/v1`. The admin sees the exact URL under **Surveys → ERP connection**.
 
 | # | Direction | Purpose | Call |
@@ -114,6 +116,11 @@ The webhook calls the portal sends you (API 3) carry the same two headers, signe
 | `electrical.earthingSurface` | `SOIL`, `ROCK`, `CONCRETE`, `OTHER` |
 | `electrical.lightningArrester` | `STANDARD`, `ESE`, `NONE` |
 | `electrical.dbToRoofDistanceM` | Greater than 0 |
+| `electrical.discom`, `consumerNumber`, `meterType`, `inverterLocation` | Optional text |
+| `electrical.sanctionedLoadKw`, `averageMonthlyUnitsKwh`, `acCableRunM` | Optional. Greater than 0, or `null` |
+| `electrical.connectionPhase` | Optional. `SINGLE`, `THREE` |
+| `notes` | Optional. The engineer's remarks, up to 4,000 characters |
+| `additional` | Optional. Every other answer in the ERP's survey form: `{ "<label>": text, number, true/false, null, a list of those, or one level of grouping }`. At most 200 entries and 64 KB. Shown to the designer as a table; fields not in this list are otherwise dropped |
 | `files[].type` | `PHOTO`, `SKETCH`, `VIDEO`, `DOCUMENT` |
 | `files[].url` | A short-lived signed **https** link. The portal downloads the file and keeps its own copy. `null` means you will upload the file with the multipart call |
 | `files[].sha256` | Recommended. The portal checks the downloaded bytes against it |
