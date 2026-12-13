@@ -25,7 +25,23 @@ export type PullTarget =
   | { kind: "solid"; id: string }
   | { kind: "roof" }
   | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number };
-export interface PullHandlers { start: (t: PullTarget) => void; move: (delta: number) => void; end: (commit: boolean) => void }
+/** A height the pull can lock to (SketchUp inference): another block's top, the roof, the parapet, the ground … */
+export interface HeightRef { y: number; name: string; id?: string }
+export interface PullHandlers {
+  /** Starts a pull; says where the pulled top is now and which heights it can lock to. */
+  start: (t: PullTarget) => { top: number; refs: HeightRef[] };
+  move: (delta: number) => void;
+  end: (commit: boolean) => void;
+}
+/** The id a hovered part answers to in the height list: a block, the roof or the parapet. */
+function refIdOf(o: THREE.Object3D | null): string | null {
+  for (let n = o; n; n = n.parent) {
+    if (typeof n.userData?.solidId === "string") return n.userData.solidId;
+    if (n.name.startsWith("Parapet")) return "parapet";
+    if (n.userData?.pull === "roof") return "roof";
+  }
+  return null;
+}
 
 function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
   for (let n = o; n; n = n.parent) {
@@ -48,7 +64,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
     if (!active) return;
     const el = gl.domElement;
     const rc = new THREE.Raycaster();
-    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number } | null = null;
+    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null } | null = null;
     let typed = "";
     const cast = (ev: PointerEvent) => {
       const r = el.getBoundingClientRect();
@@ -61,7 +77,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
       if (!op) { onInfo(null); return; }
       const t = typedLen();
       const v = t != null ? (op.delta < 0 ? -t : t) : op.delta;
-      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : ""} · type a distance + Enter · Esc cancels`);
+      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : op.snap ? `  = same height as ${op.snap}` : ""} · type a distance + Enter · Esc cancels`);
     };
     const finish = (commit: boolean) => {
       if (!op) return;
@@ -84,8 +100,9 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
       if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
       dir.normalize();
       // the pull follows the mouse on an upright plane through the grabbed point, facing the camera
-      op = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(dir, hit.point), y0: hit.point.y, sx: ev.clientX, sy: ev.clientY, moved: false, delta: 0 };
-      hr.current.start(pullTargetOf(hit.object)!);
+      const info = hr.current.start(pullTargetOf(hit.object)!);
+      op = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(dir, hit.point), y0: hit.point.y, sx: ev.clientX, sy: ev.clientY, moved: false, delta: 0,
+        top0: info.top, refs: info.refs, gx: hit.point.x, gz: hit.point.z, snap: null };
       show();
     };
     const move = (ev: PointerEvent) => {
@@ -94,6 +111,26 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt }: { active: boole
       const p = new THREE.Vector3();
       if (cast(ev).ray.intersectPlane(op.plane, p)) {
         op.delta = Math.round((p.y - op.y0) * 100) / 100;
+        op.snap = null;
+        if (!typed) {
+          // SketchUp's inference: touch another block (or the roof / parapet) and the top lines up with it …
+          const r = root();
+          const first = r ? cast(ev).intersectObject(r, true).find((x) => !(x.object as THREE.Line).isLine && !x.object.userData?.pullFace) : undefined;
+          const id = first ? refIdOf(first.object) : null;
+          const touched = id ? op.refs.find((q) => q.id === id) : undefined;
+          if (touched) { op.delta = Math.round((touched.y - op.top0) * 1000) / 1000; op.snap = touched.name; }
+          else {
+            // … or come within a few pixels of a height already in the model
+            const rect = el.getBoundingClientRect();
+            let best: { d: number; ref: HeightRef } | null = null;
+            for (const q of op.refs) {
+              const v = new THREE.Vector3(op.gx, op.y0 + (q.y - op.top0), op.gz).project(camera);
+              const dpx = Math.abs(((1 - v.y) / 2) * rect.height + rect.top - ev.clientY);
+              if (dpx < 7 && (!best || dpx < best.d)) best = { d: dpx, ref: q };
+            }
+            if (best) { op.delta = Math.round((best.ref.y - op.top0) * 1000) / 1000; op.snap = best.ref.name; }
+          }
+        }
         const t = typedLen();
         hr.current.move(t != null ? (op.delta < 0 ? -t : t) : op.delta);
         show();

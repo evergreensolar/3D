@@ -293,3 +293,14 @@ export function interiorPoint(f: { outline: Pt[]; holes: Pt[][] }): Pt {
   }
   return c;
 }
+
+/** Copies of the lines (and pulled blocks) that lie wholly on the given corners, placed by `to` (SketchUp's Move/Rotate + Ctrl). */
+export function copyCorners(s: Sketch, corners: Pt[], to: (p: Pt) => Pt): Sketch {
+  const set = new Set(corners.map(key));
+  const on = (p: Pt) => set.has(key(p));
+  let lines = s.lines;
+  for (const l of s.lines) if (on(l.a) && on(l.b)) lines = addLine(lines, to(l.a), to(l.b));
+  const extra = s.solids.filter((x) => x.outline.every(on) && x.holes.every((h) => h.every(on)))
+    .map((x) => ({ ...x, id: newId(), outline: x.outline.map((p) => rp(to(p))), holes: x.holes.map((h) => h.map((p) => rp(to(p)))) }));
+  return { lines, solids: [...s.solids, ...extra] };
+}

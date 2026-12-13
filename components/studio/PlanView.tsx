@@ -3,11 +3,11 @@
 // (drag to move, drop from the palette, click panels to remove), roof tracing and a measure tool.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
-import { blockCorners, blockIssues, faceStand, libraryModules, obstacleCorners, paramPanels } from "@/lib/design/layout";
+import { blockCorners, blockIssues, faceStand, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
-import { addLine, addLoop, depthInside, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
+import { addLine, addLoop, copyCorners, depthInside, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { maxImageryZoom } from "@/lib/design/imagery";
 
@@ -95,7 +95,9 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const setSketch = (fn: (s: NonNullable<Design["sketch"]>) => void) => update((q) => { q.sketch = q.sketch ?? emptySketch(); fn(q.sketch); return q; });
   const pendingOp = useRef<Op>(null); // "Push/Pull…" on a selected face starts the tool on that face
   const [xf, setXf] = useState<Xf>(null); // move / rotate
-  useEffect(() => { setChain(null); setOp(pendingOp.current); pendingOp.current = null; setLock(null); setPick(null); setSelFace(null); setXf(null); }, [tool]);
+  const [copyMode, setCopyMode] = useState(false); // Move / Rotate + Ctrl: leave the original, place a copy
+  const lastCopy = useRef<{ corners: Pt[]; step: (p: Pt, k: number) => Pt; n: number } | null>(null); // for "3x"
+  useEffect(() => { setChain(null); setOp(pendingOp.current); pendingOp.current = null; setLock(null); setPick(null); setSelFace(null); setXf(null); setCopyMode(false); lastCopy.current = null; }, [tool]);
   /** What a click picks for Move / Rotate: a line (near p) or a drawn face (p inside it). */
   const grabAt = (p: Pt): { line: SketchLine | null; face: Face | null } => {
     const line = lineAt(sk.lines, p, 8 / cam.scale);
@@ -129,8 +131,26 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const f = xfMap();
     if (!xf || !f) return;
     const corners = xf.corners;
-    update((q) => { q.sketch = moveCorners(q.sketch ?? emptySketch(), corners, f); return q; });
+    if (copyMode) {
+      update((q) => { q.sketch = copyCorners(q.sketch ?? emptySketch(), corners, f); return q; });
+      // remember the step so "3x" + Enter makes more copies at the same spacing / angle
+      const base = xf.base!;
+      if (tool === "move") { const to = f(base), v: Pt = [to[0] - base[0], to[1] - base[1]]; lastCopy.current = { corners, n: 1, step: (p, k) => [p[0] + v[0] * k, p[1] + v[1] * k] }; }
+      else { const a = rotAngle() ?? 0; lastCopy.current = { corners, n: 1, step: (p, k) => rotateAbout(p, base, a * k) }; }
+    } else {
+      update((q) => { q.sketch = moveCorners(q.sketch ?? emptySketch(), corners, f); return q; });
+      lastCopy.current = null;
+    }
     setXf(null); setTyped("");
+  };
+  /** After a copy: "3x" (or "x3") + Enter makes that many copies in all, each one step further. */
+  const arrayCopies = (): boolean => {
+    const c = lastCopy.current, m = typed.trim().match(/^(\d+)\s*x$|^x\s*(\d+)$/i);
+    if (!c || !m) return false;
+    const n = Math.min(100, Number(m[1] ?? m[2]));
+    update((q) => { let k2 = q.sketch ?? emptySketch(); for (let k = c.n + 1; k <= n; k++) k2 = copyCorners(k2, c.corners, (p) => c.step(p, k)); q.sketch = k2; return q; });
+    c.n = Math.max(c.n, n); setTyped("");
+    return true;
   };
 
   /** Snap like SketchUp: endpoints and midpoints first, then a point on an edge, then the axes. */
@@ -198,12 +218,33 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (t) return typed.startsWith("-") || side < 0 ? -t : t;
     return hover ? (side < 0 ? Math.min(-0.01, side) : Math.max(0.01, side)) : null;
   };
+  /**
+   * SketchUp's height inference: while pulling, point at another block (or the building) and the pull takes its
+   * height — the tops line up.
+   */
+  const pullSnap = (): { h: number; name: string } | null => {
+    if (!op || typed || !hover || inFace(hover, op.face)) return null;
+    const own = op.fromOutline ? null : solidOf(sk.solids, op.face);
+    let best: { top: number; name: string } | null = null;
+    for (const s of sk.solids) {
+      if (s === own || s.h <= 0.005 || !inFace(hover, s)) continue;
+      const top = solidBottom(d, s) + s.h;
+      if (!best || top > best.top) best = { top, name: s.name || "the block" };
+    }
+    const ol = d.building.outline;
+    if (!best && !op.fromOutline && ol.length >= 3 && !d.building.ghost && pointInPolygon(hover, ol)) best = { top: roofTopAt(d, hover), name: "the roof" };
+    if (!best) return null;
+    const h = Math.round((best.top - (op.fromOutline ? 0 : faceStand(d, op.face).y)) * 1000) / 1000;
+    return Math.abs(h) < 0.005 ? null : { h, name: best.name };
+  };
   /** New height: where the mouse has pulled it, or the typed distance in the direction pulled (like SketchUp). */
   const pullHeight = (): number | null => {
     if (!op) return null;
     const moved = (op.sy - clientY) / cam.scale;
     const t = typed ? parseLen(typed.replace(/^-/, ""), d.units) : null;
     if (t != null) return Math.round((op.h0 + (typed.startsWith("-") || moved < -1e-6 ? -t : t)) * 1000) / 1000;
+    const sn = pullSnap();
+    if (sn) return sn.h;
     return Math.round((op.h0 + moved) * 100) / 100;
   };
   const commitOffset = () => {
@@ -232,7 +273,10 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   // drawing keys: type a length + Enter, Backspace = undo last corner, Enter / Esc = finish; Delete removes a selected corner
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea,select") || e.ctrlKey || e.metaKey) return;
+      if ((e.target as HTMLElement).closest("input,textarea,select")) return;
+      // Move / Rotate: tap Ctrl (Option / Alt on a Mac) to copy instead of moving, as in SketchUp
+      if ((tool === "move" || tool === "rotate") && (e.key === "Control" || e.key === "Alt") && !e.repeat) { e.preventDefault(); setCopyMode((c) => !c); return; }
+      if (e.ctrlKey || e.metaKey) return;
       const o = d.building.outline;
       if (isDraw(tool)) {
         const k = e.key;
@@ -242,7 +286,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         if (k === "ArrowLeft") { e.preventDefault(); setLock((x) => (x === "ns" ? null : "ns")); return; }
         if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); setLock(null); return; }
         const ch = typedChar(e);
-        if (ch && (/^[0-9.,;'"\-]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)))) { e.preventDefault(); setTyped((t) => (t + ch).slice(0, 20)); return; }
+        if (ch && (/^[0-9.,;'"\-]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)) || (!typed && ch === "x" && lastCopy.current && !xf))) { e.preventDefault(); setTyped((t) => (t + ch).slice(0, 20)); return; }
         if (k === "Backspace") { e.preventDefault(); setTyped((t) => t.slice(0, -1)); return; }
         if (k === "Escape") { e.preventDefault(); if (chain || op || xf || typed) { setChain(null); setOp(null); setXf(null); setTyped(""); setLock(null); } else setTool("select"); return; }
         if (k === "Enter") {
@@ -253,6 +297,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           else if (tool === "offset" && op) commitOffset();
           else if (tool === "pushpull" && op) commitPull();
           else if ((tool === "move" || tool === "rotate") && xf) commitXf();
+          else if ((tool === "move" || tool === "rotate") && !xf) arrayCopies();
         }
         return;
       }
@@ -585,7 +630,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             return (
               <>
                 {sk.lines.filter((l) => ids.has(l.id)).map((l) => <line key={`h${l.id}`} x1={l.a[0]} y1={l.a[1]} x2={l.b[0]} y2={l.b[1]} stroke="#f97316" strokeWidth={3.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />)}
-                {f && sk.lines.filter((l) => set.has(`${l.a[0]},${l.a[1]}`) || set.has(`${l.b[0]},${l.b[1]}`)).map((l) => { const a = m(l.a), b = m(l.b); return <line key={`p${l.id}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#2563eb" strokeWidth={2.2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" />; })}
+                {f && sk.lines.filter((l) => (copyMode ? (x: boolean, y: boolean) => x && y : (x: boolean, y: boolean) => x || y)(set.has(`${l.a[0]},${l.a[1]}`), set.has(`${l.b[0]},${l.b[1]}`))).map((l) => { const a = m(l.a), b = m(l.b); return <line key={`p${l.id}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#2563eb" strokeWidth={2.2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" />; })}
                 {tool === "rotate" && xf?.base && (
                   <>
                     <circle cx={xf.base[0]} cy={xf.base[1]} r={R0} fill="rgba(37,99,235,0.08)" stroke="#2563eb" strokeWidth={1.2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
@@ -703,7 +748,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           const [x, y] = toS(pick.p);
           return <text x={x + 12} y={y - 12} fontSize={11} fontWeight={700} fill={PICK_COLOR[pick.kind]} stroke="#fff" strokeWidth={3.5} paintOrder="stroke" style={{ pointerEvents: "none" }}>{pick.label}</text>;
         })()}
-        {tool === "pushpull" && op && hover && label(hover, `${(pullHeight() ?? 0) >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(pullHeight() ?? 0), d.units)}`, "pp", "#1e3a8a")}
+        {tool === "pushpull" && op && hover && (() => { const sn = pullSnap(), h = pullHeight() ?? 0; return label(hover, `${h >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(h), d.units)}${sn ? ` · same height as ${sn.name}` : ""}`, "pp", sn ? "#047857" : "#1e3a8a"); })()}
         {tool === "offset" && op && hover && (() => { const v = offsetDist() ?? 0; return label(hover, `Offset ${fmtLen(Math.abs(v), d.units)} ${v < 0 ? "outside" : "inside"}`, "of", "#1e3a8a"); })()}
         {tool === "rotate" && xf?.base && xf.ref && pick && (() => { const a = rotAngle() ?? 0; return label(pick.p, `${Math.abs(a)}° ${a >= 0 ? "⟳ clockwise" : "⟲ anticlockwise"}`, "ra", "#1e3a8a"); })()}
         {tool === "move" && xf?.base && pick && (() => { const to = moveTo(); return to ? label(to, `Move ${fmtLen(Math.hypot(to[0] - xf.base![0], to[1] - xf.base![1]), d.units)}`, "mv", "#1e3a8a") : null; })()}
@@ -714,7 +759,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           <b className="font-mono">{typed || (tool === "rect" ? "type 5,3 (or 5 for a square)" : "type a number")}</b>{" "}
           <span className="text-white/60">({tool === "rotate" ? "degrees" : d.units === "ft" ? "feet" : d.units === "mm" ? "mm" : "metres"}) ↵</span>
           {lock && <span className="ml-2 rounded bg-white/15 px-1.5">{lock === "ew" ? "Locked east–west (→)" : "Locked north–south (←)"}</span>}
-          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face" : !xf.base ? "Click the point to turn about" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15°") : tool === "move" ? (!xf ? "Click a line or inside a face to pick it up" : "Move and click, or type a distance + Enter · → / ← lock an axis") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
+          {(tool === "move" || tool === "rotate") && copyMode && <span className="ml-2 rounded bg-emerald-500/90 px-1.5 font-semibold">＋ Copy</span>}
+          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · point at another block to take its height · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face" : !xf.base ? "Click the point to turn about" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15° · tap Ctrl to copy") : tool === "move" ? (!xf ? (lastCopy.current ? "Copied — type 3x + Enter for 3 in a row, or pick the next thing" : "Click a line or inside a face to pick it up · tap Ctrl to copy") : "Move and click, or type a distance + Enter · → / ← lock an axis · tap Ctrl to copy") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
         </div>
       )}
       {tool === "select" && selFace && (

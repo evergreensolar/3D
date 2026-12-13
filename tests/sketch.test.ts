@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addLine, addLoop, faces, faceAt, faceKey, lineAt, moveCorners, offsetPolygon, pushPull, rectLoop, rotateAbout, hitsSolid, signedArea, type Sketch, type SketchLine } from "@/lib/design/sketch";
+import { addLine, addLoop, copyCorners, faces, faceAt, faceKey, lineAt, moveCorners, offsetPolygon, pushPull, rectLoop, rotateAbout, hitsSolid, signedArea, type Sketch, type SketchLine } from "@/lib/design/sketch";
 import { parseLen, fmtLen } from "@/lib/design/units";
 
 test("units: typed unit wins, bare numbers follow the design's units", () => {
@@ -109,4 +109,16 @@ test("draw on the ground, pull, draw on top, pull again: blocks stack", async ()
   assert.equal(faceStand(d, tank).y, 5.5);
   // re-pulling a block keeps where it stands
   assert.equal(faceStand(d, top).y, 3);
+});
+
+test("copy a pulled square (Move + Ctrl) and make an array of 3", () => {
+  const sq = rectLoop([0, 0], [2, 2]);
+  let k: Sketch = { lines: addLoop([], sq), solids: [] };
+  k.solids = pushPull(k.solids, faces(k.lines)[0], 1, true);
+  const step = (n: number) => (p: [number, number]): [number, number] => [p[0] + 3 * n, p[1]];
+  for (const n of [1, 2]) k = copyCorners(k, sq, step(n));
+  assert.equal(k.lines.length, 12, "three separate squares");
+  assert.equal(k.solids.length, 3, "each with its block");
+  assert.equal(new Set(k.solids.map((s) => s.id)).size, 3);
+  assert.deepEqual(k.solids[2].outline.map((p) => p[0]).sort((a, b) => a - b), [6, 6, 8, 8]);
 });

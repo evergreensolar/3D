@@ -112,7 +112,9 @@ When creating a project, choose **Design in the portal**.
     typing one size (`5`) makes a 5 × 5 square.
   - **Circle (C):** click the centre, then type the radius (24 sides, like SketchUp).
   - **Move (M):** click a line or inside a face, then click where it goes, or type a distance + Enter (→ / ← lock
-    an axis). Lines joined to it stretch to follow, and a pulled block moves with its face.
+    an axis). Lines joined to it stretch to follow, and a pulled block moves with its face. Tap **Ctrl** (Option /
+    Alt on a Mac) to place a **copy** instead; then type `3x` + Enter for three copies in a row at the same spacing.
+    Rotate + Ctrl makes rotated copies the same way.
   - **Rotate (Q):** grab a line near the end that should turn. It turns about its other end. Move round, or type
     the degrees (`45`, `20`, `6`) + Enter; the protractor snaps every 15°. For a face: click inside it, click the
     point to turn about, click where the angle starts, then turn.
@@ -125,6 +127,10 @@ When creating a project, choose **Design in the portal**.
     - In **2D + 3D** the 3D Push/Pull stays on while you draw in the plan with any tool, so you can draw in 2D and
       raise or lower in 3D without switching. Drag elsewhere (or Alt + drag) to orbit; the ⇕ button turns it off.
     - A block pushed all the way down is removed.
+    - **Height matching (inference):** while pulling, touch another block, the roof or the parapet, and the top
+      lines up with it ("= same height as …"). Coming within a few pixels of a height already in the model (a
+      block's top or bottom, the roof, the parapet, a tank) locks to it too. Works in the plan as well: point at
+      another block.
     - What you draw stands on what is under it: the ground (outside the roof, or when no roof is drawn yet), the
       roof, or the top of a block already pulled. So you can build floor by floor: draw on the ground, pull 3m,
       draw on top, pull again. A block drawn from the ground can become the building (**Objects → Make this the

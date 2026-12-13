@@ -8,14 +8,14 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, migrateDesign, polygonArea } from "@/lib/design/layout";
+import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, migrateDesign, polygonArea, faceStand, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, type Selection, type Tool } from "./PlanView";
-import { Preview3D, libraryFor, type PullHandlers, type PullTarget } from "./Scene3D";
-import { faceKey, pushPull } from "@/lib/design/sketch";
+import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget } from "./Scene3D";
+import { faceKey, pushPull, solidOf } from "@/lib/design/sketch";
 import * as THREE from "three";
 import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
 
@@ -116,8 +116,25 @@ export function DesignStudio(p: {
     start: (t) => {
       const cur = dRef.current, h = hist.current;
       h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
-      const h0 = t.kind === "solid" ? cur.sketch?.solids.find((x) => x.id === t.id)?.h ?? 0 : t.kind === "roof" ? roofHeight(cur) : 0;
+      const solids = cur.sketch?.solids ?? [];
+      const own = t.kind === "solid" ? solids.find((x) => x.id === t.id) : t.kind === "face" ? solidOf(solids, t) : undefined;
+      const h0 = t.kind === "roof" ? roofHeight(cur) : own?.h ?? 0;
       pullOp.current = { t, before: cur, h0 };
+      // where the pulled top is now, and the heights it can lock to (SketchUp-style inference)
+      const top = t.kind === "roof" ? roofHeight(cur) : own ? solidBottom(cur, own) + own.h : t.kind === "face" ? faceStand(cur, t).y : 0;
+      const refs: HeightRef[] = [{ y: 0, name: "the ground", id: "ground" }];
+      if (t.kind !== "roof" && cur.building.outline.length >= 3 && !cur.building.ghost) {
+        refs.push({ y: roofHeight(cur), name: "the roof", id: "roof" });
+        if (cur.building.parapet > 0) refs.push({ y: roofHeight(cur) + cur.building.parapet, name: "the parapet", id: "parapet" });
+      }
+      for (const s of solids) {
+        if (s.id === own?.id || (t.kind === "roof" && s.onRoof && s.base == null)) continue; // these move with the pull
+        const b = solidBottom(cur, s);
+        refs.push({ y: b + s.h, name: s.name || "the block", id: s.id });
+        if (Math.abs(b) > 0.005) refs.push({ y: b, name: `the bottom of ${s.name || "the block"}` });
+      }
+      for (const o of cur.obstacles) if (!(t.kind === "roof" && o.onRoof)) refs.push({ y: (o.onRoof ? roofTopAt(cur, [o.x, o.z]) : 0) + o.h, name: o.name });
+      return { top, refs };
     },
     move: (delta) => {
       const o = pullOp.current;
