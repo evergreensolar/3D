@@ -10,6 +10,8 @@ import { slotViews } from "@/lib/erp/view";
 import { liveSlotViews, liveSurvey } from "@/lib/erp/live";
 import { urlBlocked } from "@/lib/erp/guard";
 import { SurveyJson } from "./SurveyJson";
+import { PverpSurvey } from "./PverpSurvey";
+import { pverpView } from "@/lib/erp/pverp-view";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
 import { AiDraftPanel } from "./AiDraftPanel";
@@ -37,6 +39,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
     live ? (live.ok ? liveSlotViews(live) : []) : p ? slotViews(p, s.files) : Promise.resolve([]),
     user.role === "SALES" ? Promise.resolve([]) : assignableDesigners(user),
   ]);
+  const pv = live?.ok && !live.parsed ? pverpView(live.raw) : null;
+  const linkOk = (u: string) => !!s.erpClient && !urlBlocked(s.erpClient, u, true);
   const missing = slots.filter((x) => x.required && x.state !== "stored" && x.state !== "downloading").length;
   const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
   const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
@@ -52,6 +56,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
         </div>
         <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} />
       </div>
+
+      {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}
 
       <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-4">
@@ -73,8 +79,10 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
               )}
               {live?.ok && !live.parsed && (
                 <>
-                  <SurveyJson raw={live.raw} linkOk={(u) => !!s.erpClient && !urlBlocked(s.erpClient, u, true)} />
-                  {live.issues.length > 0 && (
+                  {pv
+                    ? <details className="mt-3 rounded-xl bg-canvas p-3"><summary className="cursor-pointer text-xs font-semibold text-brand-600">All fields from PVERP, as sent</summary><SurveyJson raw={live.raw} linkOk={linkOk} /></details>
+                    : <SurveyJson raw={live.raw} linkOk={linkOk} />}
+                  {!pv && live.issues.length > 0 && (
                     <details className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
                       <summary className="cursor-pointer font-semibold">Shown as PVERP sent it — not in the portal&apos;s survey format yet ({live.issues.length} notes for PVERP&apos;s developer)</summary>
                       <ul className="mt-1 list-disc pl-4">{live.issues.slice(0, 30).map((i, k) => <li key={k}><code>{i.field}</code> {i.message}</li>)}</ul>
