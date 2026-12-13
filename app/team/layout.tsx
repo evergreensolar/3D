@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { requireTeamUser } from "@/lib/auth/session";
 import { projectScope } from "@/lib/scope";
 import { logout } from "@/app/login/actions";
@@ -12,6 +13,8 @@ export const dynamic = "force-dynamic";
 
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTeamUser(undefined, { channelPartnerOk: true });
+  // shown inside the Design Studio (site survey beside the drawing): the page alone, no menu
+  if ((await headers()).get("x-evg-embed") === "1") return <div className="min-h-full">{children}</div>;
   const scope = await projectScope(user);
   const [byStatus, events, quoteSettings] = await Promise.all([
     db.project.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),

@@ -34,7 +34,13 @@ export function middleware(req: NextRequest) {
   const field = path.startsWith("/field");
   if (!team && !field) return NextResponse.next();
   if (field && path.startsWith("/field/login")) return NextResponse.next();
-  if (req.cookies.get(field ? "evg_f" : "evg_t")?.value) return NextResponse.next();
+  if (req.cookies.get(field ? "evg_f" : "evg_t")?.value) {
+    // ?embed=1: a team page shown inside the Design Studio (the site survey) — without the top menu
+    const headers = new Headers(req.headers);
+    headers.delete("x-evg-embed"); // never taken from the browser
+    if (team && req.nextUrl.searchParams.get("embed") === "1") headers.set("x-evg-embed", "1");
+    return NextResponse.next({ request: { headers } });
+  }
   const url = req.nextUrl.clone();
   url.pathname = field ? "/field/login" : "/login";
   url.search = `?next=${encodeURIComponent(path)}`;

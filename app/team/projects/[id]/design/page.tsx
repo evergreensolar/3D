@@ -35,19 +35,29 @@ export default async function DesignPage({ params, searchParams }: { params: Pro
     tags: ((bv.panelTags as { panels?: PanelTag[] } | null)?.panels ?? null),
   } : null;
   // a design drawn on another model is not the starting point for this one
-  const initial = base && lastBase !== base.versionId ? null : last?.designJson ?? null;
-  const [modules, inverters] = await Promise.all([listEquipment<ModuleSpec>("module"), listEquipment<InverterSpec>("inverter")]);
+  const saved = base && lastBase !== base.versionId ? null : last?.designJson ?? null;
+  // the autosaved design being drawn wins when it is newer than the last saved version and drawn on the same model
+  const draft = project.designDraft as { version?: number; base?: { versionId?: string } } | null;
+  const draftOk = !!draft && draft.version === 2 && !!project.designDraftAt && (!last || project.designDraftAt > last.createdAt)
+    && (draft.base?.versionId ?? null) === (base?.versionId ?? null);
+  const initial = draftOk ? draft : saved;
+  const [modules, inverters, survey] = await Promise.all([
+    listEquipment<ModuleSpec>("module"), listEquipment<InverterSpec>("inverter"),
+    db.surveyRequest.findFirst({ where: { projectId: id }, orderBy: { createdAt: "desc" }, select: { id: true, code: true } }),
+  ]);
   return (
     <DesignStudio
       modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, wp: m.spec.wp, tech: m.spec.tech, lengthMm: m.spec.lengthMm, widthMm: m.spec.widthMm, dcr: m.spec.dcr }))}
       inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, acKw: m.spec.acKw, phase: m.spec.phase, mpptCount: m.spec.mpptCount }))}
       projectId={project.id}
       projectCode={project.code}
+      survey={survey}
       customerName={project.customerName}
       lat={project.latitude}
       lng={project.longitude}
       defaultWp={project.panelWattage ?? 550}
       initial={initial}
+      draftAt={draftOk ? project.designDraftAt!.toISOString() : null}
       base={base}
       templates={(await listTemplates()).map(({ description: _d, active: _a, ...t }) => t)}
       isAdmin={user.role === "ADMIN" || user.role === "DESIGN_HEAD"}

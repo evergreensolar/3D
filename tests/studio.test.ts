@@ -103,3 +103,46 @@ test("rectangle stays a rectangle when a side changes", async () => {
   const e = edgesOf(r).map((x) => Math.round(x.length * 100) / 100);
   assert.deepEqual(e, [13.72, 9.14, 13.72, 9.14]);
 });
+
+test("shade heat map: the roof just north of a tall tree loses sun, the far side does not", async () => {
+  const { buildHeatMap, heatAt, shadeOnPanels } = await import("@/lib/scene/heatmap");
+  const { standAt } = await import("@/lib/design/layout");
+  const d = sample(); // roof x -5..5, z -6..6 (z = south), 9 m high
+  d.obstacles.push({ ...OBSTACLE_PRESETS.tree, id: "t", species: "aam", x: 0, z: 10, w: 10, d: 10, h: 22, onRoof: false });
+  const h = await buildHeatMap({
+    roots: [buildDesignScene({ ...d, blocks: [] }, {})], bounds: { x0: -5, z0: -6, x1: 5, z1: 6 },
+    inside: (p) => pointInPolygon(p, d.building.outline), surface: (p) => standAt(d, p), at: 0.5, lat: 22.6, lng: 88.4,
+  });
+  assert.ok(h);
+  const south = heatAt(h!, [0, 5.5]), north = heatAt(h!, [0, -5.5]);
+  assert.ok(south.loss > north.loss + 0.1, `south edge ${south.loss} vs north edge ${north.loss}`);
+  assert.equal(south.cause, "Tree");
+  assert.ok(Number.isNaN(heatAt(h!, [20, 0]).loss), "off the roof");
+  const s = shadeOnPanels(h!, [{ key: "a", p: [0, 5.5] }, { key: "b", p: [0, -5.5] }]);
+  assert.deepEqual(s.bad, ["a"]);
+});
+
+test("structures stand on a block used as the building when no roof outline is drawn", async () => {
+  const { standAt } = await import("@/lib/design/layout");
+  const d = newDesign(22.6, 88.4, 615);
+  d.sketch = { lines: [], solids: [{ id: "b", name: "Block", outline: [[0, 0], [10, 0], [10, 8], [0, 8]], holes: [], h: 11, onRoof: false }] };
+  assert.equal(standAt(d, [5, 4]), 11);
+  const p = newParamBlock(d.array, 5, 4);
+  d.blocks.push(p);
+  const scene = buildDesignScene(d, {});
+  const panels = detectPanels(scene);
+  assert.ok(panels.length > 0);
+  for (const q of panels) assert.ok(q.samples[1] > 11, "panel above the block top");
+});
+
+test("every West Bengal tree kind builds a solid tree of about its height", async () => {
+  const THREE = await import("three");
+  const { TREE_SPECIES } = await import("@/lib/design/trees");
+  const { buildTree } = await import("@/lib/design/tree3d");
+  for (const s of TREE_SPECIES) {
+    const g = buildTree(s.key, s.w, s.w, s.h, s);
+    const box = new THREE.Box3().setFromObject(g);
+    const ht = box.max.y - box.min.y;
+    assert.ok(ht > s.h * 0.75 && ht < s.h * 1.35, `${s.key}: ${ht.toFixed(2)} m for ${s.h} m`);
+  }
+});

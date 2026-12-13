@@ -9,7 +9,8 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import type { Design, TemplateMeta } from "@/lib/design/types";
-import { faceStand, surfaceAt } from "@/lib/design/layout";
+import { faceStand, standAt, surfaceAt } from "@/lib/design/layout";
+import { heatColor, type HeatMap } from "@/lib/scene/heatmap";
 import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
@@ -249,13 +250,21 @@ const faceKeyOf = (o: Pt[]) => o.map((p) => `${Math.round(p[0] * 1000) / 1000},$
 
 const libCache = new Map<string, Promise<THREE.Object3D>>();
 function loadTemplate(t: TemplateMeta) {
-  if (!libCache.has(t.id)) libCache.set(t.id, loadModel(t.modelUrl!, "GLB").then((o) => { prepareModel(o); return o; }));
+  if (!libCache.has(t.id)) {
+    const p = loadModel(t.modelUrl!, "GLB").then((o) => { prepareModel(o); return o; });
+    p.catch(() => libCache.delete(t.id)); // a failed download is tried again next time, not remembered
+    libCache.set(t.id, p);
+  }
   return libCache.get(t.id)!;
 }
-export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>): Promise<LibraryModels> {
+/** The library models a design uses. One that cannot be loaded is left out (and named in `failed`); the others still show. */
+export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>, failed?: string[]): Promise<LibraryModels> {
   const ids = [...new Set(d.blocks.filter((b) => b.kind === "library").map((b) => (b as { templateId: string }).templateId))].filter((id) => metas[id]);
   const out: LibraryModels = {};
-  await Promise.all(ids.map(async (id) => { out[id] = { meta: metas[id], object: await loadTemplate(metas[id]) }; }));
+  await Promise.all(ids.map(async (id) => {
+    try { out[id] = { meta: metas[id], object: await loadTemplate(metas[id]) }; }
+    catch (e) { console.error("Structure model could not be loaded:", metas[id].name, e); failed?.push(metas[id].name); }
+  }));
   return out;
 }
 
@@ -263,7 +272,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>)
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null }: {
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
@@ -284,6 +293,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   onSelect?: (t: PullTarget | null) => void;
   /** Pull the selected thing now (Push/Pull chosen with something selected). */
   arm?: { target: PullTarget; n: number } | null;
+  /** Shade heat map of the roof, laid on the roof in colour. */
+  heat?: HeatMap | null;
 }) {
   const [pullInfo, setPullInfo] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -302,7 +313,13 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [hour, setHour] = useState(12);
   const [playing, setPlaying] = useState(false);
-  useEffect(() => { let on = true; libraryFor(d, metas).then((l) => on && setLib(l)).catch(() => on && setLib({})); return () => { on = false; }; }, [d, metas]);
+  const [libFailed, setLibFailed] = useState<string[]>([]);
+  useEffect(() => {
+    let on = true;
+    const failed: string[] = [];
+    libraryFor(d, metas, failed).then((l) => { if (on) { setLib(l); setLibFailed(failed); } }).catch(() => on && setLib({}));
+    return () => { on = false; };
+  }, [d, metas]);
   useEffect(() => {
     if (!playing) return;
     const id = setInterval(() => setHour((h) => (h >= 18.5 ? 6 : Math.round((h + 0.1) * 10) / 10)), 120);
@@ -406,6 +423,30 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     return { total: shadeEngine.panels.length, count: hit.length, over, refs, basePaths, fixed: hit.length - refs.length - basePaths.length, night: false };
   }, [shadeEngine, sun]);
 
+  // the shade heat map, laid just above the roof surface
+  const heatMesh = useMemo(() => {
+    if (!heat) return null;
+    const pos: number[] = [], col: number[] = [];
+    const c = new THREE.Color();
+    const s = heat.size;
+    for (let j = 0; j < heat.nz; j++) for (let i = 0; i < heat.nx; i++) {
+      const v = heat.loss[j * heat.nx + i];
+      if (!(v >= 0)) continue;
+      const x = heat.x0 + i * s, z = heat.z0 + j * s;
+      const y = standAt(d, [x + s / 2, z + s / 2]) + 0.04;
+      c.set(heatColor(v));
+      for (const [px, pz] of [[x, z], [x, z + s], [x + s, z + s], [x, z], [x + s, z + s], [x + s, z]]) { pos.push(px, y, pz); col.push(c.r, c.g, c.b); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+    m.userData.evgHelper = true;
+    m.raycast = () => {}; // never picked or counted as shade
+    m.name = "Shade map";
+    return m;
+  }, [heat, d]);
+
   // the selected block / roof / face, outlined in orange
   const selBox = useMemo(() => {
     if (!selected || !scene) return null;
@@ -446,6 +487,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           {helper && <primitive object={helper} />}
           {shade && <primitive object={shade.over} />}
           {selBox && <primitive object={selBox} />}
+          {heatMesh && <primitive object={heatMesh} />}
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
         {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
@@ -501,6 +543,11 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         <button onClick={() => setShadeOn(!shadeOn)} title="Shade check: panels in shade at the time and month below turn red"
           className={`rounded-lg px-2 py-1 text-[11px] font-semibold shadow-sm ring-1 ring-black/5 ${shadeOn ? "bg-red-600 text-white" : "bg-white/90 text-slate-700"}`}>☁ Shade check</button>
       </div>
+      {libFailed.length > 0 && (
+        <div className="absolute left-2 top-[104px] z-10 max-w-[90%] rounded-lg bg-red-600/95 px-3 py-1.5 text-xs font-semibold text-white shadow">
+          Could not load the 3D model of: {libFailed.join(", ")}. Reload the page; if it stays, upload that structure again in the library.
+        </div>
+      )}
       {shade && (
         <div className="absolute inset-x-2 bottom-[68px] z-10 flex justify-center">
           <div className="max-w-[95%] rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10">

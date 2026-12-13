@@ -28,6 +28,8 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(self \"https://meet.jit.si\" \"https://8x8.vc\"), microphone=(self \"https://meet.jit.si\" \"https://8x8.vc\"), display-capture=(self \"https://meet.jit.si\" \"https://8x8.vc\"), geolocation=()" },
         ],
       },
+      // Team pages: inside a frame only on the portal itself (the site survey shown inside the Design Studio)
+      { source: "/team/:path*", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       // Customer quotation pages: inside a frame only on our own main website (the quotation page embedded there),
       // nowhere else; not indexed, not used for AI training.
       ...["/q/:path*", "/quote"].map((source) => ({

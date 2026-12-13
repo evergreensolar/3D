@@ -152,6 +152,28 @@ When creating a project, choose **Design in the portal**.
   - **3D view buttons:** **Top / Front / 3D** views, **📷 PNG** saves a picture of the 3D, and **☁ Shade check**
     paints the panels that are in shade at the chosen time and month red (as in the SketchUp solar tutorial: move the
     sun and look). **Remove them** takes those panels out. When the sun is down it says so.
+  - **Shade heat map (Panel layout step):** before any panel goes on, the roof is coloured by how much of the year's
+    direct sun each spot loses at panel height (green = full sun, yellow 5–15%, orange 15–30%, red over 30%), ray
+    traced against the parapet, tanks, trees, neighbouring buildings and the uploaded model; in the plan and in 3D.
+    When a structure stands where its panels lose more than 15%, an orange alert names what shades it (e.g. Coconut
+    (নারকেল)) and **Leave those panels out** drops them. The selected structure shows its own figure. Untick
+    **Shade map of the roof** to hide it.
+  - **Trees and plants (Objects):** pick the kind and click the map: নারকেল coconut, তাল palmyra, সুপারি betel nut,
+    খেজুর date palm, বট banyan, অশ্বত্থ peepal, আম mango, কাঁঠাল jackfruit, নিম neem, জাম jamun, কৃষ্ণচূড়া gulmohar,
+    রাধাচূড়া, শিমুল, দেবদারু, ইউক্যালিপটাস, পেয়ারা guava, লেবু lemon, সজনে drumstick, পেঁপে papaya, কলা banana,
+    বাঁশঝাড় bamboo, and pots on the roof (ফুলের টব, তুলসী মঞ্চ, বাগানবিলাস). Each comes with its usual height and
+    spread and its own shape in 3D and on the plan (palms with fronds, a banyan with hanging roots, flowering trees in
+    colour). The kind can be changed later on the selected tree.
+  - **Autosave:** every change is saved on the server a moment later ("☁ Autosaved 3:37 pm" at the top), so a
+    reload or a closed tab loses nothing; the page opens on the autosaved design. **Save design** still makes the
+    version with the 3D model (and clears the autosaved copy).
+  - **Site survey:** when the project came from a design request (PVERP), **📋 Site survey** at the top shows the survey
+    in place of the 3D (or of the only view shown); click Plan / 3D view to go back.
+  - **Only the 3D shown:** the drawing toolbar stays on the left of the 3D; Select and Push/Pull work there, a drawing
+    tool opens the plan beside it.
+  - **No roof outline, building pulled up from a block:** structures stand on the top of the block under them (and on
+    the roof when it is drawn), in 3D and in the saved model. If a library structure's 3D model cannot be loaded, the
+    3D says which one and Save design stops instead of saving without it.
   - **Eraser (E), Tape measure (T), Space = select.**
   - Shortcuts work with any keyboard layout, Bengali included: Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, Ctrl+S save. Click a face with Select to use it as the roof outline.
   - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen

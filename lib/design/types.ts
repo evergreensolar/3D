@@ -19,6 +19,8 @@ export interface Obstacle {
   onRoof: boolean; // base on the roof (true) or on the ground
   /** Space kept free of panels around it (m). Default 0.3 m for the auto-fill. */
   clearance?: number;
+  /** A tree: its kind (coconut, tal, mango … see lib/design/trees.ts), which sets its shape in 3D and on the plan. */
+  species?: string;
   /** Panels may go over it (pillars, a tank under a raised structure). It still casts shade. */
   ignore?: boolean;
 }

@@ -8,15 +8,18 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, migrateDesign, polygonArea, faceStand, roofTopAt, solidBottom } from "@/lib/design/layout";
+import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
-import { DRAW_TOOLS, keyLetter, PlanView, type Selection, type Tool } from "./PlanView";
+import { DRAW_TOOLS, keyLetter, PlanView, SketchToolbar, type Selection, type Tool } from "./PlanView";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { BLOCK_COLORS, deleteShape, eraseLine, faceKey, pushPull, solidOf } from "@/lib/design/sketch";
 import * as THREE from "three";
+import { buildHeatMap, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
+import { inFace } from "@/lib/design/sketch";
+import { TREE_SPECIES, speciesOf } from "@/lib/design/trees";
 import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
 
 type Tab = "roof" | "structures" | "obstacles" | "inverter";
@@ -34,7 +37,12 @@ export interface StudioInverter { id: string; make: string; model: string; acKw:
 
 export function DesignStudio(p: {
   projectId: string; projectCode: string; customerName: string; lat: number; lng: number; defaultWp: number;
-  initial: unknown | null; templates: TemplateMeta[]; tileUrl: string; attribution: string; isAdmin: boolean;
+  /** The site survey / design request this design is made against (from PVERP), if any. */
+  survey?: { id: string; code: string } | null;
+  initial: unknown | null;
+  /** When the design opened is an autosaved one (not yet saved as a version). */
+  draftAt?: string | null;
+  templates: TemplateMeta[]; tileUrl: string; attribution: string; isAdmin: boolean;
   modules?: StudioModule[]; inverters?: StudioInverter[];
   /** The uploaded model to draw on (opens the SketchUp export in the Studio). */
   base?: BaseSource | null;
@@ -104,7 +112,10 @@ export function DesignStudio(p: {
     if ((t?.kind === "solid" && !d.sketch?.solids.some((s) => s.id === t.id)) || (skSel?.line && !d.sketch?.lines.some((l) => l.id === skSel.line))) setSkSel(null);
   }, [d.sketch, skSel]);
   const [tab, setTab] = useState<Tab>(() => ((p.initial as Design | null)?.building?.outline?.length ? "structures" : "roof"));
-  const [view, setView] = useState<"split" | "2d" | "3d">("2d");
+  const [view, setView0] = useState<"split" | "2d" | "3d">("2d");
+  // the site survey shown in place of the 3D (or of the only view shown); choosing a view brings the views back
+  const [surveyOn, setSurveyOn] = useState(false);
+  const setView: typeof setView0 = (v) => { setSurveyOn(false); setView0(v); };
   // wide screens open with the plan and the 3D side by side
   useEffect(() => { if (window.innerWidth >= 1100) setView("split"); }, []);
   const [sel, setSel] = useState<Selection>(null);
@@ -124,6 +135,46 @@ export function DesignStudio(p: {
   });
   const undo = () => setD((cur) => { const h = hist.current, prev = h.past.pop(); if (!prev) return cur; h.future.push(cur); h.at = 0; return prev; });
   const redo = () => setD((cur) => { const h = hist.current, next = h.future.pop(); if (!next) return cur; h.past.push(cur); h.at = 0; return next; });
+  // Autosave: every change is kept on the server a moment later, so a reload or a closed tab loses nothing.
+  // (Save design still makes the version with the 3D model; the autosaved draft is what you are drawing.)
+  const [auto, setAuto] = useState<{ state: "idle" | "pending" | "saving" | "saved" | "error"; at?: string; msg?: string }>(p.draftAt ? { state: "saved", at: p.draftAt } : { state: "idle" });
+  const firstD = useRef(d);
+  const pendingDraft = useRef<Design | null>(null);
+  const flushDraft = useRef<(keepalive?: boolean) => Promise<void>>(async () => {});
+  flushDraft.current = async (keepalive = false) => {
+    const x = pendingDraft.current;
+    if (!x) return;
+    pendingDraft.current = null;
+    setAuto((a) => ({ ...a, state: "saving" }));
+    try {
+      const r = await fetch(`/api/team/projects/${p.projectId}/draft`, {
+        method: "PUT", headers: { "content-type": "application/json" }, keepalive,
+        body: JSON.stringify({ design: x, at: Date.now() }),
+      });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+      setAuto({ state: pendingDraft.current ? "pending" : "saved", at: new Date().toISOString() });
+    } catch (e) {
+      pendingDraft.current = pendingDraft.current ?? x; // try again with the next change, or in a few seconds
+      setAuto({ state: "error", msg: e instanceof Error ? e.message : String(e) });
+      setTimeout(() => { void flushDraft.current(); }, 8000);
+    }
+  };
+  useEffect(() => {
+    if (d === firstD.current) return;
+    pendingDraft.current = d;
+    setAuto((a) => (a.state === "saving" ? a : { ...a, state: "pending" }));
+    const t = setTimeout(() => { void flushDraft.current(); }, 1200);
+    return () => clearTimeout(t);
+  }, [d]);
+  useEffect(() => {
+    // leaving or reloading with a change not yet sent: send it now (and ask, in case it does not get through)
+    const out = (e: BeforeUnloadEvent) => { if (pendingDraft.current) { void flushDraft.current(true); e.preventDefault(); } };
+    const hide = () => { if (pendingDraft.current) void flushDraft.current(true); };
+    window.addEventListener("beforeunload", out);
+    window.addEventListener("pagehide", hide);
+    return () => { window.removeEventListener("beforeunload", out); window.removeEventListener("pagehide", hide); };
+  }, []);
+
   // Push/Pull in 3D: one undo step for the whole pull, live while dragging, Esc puts it back
   const dRef = useRef(d); dRef.current = d;
   const pullOp = useRef<{ t: PullTarget; before: Design; h0: number } | null>(null);
@@ -148,7 +199,7 @@ export function DesignStudio(p: {
         refs.push({ y: b + s.h, name: s.name || "the block", id: s.id });
         if (Math.abs(b) > 0.005) refs.push({ y: b, name: `the bottom of ${s.name || "the block"}` });
       }
-      for (const o of cur.obstacles) if (!(t.kind === "roof" && o.onRoof)) refs.push({ y: (o.onRoof ? roofTopAt(cur, [o.x, o.z]) : 0) + o.h, name: o.name });
+      for (const o of cur.obstacles) if (!(t.kind === "roof" && o.onRoof)) refs.push({ y: (o.onRoof ? standAt(cur, [o.x, o.z]) : 0) + o.h, name: o.name });
       return { top, refs };
     },
     move: (delta) => {
@@ -195,10 +246,56 @@ export function DesignStudio(p: {
   const nextStep = STEPS[stepIdx + 1];
   const roofDone = d.building.outline.length >= 3;
   const selBlock = sel?.kind === "block" ? d.blocks.find((b) => b.id === sel.id) ?? null : null;
+
+  // Shade heat map (Panel layout step): where on the roof the year's sun is lost, before panels go there
+  const [heatOn, setHeatOn] = useState(true);
+  const [heat, setHeat] = useState<HeatMap | null>(null);
+  const [heatBusy, setHeatBusy] = useState(false);
+  const heatKey = JSON.stringify([d.building, d.obstacles, d.sketch?.solids, d.array.structureHeight, d.base?.hidden, d.site]);
+  useEffect(() => {
+    if (!heatOn || tab !== "structures") return;
+    let stop = false;
+    const t = setTimeout(async () => {
+      const ol = d.building.outline;
+      // the roof: the outline, or (no outline drawn) the tops of the blocks pulled up
+      const tops = (d.sketch?.solids ?? []).filter((s) => s.h > 0.5);
+      const areas = ol.length >= 3 ? [ol] : tops.map((s) => s.outline);
+      if (!areas.length) { setHeat(null); return; }
+      const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
+      setHeatBusy(true);
+      try {
+        const scene = buildDesignScene({ ...d, blocks: [] }, {});
+        const roots: THREE.Object3D[] = [scene];
+        if (placed?.group) roots.push(placed.group);
+        const h = await buildHeatMap({
+          roots, bounds: { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) },
+          inside: ol.length >= 3 ? (q) => pointInPolygon(q, ol) : (q) => tops.some((s) => inFace(q, s)),
+          surface: (q) => standAt(d, q), at: Math.max(0.3, d.array.structureHeight), lat: d.site.lat, lng: d.site.lng,
+          cancelled: () => stop,
+        });
+        if (!stop) setHeat(h);
+      } catch (e) { console.error("Shade map:", e); }
+      finally { if (!stop) setHeatBusy(false); }
+    }, 600);
+    return () => { stop = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heatKey, heatOn, tab, placed]);
+  const showHeat = heatOn && tab === "structures" ? heat : null;
+  /** Each structure's panels in shade (more than 15% of the year's sun lost) and what shades them. */
+  const shadeOf = (b: Block) => {
+    if (!showHeat) return null;
+    const centres = b.kind === "param"
+      ? paramPanels(b).filter((q) => !q.removed).map((q) => ({ key: q.key, p: q.center }))
+      : metas[b.templateId] ? libraryModules(b, metas[b.templateId]).map((poly, i) => ({ key: String(i), p: [poly.reduce((t, q) => t + q[0], 0) / poly.length, poly.reduce((t, q) => t + q[1], 0) / poly.length] as Pt })) : [];
+    return { total: centres.length, ...shadeOnPanels(showHeat, centres) };
+  };
+  const shadedBlocks = showHeat ? d.blocks.map((b) => ({ b, s: shadeOf(b)! })).filter((x) => x.s.bad.length > 0) : [];
   const selObstacle = sel?.kind === "obstacle" ? d.obstacles.find((o) => o.id === sel.id) ?? null : null;
   const setBlock = (id: string, patch: Partial<ParamBlock> & Record<string, unknown>) => update((x) => { x.blocks = x.blocks.map((b) => (b.id === id ? ({ ...b, ...patch } as Block) : b)); return x; });
   const setObstacle = (id: string, patch: Partial<Obstacle>) => update((x) => { x.obstacles = x.obstacles.map((o) => (o.id === id ? { ...o, ...patch } : o)); return x; });
-  const area = polygonArea(d.building.outline);
+  // the roof area: the outline, or (no outline: a block pulled up from the ground used as the building) the block tops
+  const area = d.building.outline.length >= 3 ? polygonArea(d.building.outline)
+    : (d.sketch?.solids ?? []).filter((s) => s.h > 0.5 && !s.onRoof && !s.base).reduce((t, s) => t + polygonArea(s.outline) - s.holes.reduce((u, h) => u + polygonArea(h), 0), 0);
 
   function place(what: string, at: Pt) {
     const id = uid();
@@ -231,7 +328,7 @@ export function DesignStudio(p: {
       const it = getItem(d, sel);
       // SketchUp keys: L line, R rectangle, F offset, P push/pull, E eraser, T tape measure, Space select
       const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", q: "rotate", d: "dim", ...(it ? {} : { r: "rect", m: "move" }) };
-      if (!mod && sk[k]) { setTool(sk[k]); if (sk[k] === "pushpull") setPull3d(true); else setView((v) => (v === "3d" ? "split" : v)); return; }
+      if (!mod && sk[k]) { setTool(sk[k]); if (sk[k] === "pushpull") setPull3d(true); else setView0((v) => (v === "3d" ? "split" : v)); return; }
       if (!mod && k === " " && tool !== "select") { e.preventDefault(); setTool("select"); return; }
       if (mod && k === "c" && it) { clip.current = it; return; }
       if (mod && k === "v" && clip.current) { e.preventDefault(); const c = copyOf(clip.current); clip.current = c; addAndSelect([c]); return; }
@@ -280,7 +377,10 @@ export function DesignStudio(p: {
     setError(null);
     try {
       setSaving("Building the 3D model…");
-      const scene = buildDesignScene(d, await libraryFor(d, metas));
+      const failed: string[] = [];
+      const lib = await libraryFor(d, metas, failed);
+      if (failed.length) throw new Error(`The 3D model of ${failed.join(", ")} could not be loaded — reload the page and save again.`);
+      const scene = buildDesignScene(d, lib);
       // the uploaded model goes into the saved model as it is shown (north-up, removed parts left out)
       if (placed && d.base) scene.add(placeBase(baseRaw!, d.base, p.base?.tags ?? null, d.array.wp).group);
       const glb = (await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer;
@@ -321,7 +421,7 @@ export function DesignStudio(p: {
     erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} />;
   const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
@@ -342,9 +442,10 @@ export function DesignStudio(p: {
       <div className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
+            {surveyOn && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={pull3d || tool === "pushpull"} setPulling={(on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={pull}
-              selected={skSel?.t ?? null} arm={arm}
+              selected={skSel?.t ?? null} arm={arm} heat={showHeat}
               onSelect={(t) => { setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
               onRemoveShaded={({ refs, basePaths }) => update((x) => {
                 // shaded studio panels are left out of their structure; shaded panels of the uploaded model are removed
@@ -355,17 +456,30 @@ export function DesignStudio(p: {
                 return x;
               })}
               base={placed?.group ?? null} onHide={d.base ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
+            {/* only the 3D shown: the drawing tools stay at hand (Select and Push/Pull work in the 3D; drawing opens the plan beside it) */}
+            {!show2d && (
+              <SketchToolbar tool={tool} units={d.units} setUnits={(u) => update((x) => { x.units = u; return x; })}
+                setTool={(t) => { setTool(t); if (t === "pushpull") setPull3d(true); else if (t !== "select") setView("split"); }} />
+            )}
           </div>
         )}
-        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}</div>}
-        <div className={`absolute top-3 z-10 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"}`}>
+        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyOn && p.survey && view === "2d" && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}</div>}
+        <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"}`}>
           {(["split", "2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}
+          {p.survey && (
+            <button onClick={() => setSurveyOn(!surveyOn)} title={`Site survey ${p.survey.code}: shown in place of the ${view === "2d" ? "plan" : "3D"}; click Plan / 3D to go back`}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${surveyOn ? "bg-energy-500 text-white" : "text-slate-700"}`}>📋 Site survey</button>
+          )}
           <span className="mx-1 w-px bg-slate-200" />
           <button onClick={undo} title="Undo (Ctrl+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↶</button>
           <button onClick={redo} title="Redo (Ctrl+Shift+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↷</button>
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
+          <span role="status" title={auto.state === "error" ? `Not saved: ${auto.msg}. Trying again…` : "Every change is saved automatically. Save design makes the version with the 3D model."}
+            className={`flex items-center rounded-lg px-2 py-1.5 text-[11px] font-semibold ${auto.state === "error" ? "bg-red-50 text-red-700" : auto.state === "saved" ? "text-green-700" : "text-slate-500"}`}>
+            {auto.state === "saving" || auto.state === "pending" ? "☁ Saving…" : auto.state === "error" ? "⚠ Not saved — retrying" : auto.state === "saved" && auto.at ? `☁ Autosaved ${new Date(auto.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : "☁ Autosave on"}
+          </span>
           {show2d && (
             <>
               <span className="mx-1 w-px bg-slate-200" />
@@ -392,6 +506,21 @@ export function DesignStudio(p: {
         {warnings > 0 && (
           <div className={`pointer-events-none absolute bottom-8 z-10 flex justify-center px-3 ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             <div className="rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white shadow">⚠ {warnings} structure(s) overlap an obstruction or go beyond the roof (red). Move or resize them to continue.</div>
+          </div>
+        )}
+        {shadedBlocks.length > 0 && (
+          <div className={`pointer-events-none absolute z-10 flex justify-center px-3 ${warnings > 0 ? "bottom-[76px]" : "bottom-8"} ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+            <div className="pointer-events-auto max-w-[95%] rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white shadow">
+              ⚠ Shade: {shadedBlocks.reduce((t, x) => t + x.s.bad.length, 0)} panel(s) in {shadedBlocks.length} structure(s) lose more than 15% of the year&apos;s sun
+              {(() => { const c = [...new Set(shadedBlocks.flatMap((x) => x.s.causes))].slice(0, 3); return c.length ? ` — shade from ${c.join(", ")}` : ""; })()}.
+              {shadedBlocks.some((x) => x.b.kind === "param") && (
+                <button className="ml-2 rounded-md bg-white/20 px-2 py-0.5 underline-offset-2 hover:bg-white/30" onClick={() => update((x) => {
+                  for (const { b, s } of shadedBlocks) if (b.kind === "param") x.blocks = x.blocks.map((q) => (q.id === b.id && q.kind === "param" ? { ...q, removed: [...new Set([...q.removed, ...s.bad])] } : q));
+                  return x;
+                })}>Leave those panels out</button>
+              )}
+              {shadedBlocks.some((x) => x.b.kind === "library") && <span className="ml-2 font-normal">Move the library structure(s) to green.</span>}
+            </div>
           </div>
         )}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
@@ -421,13 +550,33 @@ export function DesignStudio(p: {
           <span className="text-xs text-slate-500">Step {stepIdx + 1} of {STEPS.length}</span>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
-          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView((v) => (v === "3d" ? "2d" : v)); }} snap={snap} setSnap={setSnap} />}
+          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView0((v) => (v === "3d" ? "2d" : v)); }} snap={snap} setSnap={setSnap} />}
+          {tab === "structures" && (
+            <div className="rounded-xl p-3 ring-1 ring-slate-200">
+              <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={heatOn} onChange={(e) => setHeatOn(e.target.checked)} /> 🌡 Shade map of the roof</label>
+              {heatOn && (
+                <>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                    {([["#22c55e", "full sun"], ["#facc15", "5–15% lost"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {heatBusy ? "Working out the shade over the year…" : !heat ? "Draw the roof (or pull up the building) first." : `Share of the year's direct sun lost at panel height (${fmtLen(heat.at, d.units)} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.`}
+                  </p>
+                  {selBlock && (() => { const s = shadeOf(selBlock); return s && s.total ? (
+                    <p className={`mt-1 text-xs font-semibold ${s.bad.length ? "text-orange-700" : "text-green-700"}`}>
+                      This structure: {s.bad.length ? `${s.bad.length} of ${s.total} panels in shade${s.causes.length ? ` (${s.causes.join(", ")})` : ""}` : "all panels in good sun"} · about {Math.round(s.mean * 100)}% of the year&apos;s sun lost on average.
+                    </p>
+                  ) : null; })()}
+                </>
+              )}
+            </div>
+          )}
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
-              tool={tool} setTool={(t) => { setTool(t); setView((v) => (v === "3d" ? "2d" : v)); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
+              tool={tool} setTool={(t) => { setTool(t); setView0((v) => (v === "3d" ? "2d" : v)); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
               tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
-          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView((v) => (v === "3d" ? "2d" : v)); }}
+          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView0((v) => (v === "3d" ? "2d" : v)); }}
             tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
@@ -892,14 +1041,39 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
     <>
       <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the map. Drag to move.</p>
       <div className="grid grid-cols-2 gap-2">
-        {(Object.keys(OBSTACLE_PRESETS) as ObstacleKind[]).map((k) => (
+        {(Object.keys(OBSTACLE_PRESETS) as ObstacleKind[]).filter((k) => k !== "tree").map((k) => (
           <button key={k} className={`btn-secondary px-2 py-2 text-xs ${tool === `place:obstacle:${k}` ? "ring-2 ring-brand-500" : ""}`} onClick={() => setTool(`place:obstacle:${k}`)}>+ {OBSTACLE_PRESETS[k].name}</button>
         ))}
       </div>
+      <details className="rounded-xl p-3 ring-1 ring-slate-200" open>
+        <summary className="cursor-pointer font-semibold">🌳 Trees and plants (গাছ)</summary>
+        <p className="mt-1 text-[11px] text-slate-500">Pick the kind, then click the map. It comes with its usual height and spread (change them after if the real one differs). Pots stand on the roof.</p>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {TREE_SPECIES.map((s) => (
+            <button key={s.key} onClick={() => setTool(`place:obstacle:tree:${s.key}`)}
+              className={`rounded-lg px-2 py-1.5 text-left text-xs ring-1 ${tool === `place:obstacle:tree:${s.key}` ? "bg-green-50 ring-2 ring-green-600" : "ring-slate-200 hover:bg-slate-50"}`}>
+              <span className="font-semibold text-slate-800">{s.bn}</span> <span className="text-slate-600">{s.name}</span>
+              <span className="block text-[10px] text-slate-500">{fmtLen(s.h, u)} high · {fmtLen(s.w, u)} wide</span>
+            </button>
+          ))}
+          <button onClick={() => setTool("place:obstacle:tree")} className={`rounded-lg px-2 py-1.5 text-left text-xs ring-1 ${tool === "place:obstacle:tree" ? "ring-2 ring-green-600" : "ring-slate-200 hover:bg-slate-50"}`}>
+            <span className="font-semibold text-slate-800">Other tree</span><span className="block text-[10px] text-slate-500">set the size yourself</span>
+          </button>
+        </div>
+      </details>
       <SketchBlocks d={d} update={update} setTool={setTool} />
       {sel ? (
         <div className="space-y-3 rounded-xl p-3 ring-2 ring-orange-300">
           <input className="input" value={sel.name} onChange={(e) => setObstacle(sel.id, { name: e.target.value })} />
+          {sel.kind === "tree" && (
+            <select className="input" value={sel.species ?? ""} aria-label="Kind of tree" onChange={(e) => {
+              const sp = speciesOf(e.target.value);
+              setObstacle(sel.id, sp ? { species: sp.key, name: `${sp.name} (${sp.bn})`, h: sp.h, w: sp.w, d: sp.w, onRoof: !!sp.onRoof } : { species: undefined });
+            }}>
+              <option value="">Other tree</option>
+              {TREE_SPECIES.map((s) => <option key={s.key} value={s.key}>{s.bn} · {s.name} ({fmtLen(s.h, u)})</option>)}
+            </select>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Len label={ROUND_KINDS.includes(sel.kind) ? "Diameter" : sel.kind === "walkway" ? "Width" : "East–west size"} value={sel.w} units={u} onChange={(m) => setObstacle(sel.id, ROUND_KINDS.includes(sel.kind) ? { w: m, d: m } : { w: m })} />
             {!ROUND_KINDS.includes(sel.kind) && <Len label={sel.kind === "walkway" ? "Length" : "North–south size"} value={sel.d} units={u} onChange={(m) => setObstacle(sel.id, { d: m })} />}
@@ -1037,6 +1211,20 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
     <div className="absolute right-3 top-3 z-20 w-80 rounded-2xl bg-white/97 p-4 text-xs shadow-lg ring-1 ring-black/10">
       <div className="mb-2 flex items-center justify-between"><b className="text-sm">Keyboard shortcuts</b><button onClick={onClose} className="text-slate-500">✕</button></div>
       <dl className="space-y-1.5">{rows.map(([k, v]) => <div key={k} className="grid grid-cols-[120px_1fr] gap-2"><dt className="font-mono text-[11px] text-slate-800">{k}</dt><dd className="text-slate-600">{v}</dd></div>)}</dl>
+    </div>
+  );
+}
+
+/** The site survey (design request from the ERP) inside the studio, over one of the views. */
+function SurveyPane({ survey, onClose }: { survey: { id: string; code: string }; onClose: () => void }) {
+  return (
+    <div className="absolute inset-0 z-30 flex flex-col bg-white">
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-energy-50 px-3 py-2 pt-14 text-xs">
+        <b className="text-ink">📋 Site survey {survey.code}</b>
+        <a className="ml-auto font-semibold text-brand-700" href={`/team/surveys/${survey.id}`} target="_blank" rel="noreferrer">Open in a new tab ↗</a>
+        <button className="rounded-md px-2 py-0.5 font-semibold text-slate-600 hover:bg-white" onClick={onClose} aria-label="Close the site survey">✕</button>
+      </div>
+      <iframe src={`/team/surveys/${survey.id}?embed=1`} title={`Site survey ${survey.code}`} className="min-h-0 w-full flex-1 border-0" />
     </div>
   );
 }

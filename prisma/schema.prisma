@@ -109,6 +109,9 @@ model Project {
   sentToCustomerAt   DateTime?
 
   // Tariff and consumption for the bill-savings figures (no price) (lib/finance/model.ts FinanceInputs).
+  // Design Studio autosave: the design being drawn (until it is saved as a version)
+  designDraft        Json?
+  designDraftAt      DateTime?
   finance            Json?
 
   designerId         String?

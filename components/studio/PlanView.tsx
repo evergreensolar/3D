@@ -8,13 +8,15 @@ import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
 import type { SkSel } from "./Scene3D";
+import { heatColor, type HeatMap } from "@/lib/scene/heatmap";
+import { speciesOf } from "@/lib/design/trees";
 import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { maxImageryZoom } from "@/lib/design/imagery";
 
 const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" } as const;
 
-export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle:${ObstacleKind}` | `place:block:${string}`;
+export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle:${ObstacleKind}` | `place:obstacle:tree:${string}` | `place:block:${string}`;
 /** SketchUp-style drawing tools (they take typed lengths, so single keys do not trigger shortcuts while active). */
 export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase" | "move" | "rotate" | "dim";
 export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "move", "rotate", "dim", "outline"];
@@ -65,7 +67,7 @@ const poly = (pts: Pt[]) => pts.map((q) => q.join(",")).join(" ");
 const facePath = (f: { outline: Pt[]; holes: Pt[][] }) => [f.outline, ...f.holes].map((r) => `M${r.map((q) => q.join(",")).join("L")}Z`).join("");
 const PICK_COLOR = { end: "#16a34a", mid: "#06b6d4", centre: "#7c3aed", edge: "#dc2626", axis: "#2563eb", free: "#111827" } as const;
 
-export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, skSel = null, setSkSel = () => {} }: {
+export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {} }: {
   d: Design; metas: Record<string, TemplateMeta>; tool: Tool; setTool: (t: Tool) => void;
   sel: Selection; setSel: (s: Selection) => void; update: (fn: (x: Design) => Design) => void;
   tileUrl: string; snap: boolean; satellite: number; onPlace: (what: string, at: Pt) => void;
@@ -73,6 +75,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   underlay?: { url: string; x0: number; z0: number; x1: number; z1: number } | null;
   /** Select tool: the line / face / block / roof picked (here or in 3D); the next tool works on it. */
   skSel?: SkSel; setSkSel?: (s: SkSel) => void;
+  /** Shade heat map of the roof (Panel layout step). */
+  heat?: HeatMap | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -563,10 +567,13 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     }
     if (tool === "measure") { setMeasure((m) => (!m || m.b ? { a: p, b: null } : { a: m.a, b: p })); return; }
     if (tool.startsWith("place:")) {
-      const [, what, which] = tool.split(":");
+      const [, what, which, kind] = tool.split(":");
       if (what === "obstacle") {
         const id = uid();
-        update((q) => { q.obstacles.push({ ...OBSTACLE_PRESETS[which as ObstacleKind], id, x: r2(p[0]), z: r2(p[1]) }); return q; });
+        // a tree of a chosen kind comes with its usual height and spread
+        const sp = which === "tree" ? speciesOf(kind) : null;
+        const extra = sp ? { species: sp.key, name: `${sp.name} (${sp.bn})`, h: sp.h, w: sp.w, d: sp.w, onRoof: !!sp.onRoof, ...(sp.onRoof ? { clearance: 0.2 } : {}) } : {};
+        update((q) => { q.obstacles.push({ ...OBSTACLE_PRESETS[which as ObstacleKind], ...extra, id, x: r2(p[0]), z: r2(p[1]) }); return q; });
         setSel({ kind: "obstacle", id });
       } else onPlace(which, p);
       setTool("select");
@@ -689,6 +696,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           {ol.length >= 2 && (
             <polygon points={poly(ol)} fill={ol.length >= 3 ? "rgba(255,255,255,0.22)" : "none"} stroke="#facc15" strokeWidth={2.5} vectorEffect="non-scaling-stroke" strokeDasharray={tool === "outline" ? "6 4" : undefined} />
           )}
+          {heat && <HeatLayer h={heat} />}
           {/* SketchUp-style drawing: faces, pushed blocks, edges */}
           {fs.map((f) => {
             const hot = (tool === "offset" || tool === "pushpull") && !op && hover && faceAt(fs, hover)?.key === f.key;
@@ -786,8 +794,9 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
               {!o.ignore && o.onRoof && (o.clearance ?? 0.3) > 0.02 && !ROUND_KINDS.includes(o.kind) && (
                 <polygon points={poly(obstacleCorners(o, o.clearance ?? 0.3))} fill="none" stroke="#38bdf8" strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
               )}
+              {o.kind === "tree" && <TreeTop id={o.id} x={o.x} z={o.z} r={o.w / 2} species={o.species} />}
               {ROUND_KINDS.includes(o.kind) ? (
-                <circle data-h="obstacle" data-id={o.id} cx={o.x} cy={o.z} r={o.w / 2} fill={o.kind === "tree" ? "rgba(34,197,94,0.45)" : "rgba(17,24,39,0.7)"}
+                <circle data-h="obstacle" data-id={o.id} cx={o.x} cy={o.z} r={o.w / 2} fill={o.kind === "tree" ? "rgba(0,0,0,0.001)" : "rgba(17,24,39,0.7)"}
                   stroke={sel?.id === o.id ? "#f97316" : "#fff"} strokeWidth={2} strokeDasharray={o.ignore ? "4 3" : undefined} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }} />
               ) : (
                 <polygon data-h="obstacle" data-id={o.id} points={poly(obstacleCorners(o))}
@@ -912,15 +921,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           <span className="ml-2 text-slate-500">(or press Delete)</span>
         </div>
       )}
-      <div className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-        {SKETCH_TOOLBAR.map((t) => (
-          <button key={t.tool} onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} title={`${t.name} (${t.key})`} aria-label={t.name}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg text-base ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{t.icon}</button>
-        ))}
-        <select value={d.units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); update((q) => { q.units = u; return q; }); }} title="Units for typed lengths" className="mt-1 w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
-          <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
-        </select>
-      </div>
+      <SketchToolbar tool={tool} setTool={setTool} units={d.units} setUnits={(u) => update((q) => { q.units = u; return q; })} />
       <div className="pointer-events-none absolute right-3 top-3 flex h-11 w-11 flex-col items-center justify-center rounded-full bg-white/95 text-[10px] font-bold text-red-600 shadow">▲<span className="-mt-0.5">N</span></div>
       <ScaleBar scale={cam.scale} units={d.units} />
       <div className="absolute bottom-3 right-3 flex flex-col gap-1" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
@@ -928,6 +929,82 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         <button className="btn-secondary h-9 w-9 p-0" onClick={() => setCam((c) => ({ ...c, scale: Math.max(0.5, c.scale / 1.4) }))}>−</button>
         <button className="btn-secondary h-9 w-9 p-0 text-xs" title="Zoom to the roof" onClick={fit}>⌖</button>
       </div>
+    </div>
+  );
+}
+
+/** A tree seen from above: a lumpy crown of leafy clumps in mixed greens, lit from the south-east. */
+function TreeTop({ id, x, z, r, species }: { id: string; x: number; z: number; r: number; species?: string }) {
+  const sp = speciesOf(species);
+  const fronds = useMemo(() => {
+    if (sp?.form !== "palm" && sp?.form !== "fan-palm" && sp?.form !== "banana") return null;
+    const n = sp.form === "fan-palm" ? 18 : 12;
+    return Array.from({ length: n }, (_, i) => {
+      const a = (i / n) * Math.PI * 2 + (i % 2) * 0.12, len = r * (0.85 + ((i * 37) % 10) / 70);
+      const wd = sp.form === "palm" ? r * 0.16 : r * 0.3;
+      const tx = Math.cos(a) * len, tz = Math.sin(a) * len, sx = -Math.sin(a) * wd, sz = Math.cos(a) * wd;
+      return { d: `M0 0Q${tx * 0.5 + sx} ${tz * 0.5 + sz} ${tx} ${tz}Q${tx * 0.5 - sx} ${tz * 0.5 - sz} 0 0Z`, c: sp.greens?.[i % (sp.greens?.length ?? 1)] ?? "#4d7f2a" };
+    });
+  }, [sp, r]);
+  const lobes = useMemo(() => {
+    let h = 0;
+    for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+    const rnd = () => ((h = (h * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const greens = sp?.greens ?? ["#2f6b2a", "#3b7d31", "#4a8a3a", "#5c9a45", "#2a5a25"];
+    const out: { cx: number; cz: number; rr: number; c: string }[] = [];
+    const n = 9 + Math.floor(rnd() * 5);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rnd() * 0.5, k = 0.45 + rnd() * 0.25;
+      out.push({ cx: Math.cos(a) * r * k, cz: Math.sin(a) * r * k, rr: r * (0.38 + rnd() * 0.15), c: greens[Math.floor(rnd() * greens.length)] });
+    }
+    for (let i = 0; i < 4; i++) out.push({ cx: (rnd() - 0.5) * r * 0.5, cz: (rnd() - 0.5) * r * 0.5, rr: r * (0.35 + rnd() * 0.12), c: greens[Math.floor(rnd() * greens.length)] });
+    if (sp?.flowers) for (const l of out) if (rnd() < 0.5) l.c = sp.flowers;
+    return out;
+  }, [id, r, sp]);
+  if (fronds) return (
+    <g pointerEvents="none" transform={`translate(${x} ${z})`}>
+      <circle cx={r * 0.1} cy={r * 0.1} r={r * 0.8} fill="rgba(0,0,0,0.22)" />
+      {fronds.map((f, i) => <path key={i} d={f.d} fill={f.c} stroke="#2a4a1a" strokeWidth={0.02} opacity={0.95} />)}
+      <circle r={r * 0.08} fill="#6b5a3a" />
+    </g>
+  );
+  return (
+    <g pointerEvents="none">
+      {sp?.form === "pot" && <circle cx={x} cy={z} r={r * 1.05} fill="#b5562e" />}
+      <circle cx={x + r * 0.12} cy={z + r * 0.12} r={r * 0.95} fill="rgba(0,0,0,0.28)" />
+      {lobes.map((l, i) => <circle key={i} cx={x + l.cx} cy={z + l.cz} r={l.rr} fill={l.c} opacity={0.92} />)}
+      {lobes.slice(0, 6).map((l, i) => <circle key={`h${i}`} cx={x + l.cx - l.rr * 0.25} cy={z + l.cz - l.rr * 0.25} r={l.rr * 0.45} fill="#86c06a" opacity={0.35} />)}
+    </g>
+  );
+}
+
+/** The shade heat map as four coloured layers (one path per colour keeps the page light). */
+function HeatLayer({ h }: { h: HeatMap }) {
+  const paths = useMemo(() => {
+    const by = new Map<string, string[]>();
+    for (let j = 0; j < h.nz; j++) for (let i = 0; i < h.nx; i++) {
+      const v = h.loss[j * h.nx + i];
+      if (!(v >= 0)) continue;
+      const c = heatColor(v);
+      if (!by.has(c)) by.set(c, []);
+      by.get(c)!.push(`M${(h.x0 + i * h.size).toFixed(2)} ${(h.z0 + j * h.size).toFixed(2)}h${h.size.toFixed(3)}v${h.size.toFixed(3)}h${(-h.size).toFixed(3)}z`);
+    }
+    return [...by.entries()];
+  }, [h]);
+  return <g opacity={0.5} pointerEvents="none">{paths.map(([c, d]) => <path key={c} d={d.join("")} fill={c} />)}</g>;
+}
+
+/** The drawing toolbar (left of the plan; over the 3D when only the 3D is shown). */
+export function SketchToolbar({ tool, setTool, units, setUnits }: { tool: Tool; setTool: (t: Tool) => void; units: Units; setUnits: (u: Units) => void }) {
+  return (
+    <div className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+      {SKETCH_TOOLBAR.map((t) => (
+        <button key={t.tool} onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} title={`${t.name} (${t.key})`} aria-label={t.name}
+          className={`flex h-9 w-9 items-center justify-center rounded-lg text-base ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{t.icon}</button>
+      ))}
+      <select value={units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); setUnits(u); }} title="Units for typed lengths" className="mt-1 w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
+        <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
+      </select>
     </div>
   );
 }

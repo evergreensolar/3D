@@ -5,7 +5,9 @@ import * as THREE from "three";
 import { ShapeUtils } from "three";
 import type { Design, LibraryBlock, Obstacle, ParamBlock, TemplateMeta } from "./types";
 import { roofHeight } from "./types";
-import { frame, libraryCopies, paramGeometry, paramPanels, roofTopAt, solidBottom } from "./layout";
+import { buildTree } from "./tree3d";
+import { speciesOf } from "./trees";
+import { frame, libraryCopies, paramGeometry, paramPanels, roofTopAt, solidBottom, standAt } from "./layout";
 import { nodeAtPath } from "@/lib/scene/panels";
 
 const D2R = Math.PI / 180;
@@ -87,7 +89,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     }
   }
 
-  d.obstacles.forEach((o) => scene.add(buildObstacle(o, o.onRoof ? roofTopAt(d, [o.x, o.z]) : 0, M)));
+  d.obstacles.forEach((o) => scene.add(buildObstacle(o, o.onRoof ? standAt(d, [o.x, o.z]) : 0, M)));
   // blocks pushed up from faces drawn in the plan (parapet ring, mumty, raised slab, wall …)
   const solidMats = new Map<string, THREE.Material>();
   const solidMat = (hex = "#e9e4d8") => {
@@ -129,7 +131,7 @@ function addParamBlock(parent: THREE.Group, d: Design, b: ParamBlock, M: Record<
   block.userData.blockId = b.id;
   for (const p of paramPanels(b)) {
     if (p.removed) continue;
-    const base = roofTopAt(d, p.center);
+    const base = standAt(d, p.center);
     const panel = new THREE.Group();
     panel.name = `Solar Panel ${b.wp}Wp#${++n}`;
     panel.userData.panelRef = { blockId: b.id, key: p.key }; // so a shaded panel can be taken out
@@ -181,7 +183,7 @@ function addLibraryBlock(parent: THREE.Group, d: Design, b: LibraryBlock, lib: L
     outer.name = meta.name.replace(/\s+/g, "_");
     outer.userData.blockId = b.id;
     outer.add(inner);
-    outer.position.set(c.x, roofTopAt(d, [c.x, c.z]), c.z);
+    outer.position.set(c.x, standAt(d, [c.x, c.z]), c.z);
     outer.rotation.y = -b.rot * D2R;
     parent.add(outer);
   }
@@ -198,13 +200,8 @@ function buildObstacle(o: Obstacle, base: number, M: Record<string, THREE.Materi
     m.position.y = o.h / 2;
     g.add(m);
   } else if (o.kind === "tree") {
-    const trunkH = o.h * 0.7;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.22, trunkH, 12), M.trunk);
-    trunk.position.y = trunkH / 2;
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(o.w / 2, 20, 12), M.leaves);
-    crown.scale.y = Math.max(0.4, (o.h - trunkH) / o.w + 0.2);
-    crown.position.y = trunkH + (o.w / 2) * crown.scale.y * 0.6;
-    g.add(trunk, crown);
+    // a real-looking tree (trunk, branches, leafy crown) instead of a ball on a stick
+    g.add(buildTree(o.id, o.w, o.d, o.h, speciesOf(o.species)));
   } else {
     const material = o.kind === "neighbour" ? M.neighbour : o.kind === "stair" ? M.stair : o.kind === "walkway" ? M.stair : M.wall;
     const m = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h, o.d), material);

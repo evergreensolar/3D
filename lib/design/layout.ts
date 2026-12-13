@@ -232,6 +232,16 @@ export function surfaceAt(d: Design, p: Pt): number {
   return Math.max(blockTopAt(d, p), ol.length >= 3 && pointInPolygon(p, ol) ? roofTopAt(d, p) : 0);
 }
 
+/** Where a solar structure (or a roof obstacle) stands: the top of a drawn block under it, or the roof.
+ *  A block pulled up from the ground and used as the building (no roof outline drawn) carries the panels on its top. */
+export function standAt(d: Design, p: Pt): number {
+  const ol = d.building.outline;
+  const block = blockTopAt(d, p);
+  const roof = roofTopAt(d, p);
+  if (ol.length >= 3 && pointInPolygon(p, ol)) return Math.max(block, roof);
+  return Number.isFinite(block) ? block : roof;
+}
+
 export function roofTopAt(d: Design, p: Pt): number {
   const top = roofHeight(d);
   const roof = d.building.roof;

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
@@ -53,7 +53,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (studio) {
       // Studio models are drawn north-up at the site; take the panel rating from the design.
       const wp = Number((d.design as { array?: { wp?: unknown } }).array?.wp);
-      await db.project.update({ where: { id }, data: { northOffsetDeg: 0, ...(wp >= 50 && wp <= 1000 ? { panelWattage: Math.round(wp) } : {}) } });
+      await db.project.update({ where: { id }, data: { northOffsetDeg: 0, designDraft: Prisma.DbNull, designDraftAt: null, ...(wp >= 50 && wp <= 1000 ? { panelWattage: Math.round(wp) } : {}) } });
     }
     if (number > 1 && project.status !== "UPLOADED") await db.project.update({ where: { id }, data: { status: "REVISED" } });
     await enqueue("process_version", { versionId: v.id });
