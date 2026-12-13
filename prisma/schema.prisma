@@ -474,6 +474,9 @@ model ErpClient {
   // PVERP's own API token for the portal's calls to it (Authorization: Bearer …), encrypted; last 4 shown.
   erpTokenEnc   String?  @db.Text
   erpTokenLast4 String?
+  // With PVERP's token set, the portal's own X-Signature is sent only when this is on (PVERP must then hold the
+  // same signing secret; a different one makes PVERP refuse every call).
+  signToPverp   Boolean  @default(false)
   // Test mode while PVERP is being built: until this time calls need only the API key (no signature, any
   // address) and the portal may call PVERP on any https host (e.g. an ngrok tunnel). Empty = off.
   testOpenUntil DateTime?

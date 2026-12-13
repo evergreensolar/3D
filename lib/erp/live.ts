@@ -139,7 +139,7 @@ export function surveyUrlFor(template: string, erpSurveyId: string, designId = e
   return fillIds(template, { erpSurveyId, designId });
 }
 
-type LiveClient = Pick<ErpClient, "id" | "name" | "surveyUrl" | "baseUrl" | "erpTokenEnc" | "testOpenUntil" | "signingSecret" | "allowedDomain" | "fileHosts">;
+type LiveClient = Pick<ErpClient, "id" | "name" | "surveyUrl" | "baseUrl" | "erpTokenEnc" | "signToPverp" | "testOpenUntil" | "signingSecret" | "allowedDomain" | "fileHosts">;
 
 /** The address one design request's survey is read from: the Site-survey URL, or PVERP's base + the standard path. */
 export function surveyAddress(c: LiveClient, s: { erpSurveyId: string; code: string }): string | null {
@@ -284,7 +284,7 @@ export function liveSlotViews(d: Extract<LiveDetails, { ok: true }>): SlotView[]
 
 /** The ERP's survey as the AI and the team pages use it: stored (older full surveys) or read live. */
 export async function surveyDetails(id: string, fresh = false): Promise<{ payload: SurveyPayload | null; live: LiveDetails | null; client?: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts"> | null }> {
-  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, code: true, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } } });
+  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, code: true, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, signToPverp: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } } });
   if (!s) return { payload: null, live: null };
   if (!s.liveDetails) return { payload: s.payload as unknown as SurveyPayload | null, live: null };
   const live = await liveSurvey(s, fresh);

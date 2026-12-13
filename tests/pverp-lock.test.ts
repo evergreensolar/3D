@@ -68,8 +68,8 @@ test("PVERP's base URL: paths are read from it, the design-request path is the d
   assert.equal(resolveUrl(c, "", DEFAULT_SURVEY_PATH), "https://abc.ngrok-free.app/api/external/evergreen-design/requests/{designId}");
   assert.equal(resolveUrl(c, "/hooks/evg"), "https://abc.ngrok-free.app/hooks/evg");
   assert.equal(resolveUrl(c, "https://other.example/x"), "https://other.example/x");
-  assert.equal(resolveUrl({ baseUrl: null }, "/hooks/evg"), null);
-  assert.equal(resolveUrl({ baseUrl: null }, "", DEFAULT_SURVEY_PATH), null);
+  assert.match(resolveUrl({ baseUrl: null }, "/hooks/evg")!, /^https:\/\/.+\/hooks\/evg$/); // the built-in address
+  assert.equal(resolveUrl({ baseUrl: null }, "not a url"), null);
   assert.equal(fillIds("https://p.example/requests/{designId}", { designId: "DR-2026-000001", erpSurveyId: "81246CDC" }), "https://p.example/requests/DR-2026-000001");
   assert.equal(fillIds("https://p.example/s/", { designId: "DR-2026-000001", erpSurveyId: "81246CDC" }), "https://p.example/s/81246CDC");
 });
@@ -83,8 +83,11 @@ test("calls to PVERP carry PVERP's token (kept encrypted) and the ngrok flag", a
   const h = pverpHeaders({ signingSecret: "secret", erpTokenEnc: sealed.erpTokenEnc }, "https://abc.ngrok-free.app/x");
   assert.equal(h.Authorization, "Bearer pverp_evg_test_token_1234");
   assert.equal(h["ngrok-skip-browser-warning"], "1");
-  assert.match(h["X-Signature"], /^sha256=/);
+  // with the token, our signature is left out unless asked for (PVERP refuses a signature made with another secret)
+  assert.equal(h["X-Signature"], undefined);
+  assert.match(pverpHeaders({ signingSecret: "secret", erpTokenEnc: sealed.erpTokenEnc, signToPverp: true }, "https://p.example/x")["X-Signature"], /^sha256=/);
   const plain = pverpHeaders({ signingSecret: "secret", erpTokenEnc: null }, "https://pverp.com/x");
+  assert.match(plain["X-Signature"], /^sha256=/);
   assert.equal(plain.Authorization, undefined);
   assert.equal(plain["ngrok-skip-browser-warning"], undefined);
 });

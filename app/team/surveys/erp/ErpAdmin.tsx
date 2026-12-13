@@ -5,7 +5,7 @@ import { Chip } from "@/components/ui/kit";
 
 interface Client {
   id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string;
-  baseUrl: string; tokenLast4: string | null; testUntil: string | null; surveyAddr: string | null;
+  baseUrl: string; baseInUse: string; signToPverp: boolean; tokenLast4: string | null; testUntil: string | null; surveyAddr: string | null;
   allowedDomain: string; fileHosts: string; allowedIps: string; ipLock: boolean; resolved: string[]; seen: { ip: string; calls: number; last: string }[];
 }
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
@@ -265,7 +265,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           const token = String(f.get("erpToken") ?? "").trim();
-          const ok = await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), baseUrl: f.get("baseUrl"), ...(token ? { erpToken: token } : {}), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
+          const ok = await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), baseUrl: f.get("baseUrl"), signToPverp: f.get("signToPverp") === "on", ...(token ? { erpToken: token } : {}), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
           if (ok) { (e.target as HTMLFormElement).querySelector<HTMLInputElement>("input[name=erpToken]")!.value = ""; setNote(`${c.name}: saved.`); }
         }}>
           <div className="flex flex-wrap items-center gap-2">
@@ -275,13 +275,17 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           </div>
           <TestMode c={c} busy={busy} call={call} />
           <div className="grid gap-3 sm:grid-cols-2">
-            <label><span className="label">PVERP base URL (only this changes when PVERP moves to its live server)</span><input name="baseUrl" defaultValue={c.baseUrl} placeholder="https://pverp.example.com" className="input" /></label>
+            <label><span className="label">PVERP base URL (only this changes when PVERP moves to its live server)</span><input name="baseUrl" defaultValue={c.baseUrl} placeholder={c.baseInUse} className="input" /><span className="mt-0.5 block text-[11px] text-muted">{c.baseUrl ? "Set here." : "Empty: the built-in address above is used."}</span></label>
             <label><span className="label">PVERP API token (sent as Authorization: Bearer …, kept encrypted)</span>
               <div className="flex gap-2">
                 <input name="erpToken" type="password" autoComplete="off" placeholder={c.tokenLast4 ? `saved · ends ${c.tokenLast4} (type to replace)` : "pverp_evg_…"} className="input" />
                 {c.tokenLast4 && <button type="button" className="btn-ghost px-2 text-xs" disabled={busy} onClick={() => { if (confirm("Remove PVERP's token from the portal?")) call(`/api/team/erp-clients/${c.id}`, "PATCH", { clearErpToken: true }); }}>Remove</button>}
               </div>
             </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" name="signToPverp" defaultChecked={c.signToPverp} className="h-4 w-4 accent-brand-600" />Also send our X-Signature with the token (only if PVERP has this connection&apos;s signing secret)</label>
+            <button type="button" className="btn-ghost ml-auto px-3 py-1 text-xs" disabled={busy} onClick={async () => { const j = (await call(`/api/team/erp-clients/${c.id}`, "POST", { action: "testPverp" })) as { ok: boolean; status: number | null; said: string } | null; if (j) setNote(`${j.ok ? "✓ PVERP answered" : "✗ PVERP did not answer as expected"}${j.status ? ` (HTTP ${j.status})` : ""}: ${j.said}`); }}>Test connection to PVERP</button>
           </div>
           <p className="text-xs text-muted">Addresses below may be full (https://…) or a path starting with <code>/</code> under the base URL. A design request&apos;s site survey is read from {c.surveyAddr ? <code className="break-all">{c.surveyAddr}</code> : <b className="text-alert-600">— set the base URL</b>}.</p>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto]">

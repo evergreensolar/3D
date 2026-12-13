@@ -27,7 +27,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const user = await requireTeamUser();
   const s = await db.surveyRequest.findUnique({
     where: { id: (await params).id },
-    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, signToPverp: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
   });
   if (!s) notFound();
   // A design request: the survey is read from the ERP now (never stored). An older full survey: stored here.

@@ -7,7 +7,8 @@ import { hashKey, newApiKey, newSecret } from "@/lib/erp/sign";
 import { syncClient } from "@/lib/erp/sales";
 import type { Prisma } from "@prisma/client";
 import { badIpEntries, cleanDomain, urlBlocked } from "@/lib/erp/guard";
-import { resolveUrl, sealToken } from "@/lib/erp/pverp";
+import { pverpHeaders, resolveUrl, sealToken } from "@/lib/erp/pverp";
+import { erpFetch } from "@/lib/erp/apilog";
 
 const patch = z.object({
   name: z.string().trim().min(2).max(80).optional(),
@@ -27,6 +28,7 @@ const patch = z.object({
   /** PVERP's own API token for the portal's calls (stored encrypted); "" keeps the saved one. */
   erpToken: z.string().trim().max(500).optional(),
   clearErpToken: z.boolean().optional(),
+  signToPverp: z.boolean().optional(),
   /** Test mode: 0 switches it off, otherwise open for this many days. */
   testOpenDays: z.number().int().min(0).max(30).optional(),
 });
@@ -71,7 +73,6 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ cid: s
   // With a domain set, every address the portal calls must be on it.
   const next = { ...cur, ...(data as Partial<typeof cur>) };
   for (const [label, u] of [["PVERP base URL", next.baseUrl], ["Webhook URL", next.webhookUrl], ["Sales-team URL", next.usersUrl], ["Site-survey URL", next.surveyUrl]] as const) {
-    if (u?.startsWith("/") && !next.baseUrl) return NextResponse.json({ error: `${label} starts with "/", so PVERP's base URL is needed` }, { status: 400 });
     const full = u ? resolveUrl(next, u) : null;
     const why = full ? urlBlocked(next, full.replace(/\{\w+\}/g, "x")) : null;
     if (why) return NextResponse.json({ error: `${label}: ${why}` }, { status: 400 });
@@ -85,6 +86,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ cid: st
   if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
   const { rotate, action } = (await req.json().catch(() => ({}))) as { rotate?: string; action?: string };
   const id = (await params).cid;
+  if (action === "testPverp") {
+    // Reads PVERP's design-request list once with the saved base URL and token, and says what PVERP answered.
+    const c = await db.erpClient.findUnique({ where: { id } });
+    if (!c) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const url = resolveUrl(c, "/api/external/evergreen-design/requests?limit=1")!;
+    try {
+      const r = await erpFetch(c, url, { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (connection test)", ...pverpHeaders(c, url) } }, { what: "Connection test", maxBytes: 200_000 });
+      const html = /^\s*</.test(r.text) ? r.text.match(/ERR_NGROK_\d+/)?.[0] ?? "a web page, not JSON" : null;
+      return NextResponse.json({ ok: r.ok && !html, status: r.status, url, said: html ? `PVERP answered ${html}` : r.text.slice(0, 300) });
+    } catch (e) {
+      return NextResponse.json({ ok: false, status: null, url, said: (e as Error).message });
+    }
+  }
   if (action === "syncUsers") {
     const c = await db.erpClient.findUnique({ where: { id } });
     if (!c) return NextResponse.json({ error: "Not found" }, { status: 404 });

@@ -279,7 +279,7 @@ X-Signature: sha256=<HMAC-SHA256(secret, "1765031400.")>
 Accept: application/json
 ```
 
-`DR-2026-000001` is the design id the portal answered to `POST /design-requests`. If PVERP checks `X-Signature`, it must use the signing secret of the same connection; a different secret gives `401 Invalid signature`.
+`DR-2026-000001` is the design id the portal answered to `POST /design-requests`. When PVERP's token is set, the portal sends only the token by default. It adds `X-Timestamp` / `X-Signature` only when the admin ticks "Also send our X-Signature"; PVERP must then check it with this connection's signing secret (a different secret gives `401 Invalid signature`). The admin can press **Test connection to PVERP** to see PVERP's answer.
 
 **What PVERP must do**
 
