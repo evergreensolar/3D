@@ -103,6 +103,28 @@ When creating a project, choose **Design in the portal**.
 - Saving creates a design version processed exactly like an uploaded model. Satellite imagery: Esri World Imagery by
   default; set `MAP_TILE_URL` (with `{z}/{x}/{y}`) and `MAP_ATTRIBUTION` for another provider.
 - Example library file: `public/samples/structure-2x3-550.glb` (elevated GI, 2 × 3 modules of 550 Wp).
+- **Draw like SketchUp** (toolbar on the left of the plan; same keys as SketchUp):
+  - **Line (L):** click point to point. It snaps to endpoints (green), midpoints (cyan), edges (red square) and the
+    axes: red = east–west, green = north–south. The live label shows the length and the compass direction. Type a
+    length and press Enter for an exact line. → locks east–west, ← locks north–south. Lines split where they cross,
+    and a closed loop becomes a face.
+  - **Rectangle (R):** two corners, or type `5,3` + Enter.
+  - **Offset (F):** click a face (or the roof) and type a distance, e.g. `230mm`.
+  - **Push/Pull (P):** click a face, move up or type a height. Pull the same face again to change it; 0 removes it.
+    Example parapet: Offset the roof by 230mm, then Push/Pull the ring up 1m. A mumty: Rectangle + Push/Pull.
+  - **Eraser (E), Tape measure (T), Space = select.** Click a face with Select to use it as the roof outline.
+  - **Units:** feet & inches, metres or millimetres (toolbar or the Roof panel). A bare number is read in the chosen
+    unit. A unit typed with the number always wins (`5.5m`, `5500mm`, `55cm`, `18'`, `6"`).
+  - Pulled blocks cast shade, keep panels away (auto-fill and red warnings), and are listed under **Objects**, where
+    you can rename them, change their height, or set them on the ground.
+- **Edit an uploaded model in the Studio:** **Open in Studio** on any uploaded version (or the Design Studio button
+  when the newest version is an upload) opens that SketchUp export.
+  - The model is turned to true north and shown in 3D, with a picture of it from above under the plan to draw on.
+  - Click a part in 3D to remove it, or select the group it is in. **Bring back** restores removed parts.
+  - Trace the roof (or use a drawn face as the roof). The roof height is read from the model.
+  - Then add structures, objects and drawn blocks on top.
+  - Saving makes a new version with the model plus everything added. The model's panels keep their rating
+    (designer tags included).
 
 Revised designs: upload a new SketchUp export from the project page (**Upload revised model**) or save again from the
 Studio — each creates Version N+1; the customer link shows the newest version.

@@ -283,6 +283,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-600">{VERSION_STATUS_LABEL[v.status]}</span>
+                    {canEdit && v.source === "upload" && p.status !== "APPROVED" && (
+                      <Link href={`/team/projects/${p.id}/design?from=${v.id}`} className="text-xs font-semibold text-brand-700 hover:underline" title="Open this uploaded model in the Design Studio to edit it">Open in Studio</Link>
+                    )}
                     {canEdit && v.status === "READY" && !v.lockedAt && <Reprocess projectId={p.id} versionId={v.id} />}
                   </div>
                 </li>

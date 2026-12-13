@@ -2,6 +2,7 @@
 // direction, keeping the edge setback and staying clear of rooftop obstructions.
 import type { ArraySpec, Block, Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } from "./types";
 import { roofHeight, uid } from "./types";
+import { hitsSolid } from "./sketch";
 
 const D2R = Math.PI / 180;
 
@@ -190,6 +191,7 @@ export function blockIssues(d: Design, b: Block, metas: Record<string, TemplateM
   const c = blockCorners(b, metas);
   const out: string[] = [];
   if (d.building.outline.length >= 3 && !c.every((p) => pointInPolygon(p, d.building.outline))) out.push("Goes outside the roof");
+  if ((d.sketch?.solids ?? []).some((s) => s.onRoof && hitsSolid(c, s))) out.push("Overlaps a wall or block drawn on the roof");
   if (d.obstacles.some((o) => o.onRoof && !o.ignore && rectsOverlap(c, obstacleCorners(o, Math.min(0.1, o.clearance ?? 0.1))))) out.push(d.obstacles.some((o) => o.kind === "walkway" && rectsOverlap(c, obstacleCorners(o))) ? "Blocks a walkway or overlaps an obstruction" : "Overlaps an obstruction");
   return out;
 }
@@ -205,10 +207,19 @@ export function roofTopAt(d: Design, p: Pt): number {
   return top + (low - proj(p)) * Math.tan((roof.slopeDeg * Math.PI) / 180);
 }
 
+/** A footprint grown outward by m (about its centre). */
+function grow(c: Pt[], m: number): Pt[] {
+  const cx = c.reduce((t, q) => t + q[0], 0) / c.length, cz = c.reduce((t, q) => t + q[1], 0) / c.length;
+  return c.map(([x, z]) => { const dx = x - cx, dz = z - cz, l = Math.hypot(dx, dz) || 1; return [x + (dx / l) * m, z + (dz / l) * m] as Pt; });
+}
+
 /** "Fill roof automatically": one adjustable block per row of panels. */
 export function autoFillBlocks(d: Design): ParamBlock[] {
   const a = d.array;
-  const panels = layoutPanels({ building: d.building, obstacles: d.obstacles, array: { ...a, removed: [] } });
+  const solids = (d.sketch?.solids ?? []).filter((s) => s.onRoof);
+  // stay off walls and blocks drawn on the roof (with the edge setback around them)
+  const panels = layoutPanels({ building: d.building, obstacles: d.obstacles, array: { ...a, removed: [] } })
+    .filter((p) => !solids.some((s) => hitsSolid(grow(p.corners, a.setback), s)));
   const byRow = new Map<number, { col: number; center: Pt }[]>();
   for (const p of panels) {
     const [row, col] = p.key.split(":").map(Number);

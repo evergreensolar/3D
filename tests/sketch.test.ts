@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { addLine, addLoop, faces, faceAt, offsetPolygon, pushPull, rectLoop, hitsSolid, signedArea, type SketchLine } from "@/lib/design/sketch";
+import { parseLen, fmtLen } from "@/lib/design/units";
+
+test("units: typed unit wins, bare numbers follow the design's units", () => {
+  assert.equal(parseLen("5", "m"), 5);
+  assert.equal(parseLen("5500", "mm"), 5.5);
+  assert.equal(parseLen("5.5m", "mm"), 5.5);
+  assert.equal(parseLen("230mm", "ft"), 0.23);
+  assert.ok(Math.abs(parseLen("10'", "m")! - 3.048) < 1e-9);
+  assert.ok(Math.abs(parseLen("10", "ft")! - 3.048) < 1e-9);
+  assert.equal(parseLen("55cm", "m"), 0.55);
+  assert.equal(fmtLen(5.5, "mm"), "5500 mm");
+});
+
+test("a rectangle of lines makes one face; a line across splits it in two", () => {
+  let L: SketchLine[] = addLoop([], rectLoop([0, 0], [10, 6]));
+  assert.equal(L.length, 4);
+  let f = faces(L);
+  assert.equal(f.length, 1);
+  assert.ok(Math.abs(f[0].area - 60) < 1e-6);
+  L = addLine(L, [4, -1], [4, 7]); // crosses both long sides and sticks out
+  f = faces(L);
+  assert.equal(f.length, 2);
+  assert.deepEqual(f.map((x) => Math.round(x.area)).sort((a, b) => a - b), [24, 36]);
+  assert.equal(faceAt(f, [1, 1])!.area, 24);
+});
+
+test("lines drawn one by one (SketchUp style) close into a face; T-junction splits", () => {
+  let L: SketchLine[] = [];
+  const P: [number, number][] = [[0, 0], [5, 0], [5, 5], [0, 5], [0, 0]];
+  for (let i = 0; i < 4; i++) L = addLine(L, P[i], P[i + 1]);
+  L = addLine(L, [2.5, 0], [2.5, 5]); // from a mid-point to a mid-point
+  assert.equal(faces(L).length, 2);
+  assert.equal(addLine(L, [0, 0], [5, 0]).length, L.length, "drawing over an existing line adds nothing");
+});
+
+test("offset inward makes a ring: parapet face with the roof as a hole", () => {
+  const outer = rectLoop([0, 0], [10, 8]);
+  const inner = offsetPolygon(outer, 0.23)!;
+  assert.ok(inner);
+  assert.ok(Math.abs(Math.abs(signedArea(inner)) - (10 - 0.46) * (8 - 0.46)) < 1e-3);
+  const L = addLoop(addLoop([], outer), inner);
+  const f = faces(L);
+  assert.equal(f.length, 2);
+  const ring = faceAt(f, [0.1, 4])!;
+  assert.equal(ring.holes.length, 1, "the ring has the inner roof as a hole");
+  assert.ok(Math.abs(ring.area - (80 - 9.54 * 7.54)) < 1e-2);
+  const roof = faceAt(f, [5, 4])!;
+  assert.equal(roof.holes.length, 0);
+  // push the ring up 1 m: a parapet; a structure inside the ring does not hit it
+  const solids = pushPull([], ring, 1, true, "Parapet");
+  assert.equal(solids.length, 1);
+  assert.equal(hitsSolid([[2, 2], [4, 2], [4, 4], [2, 4]], solids[0]), false);
+  assert.equal(hitsSolid([[-0.5, 2], [1, 2], [1, 4], [-0.5, 4]], solids[0]), true);
+  // pulling the same face again changes its height; to 0 removes it
+  assert.equal(pushPull(solids, ring, 1.2, true)[0].h, 1.2);
+  assert.equal(pushPull(solids, ring, 0, true).length, 0);
+  assert.equal(offsetPolygon(outer, 5), null, "too large an offset");
+});

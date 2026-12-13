@@ -30,7 +30,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   const poly = d.building.outline;
   const sloped = d.building.roof.type === "mono";
 
-  if (poly.length >= 3) {
+  if (poly.length >= 3 && !d.building.ghost) {
     const shape = new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, -z)));
     const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: top, bevelEnabled: false }), M.wall);
     body.rotation.x = -Math.PI / 2;
@@ -86,6 +86,21 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   }
 
   d.obstacles.forEach((o) => scene.add(buildObstacle(o, o.onRoof ? roofTopAt(d, [o.x, o.z]) : 0, M)));
+  // blocks pushed up from faces drawn in the plan (parapet ring, mumty, raised slab, wall …)
+  const solidMat = mat("Sketch_Block", "#e9e4d8");
+  for (const s of d.sketch?.solids ?? []) {
+    if (s.outline.length < 3 || Math.abs(s.h) < 0.005) continue;
+    const shape = new THREE.Shape(s.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+    for (const h of s.holes) shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
+    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.abs(s.h), bevelEnabled: false }), solidMat);
+    mesh.rotation.x = -Math.PI / 2;
+    const cx = s.outline.reduce((t, q) => t + q[0], 0) / s.outline.length, cz = s.outline.reduce((t, q) => t + q[1], 0) / s.outline.length;
+    const base = s.onRoof ? roofTopAt(d, [cx, cz]) : 0;
+    mesh.position.y = s.h >= 0 ? base : base + s.h;
+    mesh.name = (s.name || "Block").replace(/\s+/g, "_");
+    mesh.userData.solidId = s.id;
+    scene.add(mesh);
+  }
 
   const array = new THREE.Group();
   array.name = "PV_Array";

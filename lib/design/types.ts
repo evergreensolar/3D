@@ -76,11 +76,26 @@ export interface LibraryBlock {
 
 export type Block = ParamBlock | LibraryBlock;
 
+/** An uploaded model (SketchUp export) the studio design is drawn on: the building as surveyed. */
+export interface BaseModel {
+  versionId: string;
+  number: number;
+  /** Compass rotation of the uploaded model (the project's north offset when it was uploaded). */
+  northOffsetDeg: number;
+  /** Parts removed in the studio (node paths from the model root). */
+  hidden: string[];
+}
+
 export interface Design {
   version: 2;
   site: { lat: number; lng: number };
-  units: "ft" | "m";
-  building: { outline: Pt[]; floors: number; floorHeight: number; parapet: number; roof: RoofShape };
+  units: import("./units").Units;
+  /** Lines, faces and pushed/pulled blocks drawn SketchUp-style. */
+  sketch?: import("./sketch").Sketch;
+  /** The uploaded model this design builds on (its building, panels and surroundings). */
+  base?: BaseModel | null;
+  /** `ghost`: the outline only marks the roof area (the building itself comes from the uploaded model). */
+  building: { outline: Pt[]; floors: number; floorHeight: number; parapet: number; roof: RoofShape; ghost?: boolean };
   obstacles: Obstacle[];
   blocks: Block[];
   array: ArraySpec;

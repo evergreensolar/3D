@@ -12,9 +12,11 @@ import { autoFillBlocks, blockIssues, blockStats, designStats, layoutPanels, mig
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
-import { bearingLong, bearingName, fmtLen, parseLen } from "@/lib/design/units";
-import { PlanView, type Selection, type Tool } from "./PlanView";
+import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
+import { DRAW_TOOLS, PlanView, type Selection, type Tool } from "./PlanView";
 import { Preview3D, libraryFor } from "./Scene3D";
+import * as THREE from "three";
+import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
 
 type Tab = "roof" | "structures" | "obstacles" | "inverter";
 /** The design steps, in order (left rail, "Next"). */
@@ -33,15 +35,55 @@ export function DesignStudio(p: {
   projectId: string; projectCode: string; customerName: string; lat: number; lng: number; defaultWp: number;
   initial: unknown | null; templates: TemplateMeta[]; tileUrl: string; attribution: string; isAdmin: boolean;
   modules?: StudioModule[]; inverters?: StudioInverter[];
+  /** The uploaded model to draw on (opens the SketchUp export in the Studio). */
+  base?: BaseSource | null;
 }) {
   const router = useRouter();
   const [d, setD] = useState<Design>(() => {
-    if (p.initial) return migrateDesign(p.initial);
-    const fresh = newDesign(p.lat, p.lng, p.defaultWp);
-    // start with the real size of a module of the project's rating
-    const m = (p.modules ?? []).find((x) => x.wp === p.defaultWp);
-    return m ? applyPanel(fresh, m) : fresh;
+    let out: Design;
+    if (p.initial) out = migrateDesign(p.initial);
+    else {
+      const fresh = newDesign(p.lat, p.lng, p.defaultWp);
+      // start with the real size of a module of the project's rating
+      const m = (p.modules ?? []).find((x) => x.wp === p.defaultWp);
+      out = m ? applyPanel(fresh, m) : fresh;
+    }
+    if (p.base && out.base?.versionId !== p.base.versionId) {
+      out = { ...out, base: { versionId: p.base.versionId, number: p.base.number, northOffsetDeg: p.base.northOffsetDeg, hidden: [] }, units: out.units };
+      if (!out.building.outline.length) out.building = { ...out.building, ghost: true, floors: 1, parapet: 0 };
+    }
+    return out;
   });
+  // the uploaded model, loaded once and placed (true north, on the ground, removed parts taken out)
+  const [baseRaw, setBaseRaw] = useState<THREE.Object3D | null>(null);
+  const [baseError, setBaseError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!p.base) return;
+    let on = true;
+    loadBase(p.base).then((o) => on && setBaseRaw(o)).catch((e) => on && setBaseError(e instanceof Error ? e.message : String(e)));
+    return () => { on = false; };
+  }, [p.base]);
+  const hiddenKey = (d.base?.hidden ?? []).join("|");
+  const placed = useMemo(() => (baseRaw && d.base ? placeBase(baseRaw, d.base, p.base?.tags ?? null, d.array.wp) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseRaw, d.base?.versionId, d.base?.northOffsetDeg, hiddenKey, d.array.wp]);
+  const [underlay, setUnderlay] = useState<ReturnType<typeof topView>>(null);
+  useEffect(() => { if (!placed) { setUnderlay(null); return; } try { setUnderlay(topView(placed.group)); } catch { setUnderlay(null); } }, [placed]);
+  const roofFromModel = () => {
+    if (!placed) return null;
+    const o = d.building.outline;
+    if (o.length < 3) return null;
+    const c: Pt = [o.reduce((t, q) => t + q[0], 0) / o.length, o.reduce((t, q) => t + q[1], 0) / o.length];
+    return surfaceHeight(placed.group, c[0], c[1]);
+  };
+  // first roof outline on the model: the panels stand on the model's roof
+  const outlineDone = d.building.outline.length >= 3;
+  useEffect(() => {
+    if (!placed || !d.building.ghost || !outlineDone) return;
+    const y = roofFromModel();
+    if (y != null && y > 0.05 && Math.abs(y - roofHeight(d)) > 0.02) update((x) => { x.building.floors = 1; x.building.floorHeight = y; x.building.parapet = 0; return x; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placed, outlineDone]);
   const [tool, setTool] = useState<Tool>("select");
   const [tab, setTab] = useState<Tab>(() => ((p.initial as Design | null)?.building?.outline?.length ? "structures" : "roof"));
   const [view, setView] = useState<"split" | "2d" | "3d">("2d");
@@ -101,12 +143,16 @@ export function DesignStudio(p: {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input,textarea,select")) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-      if (tool === "outline" && !mod) return; // the plan handles typed lengths while drawing
+      if (DRAW_TOOLS.includes(tool) && !mod) return; // the plan handles typed lengths while drawing
       if (mod && k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (mod && k === "y") { e.preventDefault(); redo(); return; }
       if (!mod && (k === "2" || k === "3")) { setView((v) => (v === (k === "2" ? "2d" : "3d") ? "split" : k === "2" ? "2d" : "3d")); return; }
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
       const it = getItem(d, sel);
+      // SketchUp keys: L line, R rectangle, F offset, P push/pull, E eraser, T tape measure, Space select
+      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", ...(it ? {} : { r: "rect" }) };
+      if (!mod && sk[k]) { setTool(sk[k]); setView((v) => (v === "3d" ? "split" : v)); return; }
+      if (!mod && k === " " && tool !== "select") { e.preventDefault(); setTool("select"); return; }
       if (mod && k === "c" && it) { clip.current = it; return; }
       if (mod && k === "v" && clip.current) { e.preventDefault(); const c = copyOf(clip.current); clip.current = c; addAndSelect([c]); return; }
       if (mod && k === "d" && it) { e.preventDefault(); addAndSelect([copyOf(it)]); return; }
@@ -133,12 +179,15 @@ export function DesignStudio(p: {
   });
 
   async function save() {
-    if (!stats.panels) { setError("Place at least one structure with panels first."); return; }
+    if (!stats.panels && !placed?.panels) { setError("Place at least one structure with panels first."); return; }
+    if (p.base && !placed) { setError(baseError ? `The uploaded model could not be loaded: ${baseError}` : "The uploaded model is still loading — try again in a moment."); return; }
     if (warnings && !confirm(`${warnings} structure(s) are outside the roof or on an obstruction (shown in red). Save anyway?`)) return;
     setError(null);
     try {
       setSaving("Building the 3D model…");
       const scene = buildDesignScene(d, await libraryFor(d, metas));
+      // the uploaded model goes into the saved model as it is shown (north-up, removed parts left out)
+      if (placed && d.base) scene.add(placeBase(baseRaw!, d.base, p.base?.tags ?? null, d.array.wp).group);
       const glb = (await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer;
       setSaving("Uploading…");
       const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
@@ -167,9 +216,14 @@ export function DesignStudio(p: {
   const toolHint: Partial<Record<string, string>> = {
     outline: "Click each corner. Lines snap straight, 90° and 45° (red = east–west, green = north–south, pink = along the first side) and line up with other corners. Type a length and press Enter for an exact side. Click the first corner to close.",
     measure: "Click two points to measure. Click again to start a new measurement.",
+    line: "Line (L): click a start point, then each next point. Snaps to endpoints (green), midpoints (cyan), edges (red) and the axes (red line = east–west, green = north–south). Type a length and press Enter for an exact line; → / ← lock an axis. Closing a loop makes a face.",
+    rect: "Rectangle (R): click one corner, then the opposite corner — or type width,depth (e.g. 5,3) and press Enter.",
+    offset: "Offset (F): click a face (or the roof), move inward or type a distance (e.g. 230mm for a parapet wall) and click/Enter. Then Push/Pull the ring up.",
+    pushpull: "Push/Pull (P): click a face, move the mouse up to raise it (down to sink it) or type the height and press Enter. Pull the same face again to change it; 0 removes it.",
+    erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
   const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} />;
   const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
@@ -190,7 +244,8 @@ export function DesignStudio(p: {
       <div className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
-            <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d} />
+            <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
+              base={placed?.group ?? null} onHide={d.base ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
           </div>
         )}
         {show2d && <div className="relative h-full min-w-0 flex-1">{plan}</div>}
@@ -237,8 +292,11 @@ export function DesignStudio(p: {
       <aside className="flex max-h-[45vh] w-full flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-[400px] lg:border-l lg:border-t-0">
         <div className="border-b border-slate-100 p-3">
           <div className="text-xs text-slate-500"><Link href={`/team/projects/${p.projectId}`} className="hover:underline">{p.projectCode}</Link> · {p.customerName}</div>
+          {p.base && d.base && (
+            <BaseCard src={p.base} d={d} update={update} loaded={!!placed} error={baseError} panels={placed?.panels ?? 0} roofFromModel={roofFromModel} />
+          )}
           <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
-            <Stat label="Panels" value={String(stats.panels)} />
+            <Stat label="Panels" value={placed?.panels ? `${stats.panels} + ${placed.panels}` : String(stats.panels)} />
             <Stat label="System" value={`${stats.kwp.toFixed(2)} kWp`} />
             <Stat label="Roof" value={d.units === "ft" ? `${Math.round(area * 10.7639)} ft²` : `${area.toFixed(0)} m²`} />
             <Stat label="Warnings" value={String(warnings)} bad={warnings > 0} />
@@ -274,9 +332,40 @@ export function DesignStudio(p: {
               Next: {nextStep.label} →
             </button>
           )}
-          <button className="btn-primary w-full py-3" disabled={!!saving} onClick={save}>{saving ?? `Save design (${stats.panels} panels, ${stats.kwp.toFixed(2)} kWp)`}</button>
+          <button className="btn-primary w-full py-3" disabled={!!saving} onClick={save}>{saving ?? (placed?.panels ? `Save design (${stats.panels + placed.panels} panels)` : `Save design (${stats.panels} panels, ${stats.kwp.toFixed(2)} kWp)`)}</button>
         </div>
       </aside>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- the uploaded model
+
+function BaseCard({ src, d, update, loaded, error, panels, roofFromModel }: {
+  src: BaseSource; d: Design; update: (fn: (x: Design) => Design) => void; loaded: boolean; error: string | null; panels: number; roofFromModel: () => number | null;
+}) {
+  const b = d.base!;
+  const [turn, setTurn] = useState(String(b.northOffsetDeg));
+  return (
+    <div className="mt-2 space-y-1.5 rounded-xl bg-indigo-50 p-2.5 text-xs text-indigo-950 ring-1 ring-indigo-200">
+      <div className="flex items-center justify-between gap-2">
+        <b className="truncate">Uploaded model v{b.number} · {src.filename}</b>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${error ? "bg-red-100 text-red-700" : loaded ? "bg-green-100 text-green-700" : "bg-white text-slate-600"}`}>{error ? "Failed" : loaded ? "Loaded" : "Loading…"}</span>
+      </div>
+      {error && <p className="text-red-700">{error}</p>}
+      <p className="text-indigo-900/80">{panels} panel{panels === 1 ? "" : "s"} in the model. Click a part in the 3D view to remove it; draw, add structures and blocks on top. Saving makes a new version with everything.</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <label className="flex items-center gap-1">North rotation
+          <input className="input w-16 px-1.5 py-0.5 text-xs" inputMode="decimal" value={turn} onChange={(e) => setTurn(e.target.value)}
+            onBlur={() => { const v = Number(turn); if (Number.isFinite(v)) update((x) => { x.base!.northOffsetDeg = ((v % 360) + 360) % 360; return x; }); }} />°
+        </label>
+        {b.hidden.length > 0 && <button className="font-semibold text-indigo-700 underline" onClick={() => update((x) => { x.base!.hidden = []; return x; })}>Bring back {b.hidden.length} removed part{b.hidden.length > 1 ? "s" : ""}</button>}
+        {d.building.outline.length >= 3 && (
+          <button className="font-semibold text-indigo-700 underline" onClick={() => { const y = roofFromModel(); if (y != null) update((x) => { x.building.floors = 1; x.building.floorHeight = Math.max(0.1, y); return x; }); else alert("No roof of the model under the outline's centre."); }}>Roof height from the model</button>
+        )}
+      </div>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={!!d.building.ghost} onChange={(e) => update((x) => { x.building.ghost = e.target.checked; return x; })} />
+        Roof outline marks the roof area only (the building comes from the model)</label>
     </div>
   );
 }
@@ -300,7 +389,7 @@ function Num({ label, value, onChange, step, min, max }: { label: string; value:
 }
 
 /** Length input in the design's units (accepts 40' 6", 40 6, 12.3m). */
-function Len({ label, value, units, onChange }: { label?: string; value: number; units: "ft" | "m"; onChange: (m: number) => void }) {
+function Len({ label, value, units, onChange }: { label?: string; value: number; units: Units; onChange: (m: number) => void }) {
   const [text, setText] = useState(fmtLen(value, units));
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(fmtLen(value, units)); setBad(false); }, [value, units]);
@@ -308,7 +397,7 @@ function Len({ label, value, units, onChange }: { label?: string; value: number;
   return (
     <label className="block">
       {label && <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>}
-      <input className={`input px-2 py-1.5 text-sm ${bad ? "ring-red-400" : ""}`} value={text} placeholder={units === "ft" ? `40' 6"` : "12.3"}
+      <input className={`input px-2 py-1.5 text-sm ${bad ? "ring-red-400" : ""}`} value={text} placeholder={units === "ft" ? `40' 6"` : units === "mm" ? "12300" : "12.3"}
         onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />
     </label>
   );
@@ -357,8 +446,8 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-600">Units</span>
         <div className="flex gap-1">
-          {(["ft", "m"] as const).map((x) => (
-            <button key={x} onClick={() => update((q) => { q.units = x; return q; })} className={`chip ${u === x ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`}>{x === "ft" ? "Feet & inches" : "Metres"}</button>
+          {(["ft", "m", "mm"] as const).map((x) => (
+            <button key={x} onClick={() => update((q) => { q.units = x; return q; })} className={`chip ${u === x ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`}>{UNIT_NAMES[x]}</button>
           ))}
         </div>
       </div>
@@ -629,6 +718,36 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
 
 // ---------------------------------------------------------------- Obstructions & inverter
 
+/** Blocks drawn SketchUp-style (lines → face → push/pull): name, height, on the roof or on the ground. */
+function SketchBlocks({ d, update, setTool }: { d: Design; update: (fn: (x: Design) => Design) => void; setTool: (t: Tool) => void }) {
+  const solids = d.sketch?.solids ?? [];
+  const lines = d.sketch?.lines.length ?? 0;
+  const set = (id: string, patch: Partial<import("@/lib/design/sketch").Solid>) => update((x) => { x.sketch!.solids = x.sketch!.solids.map((s) => (s.id === id ? { ...s, ...patch } : s)); return x; });
+  return (
+    <div className="space-y-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-bold text-slate-700">Draw like SketchUp</span>
+        <span className="text-[11px] text-slate-500">{lines} line{lines === 1 ? "" : "s"} · {solids.length} block{solids.length === 1 ? "" : "s"}</span>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {([["line", "✎ Line"], ["rect", "▭ Rectangle"], ["offset", "⧈ Offset"], ["pushpull", "⇕ Push/Pull"], ["erase", "⌫ Eraser"]] as const).map(([t, l]) => (
+          <button key={t} className="btn-secondary px-2 py-1 text-xs" onClick={() => setTool(t)}>{l}</button>
+        ))}
+      </div>
+      <p className="text-[11px] leading-snug text-slate-500">Parapet: Offset (F) the roof by the wall thickness (e.g. 230mm), then Push/Pull (P) the ring up (e.g. 1m). Mumty or any block: draw a Rectangle (R) and Push/Pull it.</p>
+      {solids.map((s) => (
+        <div key={s.id} className="grid grid-cols-[1fr_110px_auto] items-end gap-2 rounded-lg bg-white p-2 ring-1 ring-slate-200">
+          <input className="input px-2 py-1.5 text-xs" value={s.name} onChange={(e) => set(s.id, { name: e.target.value.slice(0, 60) })} aria-label="Block name" />
+          <Len label="Height" value={Math.max(0.001, s.h)} units={d.units} onChange={(m) => set(s.id, { h: m })} />
+          <button className="pb-2 text-xs font-semibold text-red-600" onClick={() => update((x) => { x.sketch!.solids = x.sketch!.solids.filter((q) => q.id !== s.id); return x; })}>Delete</button>
+          <label className="col-span-3 flex items-center gap-2 text-[11px] text-slate-600"><input type="checkbox" checked={s.onRoof} onChange={(e) => set(s.id, { onRoof: e.target.checked })} /> Stands on the roof (untick: on the ground)</label>
+        </div>
+      ))}
+      {lines > 0 && <button className="text-[11px] font-semibold text-slate-500 underline" onClick={() => { if (confirm("Remove all drawn lines? Pulled blocks stay.")) update((x) => { x.sketch!.lines = []; return x; }); }}>Clear all lines</button>}
+    </div>
+  );
+}
+
 function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tools }: {
   d: Design; update: (fn: (x: Design) => Design) => void; sel: Obstacle | null; setSel: (s: Selection) => void;
   setObstacle: (id: string, patch: Partial<Obstacle>) => void; tool: Tool; setTool: (t: Tool) => void; tools: React.ReactNode;
@@ -642,6 +761,7 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
           <button key={k} className={`btn-secondary px-2 py-2 text-xs ${tool === `place:obstacle:${k}` ? "ring-2 ring-brand-500" : ""}`} onClick={() => setTool(`place:obstacle:${k}`)}>+ {OBSTACLE_PRESETS[k].name}</button>
         ))}
       </div>
+      <SketchBlocks d={d} update={update} setTool={setTool} />
       {sel ? (
         <div className="space-y-3 rounded-xl p-3 ring-2 ring-orange-300">
           <input className="input" value={sel.name} onChange={(e) => setObstacle(sel.id, { name: e.target.value })} />

@@ -9,6 +9,7 @@ import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import type { Design, TemplateMeta } from "@/lib/design/types";
+import { pointInPolygon, roofTopAt } from "@/lib/design/layout";
 import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
@@ -33,13 +34,20 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>)
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide }: {
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
   /** Split view: smaller controls. */
   compact?: boolean;
+  /** The uploaded model the design is drawn on (placed: north-up, on the ground). */
+  base?: THREE.Object3D | null;
+  /** Remove a part of the uploaded model (its address in the file). */
+  onHide?: (path: string) => void;
 }) {
+  const [part, setPart] = useState<THREE.Object3D | null>(null);
+  useEffect(() => setPart(null), [base]);
+  const helper = useMemo(() => (part ? new THREE.BoxHelper(part, "#f97316") : null), [part]);
   const d = useDeferredValue(live); // keeps dragging in the plan smooth while the 3D catches up
   const [lib, setLib] = useState<LibraryModels | null>(null);
   const [structureOnly, setStructureOnly] = useState(false);
@@ -58,6 +66,18 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const scene = useMemo(() => {
     if (!lib) return null;
     const s = buildDesignScene(d, lib);
+    // the lines drawn in the plan, as edges (preview only; not part of the saved model)
+    const ln = d.sketch?.lines ?? [];
+    if (ln.length) {
+      const pos: number[] = [];
+      const yAt = (p: [number, number]) => (d.building.outline.length >= 3 && pointInPolygon(p, d.building.outline) ? roofTopAt(d, p) : 0) + 0.03;
+      for (const l of ln) pos.push(l.a[0], yAt(l.a), l.a[1], l.b[0], yAt(l.b), l.b[1]);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const edges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#0f172a" }));
+      edges.name = "Sketch_Lines";
+      s.add(edges);
+    }
     s.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; }
@@ -82,6 +102,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const [fitN, setFitN] = useState(0);
   if (scene && (!frame.current || (frame.current.empty && d.building.outline.length >= 3) || frame.current.n !== fitN)) {
     const box = new THREE.Box3().setFromObject(scene);
+    if (base) box.union(new THREE.Box3().setFromObject(base));
     frame.current = box.isEmpty() ? { c: new THREE.Vector3(), r: 20, empty: true, n: fitN } : { c: box.getCenter(new THREE.Vector3()), r: Math.max(10, box.getSize(new THREE.Vector3()).length() / 2), empty: d.building.outline.length < 3, n: fitN };
   }
 
@@ -109,10 +130,30 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         <Suspense fallback={null}>
           <SatelliteGround lat={d.site.lat} lng={d.site.lng} tileUrl={tileUrl} opacity={satellite} />
           <primitive object={scene} />
+          {base && (
+            <primitive object={base} onClick={(e: { stopPropagation: () => void; object: THREE.Object3D; delta: number }) => {
+              if (!onHide || e.delta > 4) return; // a drag to orbit is not a click
+              e.stopPropagation();
+              setPart(e.object);
+            }} />
+          )}
+          {helper && <primitive object={helper} />}
         </Suspense>
         <OrbitControls makeDefault target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
+      {part && onHide && (
+        <div className="absolute left-2 top-14 z-10 max-w-[90%] rounded-xl bg-white/95 p-2 text-xs shadow ring-1 ring-black/10">
+          <div className="font-semibold text-slate-800">Part of the uploaded model: {part.name || part.parent?.name || "unnamed"}</div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <button className="rounded-lg bg-red-600 px-2 py-1 font-semibold text-white" onClick={() => { const pth = part.userData.basePath; if (typeof pth === "string" && pth) onHide(pth); setPart(null); }}>Remove this part</button>
+            {part.parent && typeof part.parent.userData.basePath === "string" && part.parent.userData.basePath !== "" && (
+              <button className="rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-700" onClick={() => setPart(part.parent)}>Select the group it is in</button>
+            )}
+            <button className="rounded-lg px-2 py-1 text-slate-500" onClick={() => setPart(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
       {/* top-right: structure-only toggle */}
       <div className="absolute right-2 top-2 z-10 flex gap-1">
         <button onClick={() => setFitN(fitN + 1)} title="Fit the view to the building" className="rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm ring-1 ring-black/5">⤢ Fit</button>

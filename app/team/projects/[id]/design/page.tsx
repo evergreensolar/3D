@@ -7,17 +7,35 @@ import { listTemplates } from "@/lib/library";
 import { DesignStudio } from "@/components/studio/DesignStudio";
 import { listEquipment } from "@/lib/engineering/store";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+import { storage } from "@/lib/storage";
+import type { BaseSource } from "@/lib/design/base";
+import type { PanelTag } from "@/lib/scene/panels";
 
 export const metadata = { title: "Design Studio" };
 
 
-export default async function DesignPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function DesignPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ from?: string }> }) {
   const user = await requireTeamUser(["ADMIN", "DESIGN_HEAD", "DESIGNER"]);
   const { id } = await params;
   if (!(await canAccessProject(user, id))) notFound();
   const project = await db.project.findUnique({ where: { id } });
   if (!project) notFound();
   const last = await db.designVersion.findFirst({ where: { projectId: id, source: "studio" }, orderBy: { number: "desc" } });
+  // The uploaded model to draw on: the one asked for (?from=<version>), the one the last Studio design was
+  // drawn on, or the newest version when it is an upload (a SketchUp export opens straight in the Studio).
+  const from = (await searchParams).from;
+  const newest = await db.designVersion.findFirst({ where: { projectId: id }, orderBy: { number: "desc" }, select: { id: true, source: true } });
+  const lastBase = (last?.designJson as { base?: { versionId?: string } } | null)?.base?.versionId;
+  const baseId = (typeof from === "string" && /^[a-z0-9]{10,40}$/.test(from) ? from : null) ?? (newest?.source === "upload" ? newest.id : lastBase ?? null);
+  const bv = baseId ? await db.designVersion.findFirst({ where: { id: baseId, projectId: id, source: "upload" } }) : null;
+  const base: BaseSource | null = bv ? {
+    versionId: bv.id, number: bv.number, format: bv.originalFormat, filename: bv.originalFilename,
+    url: await storage().getUrl(bv.originalKey, { expiresInSec: 6 * 3600 }),
+    northOffsetDeg: project.northOffsetDeg,
+    tags: ((bv.panelTags as { panels?: PanelTag[] } | null)?.panels ?? null),
+  } : null;
+  // a design drawn on another model is not the starting point for this one
+  const initial = base && lastBase !== base.versionId ? null : last?.designJson ?? null;
   const [modules, inverters] = await Promise.all([listEquipment<ModuleSpec>("module"), listEquipment<InverterSpec>("inverter")]);
   return (
     <DesignStudio
@@ -29,7 +47,8 @@ export default async function DesignPage({ params }: { params: Promise<{ id: str
       lat={project.latitude}
       lng={project.longitude}
       defaultWp={project.panelWattage ?? 550}
-      initial={last?.designJson ?? null}
+      initial={initial}
+      base={base}
       templates={(await listTemplates()).map(({ description: _d, active: _a, ...t }) => t)}
       isAdmin={user.role === "ADMIN" || user.role === "DESIGN_HEAD"}
       tileUrl={mapTiles().tileUrl}
