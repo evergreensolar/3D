@@ -67,13 +67,19 @@ Every call goes **server to server**, in both directions. The API key and the si
    - **API key**, which starts with `evg_live_`;
    - **Signing secret**, 64 hex characters.
 3. Store both in PVERP's server configuration (environment variables or a secrets store). Never commit them to code.
-4. The PVERP developer gives the admin two addresses, and the admin enters them on the same page:
-   - **Site-survey URL** (Part B). For example `https://pverp.example.com/api/evergreen/site-surveys/{erpSurveyId}`. The portal puts the survey id in place of `{erpSurveyId}`; without it, the id is added at the end.
-   - **Webhook URL**, for the final files (section A.6).
+4. The PVERP developer gives the admin, and the admin enters on the same page:
+   - **PVERP base URL**, for example `https://pverp.example.com` (during development an ngrok address). Only this changes when PVERP moves to its live server.
+   - **PVERP API token** (`pverp_evg_…`), which the portal sends as `Authorization: Bearer …` on every call to PVERP. Kept encrypted; enter it on the page, never send it by chat or e-mail.
+   - The **site survey** is read from `{base URL}/api/external/evergreen-design/requests/{designId}` (Part B). A different address can be entered as the Site-survey URL: a full URL, or a path starting with `/` under the base URL. `{designId}` and `{erpSurveyId}` are filled in; with neither, the survey id is added at the end.
+   - **Webhook URL**, for the final files (section A.6): a full URL or a path under the base URL.
 5. **Lock to PVERP.** The admin enters PVERP's domain (for example `pverp.com`) and, best, the public IP address(es) of the PVERP server that makes the calls. Then:
    - the portal calls only addresses on that domain or its subdomains (https only), and opens photo/file links only there or on hosts the admin adds (for example PVERP's S3 bucket);
    - with "Accept calls only from PVERP's addresses" on, a call from any other address gets `403` even with the right key. Tell the admin the IP address(es) your server sends from; the portal also accepts the addresses PVERP's own host names point to.
 6. Every call both ways is written to the portal's **API log** (Admin → Logs) with its answer, so problems can be traced from either side.
+7. **Test mode** (while PVERP is being built). The admin can open a connection for 1, 7 or 30 days. Until then:
+   - calls to the portal need only `Authorization: Bearer <API key>`: no `X-Timestamp` / `X-Signature`, from any address, so Postman or curl work as they are;
+   - the portal may call PVERP on any host (for example an ngrok tunnel), even with the lock on.
+   It switches itself off at the time shown. The portal still signs its own calls to PVERP; the log marks calls made in test mode.
 
 ## 3. Signing
 
@@ -259,23 +265,26 @@ The full webhook body is in [`../erp-api.md`](../erp-api.md#5-api-3-final-files-
 
 # Part B: PVERP's site-survey endpoint
 
-## B.1 What PVERP provides: `GET <site-survey URL>/{erpSurveyId}`
+## B.1 What PVERP provides: `GET {base URL}/api/external/evergreen-design/requests/{designId}`
 
 The portal calls this whenever a designer opens a design request. It also calls it when the design project is made (for the customer's email) and, later, when an AI draft runs. Nothing from the answer is stored on the portal; a copy is kept in memory for 2 minutes so that reloading a page does not call PVERP again.
 
 **The request from the portal**
 
 ```
-GET https://pverp.example.com/api/evergreen/site-surveys/81246CDC
+GET https://pverp.example.com/api/external/evergreen-design/requests/DR-2026-000001
+Authorization: Bearer pverp_evg_…          ← PVERP's own token, entered on the portal's ERP connection page
 X-Timestamp: 1765031400
 X-Signature: sha256=<HMAC-SHA256(secret, "1765031400.")>
 Accept: application/json
 ```
 
+`DR-2026-000001` is the design id the portal answered to `POST /design-requests`. If PVERP checks `X-Signature`, it must use the signing secret of the same connection; a different secret gives `401 Invalid signature`.
+
 **What PVERP must do**
 
 1. Check `X-Signature` and `X-Timestamp` (section 3). Answer `401` if they are wrong. See `pverp-site-survey-endpoint.php`.
-2. Answer `200` with the whole site survey as JSON (`sample-site-survey.json`), within **20 seconds**, at most **2 MB**.
+2. Answer `200` with the whole site survey as JSON (`sample-site-survey.json`), within **20 seconds**, at most **2 MB**. The survey may be the whole answer or sit under `data`, `survey` or `siteSurvey`. If it is in another layout, the designer still sees all of it (sections, photos, links) and the differences from this format are listed for PVERP's developer, but checks and AI drafting work only with this format.
 3. Give **fresh signed https links** for every photo, video and document, valid for **at least 1 hour**. The designer's browser opens them directly from PVERP.
 4. Answer `404` for an unknown survey.
 

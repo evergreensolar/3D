@@ -12,6 +12,7 @@ import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/password";
 import { signatureHeaders } from "@/lib/erp/sign";
 import { erpFetch } from "./apilog";
+import { pverpHeaders, resolveUrl } from "./pverp";
 
 /** CRM statuses that close a lead: such leads are never moved to another salesperson. */
 export const CLOSED_ERP_STATUS = ["LOST", "WON", "CLOSED", "DEAD", "CONVERTED", "CANCELLED", "DUPLICATE"];
@@ -155,10 +156,11 @@ export async function applyErpUsers(list: ErpUser[], complete: boolean): Promise
 
 /** Reads the sales team from the ERP (GET usersUrl, signed like our webhooks) and applies it as a complete list. */
 export async function pullErpUsers(client: ErpClient): Promise<SyncResult> {
-  if (!client.usersUrl) throw new Error("No sales-team URL set for this ERP");
-  const u = new URL(client.usersUrl);
+  const addr = resolveUrl(client, client.usersUrl);
+  if (!addr) throw new Error("No sales-team URL set for this ERP");
+  const u = new URL(addr);
   if (u.protocol !== "https:" && process.env.ERP_ALLOW_HTTP_FILES !== "true") throw new Error("The sales-team URL must be https");
-  const res = await erpFetch(client, u.toString(), { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (sales sync)", ...signatureHeaders(client.signingSecret, "") } }, { what: "Sales-team list", maxBytes: 2_000_000 });
+  const res = await erpFetch(client, u.toString(), { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (sales sync)", ...pverpHeaders(client, addr) } }, { what: "Sales-team list", maxBytes: 2_000_000 });
   if (!res.ok) throw new Error(`Sales-team URL answered HTTP ${res.status}`);
   const text = res.text;
   const p = usersPush.safeParse({ complete: true, ...JSON.parse(text) });

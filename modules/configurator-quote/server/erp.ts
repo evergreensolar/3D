@@ -14,6 +14,7 @@ import { buildBom, unmappedChoices, type PriceResult } from "../engine";
 import { loadCatalog } from "./catalog";
 import { createQuote, logQuoteEvent, QuoteError, shareQuote, type Actor } from "./quotes";
 import { assignQuote, takeTurn } from "@/lib/erp/sales";
+import { pverpHeaders, resolveUrl } from "@/lib/erp/pverp";
 
 const iso = (d: Date) => d.toISOString();
 
@@ -104,11 +105,12 @@ export async function runQuoteDeliveries() {
     const attempts = d.attempts + 1;
     let code: number | null = null, text = "";
     try {
-      if (!d.erpClient.webhookUrl) throw new Error("No webhook URL set for this ERP");
+      const hook = resolveUrl(d.erpClient, d.erpClient.webhookUrl);
+      if (!hook) throw new Error("No webhook URL set for this ERP");
       const body = JSON.stringify(d.event.startsWith("inquiry.") ? await inquiryPayload(d.quoteId, d.event, d.eventId) : await quotePayload(d.quoteId, d.event, d.eventId));
-      const res = await erpFetch(d.erpClient, d.erpClient.webhookUrl, {
+      const res = await erpFetch(d.erpClient, hook, {
         method: "POST", body, timeoutMs: 10_000,
-        headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (quote webhook)", ...signatureHeaders(d.erpClient.signingSecret, body) },
+        headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (quote webhook)", ...pverpHeaders(d.erpClient, hook, body) },
       }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
       code = res.status;
       text = res.text.slice(0, 1000);

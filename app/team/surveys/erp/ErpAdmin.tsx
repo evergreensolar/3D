@@ -5,6 +5,7 @@ import { Chip } from "@/components/ui/kit";
 
 interface Client {
   id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string;
+  baseUrl: string; tokenLast4: string | null; testUntil: string | null; surveyAddr: string | null;
   allowedDomain: string; fileHosts: string; allowedIps: string; ipLock: boolean; resolved: string[]; seen: { ip: string; calls: number; last: string }[];
 }
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
@@ -150,6 +151,22 @@ function Lock({ c, busy, call, setNote }: { c: Client; busy: boolean; call: (u: 
   );
 }
 
+/** Test mode while PVERP is being built: the API key is enough (Postman works), and any https host may be called. */
+function TestMode({ c, busy, call }: { c: Client; busy: boolean; call: (u: string, m: string, b: unknown) => Promise<unknown> }) {
+  const set = (days: number) => call(`/api/team/erp-clients/${c.id}`, "PATCH", { testOpenDays: days });
+  return (
+    <div className={`flex flex-wrap items-center gap-2 rounded-xl p-3 text-sm ring-1 ${c.testUntil ? "bg-sun-50 ring-sun-500/40" : "bg-canvas ring-slate-200"}`}>
+      <Chip tone={c.testUntil ? "sun" : "neutral"}>{c.testUntil ? `Test mode on until ${c.testUntil}` : "Test mode off"}</Chip>
+      <span className="min-w-0 flex-1 text-xs text-muted">{c.testUntil
+        ? "Calls need only the API key (no signature, from any address — Postman works), and the portal may call PVERP on any host (e.g. ngrok). Switches itself off at that time."
+        : "For PVERP's development: calls need only the API key (no signature, any address) and any host may be called, for the days you choose."}</span>
+      {c.testUntil
+        ? <button type="button" className="btn-ghost px-3 py-1 text-xs text-alert-600" disabled={busy} onClick={() => set(0)}>Switch off now</button>
+        : [1, 7, 30].map((d) => <button key={d} type="button" className="btn-ghost px-3 py-1 text-xs" disabled={busy} onClick={() => set(d)}>Open {d} day{d > 1 ? "s" : ""}</button>)}
+    </div>
+  );
+}
+
 interface Site { current: string; fromSetting: boolean; envUrl: string; here: string | null }
 
 export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[]; site: Site }) {
@@ -247,18 +264,31 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
         <form key={c.id} className="card space-y-3 p-5" onSubmit={async (e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
-          await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
+          const token = String(f.get("erpToken") ?? "").trim();
+          const ok = await call(`/api/team/erp-clients/${c.id}`, "PATCH", { name: f.get("name"), baseUrl: f.get("baseUrl"), ...(token ? { erpToken: token } : {}), webhookUrl: f.get("webhookUrl"), statusEvents: f.get("statusEvents") === "on", usersUrl: f.get("usersUrl"), surveyUrl: f.get("surveyUrl") });
+          if (ok) { (e.target as HTMLFormElement).querySelector<HTMLInputElement>("input[name=erpToken]")!.value = ""; setNote(`${c.name}: saved.`); }
         }}>
           <div className="flex flex-wrap items-center gap-2">
             <input name="name" defaultValue={c.name} className="input w-auto font-semibold" />
             <Chip tone={c.active ? "money" : "neutral"}>{c.active ? "Active" : "Disabled"}</Chip>
             <span className="text-xs text-muted">Key {c.prefix}… · {c.surveys} surveys · last call {c.lastUsed}</span>
           </div>
+          <TestMode c={c} busy={busy} call={call} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label><span className="label">PVERP base URL (only this changes when PVERP moves to its live server)</span><input name="baseUrl" defaultValue={c.baseUrl} placeholder="https://pverp.example.com" className="input" /></label>
+            <label><span className="label">PVERP API token (sent as Authorization: Bearer …, kept encrypted)</span>
+              <div className="flex gap-2">
+                <input name="erpToken" type="password" autoComplete="off" placeholder={c.tokenLast4 ? `saved · ends ${c.tokenLast4} (type to replace)` : "pverp_evg_…"} className="input" />
+                {c.tokenLast4 && <button type="button" className="btn-ghost px-2 text-xs" disabled={busy} onClick={() => { if (confirm("Remove PVERP's token from the portal?")) call(`/api/team/erp-clients/${c.id}`, "PATCH", { clearErpToken: true }); }}>Remove</button>}
+              </div>
+            </label>
+          </div>
+          <p className="text-xs text-muted">Addresses below may be full (https://…) or a path starting with <code>/</code> under the base URL. A design request&apos;s site survey is read from {c.surveyAddr ? <code className="break-all">{c.surveyAddr}</code> : <b className="text-alert-600">— set the base URL</b>}.</p>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
             <label><span className="label">Webhook URL (API 3 — final files)</span><input name="webhookUrl" defaultValue={c.webhookUrl} placeholder="https://erp.example.com/hooks/evergreen" className="input" /></label>
             <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="statusEvents" defaultChecked={c.statusEvents} className="h-4 w-4 accent-brand-600" />Also send status changes</label>
           </div>
-          <label className="block"><span className="label">Site-survey URL (design requests: read live when a designer opens one, signed GET, never stored)</span><input name="surveyUrl" defaultValue={c.surveyUrl} placeholder="https://erp.example.com/api/evergreen/site-surveys/{erpSurveyId}" className="input" /></label>
+          <label className="block"><span className="label">Site-survey URL (empty = base URL + /api/external/evergreen-design/requests/{"{designId}"}; read live, never stored)</span><input name="surveyUrl" defaultValue={c.surveyUrl} placeholder="/api/external/evergreen-design/requests/{designId}" className="input" /></label>
           <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
             <label><span className="label">Sales-team URL (read every night, signed GET)</span><input name="usersUrl" defaultValue={c.usersUrl} placeholder="https://erp.example.com/api/evergreen/sales-team" className="input" /></label>
             <div className="flex items-end pb-1">

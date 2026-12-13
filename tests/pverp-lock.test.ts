@@ -61,3 +61,45 @@ test("the log hides keys, tickets, link tokens and signed-link values", () => {
   assert.deepEqual(j, { customer: { name: "R. Das" }, otp: "…hidden…", accessCode: "…hidden…", url: "https://x.pverp.com/f?…" });
   assert.match(bodyForLog("word ".repeat(8_000), "text/plain")!, /cut: 40000 characters/);
 });
+
+test("PVERP's base URL: paths are read from it, the design-request path is the default", async () => {
+  const { DEFAULT_SURVEY_PATH, fillIds, resolveUrl } = await import("@/lib/erp/pverp");
+  const c = { baseUrl: "https://abc.ngrok-free.app/" };
+  assert.equal(resolveUrl(c, "", DEFAULT_SURVEY_PATH), "https://abc.ngrok-free.app/api/external/evergreen-design/requests/{designId}");
+  assert.equal(resolveUrl(c, "/hooks/evg"), "https://abc.ngrok-free.app/hooks/evg");
+  assert.equal(resolveUrl(c, "https://other.example/x"), "https://other.example/x");
+  assert.equal(resolveUrl({ baseUrl: null }, "/hooks/evg"), null);
+  assert.equal(resolveUrl({ baseUrl: null }, "", DEFAULT_SURVEY_PATH), null);
+  assert.equal(fillIds("https://p.example/requests/{designId}", { designId: "DR-2026-000001", erpSurveyId: "81246CDC" }), "https://p.example/requests/DR-2026-000001");
+  assert.equal(fillIds("https://p.example/s/", { designId: "DR-2026-000001", erpSurveyId: "81246CDC" }), "https://p.example/s/81246CDC");
+});
+
+test("calls to PVERP carry PVERP's token (kept encrypted) and the ngrok flag", async () => {
+  process.env.SESSION_SECRET ??= "x".repeat(40);
+  const { pverpHeaders, sealToken } = await import("@/lib/erp/pverp");
+  const sealed = sealToken("pverp_evg_test_token_1234");
+  assert.ok(!sealed.erpTokenEnc.includes("pverp_evg"));
+  assert.equal(sealed.erpTokenLast4, "1234");
+  const h = pverpHeaders({ signingSecret: "secret", erpTokenEnc: sealed.erpTokenEnc }, "https://abc.ngrok-free.app/x");
+  assert.equal(h.Authorization, "Bearer pverp_evg_test_token_1234");
+  assert.equal(h["ngrok-skip-browser-warning"], "1");
+  assert.match(h["X-Signature"], /^sha256=/);
+  const plain = pverpHeaders({ signingSecret: "secret", erpTokenEnc: null }, "https://pverp.com/x");
+  assert.equal(plain.Authorization, undefined);
+  assert.equal(plain["ngrok-skip-browser-warning"], undefined);
+});
+
+test("test mode: any address may call, any host may be called, until it ends", async () => {
+  const soon = new Date(Date.now() + 3600_000), past = new Date(Date.now() - 1000);
+  const on = lock({ allowedIps: "203.0.113.10", ipLock: true, testOpenUntil: soon } as never);
+  assert.equal(await inboundBlocked(on, "9.9.9.9"), null);
+  assert.equal(urlBlocked({ allowedDomain: "pverp.com", fileHosts: null, testOpenUntil: soon }, "https://abc.ngrok-free.app/x"), null);
+  assert.match(urlBlocked({ allowedDomain: "pverp.com", fileHosts: null, testOpenUntil: past }, "https://abc.ngrok-free.app/x")!, /not on pverp\.com/);
+  assert.match((await inboundBlocked(lock({ allowedIps: "203.0.113.10", ipLock: true, testOpenUntil: past } as never), "9.9.9.9"))!, /not accepted/);
+});
+
+test("files are found anywhere in PVERP's answer, whatever its layout", async () => {
+  const { filesAnywhere } = await import("@/lib/erp/live");
+  const f = filesAnywhere({ data: { roofPhotos: ["https://f.pverp.com/a.jpg", "https://f.pverp.com/b.jpg"], video: { url: "https://f.pverp.com/w.mp4", label: "Walk around" }, bill: "https://f.pverp.com/bill.pdf", website: "https://pverp.com" } });
+  assert.deepEqual(f.map((x) => [x.slot, x.type]), [["ROOF_PHOTOS_1", "PHOTO"], ["ROOF_PHOTOS_2", "PHOTO"], ["WALK_AROUND", "VIDEO"], ["BILL", "DOCUMENT"]]);
+});

@@ -6,8 +6,9 @@
 import { lookup } from "node:dns/promises";
 import net from "node:net";
 import type { ErpClient } from "@prisma/client";
+import { resolveUrl, testOpen } from "./pverp";
 
-export type LockFields = Pick<ErpClient, "allowedDomain" | "fileHosts" | "allowedIps" | "ipLock" | "webhookUrl" | "usersUrl" | "surveyUrl">;
+export type LockFields = Pick<ErpClient, "allowedDomain" | "fileHosts" | "allowedIps" | "ipLock" | "webhookUrl" | "usersUrl" | "surveyUrl"> & Partial<Pick<ErpClient, "baseUrl" | "testOpenUntil">>;
 
 const splitList = (s: string | null | undefined) => (s ?? "").split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
 
@@ -32,11 +33,12 @@ export function allowedHosts(c: Pick<ErpClient, "allowedDomain" | "fileHosts">, 
 }
 
 /** Why a URL may not be called, or null when it may. */
-export function urlBlocked(c: Pick<ErpClient, "allowedDomain" | "fileHosts">, url: string, files = false): string | null {
+export function urlBlocked(c: Pick<ErpClient, "allowedDomain" | "fileHosts"> & Partial<Pick<ErpClient, "testOpenUntil">>, url: string, files = false): string | null {
   let u: URL;
   try { u = new URL(url); } catch { return "Not a valid address"; }
   const hosts = allowedHosts(c, files);
   if (!hosts) return null;
+  if (testOpen(c)) return /^https?:$/.test(u.protocol) ? null : "Only http(s) addresses are called"; // test mode: any host (e.g. an ngrok tunnel)
   if (u.protocol !== "https:" && process.env.ERP_ALLOW_HTTP_FILES !== "true") return `Only https addresses are called (${u.protocol.replace(":", "")} refused)`;
   return hosts.some((d) => hostOn(u.hostname, d)) ? null : `${u.hostname} is not on ${hosts.join(" / ")} — the portal only talks to PVERP`;
 }
@@ -98,8 +100,8 @@ const dnsCache = () => (g.__erpDns ??= new Map());
 export async function pverpAddresses(c: LockFields): Promise<string[]> {
   if (!c.allowedDomain) return [];
   const hosts = new Set<string>([c.allowedDomain, `www.${c.allowedDomain}`]);
-  for (const u of [c.webhookUrl, c.usersUrl, c.surveyUrl]) {
-    try { const h = new URL(u!.replace("{erpSurveyId}", "x")).hostname.toLowerCase(); if (hostOn(h, c.allowedDomain)) hosts.add(h); } catch { /* no URL */ }
+  for (const u of [c.baseUrl, c.webhookUrl, c.usersUrl, c.surveyUrl]) {
+    try { const h = new URL(resolveUrl({ baseUrl: c.baseUrl ?? null }, u)!.replace(/\{\w+\}/g, "x")).hostname.toLowerCase(); if (hostOn(h, c.allowedDomain)) hosts.add(h); } catch { /* no URL */ }
   }
   const out = new Set<string>();
   for (const h of hosts) {
@@ -117,7 +119,7 @@ export async function pverpAddresses(c: LockFields): Promise<string[]> {
 
 /** Why a call from `ip` is refused for this connection, or null when it is accepted. */
 export async function inboundBlocked(c: LockFields, ip: string | null): Promise<string | null> {
-  if (!c.ipLock) return null;
+  if (!c.ipLock || testOpen(c)) return null;
   if (!ip) return "The caller's address is unknown, and this API accepts calls only from PVERP's servers";
   if (ipInList(ip, splitList(c.allowedIps))) return null;
   if ((await pverpAddresses(c)).includes(normIp(ip))) return null;

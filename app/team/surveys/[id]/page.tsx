@@ -8,6 +8,8 @@ import type { SurveyPayload } from "@/lib/erp/schema";
 import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
 import { slotViews } from "@/lib/erp/view";
 import { liveSlotViews, liveSurvey } from "@/lib/erp/live";
+import { urlBlocked } from "@/lib/erp/guard";
+import { SurveyJson } from "./SurveyJson";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
 import { AiDraftPanel } from "./AiDraftPanel";
@@ -25,7 +27,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const user = await requireTeamUser();
   const s = await db.surveyRequest.findUnique({
     where: { id: (await params).id },
-    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
   });
   if (!s) notFound();
   // A design request: the survey is read from the ERP now (never stored). An older full survey: stored here.
@@ -63,11 +65,22 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
                 ? <p className="mt-1 text-xs text-muted">Read live from the ERP at {fmt(live.fetchedAt)}. Not stored on the portal: photos and videos open from the ERP&apos;s links.</p>
                 : <p className="mt-1 text-sm text-alert-600">Could not read the survey: {live?.error}. The request itself is safe; try again in a moment.</p>}
               {s.requestNote && <p className="mt-3 text-sm whitespace-pre-line"><span className="text-xs font-semibold text-muted uppercase">With the request</span><br />{s.requestNote}</p>}
-              {live?.ok && live.issues.length > 0 && (
+              {live?.ok && live.issues.length > 0 && live.parsed && (
                 <div className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
-                  <b>{live.parsed ? "Still to come from the ERP" : "The ERP's survey is not in the agreed format, so it is shown as sent"}:</b>
+                  <b>Still to come from the ERP:</b>
                   <ul className="mt-1 list-disc pl-4">{live.issues.slice(0, 12).map((i, k) => <li key={k}><code>{i.field}</code> {i.message}</li>)}</ul>
                 </div>
+              )}
+              {live?.ok && !live.parsed && (
+                <>
+                  <SurveyJson raw={live.raw} linkOk={(u) => !!s.erpClient && !urlBlocked(s.erpClient, u, true)} />
+                  {live.issues.length > 0 && (
+                    <details className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
+                      <summary className="cursor-pointer font-semibold">Shown as PVERP sent it — not in the portal&apos;s survey format yet ({live.issues.length} notes for PVERP&apos;s developer)</summary>
+                      <ul className="mt-1 list-disc pl-4">{live.issues.slice(0, 30).map((i, k) => <li key={k}><code>{i.field}</code> {i.message}</li>)}</ul>
+                    </details>
+                  )}
+                </>
               )}
               {live?.ok && (
                 <details className="mt-3">

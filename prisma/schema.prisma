@@ -469,6 +469,14 @@ model ErpClient {
   // Lock to PVERP. allowedDomain: every address the portal calls (and every file link it opens) must be on this
   // domain or one of its subdomains; fileHosts adds other hosts PVERP keeps files on. ipLock: calls in are
   // accepted only from allowedIps (addresses / CIDR ranges) or from the addresses PVERP's own host names point to.
+  // PVERP's base address; a URL above that starts with "/" is read from here (only this changes when PVERP moves).
+  baseUrl       String?  @db.Text
+  // PVERP's own API token for the portal's calls to it (Authorization: Bearer …), encrypted; last 4 shown.
+  erpTokenEnc   String?  @db.Text
+  erpTokenLast4 String?
+  // Test mode while PVERP is being built: until this time calls need only the API key (no signature, any
+  // address) and the portal may call PVERP on any https host (e.g. an ngrok tunnel). Empty = off.
+  testOpenUntil DateTime?
   allowedDomain String?
   fileHosts     String?  @db.Text
   allowedIps    String?  @db.Text

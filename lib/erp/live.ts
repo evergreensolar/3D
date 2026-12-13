@@ -14,6 +14,7 @@ import { signatureHeaders } from "./sign";
 import { erpFetch } from "./apilog";
 import { urlBlocked } from "./guard";
 import type { SlotView } from "./view";
+import { DEFAULT_SURVEY_PATH, fillIds, pverpHeaders, resolveUrl } from "./pverp";
 
 const mobile = z.string().transform((v, ctx) => {
   const n = normaliseMobile(v);
@@ -134,9 +135,16 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
 // ------------------------------------------------------------------ reading the survey from the ERP
 
 /** The ERP's survey address for one survey: {erpSurveyId} replaced, or the id added as a path segment. */
-export function surveyUrlFor(template: string, erpSurveyId: string): string {
-  const id = encodeURIComponent(erpSurveyId);
-  return template.includes("{erpSurveyId}") ? template.replaceAll("{erpSurveyId}", id) : `${template.replace(/\/+$/, "")}/${id}`;
+export function surveyUrlFor(template: string, erpSurveyId: string, designId = erpSurveyId): string {
+  return fillIds(template, { erpSurveyId, designId });
+}
+
+type LiveClient = Pick<ErpClient, "id" | "name" | "surveyUrl" | "baseUrl" | "erpTokenEnc" | "testOpenUntil" | "signingSecret" | "allowedDomain" | "fileHosts">;
+
+/** The address one design request's survey is read from: the Site-survey URL, or PVERP's base + the standard path. */
+export function surveyAddress(c: LiveClient, s: { erpSurveyId: string; code: string }): string | null {
+  const t = resolveUrl(c, c.surveyUrl, DEFAULT_SURVEY_PATH);
+  return t ? surveyUrlFor(t, s.erpSurveyId, s.code) : null;
 }
 
 export interface LiveFile { slot: string; type: string; url: string | null; mimeType: string | null; blocked?: string }
@@ -162,22 +170,77 @@ function looseFiles(raw: unknown): LiveFile[] {
   });
 }
 
+const URL_KEYS = ["url", "fileUrl", "file_url", "downloadUrl", "download_url", "link", "href", "src", "path"];
+const isLink = (v: unknown): v is string => typeof v === "string" && /^https?:\/\/\S+$/i.test(v);
+const kindOf = (url: string, mime: string | null): { type: string; mimeType: string | null } => {
+  const ext = url.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
+  const m = mime ?? (["jpg", "jpeg"].includes(ext) ? "image/jpeg" : ["png", "webp", "gif", "heic"].includes(ext) ? `image/${ext}` : ["mp4", "mov", "webm"].includes(ext) ? `video/${ext === "mov" ? "quicktime" : ext}` : ext === "pdf" ? "application/pdf" : null);
+  return { type: m?.startsWith("video/") ? "VIDEO" : m === "application/pdf" ? "DOCUMENT" : m?.startsWith("image/") || !m ? "PHOTO" : "DOCUMENT", mimeType: m };
+};
+const slotName = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase().slice(0, 60) || "FILE";
+
+/** Every file link anywhere in the ERP's JSON, whatever its layout: objects with a url, or a link as a value. */
+export function filesAnywhere(raw: unknown): LiveFile[] {
+  const out: LiveFile[] = [];
+  const used = new Map<string, number>();
+  const add = (name: string, url: string, mime: string | null) => {
+    if (out.length >= 200 || out.some((f) => f.url === url)) return;
+    const base = slotName(name);
+    const n = (used.get(base) ?? 0) + 1;
+    used.set(base, n);
+    out.push({ slot: n > 1 ? `${base}_${n}` : base, ...kindOf(url, mime), url });
+  };
+  const walk = (v: unknown, key: string, depth: number) => {
+    if (depth > 8 || out.length >= 200) return;
+    if (isLink(v)) { if (!/^(website|homepage|profile|callback|webhook)/i.test(key)) add(key, v, null); return; }
+    if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${key}_${i + 1}`, depth + 1)); return; }
+    if (!v || typeof v !== "object") return;
+    const o = v as Record<string, unknown>;
+    const k = URL_KEYS.find((x) => isLink(o[x]));
+    if (k) {
+      const label = [o.slot, o.label, o.name, o.title, o.category, o.type].find((x) => typeof x === "string" && x.trim()) as string | undefined;
+      add(label ?? key, o[k] as string, typeof o.mimeType === "string" ? o.mimeType : typeof o.mime === "string" ? o.mime : null);
+      return;
+    }
+    for (const [kk, x] of Object.entries(o)) walk(x, kk, depth + 1);
+  };
+  walk(raw, "file", 0);
+  return out;
+}
+
+/** The survey inside the ERP's answer: the answer itself, or under data / survey / siteSurvey. */
+function surveyPart(raw: unknown): unknown[] {
+  const o = raw as Record<string, Record<string, unknown> | undefined> | null;
+  return [raw, o?.data, o?.survey, o?.siteSurvey, o?.site_survey, o?.data?.survey, o?.data?.siteSurvey, o?.data?.site_survey].filter((x) => x && typeof x === "object");
+}
+
 /** Reads one survey from the ERP (signed GET). `fresh` skips the 2-minute cache. Never stored. */
-export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId"> & { erpClient: Pick<ErpClient, "id" | "name" | "surveyUrl" | "signingSecret" | "allowedDomain" | "fileHosts"> | null }, fresh = false): Promise<LiveDetails> {
-  if (!s.erpClient?.surveyUrl) return { ok: false, error: "No site-survey URL is set for this ERP (Design requests → ERP connection)" };
-  const url = surveyUrlFor(s.erpClient.surveyUrl, s.erpSurveyId);
+export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId" | "code"> & { erpClient: LiveClient | null }, fresh = false): Promise<LiveDetails> {
+  const url = s.erpClient ? surveyAddress(s.erpClient, s) : null;
+  if (!s.erpClient || !url) return { ok: false, error: "PVERP's base URL (or a site-survey URL) is not set for this ERP (Design requests → ERP connection)" };
   const hit = cache().get(url);
   if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.v;
   let v: LiveDetails;
   try {
     // Logged without its contents: the survey's details stay in PVERP.
-    const res = await erpFetch(s.erpClient, url, { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (site survey)", ...signatureHeaders(s.erpClient.signingSecret, "") } }, { what: `Site survey ${s.erpSurveyId}`, keepBody: false, maxBytes: MAX_JSON });
-    if (!res.ok) throw new Error(res.status === 404 ? "The ERP does not know this survey (HTTP 404)" : `The ERP answered HTTP ${res.status}`);
+    const res = await erpFetch(s.erpClient, url, { headers: { accept: "application/json", "user-agent": "EvergreenDesignPortal/1 (site survey)", ...pverpHeaders(s.erpClient, url) } }, { what: `Site survey ${s.code}`, keepBody: false, maxBytes: MAX_JSON });
+    if (!res.ok) {
+      let said = "";
+      try { const e = (JSON.parse(res.text) as { error?: unknown; message?: unknown }); said = String(e.error ?? e.message ?? "").slice(0, 200); } catch { /* not JSON */ }
+      const theirs = said ? ` — PVERP says: "${said}"` : "";
+      throw new Error(res.status === 404 ? `PVERP does not know this design request (HTTP 404)${theirs}`
+        : res.status === 401 || res.status === 403 ? `PVERP refused the portal's call (HTTP ${res.status})${theirs}. Check PVERP's API token, and that PVERP checks signatures with this connection's signing secret (Design requests → ERP connection)`
+        : `PVERP answered HTTP ${res.status}${theirs}`);
+    }
     const body = res.text;
     const raw = JSON.parse(body) as unknown;
-    const p = surveySchema.safeParse(raw);
+    // The agreed format, at the top or under data / survey; anything else is shown as PVERP sent it.
+    const parts = surveyPart(raw);
+    const tries = parts.map((x) => surveySchema.safeParse(x));
+    const p = tries.find((t) => t.success) ?? tries[0] ?? surveySchema.safeParse(raw);
     const issues = p.success ? crossCheck(p.data).errors : zodErrors(p.error);
-    const files = p.success ? p.data.files.map((f) => ({ slot: f.slot, type: f.type, url: f.url ?? null, mimeType: f.mimeType })) : looseFiles(raw);
+    const listed = p.success ? p.data.files.map((f) => ({ slot: f.slot, type: f.type, url: f.url ?? null, mimeType: f.mimeType })) : parts.map(looseFiles).find((l) => l.length) ?? [];
+    const files = listed.length ? listed : p.success ? [] : filesAnywhere(raw);
     // Lock to PVERP: a link to any other site is neither shown nor opened.
     const client = s.erpClient;
     const checked = files.map((f): LiveFile => { const why = f.url ? urlBlocked(client, f.url, true) : null; return why ? { ...f, url: null, blocked: why } : f; });
@@ -213,7 +276,7 @@ export function liveSlotViews(d: Extract<LiveDetails, { ok: true }>): SlotView[]
 
 /** The ERP's survey as the AI and the team pages use it: stored (older full surveys) or read live. */
 export async function surveyDetails(id: string, fresh = false): Promise<{ payload: SurveyPayload | null; live: LiveDetails | null; client?: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts"> | null }> {
-  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, erpClient: { select: { id: true, name: true, surveyUrl: true, signingSecret: true, allowedDomain: true, fileHosts: true } } } });
+  const s = await db.surveyRequest.findUnique({ where: { id }, select: { payload: true, liveDetails: true, erpSurveyId: true, code: true, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } } });
   if (!s) return { payload: null, live: null };
   if (!s.liveDetails) return { payload: s.payload as unknown as SurveyPayload | null, live: null };
   const live = await liveSurvey(s, fresh);

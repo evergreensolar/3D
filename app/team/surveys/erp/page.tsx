@@ -11,6 +11,7 @@ import { ErpAdmin } from "./ErpAdmin";
 import { passwordAdminsOnly } from "@/lib/erp/sso";
 import { nextInTurn, rotation } from "@/lib/erp/sales";
 import { pverpAddresses } from "@/lib/erp/guard";
+import { DEFAULT_SURVEY_PATH, resolveUrl, testOpen } from "@/lib/erp/pverp";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "ERP connection" };
@@ -40,6 +41,8 @@ export default async function ErpPage() {
           site={{ current: env.appUrl, fromSetting: !!siteUrlOverride(), envUrl: (process.env.APP_URL || "").replace(/\/$/, ""), here: requestOrigin(await headers()) }}
           sellers={sellers.map((u) => ({ id: u.id, name: u.name, email: u.email, erpUserId: u.erpUserId, next: u.id === nextId, open: openBy.find((x) => x.createdById === u.id)?._count._all ?? 0 }))}
           clients={clients.map((c) => ({ id: c.id, name: c.name, prefix: c.apiKeyPrefix, webhookUrl: c.webhookUrl ?? "", statusEvents: c.statusEvents, active: c.active, lastUsed: fmt(c.lastUsedAt), surveys: c._count.surveys, usersUrl: c.usersUrl ?? "", surveyUrl: c.surveyUrl ?? "", usersSynced: fmt(c.usersSyncedAt), usersNote: c.usersSyncNote ?? "",
+            baseUrl: c.baseUrl ?? "", tokenLast4: c.erpTokenEnc ? c.erpTokenLast4 ?? "····" : null, testUntil: testOpen(c) ? fmt(c.testOpenUntil) : null,
+            surveyAddr: resolveUrl(c, c.surveyUrl, DEFAULT_SURVEY_PATH),
             allowedDomain: c.allowedDomain ?? "", fileHosts: c.fileHosts ?? "", allowedIps: c.allowedIps ?? "", ipLock: c.ipLock, resolved: resolved[c.id] ?? [],
             seen: seen.filter((x) => x.erpClientId === c.id).sort((a, b) => b._count._all - a._count._all).slice(0, 10).map((x) => ({ ip: x.ip!, calls: x._count._all, last: fmt(x._max.at) })) }))}
           deliveries={deliveries.map((d) => ({ id: d.id, event: d.event, status: d.status, attempts: d.attempts, lastStatus: d.lastStatus, lastResponse: d.lastResponse?.slice(0, 200) ?? null, next: d.status === "PENDING" ? fmt(d.nextRetryAt) : null, at: fmt(d.createdAt), surveyId: d.survey.id, surveyCode: d.survey.code }))}

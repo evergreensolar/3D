@@ -10,10 +10,11 @@ const SECRET_KEY = /(token|ticket|secret|password|passwd|otp|signature|api[-_]?k
 
 /** Hides secrets in one text: query values of links, long token-like strings, "key": "value" pairs with secret names. */
 export function redactText(s: string): string {
-  return s
-    .replace(/(https?:\/\/[^\s"'?#<>]+)\?[^\s"'#<>]*/g, "$1?…")
-    .replace(/\/(sso|p|q)\/[A-Za-z0-9_-]{16,}/g, "/$1/…")
-    .replace(/[A-Za-z0-9_-]{32,}/g, (m) => (/^[a-f0-9]{64}$/i.test(m) ? m : "…hidden…"));
+  const token = (t: string) => t.replace(/[A-Za-z0-9_-]{32,}/g, (m) => (/^[a-f0-9]{64}$/i.test(m) ? m : "…hidden…"));
+  // Host names stay readable (an ngrok tunnel's is long); the path and the query of a link are checked.
+  return s.split(/(https?:\/\/[^\s"'<>/?#]+)/).map((part, i) => (i % 2 ? part : token(part
+    .replace(/^([^\s"'?#<>]*)\?[^\s"'#<>]*/, (m, path: string) => (i > 0 ? `${path}?…` : m))
+    .replace(/\/(sso|p|q)\/[A-Za-z0-9_-]{16,}/g, "/$1/…")))).join("");
 }
 
 function redactJson(v: unknown, depth = 0): unknown {
@@ -62,9 +63,9 @@ export async function writeApiLog(r: LogRow) {
 // ------------------------------------------------------------------ calls in (ERP → portal)
 
 /** What authenticateErp found out about a call, read back by the log wrapper. */
-const notes = new WeakMap<Request, { client?: Who; blocked?: boolean }>();
+const notes = new WeakMap<Request, { client?: Who; blocked?: boolean; test?: boolean }>();
 const logged = new WeakSet<Request>();
-export const noteCall = (req: Request, n: { client?: Who; blocked?: boolean }) => notes.set(req, { ...notes.get(req), ...n });
+export const noteCall = (req: Request, n: { client?: Who; blocked?: boolean; test?: boolean }) => notes.set(req, { ...notes.get(req), ...n });
 
 const WHAT: [RegExp, string, string?][] = [
   [/\/design-requests\/[^/]+\/cancel$/, "Cancel a design"],
@@ -111,7 +112,7 @@ export function withApiLog<A extends unknown[]>(handler: (req: Request, ...a: A)
       const resText = res && /json|text/i.test(rct ?? "") ? await res.clone().text().catch(() => null) : null;
       const body = reqText ? await reqText : null;
       await writeApiLog({
-        direction: "IN", client: n.client, what: whatOf(req.method, u.pathname), method: req.method, url: u.pathname + u.search,
+        direction: "IN", client: n.client, what: [whatOf(req.method, u.pathname), n.test ? "test mode, no signature" : null].filter(Boolean).join(" · ") || null, method: req.method, url: u.pathname + u.search,
         status: res?.status ?? 500, ok: !!res && res.status < 400, blocked: !!n.blocked, ms: performance.now() - t0, ip, ipChain: chain, error,
         reqBody: body !== null ? bodyForLog(body, ct) : len ? `(${len} bytes${ct ? `, ${ct.split(";")[0]}` : ""})` : null,
         resBody: bodyForLog(resText, rct), reqBytes: len || (body?.length ?? null), resBytes: resText?.length ?? null,
@@ -133,7 +134,7 @@ type Out = { status: number; ok: boolean; text: string; contentType: string | nu
  * checked the same way, answer read up to `maxBytes`. Logged with its answer; `keepBody: false` keeps only sizes.
  */
 export async function erpFetch(
-  client: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts">,
+  client: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts"> & Partial<Pick<ErpClient, "testOpenUntil">>,
   url: string,
   init: { method?: string; body?: string; headers?: Record<string, string>; timeoutMs?: number },
   o: { what: string; keepBody?: boolean; maxBytes?: number },

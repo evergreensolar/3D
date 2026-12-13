@@ -14,6 +14,7 @@ import { currentOwner, customerStatus, nextRetry, statusFromProject, TERMINAL } 
 import { safeDownload } from "./fetch";
 import { erpFetch, noteCall } from "./apilog";
 import { callerIp, inboundBlocked } from "./guard";
+import { pverpHeaders, resolveUrl, testOpen } from "./pverp";
 
 // ------------------------------------------------------------------ auth
 
@@ -35,7 +36,10 @@ export async function authenticateErp(req: Request, raw: Buffer): Promise<{ clie
   // Lock to PVERP: with the address lock on, only PVERP's servers get past this point.
   const refused = await inboundBlocked(client, callerIp(req).ip);
   if (refused) { noteCall(req, { blocked: true }); return { res: erpError(403, refused) }; }
-  const bad = checkSignature(client.signingSecret, req.headers.get("x-timestamp"), req.headers.get("x-signature"), raw);
+  // Test mode (while PVERP is being built, e.g. from Postman): the API key is enough, no signature needed.
+  const testing = testOpen(client);
+  if (testing) noteCall(req, { test: true });
+  const bad = testing ? null : checkSignature(client.signingSecret, req.headers.get("x-timestamp"), req.headers.get("x-signature"), raw);
   if (bad) { noteCall(req, { blocked: true }); return { res: erpError(401, bad) }; }
   const now = Date.now();
   const hits = (rate().get(client.id) ?? []).filter((t) => now - t < 60_000);
@@ -283,13 +287,14 @@ export async function runDeliveries() {
     const attempts = d.attempts + 1;
     let code: number | null = null, text = "";
     try {
-      if (!d.erpClient.webhookUrl) throw new Error("No webhook URL set for this ERP");
+      const hook = resolveUrl(d.erpClient, d.erpClient.webhookUrl);
+      if (!hook) throw new Error("No webhook URL set for this ERP");
       const body = JSON.stringify(d.event === "design.final_ready"
         ? await finalPayload(d.surveyId, d.eventId, new Date())
         : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object) });
-      const res = await erpFetch(d.erpClient, d.erpClient.webhookUrl, {
+      const res = await erpFetch(d.erpClient, hook, {
         method: "POST", body, timeoutMs: 10_000,
-        headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...signatureHeaders(d.erpClient.signingSecret, body) },
+        headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...pverpHeaders(d.erpClient, hook, body) },
       }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
       code = res.status;
       text = res.text.slice(0, 1000);

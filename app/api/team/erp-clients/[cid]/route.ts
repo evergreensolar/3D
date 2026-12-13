@@ -7,20 +7,28 @@ import { hashKey, newApiKey, newSecret } from "@/lib/erp/sign";
 import { syncClient } from "@/lib/erp/sales";
 import type { Prisma } from "@prisma/client";
 import { badIpEntries, cleanDomain, urlBlocked } from "@/lib/erp/guard";
+import { resolveUrl, sealToken } from "@/lib/erp/pverp";
 
 const patch = z.object({
   name: z.string().trim().min(2).max(80).optional(),
-  webhookUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
+  webhookUrl: z.string().trim().max(1000).refine((v) => v === "" || /^\/[^\s]*$/.test(v) || /^https?:\/\/[^\s]+$/.test(v)).optional(),
   statusEvents: z.boolean().optional(),
-  usersUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
+  usersUrl: z.string().trim().max(1000).refine((v) => v === "" || /^\/[^\s]*$/.test(v) || /^https?:\/\/[^\s]+$/.test(v)).optional(),
   /** Where one site survey is read for a design request; {erpSurveyId} is replaced (or the id is added at the end). */
-  surveyUrl: z.string().trim().url().max(1000).regex(/^https?:\/\//).or(z.literal("")).optional(),
+  surveyUrl: z.string().trim().max(1000).refine((v) => v === "" || /^\/[^\s]*$/.test(v) || /^https?:\/\/[^\s]+$/.test(v)).optional(),
   active: z.boolean().optional(),
   /** Lock to PVERP: its domain (every address called and every file link must be on it), more file hosts, caller addresses. */
   allowedDomain: z.string().trim().max(253).optional(),
   fileHosts: z.string().trim().max(2000).optional(),
   allowedIps: z.string().trim().max(4000).optional(),
   ipLock: z.boolean().optional(),
+  /** PVERP's base address; URLs above that start with "/" are read from it. */
+  baseUrl: z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v)).optional(),
+  /** PVERP's own API token for the portal's calls (stored encrypted); "" keeps the saved one. */
+  erpToken: z.string().trim().max(500).optional(),
+  clearErpToken: z.boolean().optional(),
+  /** Test mode: 0 switches it off, otherwise open for this many days. */
+  testOpenDays: z.number().int().min(0).max(30).optional(),
 });
 
 async function admin() {
@@ -32,7 +40,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ cid: s
   if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
   const p = patch.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: "Check the webhook / sales-team / site-survey URL and the lock fields" }, { status: 400 });
-  const { webhookUrl, usersUrl, surveyUrl, allowedDomain, fileHosts, allowedIps, ...rest } = p.data;
+  const { webhookUrl, usersUrl, surveyUrl, allowedDomain, fileHosts, allowedIps, baseUrl, erpToken, clearErpToken, testOpenDays, ...rest } = p.data;
   const id = (await params).cid;
   const cur = await db.erpClient.findUnique({ where: { id } });
   if (!cur) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -40,6 +48,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ cid: s
   if (webhookUrl !== undefined) data.webhookUrl = webhookUrl || null;
   if (usersUrl !== undefined) data.usersUrl = usersUrl || null;
   if (surveyUrl !== undefined) data.surveyUrl = surveyUrl || null;
+  if (baseUrl !== undefined) data.baseUrl = baseUrl.replace(/\/+$/, "") || null;
+  if (erpToken) Object.assign(data, sealToken(erpToken));
+  if (clearErpToken) Object.assign(data, { erpTokenEnc: null, erpTokenLast4: null });
+  if (testOpenDays !== undefined) data.testOpenUntil = testOpenDays ? new Date(Date.now() + testOpenDays * 86_400_000) : null;
   if (allowedDomain !== undefined) {
     const d = allowedDomain ? cleanDomain(allowedDomain) : null;
     if (allowedDomain && !d) return NextResponse.json({ error: "PVERP's domain: write it like pverp.com" }, { status: 400 });
@@ -58,8 +70,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ cid: s
   }
   // With a domain set, every address the portal calls must be on it.
   const next = { ...cur, ...(data as Partial<typeof cur>) };
-  for (const [label, u] of [["Webhook URL", next.webhookUrl], ["Sales-team URL", next.usersUrl], ["Site-survey URL", next.surveyUrl]] as const) {
-    const why = u ? urlBlocked(next, u.replace("{erpSurveyId}", "x")) : null;
+  for (const [label, u] of [["PVERP base URL", next.baseUrl], ["Webhook URL", next.webhookUrl], ["Sales-team URL", next.usersUrl], ["Site-survey URL", next.surveyUrl]] as const) {
+    if (u?.startsWith("/") && !next.baseUrl) return NextResponse.json({ error: `${label} starts with "/", so PVERP's base URL is needed` }, { status: 400 });
+    const full = u ? resolveUrl(next, u) : null;
+    const why = full ? urlBlocked(next, full.replace(/\{\w+\}/g, "x")) : null;
     if (why) return NextResponse.json({ error: `${label}: ${why}` }, { status: 400 });
   }
   if (next.ipLock && !next.allowedIps && !next.allowedDomain) return NextResponse.json({ error: "To accept calls only from PVERP, enter PVERP's domain or its server addresses first" }, { status: 400 });
