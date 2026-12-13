@@ -1,7 +1,7 @@
 <?php
 // PVERP -> Evergreen Design Portal: ask for a design against a site survey, then track it by its design id.
 // PHP 7.4+ with the curl extension. Usage: php send-design-request.php sample-design-request.json
-// EVG_API_KEY and EVG_SIGNING_SECRET come from Surveys -> ERP connection in the portal (server side only).
+// EVG_API_KEY and EVG_SIGNING_SECRET come from Design requests -> ERP connection in the portal (server side only).
 
 $BASE_URL = getenv('EVG_PORTAL_URL') ?: 'https://design.evergreensolar.co.in/api/erp/v1';
 $API_KEY  = getenv('EVG_API_KEY');         // evg_live_...

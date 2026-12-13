@@ -21,7 +21,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   const items: NavItem[] = user.channelPartner ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : [
     { href: "/team", label: "Home", icon: "home" },
     { href: "/team/projects", label: "Projects", icon: "folder" },
-    { href: "/team/surveys", label: "Surveys", icon: "clipboard" },
+    { href: "/team/surveys", label: "Design requests", icon: "clipboard" },
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
     ...(quoteSettings && isModuleEnabledFor(quoteSettings, user.role) ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : []),

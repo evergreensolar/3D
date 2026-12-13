@@ -4,7 +4,7 @@ This document is for the ERP vendor. It covers how the ERP sends a completed sit
 
 **For the PVERP developer:** PVERP asks for designs with **design requests**: it sends the survey id and gets a design id to track; the survey itself stays in PVERP and the portal reads it live from PVERP's site-survey endpoint. Everything for that (both directions, every field, working PHP and Node examples, samples) is in [`pverp/DESIGN-REQUEST-API.md`](pverp/DESIGN-REQUEST-API.md). The full-survey push below (API 1) still works for an ERP that wants the portal to keep a copy.
 
-**Base URL:** `https://<portal domain>/api/erp/v1`. The admin sees the exact URL under **Surveys → ERP connection**.
+**Base URL:** `https://<portal domain>/api/erp/v1`. The admin sees the exact URL under **Design requests → ERP connection**.
 
 | # | Direction | Purpose | Call |
 | --- | --- | --- | --- |
@@ -278,7 +278,7 @@ The admin enters your webhook URL in the portal. When the customer approves, the
 
 Sales and design staff never type a password on the portal: they click a quotation (or "Open Design Portal") in
 PVERP and land on that page already signed in. Only the portal's admins keep a password (the admin switches this on
-under **Surveys → ERP connection → Password sign-in for admins only**).
+under **Design requests → ERP connection → Password sign-in for admins only**).
 
 1. When the user clicks, **your server** (never the browser) calls:
 

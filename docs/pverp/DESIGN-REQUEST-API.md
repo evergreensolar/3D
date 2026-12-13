@@ -62,7 +62,7 @@ Every call goes **server to server**, in both directions. The API key and the si
 
 ## 2. Setting up
 
-1. A portal admin opens **Surveys → ERP connection** and creates a connection named "PVERP".
+1. A portal admin opens **Design requests → ERP connection** and creates a connection named "PVERP".
 2. The portal shows two values **once**:
    - **API key**, which starts with `evg_live_`;
    - **Signing secret**, 64 hex characters.
@@ -462,7 +462,7 @@ EVG_API_KEY=evg_live_… EVG_SIGNING_SECRET=… php send-design-request.php samp
 EVG_API_KEY=evg_live_… EVG_SIGNING_SECRET=… node send-design-request.mjs sample-design-request.json
 ```
 
-4. The request appears on the portal under **Surveys**. Open it: the survey, measurements, photos and video come straight from PVERP.
+4. The request appears on the portal under **Design requests**. Open it: the survey, measurements, photos and video come straight from PVERP.
 5. Cancel test requests afterwards with `POST /design-requests/{designId}/cancel`.
 
 # The older full-survey call

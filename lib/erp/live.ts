@@ -162,7 +162,7 @@ function looseFiles(raw: unknown): LiveFile[] {
 
 /** Reads one survey from the ERP (signed GET). `fresh` skips the 2-minute cache. Never stored. */
 export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId"> & { erpClient: Pick<ErpClient, "surveyUrl" | "signingSecret"> | null }, fresh = false): Promise<LiveDetails> {
-  if (!s.erpClient?.surveyUrl) return { ok: false, error: "No site-survey URL is set for this ERP (Surveys → ERP connection)" };
+  if (!s.erpClient?.surveyUrl) return { ok: false, error: "No site-survey URL is set for this ERP (Design requests → ERP connection)" };
   const url = surveyUrlFor(s.erpClient.surveyUrl, s.erpSurveyId);
   const hit = cache().get(url);
   if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.v;
@@ -177,7 +177,12 @@ export async function liveSurvey(s: Pick<SurveyRequest, "erpSurveyId"> & { erpCl
     const issues = p.success ? crossCheck(p.data).errors : zodErrors(p.error);
     v = { ok: true, raw, parsed: p.success ? p.data : null, issues, files: p.success ? p.data.files.map((f) => ({ slot: f.slot, type: f.type, url: f.url ?? null, mimeType: f.mimeType })) : looseFiles(raw), fetchedAt: new Date() };
   } catch (e) {
-    const msg = e instanceof Error ? (e.name === "TimeoutError" ? "The ERP did not answer within 20 seconds" : e instanceof SyntaxError ? "The ERP did not send JSON" : e.message) : String(e);
+    const msg = e instanceof Error
+      ? e.name === "TimeoutError" ? "The ERP did not answer within 20 seconds"
+        : e instanceof SyntaxError ? "The ERP did not send JSON"
+        : /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/i.test(`${e.message} ${String((e as { cause?: unknown }).cause ?? "")}`) ? "Could not reach the ERP's site-survey URL (check the address under Design requests → ERP connection)"
+        : e.message
+      : String(e);
     v = { ok: false, error: msg };
   }
   const c = cache();

@@ -59,7 +59,7 @@ export default async function AiPage() {
 
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
-      <PageHeader eyebrow={["Surveys", "AI drafting"]} title="AI drafting"
+      <PageHeader eyebrow={["Design requests", "AI drafting"]} title="AI drafting"
         sentence={<>RCC roof surveys are drafted by AI first: roof outline, obstacles and questions for the engineer. Providers are tried in priority order — if the first fails, the next one runs. Customer name, mobile, address and the electricity bill are never sent to an AI.</>}
         right={<div className="flex flex-wrap gap-2">
           <Chip tone={settings.draftingEnabled && ready.length ? "money" : "neutral"} dot={settings.draftingEnabled && !!ready.length}>{settings.draftingEnabled ? (ready.length ? "AI drafting on" : "On, but no provider ready") : "AI drafting off"}</Chip>

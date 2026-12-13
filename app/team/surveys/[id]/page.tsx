@@ -14,7 +14,7 @@ import { AiDraftPanel } from "./AiDraftPanel";
 import type { AiDraft } from "@/lib/ai/run";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Survey" };
+export const metadata = { title: "Design request" };
 
 const fmt = (d: Date) => formatIST(d, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const m = (v: number | null | undefined) => (v == null ? "—" : `${v} m`);
@@ -40,10 +40,10 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
-      <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Surveys</Link>
+      <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Design requests</Link>
       <div {...rv(0)} className="reveal mt-2 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="eyebrow">{s.liveDetails ? "Design request " : ""}{s.code} · ERP survey {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : ""}</p>
+          <p className="eyebrow">{s.liveDetails ? "Design request" : "Full survey"} {s.code} · ERP survey {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : ""}</p>
           <h1 className="mt-1 flex flex-wrap items-center gap-2 text-3xl font-bold tracking-tight text-ink">{s.customerName} <Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip></h1>
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>

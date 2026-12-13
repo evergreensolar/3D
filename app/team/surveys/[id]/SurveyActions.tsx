@@ -53,7 +53,7 @@ export function SurveyActions(p: {
           </button>
         )}
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && !p.closed && (
-          <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this survey being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel survey</button>
+          <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this design request being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel request</button>
         )}
       </div>
       {msg && <p className={`text-xs font-semibold ${msg.ok ? "text-money-600" : "text-alert-600"}`}>{msg.text}</p>}

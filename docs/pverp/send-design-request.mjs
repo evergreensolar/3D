@@ -1,6 +1,6 @@
 // PVERP -> Evergreen Design Portal: ask for a design against a site survey, then track it by its design id.
 // Node 18+ (built-in fetch), no packages. Usage: node send-design-request.mjs sample-design-request.json
-// EVG_API_KEY and EVG_SIGNING_SECRET come from Surveys -> ERP connection in the portal (server side only).
+// EVG_API_KEY and EVG_SIGNING_SECRET come from Design requests -> ERP connection in the portal (server side only).
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 

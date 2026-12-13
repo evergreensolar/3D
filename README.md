@@ -70,7 +70,7 @@ design with `GET /api/erp/v1/design-requests/{designId}`.
 
 The survey itself is **not stored**: the measurements, obstacles, electrical details, notes, photos and videos stay in
 PVERP. When a designer opens the request, the portal reads them from PVERP's site-survey endpoint (a signed GET, URL
-set under **Surveys → ERP connection**). It shows them with photos and videos straight from PVERP's links, plus the
+set under **Design requests → ERP connection**). It shows them with photos and videos straight from PVERP's links, plus the
 full JSON. A 2-minute memory cache saves repeat calls. If PVERP cannot be reached, the page says so and offers
 **Read again**. When the project is made, the customer's email is read from PVERP; an AI draft (later) reads the photos
 into memory only.
