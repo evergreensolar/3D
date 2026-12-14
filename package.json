@@ -34,7 +34,7 @@
     "jose": "^6.2.18",
     "linkedom": "^0.18.15",
     "next": "^15.5.29",
-    "nodemailer": "^10.6.3",
+    "nodemailer": "^10.6.7",
     "pdfkit": "^0.21.0",
     "playwright-core": "^1.63.0",
     "qrcode": "^1.5.4",
