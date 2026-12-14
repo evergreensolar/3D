@@ -300,9 +300,11 @@ const ROOF_BLOCK_H = 0.5;
 /** What a point stands on: the highest drawn block over it, the roof, or the ground. */
 function surfaceKey(d: Design, p: Pt): string {
   let best = "", top = -Infinity;
+  const shed = shedOf(d);
   for (const s of d.sketch?.solids ?? []) {
-    if (s.h <= ROOF_BLOCK_H || !inFace(p, s)) continue;
-    const y = solidTopAt(d, s, p);
+    // a block tall enough to carry panels, or a part of the roof given its own slope
+    if ((s.h <= ROOF_BLOCK_H && !s.roof) || !inFace(p, s)) continue;
+    const y = solidTopAt(d, s, p, shed);
     if (y > top) { top = y; best = s.id; }
   }
   if (best) return best;
@@ -319,7 +321,9 @@ export function levelKey(d: Design, p: Pt): string {
   const k = surfaceKey(d, p);
   if (k === "roof" || k === "ground") return k;
   const s = d.sketch!.solids.find((x) => x.id === k)!;
-  return `top:${Math.round((solidBottom(d, s) + s.h) * 50)}`; // 2 cm
+  // a sloped top is its own surface (the two sides of a ridge are two roofs); one shed across rooms is one
+  const sl = s.roof ? s.roof : shedOf(d)?.ids.has(s.id) && d.building.roof.type === "mono" ? d.building.roof : null;
+  return `top:${Math.round((solidBottom(d, s) + s.h) * 50)}${sl ? `:${sl.slopeDeg}:${sl.downBearing}` : ""}`; // 2 cm
 }
 
 /** Points over a footprint (its corners, edges and inside, about every 25 cm) to check what it stands on. */
@@ -347,18 +351,29 @@ function footprintSamples(c: Pt[]): Pt[] {
 export function shedOf(d: Design): { ids: Set<string>; f: Pt; low: number; tan: number } | null {
   const roof = d.building.roof;
   if (roof.type !== "mono" || d.building.outline.length >= 3) return null;
-  const solids = (d.sketch?.solids ?? []).filter((s) => !s.onRoof && s.base == null && s.h > ROOF_BLOCK_H && !s.holes.length);
+  // (a block given its own slope keeps it)
+  const solids = (d.sketch?.solids ?? []).filter((s) => !s.onRoof && s.base == null && s.h > ROOF_BLOCK_H && !s.holes.length && !s.roof);
   if (!solids.length) return null;
   const { f } = frame(roof.downBearing); // f points down-slope
   const low = Math.max(...solids.flatMap((s) => s.outline.map((q) => q[0] * f[0] + q[1] * f[1])));
   return { ids: new Set(solids.map((s) => s.id)), f, low, tan: Math.tan((roof.slopeDeg * Math.PI) / 180) };
 }
 
-/** The top of a drawn block at a point: flat, or sloped when the block is part of a shed building (see shedOf). */
+/** How a block's top slopes: its own slope, or the shed's (see shedOf); null when flat. `low` is its lowest edge. */
+export function solidSlope(d: Design, s: Solid, shed = shedOf(d)): { f: Pt; low: number; tan: number } | null {
+  if (s.roof && s.roof.slopeDeg > 0 && !s.holes.length) {
+    const { f } = frame(s.roof.downBearing); // f points down-slope
+    return { f, low: Math.max(...s.outline.map((q) => q[0] * f[0] + q[1] * f[1])), tan: Math.tan((s.roof.slopeDeg * Math.PI) / 180) };
+  }
+  return shed && shed.ids.has(s.id) ? shed : null;
+}
+
+/** The top of a drawn block at a point: flat, or sloped (its own slope, or part of a shed building — see shedOf). */
 export function solidTopAt(d: Design, s: Solid, p: Pt, shed = shedOf(d)): number {
   const top = solidBottom(d, s) + s.h;
-  if (!shed || !shed.ids.has(s.id)) return top;
-  return top + Math.max(0, shed.low - (p[0] * shed.f[0] + p[1] * shed.f[1])) * shed.tan;
+  const sl = solidSlope(d, s, shed);
+  if (!sl) return top;
+  return top + Math.max(0, sl.low - (p[0] * sl.f[0] + p[1] * sl.f[1])) * sl.tan;
 }
 
 /**

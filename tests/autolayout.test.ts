@@ -69,3 +69,20 @@ test("tin shed: flush panels follow the slope and the way it faces; works on a b
   const raised = autoLayout(d, [2, 2], opts({ flush: false, facing: 180 }));
   assert.ok(!("error" in raised) && raised.facing === 180 && raised.tilt === 15);
 });
+
+test("gable roof: the auto layout lays flush panels on each side the way that side slopes", () => {
+  const d = newDesign(22.57, 88.36, 550);
+  d.building.outline = [];
+  d.sketch = { lines: [], solids: [
+    { id: "w", name: "West half", outline: [[0, 0], [5, 0], [5, 9], [0, 9]], holes: [], h: 3, onRoof: false, roof: { slopeDeg: 12, downBearing: 270 } },
+    { id: "e", name: "East half", outline: [[5, 0], [10, 0], [10, 9], [5, 9]], holes: [], h: 3, onRoof: false, roof: { slopeDeg: 12, downBearing: 90 } },
+  ] };
+  const e = autoLayout(d, [7, 4], opts({ flush: true }));
+  const w = autoLayout(d, [2, 4], opts({ flush: true }));
+  assert.ok(!("error" in e) && !("error" in w));
+  assert.equal(e.facing, 90); assert.equal(w.facing, 270);
+  assert.equal(e.tilt, 12);
+  d.blocks = [...e.blocks, ...w.blocks];
+  for (const b of d.blocks) assert.deepEqual(blockProblems(d, b, {}), []);
+  for (const b of e.blocks) for (const p of paramPanels(b)) assert.ok(p.center[0] > 5);
+});

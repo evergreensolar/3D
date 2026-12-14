@@ -15,7 +15,7 @@ import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, 
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, SketchToolbar, type Selection, type Tool } from "./PlanView";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
-import { BLOCK_COLORS, deleteShape, eraseLine, faceKey, pushPull, solidOf } from "@/lib/design/sketch";
+import { addLoop, BLOCK_COLORS, deleteShape, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
 import { buildHeatMap, heatAt, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
 import { inFace, interiorPoint } from "@/lib/design/sketch";
@@ -933,6 +933,7 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
             </label>
           </div>
         )}
+        <RoofParts d={d} update={update} />
         {d.building.roof.type === "mono" && d.building.outline.length < 3 && (
           <p className="mt-2 text-[11px] text-slate-600">
             {shedOf(d)
@@ -1499,6 +1500,74 @@ function AutoDialog({ d, at, modules, onClose, onPlace, heatFor }: {
         </div>
         <p className="mt-2 text-[11px] text-slate-500">Ctrl+Z undoes it. Spots losing more than the shade limit of the year&apos;s sun (to the parapet, tanks, trees, nearby buildings…) are left empty.</p>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- a roof in parts, each with its own slope
+
+/**
+ * The parts of the roof: the blocks that make the building (no roof outline drawn), parts given their own slope,
+ * and — when lines drawn across the roof outline cut it into parts — those parts. Each can slope its own way:
+ * one side down to the east and the other to the west (a gable), or north and west …
+ */
+function RoofParts({ d, update }: { d: Design; update: (fn: (x: Design) => Design) => void }) {
+  const solids = d.sketch?.solids ?? [];
+  const ol = d.building.outline;
+  const blocks = solids.filter((x) => x.roof || (!x.onRoof && x.base == null && x.h > 0.5 && !x.holes.length));
+  // the roof outline cut into parts by lines drawn across it (parts not given a slope yet)
+  const cut = ol.length >= 3 && (d.sketch?.lines.length ?? 0) > 0
+    ? sketchFacesOf(addLoop(d.sketch!.lines, ol)).filter((f) => !f.holes.length && f.area > 0.5 && pointInPolygon(interiorPoint(f), ol) && !solidOf(solids, f))
+    : [];
+  const roofParts = cut.length >= 2 || (cut.length === 1 && solids.some((x) => x.roof && x.onRoof)) ? cut : [];
+  if (blocks.length + roofParts.length < 2 && !blocks.some((x) => x.roof)) {
+    return ol.length >= 3 ? <p className="mt-2 text-[11px] text-slate-500">To slope parts of the roof different ways (a gable: one side east, the other west), draw a line across the roof with the Line tool (L): each part then gets its own slope here.</p> : null;
+  }
+  const setRoof = (id: string, roof: Solid["roof"]) => update((x) => { x.sketch!.solids = x.sketch!.solids.map((q) => (q.id === id ? { ...q, roof } : q)); return x; });
+  const sloped = d.building.roof.type === "mono";
+  // (called as a function, not a component, so its inputs keep focus while typing)
+  const row = (key: string, { name, value, deg, onDir, onDeg }: { name: string; value: string; deg: number | null; onDir: (v: string) => void; onDeg: (v: number) => void }) => (
+    <div key={key} className="grid grid-cols-[1fr_auto_64px] items-end gap-2">
+      <span className="truncate pb-2 text-xs font-medium text-slate-700" title={name}>{name}</span>
+      <select className="input px-2 py-1.5 text-xs" value={value} onChange={(e) => onDir(e.target.value)} aria-label={`${name}: roof`}>
+        <option value="same">{sloped ? "Same as above" : "Flat"}</option>
+        <option value="flat">Flat</option>
+        {DIRS.map(([n, b]) => <option key={n} value={b}>Slopes down to {bearingLong(b).toLowerCase()}</option>)}
+      </select>
+      {deg != null ? <Num label="Slope °" value={deg} step={1} min={1} max={45} onChange={onDeg} /> : <span />}
+    </div>
+  );
+  return (
+    <div className="mt-3 space-y-2 border-t border-slate-100 pt-2">
+      <div className="text-xs font-semibold text-slate-800">Each part of the roof</div>
+      <p className="text-[11px] text-slate-500">Give a part its own slope, e.g. one side down to the east and the other to the west.</p>
+      {blocks.map((b, i) => (
+        row(b.id, { name: b.name && b.name !== "Wall / block" ? `${i + 1}. ${b.name}` : `${i + 1}. ${b.onRoof ? "Roof part" : "Block"}`,
+          value: b.roof ? (b.roof.slopeDeg > 0 ? String(b.roof.downBearing) : "flat") : "same", deg: b.roof && b.roof.slopeDeg > 0 ? b.roof.slopeDeg : null,
+          onDir: (v) => {
+            if (v === "same") {
+              // a part of the roof outline made only to carry a slope goes back to being plain roof
+              if (b.onRoof && b.h <= 0.06) update((x) => { x.sketch!.solids = x.sketch!.solids.filter((q) => q.id !== b.id); return x; });
+              else setRoof(b.id, null);
+            } else setRoof(b.id, v === "flat" ? { slopeDeg: 0, downBearing: 0 } : { slopeDeg: b.roof?.slopeDeg || (sloped && d.building.roof.type === "mono" ? d.building.roof.slopeDeg : 10), downBearing: Number(v) });
+          },
+          onDeg: (v) => { if (b.roof) setRoof(b.id, { ...b.roof, slopeDeg: v }); } })
+      ))}
+      {roofParts.map((f, i) => (
+        row(f.key, { name: `Roof part ${blocks.length + i + 1} (${polygonArea(f.outline).toFixed(1)} m²)`, value: "same", deg: null,
+          onDir: (v) => {
+            if (v === "same") return;
+            // the part becomes a thin sheet on the roof that carries its own slope
+            update((x) => {
+              x.sketch = x.sketch ?? { lines: [], solids: [] };
+              const sol = pushPull(x.sketch.solids, f, 0.05, true, "Roof part");
+              const made = solidOf(sol, f);
+              x.sketch.solids = sol.map((q) => (q === made ? { ...q, roof: v === "flat" ? { slopeDeg: 0, downBearing: 0 } : { slopeDeg: 10, downBearing: Number(v) } } : q));
+              return x;
+            });
+          },
+          onDeg: () => {} })
+      ))}
     </div>
   );
 }

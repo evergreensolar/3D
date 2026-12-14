@@ -7,7 +7,7 @@ import type { Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } fro
 import { roofHeight } from "./types";
 import { buildTree } from "./tree3d";
 import { speciesOf } from "./trees";
-import { canRemoveModules, libraryCopies, paramGeometry, paramLegs, paramPanels, roofTopAt, shedOf, solidBottom, solidTopAt, standAt } from "./layout";
+import { canRemoveModules, libraryCopies, paramGeometry, paramLegs, paramPanels, roofTopAt, shedOf, solidBottom, solidSlope, solidTopAt, standAt } from "./layout";
 import { nodeAtPath } from "@/lib/scene/panels";
 
 const D2R = Math.PI / 180;
@@ -81,7 +81,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   const shed = shedOf(d);
   for (const s of d.sketch?.solids ?? []) {
     if (s.outline.length < 3 || Math.abs(s.h) < 0.005) continue;
-    if (shed?.ids.has(s.id)) {
+    if (solidSlope(d, s, shed)) {
       const base = solidBottom(d, s);
       const [roof, walls] = slopedTop(s.outline, base, s.outline.map((p) => solidTopAt(d, s, p, shed)), M.roof, solidMat(s.color), 0);
       const g = new THREE.Group();

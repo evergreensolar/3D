@@ -11,6 +11,8 @@ export interface Solid {
   base?: number;
   /** Colour of the block (concrete, brick, tin sheet …). */
   color?: string;
+  /** Its own sloped top (one part of a roof split in two: one side down to the east, the other to the west …). */
+  roof?: { slopeDeg: number; downBearing: number } | null;
 }
 /** A dimension kept on the drawing (SketchUp's Dimension tool): the distance between two points. */
 export interface SketchDim { id: string; a: Pt; b: Pt }

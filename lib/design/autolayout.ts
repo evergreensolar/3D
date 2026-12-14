@@ -4,8 +4,8 @@
 // The result is ordinary adjustable structures, so everything else (shade check, BOM, quote) works on it as usual.
 import type { Design, ParamBlock, Pt } from "./types";
 import { uid } from "./types";
-import { blockCorners, frame, levelKey, obstacleCorners, pointInPolygon, rectsOverlap, shedOf } from "./layout";
-import { hitsSolid, interiorPoint, type Solid } from "./sketch";
+import { blockCorners, frame, levelKey, obstacleCorners, rectsOverlap, shedOf, solidTopAt } from "./layout";
+import { hitsSolid, inFace, interiorPoint, type Solid } from "./sketch";
 import { sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
 
@@ -48,14 +48,20 @@ export interface AutoResult {
 /** Is the roof at this point sloped (a tin shed), and which way / how steep. */
 export function slopeAt(d: Design, p: Pt): { slopeDeg: number; downBearing: number } | null {
   const roof = d.building.roof;
-  if (roof.type !== "mono") return null;
   const lvl = levelKey(d, p);
-  if (lvl === "roof") return { slopeDeg: roof.slopeDeg, downBearing: roof.downBearing };
+  if (lvl === "roof") return roof.type === "mono" ? { slopeDeg: roof.slopeDeg, downBearing: roof.downBearing } : null;
+  if (!lvl.startsWith("top:")) return null;
+  // the block whose top is there: its own slope, or the shed's
   const shed = shedOf(d);
-  if (shed && lvl.startsWith("top:")) {
-    const s = (d.sketch?.solids ?? []).find((x) => shed.ids.has(x.id) && pointInPolygon(p, x.outline));
-    if (s) return { slopeDeg: roof.slopeDeg, downBearing: roof.downBearing };
+  let best: { s: Solid; y: number } | null = null;
+  for (const s of d.sketch?.solids ?? []) {
+    if ((s.h <= 0.5 && !s.roof) || !inFace(p, s)) continue;
+    const y = solidTopAt(d, s, p, shed);
+    if (!best || y > best.y) best = { s, y };
   }
+  if (!best) return null;
+  if (best.s.roof && best.s.roof.slopeDeg > 0) return { ...best.s.roof };
+  if (shed?.ids.has(best.s.id) && roof.type === "mono") return { slopeDeg: roof.slopeDeg, downBearing: roof.downBearing };
   return null;
 }
 

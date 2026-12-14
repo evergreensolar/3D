@@ -110,6 +110,10 @@ When creating a project, choose **Design in the portal**.
   - **Tin shed with no roof outline**: when the building is drawn as blocks pulled up from the ground, "Sloped (tin
     shed)" slopes their tops (one slope across rooms side by side). Blocks of the same height side by side count as one
     roof, so a structure can sit across the joint.
+  - **Roof in parts, each with its own slope** (Roof step → "Each part of the roof"): a building drawn as blocks, or a
+    roof outline cut into parts by a line drawn across it (Line tool), lists each part; set each to flat or "slopes
+    down to east / west / north …" with its own angle — e.g. a gable with one side down to the east and the other to
+    the west. A structure can't straddle the ridge; the auto layout lays flush panels on each side the way it slopes.
   - **3D view**: drag a solar structure to move it (onto the roof too); Shift + drag, or the Push/Pull tool, raises or
     lowers it.
   - Mixed ratings are fine: each panel is named "Solar Panel <Wp>Wp" and the total kWp is the sum.

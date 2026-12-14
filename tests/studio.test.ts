@@ -312,3 +312,43 @@ test("tin-shed roof with no roof outline slopes the blocks pulled up from the gr
   d.building.outline = [[20, 0], [30, 0], [30, 8], [20, 8]];
   assert.equal(shedOf(d), null);
 });
+
+test("a roof in two parts sloping different ways (gable): each part its own slope, nothing straddles the ridge", () => {
+  const d = newDesign(22.5, 88.3, 540);
+  d.building.outline = [];
+  d.sketch = { lines: [], solids: [
+    { id: "w", name: "West half", outline: [[0, 0], [4, 0], [4, 9], [0, 9]], holes: [], h: 3, onRoof: false, roof: { slopeDeg: 10, downBearing: 270 } },
+    { id: "e", name: "East half", outline: [[4, 0], [8, 0], [8, 9], [4, 9]], holes: [], h: 3, onRoof: false, roof: { slopeDeg: 10, downBearing: 90 } },
+  ] };
+  const t = Math.tan((10 * Math.PI) / 180);
+  // low at the outer walls, the ridge in the middle at the same height on both sides
+  assert.ok(Math.abs(standAt(d, [0.1, 4]) - (3 + 0.1 * t)) < 1e-6);
+  assert.ok(Math.abs(standAt(d, [7.9, 4]) - (3 + 0.1 * t)) < 1e-6);
+  assert.ok(Math.abs(standAt(d, [3.99, 4]) - standAt(d, [4.01, 4])) < 0.01);
+  // a structure across the ridge stands on two roofs: refused; on one side: fine
+  const across = newParamBlock(d.array, 4, 4.5, 1, 3);
+  assert.equal(standingIssue(d, blockCorners(across, {})), "Hangs over the edge of a roof or block");
+  const east = newParamBlock(d.array, 6, 4.5, 1, 1);
+  assert.equal(standingIssue(d, blockCorners(east, {})), null);
+  // the 3D: two sloped tops, the ridge up in the middle
+  const tops = buildDesignScene(d).children.filter((o) => o.userData.solidId);
+  assert.equal(tops.length, 2);
+  for (const o of tops) assert.ok(Math.abs(new THREE.Box3().setFromObject(o).max.y - (3 + 4 * t)) < 0.01);
+  // a part set back to flat
+  d.sketch.solids[1].roof = { slopeDeg: 0, downBearing: 0 };
+  assert.equal(standAt(d, [6, 4]), 3);
+});
+
+test("a roof outline cut in two by a line: each part can carry its own slope on the roof", () => {
+  const d = newDesign(22.5, 88.3, 540);
+  d.building.outline = [[0, 0], [10, 0], [10, 8], [0, 8]];
+  const top = d.building.floors * d.building.floorHeight;
+  d.sketch = { lines: [], solids: [
+    { id: "n", name: "Roof part", outline: [[0, 0], [10, 0], [10, 4], [0, 4]], holes: [], h: 0.05, onRoof: true, roof: { slopeDeg: 10, downBearing: 0 } },
+    { id: "s", name: "Roof part", outline: [[0, 4], [10, 4], [10, 8], [0, 8]], holes: [], h: 0.05, onRoof: true, roof: { slopeDeg: 10, downBearing: 270 } },
+  ] };
+  const t = Math.tan((10 * Math.PI) / 180);
+  assert.ok(Math.abs(standAt(d, [5, 0.1]) - (top + 0.05 + 0.1 * t)) < 1e-6); // north part: low at the north edge
+  assert.ok(Math.abs(standAt(d, [0.1, 6]) - (top + 0.05 + 0.1 * t)) < 1e-6); // south part: low at the west edge
+  assert.ok(standAt(d, [9.9, 6]) > top + 1.5);
+});
