@@ -98,6 +98,20 @@ When creating a project, choose **Design in the portal**.
     modules; the portal counts the modules, reads the Wp from their names, measures the footprint and makes a thumbnail.
     In the studio: move, rotate (±5/15/90°), copies side by side, duplicate, delete.
   - Structures outside the roof or on an obstruction are shown in red. "Fill the roof automatically" still works.
+  - **⚡ Auto layout (pre-sale)** (Panel layout step, top of "Add a structure"): click it, then click the roof (or the
+    block that is the building; in the plan or the 3D). Pick the module (or Wp + size), tilt, facing and height — on a
+    tin shed choose **Flush on the sloped sheet** (panels take the roof's slope and the way it faces) or a raised
+    structure. The studio works out the year's shade map at panel height and leaves out spots losing more than the
+    shade limit (default 10 %), spaces the rows so no row shades the next from 9 am to 3 pm on 21 December, keeps the
+    edge setback and stays off tanks, stair rooms and walls, tries portrait and landscape, then places the panels and
+    shows the total kWp. "Capacity wanted" stops at a size (the least shaded spots are kept); the structures already on
+    that roof are replaced unless unticked. Ctrl+Z undoes it. The result is ordinary structures: move, edit, shade check
+    and quote as usual.
+  - **Tin shed with no roof outline**: when the building is drawn as blocks pulled up from the ground, "Sloped (tin
+    shed)" slopes their tops (one slope across rooms side by side). Blocks of the same height side by side count as one
+    roof, so a structure can sit across the joint.
+  - **3D view**: drag a solar structure to move it (onto the roof too); Shift + drag, or the Push/Pull tool, raises or
+    lowers it.
   - Mixed ratings are fine: each panel is named "Solar Panel <Wp>Wp" and the total kWp is the sum.
 - **Obstructions** (stair room, tank, neighbouring building, tree…), **inverter** with DC/AC check, live **3D view**.
 - Saving creates a design version processed exactly like an uploaded model. Satellite imagery: Esri World Imagery by

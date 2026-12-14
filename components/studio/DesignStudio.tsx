@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, shedOf, solidBottom, standAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, levelKey, roofTopAt, shedOf, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
@@ -17,8 +17,9 @@ import { DRAW_TOOLS, keyLetter, PlanView, SketchToolbar, type Selection, type To
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { BLOCK_COLORS, deleteShape, eraseLine, faceKey, pushPull, solidOf } from "@/lib/design/sketch";
 import * as THREE from "three";
-import { buildHeatMap, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
-import { inFace } from "@/lib/design/sketch";
+import { buildHeatMap, heatAt, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
+import { inFace, interiorPoint } from "@/lib/design/sketch";
+import { autoLayout, blocksOnLevel, slopeAt, type AutoOptions } from "@/lib/design/autolayout";
 import { TREE_SPECIES, speciesOf } from "@/lib/design/trees";
 import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
 
@@ -337,27 +338,32 @@ export function DesignStudio(p: {
   const [heat, setHeat] = useState<HeatMap | null>(null);
   const [heatBusy, setHeatBusy] = useState(false);
   const heatKey = JSON.stringify([d.building, d.obstacles, d.sketch?.solids, d.array.structureHeight, d.base?.hidden, d.site]);
+  /** The shade map of the roof (or, with no roof outline, of the tops of the blocks pulled up) at a height above it. */
+  const heatFor = async (dd: Design, at: number, cancelled: () => boolean): Promise<HeatMap | null> => {
+    const ol = dd.building.outline;
+    const tops = (dd.sketch?.solids ?? []).filter((s) => s.h > 0.5);
+    const areas = ol.length >= 3 ? [ol] : tops.map((s) => s.outline);
+    if (!areas.length) return null;
+    const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
+    const scene = buildDesignScene({ ...dd, blocks: [] }, {});
+    const roots: THREE.Object3D[] = [scene];
+    if (placed?.group) roots.push(placed.group);
+    return buildHeatMap({
+      roots, bounds: { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) },
+      inside: ol.length >= 3 ? (q) => pointInPolygon(q, ol) : (q) => tops.some((s) => inFace(q, s)),
+      surface: (q) => standAt(dd, q), at, lat: dd.site.lat, lng: dd.site.lng, cancelled,
+    });
+  };
   useEffect(() => {
     if (!heatOn || tab !== "structures") return;
     let stop = false;
     const t = setTimeout(async () => {
       const ol = d.building.outline;
       // the roof: the outline, or (no outline drawn) the tops of the blocks pulled up
-      const tops = (d.sketch?.solids ?? []).filter((s) => s.h > 0.5);
-      const areas = ol.length >= 3 ? [ol] : tops.map((s) => s.outline);
-      if (!areas.length) { setHeat(null); return; }
-      const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
+      if (ol.length < 3 && !(d.sketch?.solids ?? []).some((s) => s.h > 0.5)) { setHeat(null); return; }
       setHeatBusy(true);
       try {
-        const scene = buildDesignScene({ ...d, blocks: [] }, {});
-        const roots: THREE.Object3D[] = [scene];
-        if (placed?.group) roots.push(placed.group);
-        const h = await buildHeatMap({
-          roots, bounds: { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) },
-          inside: ol.length >= 3 ? (q) => pointInPolygon(q, ol) : (q) => tops.some((s) => inFace(q, s)),
-          surface: (q) => standAt(d, q), at: Math.max(0.3, d.array.structureHeight), lat: d.site.lat, lng: d.site.lng,
-          cancelled: () => stop,
-        });
+        const h = await heatFor(d, Math.max(0.3, d.array.structureHeight), () => stop);
         if (!stop) setHeat(h);
       } catch (e) { console.error("Shade map:", e); }
       finally { if (!stop) setHeatBusy(false); }
@@ -382,7 +388,10 @@ export function DesignStudio(p: {
   const area = d.building.outline.length >= 3 ? polygonArea(d.building.outline)
     : (d.sketch?.solids ?? []).filter((s) => s.h > 0.5 && !s.onRoof && !s.base).reduce((t, s) => t + polygonArea(s.outline) - s.holes.reduce((u, h) => u + polygonArea(h), 0), 0);
 
+  // Pre-sale auto layout: the roof (or block) clicked, waiting for the module and mounting to be chosen
+  const [autoAt, setAutoAt] = useState<Pt | null>(null);
   function place(what: string, at: Pt) {
+    if (what === "auto") { setAutoAt(at); setTab("structures"); return; }
     const id = uid();
     update((x) => {
       if (what === "param") x.blocks.push({ ...newParamBlock(x.array, at[0], at[1]), id });
@@ -505,12 +514,25 @@ export function DesignStudio(p: {
     pushpull: "Push/Pull (P): click a face or the roof, move the mouse up to raise it (down to lower it), or type how far — it goes that way — and press Enter. In the 3D view: press on it and drag up or down. Esc cancels; Ctrl+Z undoes.",
     erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
-  const hint = tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
+  const hint = tool === "place:block:auto" ? "⚡ Auto layout: click on the roof (or on the block that is the building) to fill it with panels." : tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
   const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} />;
   const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
+      {autoAt && (
+        <AutoDialog d={d} at={autoAt} modules={p.modules ?? []} onClose={() => setAutoAt(null)}
+          heatFor={(dd, h) => heatFor(dd, h, () => false)}
+          onPlace={(blocks, replace, m) => {
+            update((x) => {
+              if (replace.length) x.blocks = x.blocks.filter((b) => !replace.includes(b.id));
+              x.blocks.push(...blocks);
+              x.array = { ...x.array, wp: m.wp, panelL: m.panelL, panelW: m.panelW };
+              return x;
+            });
+            setSel(null);
+          }} />
+      )}
       {/* step rail */}
       <nav className="hidden w-[76px] shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-white py-3 lg:flex" aria-label="Design steps">
         {STEPS.map((s, i) => {
@@ -531,7 +553,14 @@ export function DesignStudio(p: {
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
-              onSelect={lock3d ? undefined : (t) => { if (t?.kind === "struct") { setSkSel(null); setSel({ kind: "block", id: t.id }); return; } setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
+              onSelect={lock3d ? undefined : (t) => {
+                if (tool === "place:block:auto" && (t?.kind === "roof" || t?.kind === "solid")) {
+                  // the auto layout picked in the 3D: the roof, or the block clicked
+                  const s = t.kind === "solid" ? d.sketch?.solids.find((q) => q.id === t.id) : null;
+                  const at = s ? interiorPoint(s) : d.building.outline.length >= 3 ? interiorPoint({ outline: d.building.outline, holes: [] }) : null;
+                  if (at) { setAutoAt(at); setTool("select"); return; }
+                }
+                if (t?.kind === "struct") { setSkSel(null); setSel({ kind: "block", id: t.id }); return; } setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
               onRemoveShaded={lock3d ? undefined : ({ refs, basePaths }) => update((x) => {
                 // shaded studio panels are left out of their structure; shaded panels of the uploaded model are removed
                 const by = new Map<string, string[]>();
@@ -968,6 +997,11 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
           {isAdmin && <Link href="/team/library" className="text-xs font-semibold text-brand-700">Manage library →</Link>}
         </div>
         <p className="mb-2 text-xs text-slate-500">Drag onto the roof, or click then click the roof.</p>
+        <button onClick={() => setTool("place:block:auto")}
+          className={`mb-2 w-full rounded-xl p-2.5 text-left text-xs ring-1 ${tool === "place:block:auto" ? "bg-amber-100 ring-2 ring-amber-500" : "bg-gradient-to-r from-amber-50 to-white ring-amber-300 hover:bg-amber-50"}`}>
+          <div className="font-semibold text-slate-900">⚡ Auto layout (pre-sale)</div>
+          <div className="text-slate-600">{tool === "place:block:auto" ? "Now click on the roof (or the block that is the building)…" : "Click here, then click the roof: pick the module and tilt — panels go on the shade-free part, rows spaced so they don't shade each other, with the total kWp."}</div>
+        </button>
         <div className="grid grid-cols-2 gap-2">
           <div {...dragProps("param")} className={`cursor-grab rounded-xl p-2 text-xs ring-1 ${tool === "place:block:param" ? "ring-2 ring-brand-500" : "ring-slate-200"} hover:bg-slate-50`}>
             <div className="flex h-16 items-center justify-center rounded-lg bg-blue-50 text-2xl">▦</div>
@@ -1354,6 +1388,116 @@ function LockBadge({ what, onUnlock }: { what: string; onUnlock: () => void }) {
       <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-white shadow" role="status">
         🔒 {what} locked — view only ({what === "3D" ? "turn, zoom and pan still work" : "pan and zoom still work"}); no tool works
         <button className="cursor-pointer rounded-full bg-white/25 px-2 py-0.5 hover:bg-white/40" onClick={onUnlock}>Unlock</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- pre-sale auto layout
+
+/**
+ * Pre-sale auto layout, opened by clicking a roof (or the block that is the building) with the Auto layout tool:
+ * the module, how it is mounted (flush on a tin shed, or a raised structure at a tilt), the edge setback and how much
+ * shade is acceptable. It works out the shade map, spaces the rows and fills the shade-free part of the roof.
+ */
+function AutoDialog({ d, at, modules, onClose, onPlace, heatFor }: {
+  d: Design; at: Pt; modules: StudioModule[]; onClose: () => void;
+  onPlace: (blocks: Block[], replace: string[], m: { wp: number; panelL: number; panelW: number }) => void;
+  heatFor: (d: Design, at: number) => Promise<HeatMap | null>;
+}) {
+  const u = d.units;
+  const a = d.array;
+  const slope = slopeAt(d, at);
+  const [o, setO] = useState<AutoOptions>(() => ({
+    wp: a.wp, panelL: Math.max(a.panelL, a.panelW), panelW: Math.min(a.panelL, a.panelW), orientation: "best", flush: !!slope,
+    tilt: a.tilt, facing: a.azimuth, height: a.structureHeight, setback: a.setback, colGap: a.colGap, shadeLimit: 0.1, targetKw: 0,
+  }));
+  const [replace, setReplace] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const set = <K extends keyof AutoOptions>(k: K, v: AutoOptions[K]) => { setO((x) => ({ ...x, [k]: v })); setMsg(null); };
+  const where = (() => { try { const lv = levelKey(d, at); return lv === "roof" ? "the roof" : lv === "ground" ? null : "the top of the building block"; } catch { return null; } })();
+
+  const run = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      // the shade map at the height the panels will be (flush: just above the sheet)
+      const h = await heatFor(d, o.flush && slope ? 0.15 : Math.max(0.3, o.height));
+      const lossAt = h ? (p: Pt) => heatAt(h, p).loss : undefined;
+      const r = autoLayout(d, at, o, lossAt);
+      if ("error" in r) { setMsg({ ok: false, text: r.error }); return; }
+      onPlace(r.blocks, replace ? blocksOnLevel(d, r.level) : [], o);
+      setMsg({
+        ok: true,
+        text: `Placed ${r.panels} panels = ${r.kw.toFixed(2)} kWp (${r.orientation}, ${r.tilt}° facing ${bearingLong(r.facing)}).`
+          + (r.shaded ? ` ${r.shaded} spot${r.shaded === 1 ? "" : "s"} left out for shade.` : " No spot left out for shade.")
+          + (o.flush && slope ? " Flush on the sheet." : ` Rows ${fmtLen(r.rowGap, u)} apart, so no row shades the next from 9 am to 3 pm in December.`)
+          + (h ? "" : " (No shade map: nothing was left out for shade.)"),
+      });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/30 p-3 pt-20" role="dialog" aria-modal="true" aria-label="Auto layout" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-4 text-sm shadow-xl ring-1 ring-black/10">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900">⚡ Auto layout (pre-sale)</h2>
+          <button className="btn-ghost px-2 py-1 text-xs" onClick={onClose} disabled={busy} aria-label="Close">✕</button>
+        </div>
+        <p className="mt-1 text-xs text-slate-600">{where ? `Fills ${where} with panels: off obstructions and the edge setback, and off the spots in shade.` : "That point is not on a roof. Close this and click on the roof."}</p>
+
+        <div className="mt-3 space-y-3">
+          <div>
+            <span className="mb-1 block text-[11px] font-medium text-slate-600">Module</span>
+            {modules.length > 0 && <ModuleSelect modules={modules} wp={o.wp} onPick={(m) => setO((x) => ({ ...x, wp: m.wp, panelL: Math.max(m.lengthMm, m.widthMm) / 1000, panelW: Math.min(m.lengthMm, m.widthMm) / 1000 }))} />}
+            <div className="mt-1 grid grid-cols-3 gap-2">
+              <Num label="Wp" value={o.wp} step={5} min={100} max={1000} onChange={(v) => set("wp", v)} />
+              <Len label="Length" value={o.panelL} units={u} onChange={(m) => set("panelL", m)} />
+              <Len label="Width" value={o.panelW} units={u} onChange={(m) => set("panelW", m)} />
+            </div>
+          </div>
+
+          {slope && (
+            <div className="rounded-xl bg-amber-50 p-2 ring-1 ring-amber-200">
+              <div className="text-xs font-semibold text-slate-800">Tin shed roof ({slope.slopeDeg}°, slopes down to the {bearingLong(slope.downBearing).toLowerCase()})</div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                <button className={`chip ${o.flush ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`} onClick={() => set("flush", true)}>Flush on the sloped sheet</button>
+                <button className={`chip ${!o.flush ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`} onClick={() => set("flush", false)}>Raised structure at a tilt</button>
+              </div>
+              {o.flush && <p className="mt-1 text-[11px] text-slate-600">The panels lie on the sheet: {slope.slopeDeg}° facing {bearingLong(slope.downBearing).toLowerCase()}, rows close together (they can't shade each other).</p>}
+            </div>
+          )}
+
+          {!(o.flush && slope) && (
+            <div className="grid grid-cols-3 gap-2">
+              <Num label="Tilt (°)" value={o.tilt} step={1} min={0} max={45} onChange={(v) => set("tilt", v)} />
+              <Num label="Facing (°)" value={o.facing} step={5} min={0} max={359} onChange={(v) => set("facing", v)} />
+              <Len label="Height" value={o.height} units={u} onChange={(m) => set("height", m)} />
+            </div>
+          )}
+          <div className="grid grid-cols-3 gap-2">
+            <label className="block"><span className="mb-1 block text-[11px] font-medium text-slate-600">Panels</span>
+              <select className="input px-2 py-1.5 text-sm" value={o.orientation} onChange={(e) => set("orientation", e.target.value as AutoOptions["orientation"])}>
+                <option value="best">Whichever fits more</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option>
+              </select>
+            </label>
+            <Len label="Edge setback" value={Math.max(0.01, o.setback)} units={u} onChange={(m) => set("setback", m)} />
+            <Num label="Shade limit (%)" value={Math.round(o.shadeLimit * 100)} step={1} min={1} max={60} onChange={(v) => set("shadeLimit", v / 100)} />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Num label="Capacity wanted, kW (0 = all that fits)" value={o.targetKw} step={0.5} min={0} max={500} onChange={(v) => set("targetKw", v)} />
+            <label className="flex items-end gap-2 pb-2 text-xs"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace the structures already on this roof</label>
+          </div>
+        </div>
+
+        {msg && <p className={`mt-3 rounded-lg p-2 text-xs ${msg.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`} role="status">{msg.text}</p>}
+        <div className="mt-3 flex gap-2">
+          <button className="btn-primary flex-1" onClick={run} disabled={busy || !where}>{busy ? "Working out the shade…" : msg?.ok ? "Place again" : "Place panels"}</button>
+          <button className="btn-secondary" onClick={onClose} disabled={busy}>{msg?.ok ? "Done" : "Cancel"}</button>
+        </div>
+        <p className="mt-2 text-[11px] text-slate-500">Ctrl+Z undoes it. Spots losing more than the shade limit of the year&apos;s sun (to the parapet, tanks, trees, nearby buildings…) are left empty.</p>
       </div>
     </div>
   );

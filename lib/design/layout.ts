@@ -43,7 +43,7 @@ export function obstacleCorners(o: Obstacle, margin = 0): Pt[] {
   return ([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as Pt[]).map(([u, v]) => [o.x + u * c - v * s, o.z + u * s + v * c]);
 }
 
-function rectsOverlap(a: Pt[], b: Pt[]) {
+export function rectsOverlap(a: Pt[], b: Pt[]) {
   // separating axis test for two convex quads
   for (const poly of [a, b]) {
     for (let i = 0; i < 4; i++) {
@@ -315,7 +315,7 @@ function surfaceKey(d: Design, p: Pt): string {
  * height count as one surface, so a building drawn as two blocks side by side (two rooms) carries one structure
  * across the joint. On a sloped (shed) building the height compared is the eave, the top at the low edge.
  */
-function levelKey(d: Design, p: Pt): string {
+export function levelKey(d: Design, p: Pt): string {
   const k = surfaceKey(d, p);
   if (k === "roof" || k === "ground") return k;
   const s = d.sketch!.solids.find((x) => x.id === k)!;
