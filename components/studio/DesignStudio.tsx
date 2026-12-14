@@ -13,7 +13,7 @@ import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
-import { DRAW_TOOLS, keyLetter, PlanView, SketchToolbar, type Selection, type Tool } from "./PlanView";
+import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SketchToolbar, type Selection, type Tool } from "./PlanView";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { addLoop, BLOCK_COLORS, deleteShape, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
@@ -21,7 +21,8 @@ import { buildHeatMap, heatAt, shadeOnPanels, type HeatMap } from "@/lib/scene/h
 import { inFace, interiorPoint } from "@/lib/design/sketch";
 import { autoLayout, blocksOnLevel, slopeAt, type AutoOptions } from "@/lib/design/autolayout";
 import { TREE_SPECIES, speciesOf } from "@/lib/design/trees";
-import { loadBase, placeBase, surfaceHeight, topView, type BaseSource } from "@/lib/design/base";
+import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSource } from "@/lib/design/base";
+import { baseKey, setBaseSurface } from "@/lib/design/base-surface";
 
 type Tab = "roof" | "structures" | "obstacles" | "inverter";
 /** The design steps, in order (left rail, "Next"). */
@@ -77,6 +78,8 @@ export function DesignStudio(p: {
   const placed = useMemo(() => (baseRaw && d.base ? placeBase(baseRaw, d.base, p.base?.tags ?? null, d.array.wp) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [baseRaw, d.base?.versionId, d.base?.northOffsetDeg, hiddenKey, d.array.wp]);
+  // things placed on the uploaded model stand on its real surface (its roof, a tank on it…), not at a guessed roof height
+  useMemo(() => { setBaseSurface(placed && d.base ? { key: baseKey(d.base), at: surfaceProbe(placed.group) } : null); }, [placed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [underlay, setUnderlay] = useState<ReturnType<typeof topView>>(null);
   useEffect(() => { if (!placed) { setUnderlay(null); return; } try { setUnderlay(topView(placed.group)); } catch { setUnderlay(null); } }, [placed]);
   const roofFromModel = () => {
@@ -553,6 +556,7 @@ export function DesignStudio(p: {
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
+              onPlace={!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined}
               onSelect={lock3d ? undefined : (t) => {
                 if (tool === "place:block:auto" && (t?.kind === "roof" || t?.kind === "solid")) {
                   // the auto layout picked in the 3D: the roof, or the block clicked
@@ -684,7 +688,7 @@ export function DesignStudio(p: {
           <span className="text-xs text-slate-500">Step {stepIdx + 1} of {STEPS.length}</span>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
-          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); setView0((v) => (v === "3d" ? "2d" : v)); }} snap={snap} setSnap={setSnap} />}
+          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); if (!t.startsWith("place:")) setView0((v) => (v === "3d" ? "2d" : v)); }} snap={snap} setSnap={setSnap} />}
           {tab === "structures" && (
             <div className="rounded-xl p-3 ring-1 ring-slate-200">
               <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={heatOn} onChange={(e) => setHeatOn(e.target.checked)} /> 🌡 Shade map of the roof</label>
@@ -707,10 +711,10 @@ export function DesignStudio(p: {
           )}
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
-              tool={tool} setTool={(t) => { setTool(t); setView0((v) => (v === "3d" ? "2d" : v)); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
+              tool={tool} setTool={(t) => { setTool(t); if (!t.startsWith("place:")) setView0((v) => (v === "3d" ? "2d" : v)); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
               tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
-          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); setView0((v) => (v === "3d" ? "2d" : v)); }}
+          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); if (!t.startsWith("place:")) setView0((v) => (v === "3d" ? "2d" : v)); }}
             tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>

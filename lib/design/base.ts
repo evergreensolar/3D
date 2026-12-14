@@ -5,7 +5,9 @@
 import * as THREE from "three";
 import { loadModel, type ModelFormat } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
-import { detectPanels, nodePath, type PanelTag } from "@/lib/scene/panels";
+import { MeshBVH } from "three-mesh-bvh";
+import { detectPanels, isHelper, nodePath, pushMeshTriangles, type PanelTag } from "@/lib/scene/panels";
+import type { Pt } from "./types";
 import type { BaseModel } from "./types";
 
 export interface BaseSource { versionId: string; number: number; url: string; format: ModelFormat; northOffsetDeg: number; tags: PanelTag[] | null; filename: string }
@@ -102,4 +104,34 @@ export function surfaceHeight(group: THREE.Object3D, x: number, z: number): numb
 function panelAncestorName(o: THREE.Object3D): string {
   for (let n: THREE.Object3D | null = o; n; n = n.parent) if (/^Solar Panel /.test(n.name)) return n.name;
   return o.name;
+}
+
+/**
+ * A fast lookup of the placed model's top surface (its panels left out): rays straight down, answers remembered
+ * to the centimetre. Used so things put on the model stand on its roof.
+ */
+export function surfaceProbe(group: THREE.Object3D): (p: Pt) => number | null {
+  group.updateMatrixWorld(true);
+  const tris: number[] = [];
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || isHelper(m) || /^Solar Panel /.test(panelAncestorName(m))) return;
+    pushMeshTriangles(m, tris);
+  });
+  if (!tris.length) return () => null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(tris, 3));
+  const bvh = new MeshBVH(g);
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+  const memo = new Map<string, number | null>();
+  return ([x, z]) => {
+    const k = `${Math.round(x * 100)},${Math.round(z * 100)}`;
+    if (memo.has(k)) return memo.get(k)!;
+    ray.origin.set(x, 100000, z);
+    const hit = bvh.raycastFirst(ray, THREE.DoubleSide);
+    const y = hit && hit.point.y > 0.05 ? Math.round(hit.point.y * 1000) / 1000 : null; // the ground around it is not "on the model"
+    if (memo.size > 200000) memo.clear();
+    memo.set(k, y);
+    return y;
+  };
 }

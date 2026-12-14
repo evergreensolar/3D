@@ -83,7 +83,9 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, onSelect, arm }: {
+function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace }: {
+  /** A thing to put down (tank, tree, structure …) is chosen: a click puts it where the mouse is (orbiting still works). */
+  onPlace?: (p: Pt) => void;
   active: boolean;
   /** The Push/Pull tool is chosen: a structure grabbed goes up / down (otherwise it slides; Shift + drag raises it). */
   raise?: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number };
@@ -92,7 +94,8 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
   /** Start pulling this (selected) thing now, without grabbing it: move the mouse or type a distance. */
   arm?: { target: PullTarget; n: number } | null;
 }) {
-  const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null };
+  const { camera, gl, controls, scene: world } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null; scene: THREE.Scene };
+  const placeRef = useRef(onPlace); placeRef.current = onPlace;
   const hr = useRef(h); hr.current = h;
   const activeRef = useRef(active); activeRef.current = active;
   const raiseRef = useRef(raise); raiseRef.current = raise;
@@ -102,7 +105,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
     const el = gl.domElement;
     const rc = new THREE.Raycaster();
     let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null; t: PullTarget; armed: boolean } | null = null;
-    let press: { x: number; y: number; t: PullTarget | null } | null = null; // a press that may turn out to be a click
+    let press: { x: number; y: number; t: PullTarget | null; place?: boolean } | null = null; // a press that may turn out to be a click
     let typed = "";
     // a structure being slid by hand: on a level plane through where it was grabbed
     let slide: { plane: THREE.Plane; from: THREE.Vector3; sx: number; sy: number; moved: boolean; id: string } | null = null;
@@ -160,6 +163,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
     const down = (ev: PointerEvent) => {
       if (ev.button !== 0 || (ev.altKey && !op)) return; // Alt + drag orbits even over the building
       if (op) { ev.stopImmediatePropagation(); finish(true); return; } // a pull started from the selection ends with a click
+      if (placeRef.current) { press = { x: ev.clientX, y: ev.clientY, t: null, place: true }; return; } // placing: a click puts it down, a drag orbits
       const hit = hitOf(ev);
       press = { x: ev.clientX, y: ev.clientY, t: hit ? pullTargetOf(hit.object) : null };
       const tg = press.t;
@@ -225,6 +229,21 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
       const pr = press;
       press = null;
       const click = !!pr && Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) < 5;
+      if (pr?.place) {
+        if (!click || ev.target !== el || !placeRef.current) return;
+        // where the mouse points: the first solid thing under it (the roof of the model, a block, the ground)
+        const hits = cast(ev).intersectObjects(world.children, true).filter((x) => {
+          const m = x.object as THREE.Mesh;
+          if (!m.isMesh || (m as unknown as THREE.Line).isLine || x.distance > 5000) return false;
+          for (let n: THREE.Object3D | null = m; n; n = n.parent) if (!n.visible) return false;
+          return true;
+        });
+        const p = new THREE.Vector3();
+        const at = hits[0]?.point ?? (cast(ev).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null);
+        grabbedAt.current = Date.now(); // this click placed something: it does not also pick a part of the model
+        if (at) placeRef.current([Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100]);
+        return;
+      }
       if (slide) {
         const sl = slide;
         slide = null;
@@ -287,7 +306,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", key, { capture: true });
     };
-  }, [camera, gl, controls, units, root, onInfo, grabbedAt]);
+  }, [camera, gl, controls, units, root, onInfo, grabbedAt, world]);
   useEffect(() => { if (arm) armFn.current?.(arm.target); }, [arm?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
@@ -328,7 +347,9 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace }: {
+  /** A thing to put down is chosen (tank, tree, structure …): a click in the 3D puts it there. */
+  onPlace?: (p: Pt) => void;
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
@@ -427,7 +448,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       s.add(m);
     }
     return s;
-  }, [d, lib, badKey]);
+  }, [d, lib, badKey, base]); // (the model loaded: things on it stand on its roof)
   sceneRef.current = scene;
   useEffect(() => {
     scene?.traverse((o) => { if (/^Solar Panel /.test(o.name)) o.visible = !structureOnly; });
@@ -548,7 +569,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           {heatMesh && <primitive object={heatMesh} />}
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
-        {pull && <PullTool active={pulling} raise={raise} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {pull && <PullTool active={pulling} raise={raise} onPlace={onPlace} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         <OrbitControls makeDefault zoomToCursor target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -564,10 +585,10 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           </div>
         </div>
       )}
-      {pulling && (
+      {(pulling || onPlace) && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
-            {pullInfo ?? (pull?.slide && !raise
+            {pullInfo ?? (onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : pull?.slide && !raise
               ? "✥ Drag a solar structure to move it (onto the roof too) · ⇕ drag the building, a block or a blue face up / down · Shift + drag a structure raises it · Alt + drag orbits"
               : "⇕ Drag the building, a block or a blue face up / down (or type 5m + Enter while pulling) · drag elsewhere or Alt+drag to orbit")}
           </div>

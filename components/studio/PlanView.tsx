@@ -67,6 +67,19 @@ const poly = (pts: Pt[]) => pts.map((q) => q.join(",")).join(" ");
 const facePath = (f: { outline: Pt[]; holes: Pt[][] }) => [f.outline, ...f.holes].map((r) => `M${r.map((q) => q.join(",")).join("L")}Z`).join("");
 const PICK_COLOR = { end: "#16a34a", mid: "#06b6d4", centre: "#7c3aed", edge: "#dc2626", axis: "#2563eb", free: "#111827" } as const;
 
+/** Place what a "place:" tool carries at a point (the plan and the 3D both use this). */
+export function placeWithTool(tool: string, p: Pt, update: (f: (d: Design) => Design) => void, setSel: (s: Selection) => void, onPlace: (what: string, at: Pt) => void) {
+  const [, what, which, kind] = tool.split(":");
+  if (what === "obstacle") {
+    const id = uid();
+    // a tree of a chosen kind comes with its usual height and spread
+    const sp = which === "tree" ? speciesOf(kind) : null;
+    const extra = sp ? { species: sp.key, name: `${sp.name} (${sp.bn})`, h: sp.h, w: sp.w, d: sp.w, onRoof: !!sp.onRoof, ...(sp.onRoof ? { clearance: 0.2 } : {}) } : {};
+    update((q) => { q.obstacles.push({ ...OBSTACLE_PRESETS[which as ObstacleKind], ...extra, id, x: r2(p[0]), z: r2(p[1]) }); return q; });
+    setSel({ kind: "obstacle", id });
+  } else onPlace(which, p);
+}
+
 export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false }: {
   d: Design; metas: Record<string, TemplateMeta>; tool: Tool; setTool: (t: Tool) => void;
   sel: Selection; setSel: (s: Selection) => void; update: (fn: (x: Design) => Design) => void;
@@ -570,15 +583,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     }
     if (tool === "measure") { setMeasure((m) => (!m || m.b ? { a: p, b: null } : { a: m.a, b: p })); return; }
     if (tool.startsWith("place:")) {
-      const [, what, which, kind] = tool.split(":");
-      if (what === "obstacle") {
-        const id = uid();
-        // a tree of a chosen kind comes with its usual height and spread
-        const sp = which === "tree" ? speciesOf(kind) : null;
-        const extra = sp ? { species: sp.key, name: `${sp.name} (${sp.bn})`, h: sp.h, w: sp.w, d: sp.w, onRoof: !!sp.onRoof, ...(sp.onRoof ? { clearance: 0.2 } : {}) } : {};
-        update((q) => { q.obstacles.push({ ...OBSTACLE_PRESETS[which as ObstacleKind], ...extra, id, x: r2(p[0]), z: r2(p[1]) }); return q; });
-        setSel({ kind: "obstacle", id });
-      } else onPlace(which, p);
+      placeWithTool(tool, p, update, setSel, onPlace);
       setTool("select");
       return;
     }

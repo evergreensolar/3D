@@ -3,6 +3,7 @@
 import type { ArraySpec, Block, Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } from "./types";
 import { ROUND_KINDS, roofHeight, uid } from "./types";
 import { hitsSolid, inFace, interiorPoint, polygonsOverlap, solidOf, type Solid } from "./sketch";
+import { baseSurfaceAt } from "./base-surface";
 
 const D2R = Math.PI / 180;
 
@@ -442,6 +443,11 @@ export function surfaceAt(d: Design, p: Pt): number {
 export function standAt(d: Design, p: Pt): number {
   const ol = d.building.outline;
   const block = blockTopAt(d, p);
+  // drawn on an uploaded model: its own roof there (a guessed roof height could bury things inside the building)
+  const model = d.base ? baseSurfaceAt(d, p) : undefined;
+  if (model != null && (ol.length < 3 || d.building.ghost)) return Math.max(block, model);
+  // off the model (it is loaded, nothing drawn there): on the ground
+  if (model === null && ol.length < 3) return Number.isFinite(block) ? block : 0;
   const roof = roofTopAt(d, p);
   if (ol.length >= 3 && pointInPolygon(p, ol)) return Math.max(block, roof);
   if (Number.isFinite(block)) return block;

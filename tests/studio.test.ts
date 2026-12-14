@@ -352,3 +352,23 @@ test("a roof outline cut in two by a line: each part can carry its own slope on 
   assert.ok(Math.abs(standAt(d, [0.1, 6]) - (top + 0.05 + 0.1 * t)) < 1e-6); // south part: low at the west edge
   assert.ok(standAt(d, [9.9, 6]) > top + 1.5);
 });
+
+test("on an uploaded model with no roof outline, a tank stands on the model's roof and off it on the ground", async () => {
+  const { setBaseSurface, baseKey } = await import("@/lib/design/base-surface");
+  const { surfaceProbe } = await import("@/lib/design/base");
+  const d = newDesign(22.6, 88.4, 615);
+  d.base = { versionId: "v1", northOffsetDeg: 0, hidden: [] } as unknown as NonNullable<typeof d.base>;
+  // a 10 m × 8 m house, 7.4 m high, as a SketchUp model would come in
+  const g = new THREE.Group();
+  const house = new THREE.Mesh(new THREE.BoxGeometry(10, 7.4, 8), new THREE.MeshBasicMaterial());
+  house.position.set(0, 3.7, 0);
+  g.add(house);
+  assert.equal(standAt(d, [0, 0]), 6); // not loaded yet: the old guess (floors × floor height)
+  setBaseSurface({ key: baseKey(d.base!), at: surfaceProbe(g) });
+  try {
+    assert.ok(Math.abs(standAt(d, [1, 1]) - 7.4) < 0.01); // on the model's roof, not buried in it
+    assert.equal(standAt(d, [20, 0]), 0); // off the model: on the ground
+    const other = { ...d, base: { ...d.base!, versionId: "v2" } };
+    assert.equal(standAt(other, [1, 1]), 6); // another model's surface is never used
+  } finally { setBaseSurface(null); }
+});

@@ -233,6 +233,10 @@ When creating a project, choose **Design in the portal**.
   - Click a part in 3D to remove it, or select the group it is in. **Bring back** restores removed parts.
   - Trace the roof (or use a drawn face as the roof). The roof height is read from the model.
   - Then add structures, objects and drawn blocks on top.
+  - Tanks, stair rooms, vents, pots and structures stand on the model's real surface where they are put (read from the
+    model itself), even when no roof outline is drawn; off the model they stand on the ground.
+  - Objects and structures can be placed in the 3D view too: pick one (Objects or Panel layout), then click where it goes
+    on the model, a block or the ground. Dragging still turns the view; the 3D-only view stays open.
   - Saving makes a new version with the model plus everything added. The model's panels keep their rating
     (designer tags included).
 
