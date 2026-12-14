@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { canAccessProject } from "@/lib/scope";
+import { sameOrigin } from "@/modules/configurator-quote/server/http";
 
 export const runtime = "nodejs";
 
@@ -17,8 +18,11 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   if (!["ADMIN", "DESIGN_HEAD", "DESIGNER"].includes(user.role)) return NextResponse.json({ error: "Only designers can edit designs" }, { status: 403 });
   // only from the portal's own pages
+  // (behind the host's proxy the request's own URL can be the internal address, so the forwarded host and the
+  // site address count too — the same check as every other form on the portal)
   const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin && origin !== process.env.APP_URL?.replace(/\/$/, "")) return NextResponse.json({ error: "Bad origin" }, { status: 403 });
+  const appOrigin = (() => { try { return process.env.APP_URL ? new URL(process.env.APP_URL).origin : null; } catch { return null; } })();
+  if (origin && origin !== new URL(req.url).origin && origin !== appOrigin && !sameOrigin(req)) return NextResponse.json({ error: "Blocked: the page is not on this site's address" }, { status: 403 });
   if (!(req.headers.get("content-type") ?? "").includes("application/json")) return NextResponse.json({ error: "JSON only" }, { status: 415 });
   const { id } = await params;
   if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });

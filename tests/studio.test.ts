@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, type LibraryBlock } from "@/lib/design/types";
-import { autoFillBlocks, blockCorners, blockIssues, blockProblems, blockStats, designStats, libraryModuleList, paramLegs, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, blockProblems, blockStats, designStats, libraryModuleList, paramLegs, shedOf, standAt, standingIssue, migrateDesign, paramPanels, pointInPolygon, roofTopAt } from "@/lib/design/layout";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { detectPanels, wpFromName } from "@/lib/scene/panels";
 import { measureLayout } from "@/lib/scene/layout";
@@ -260,4 +260,55 @@ test("a raised structure may go over a water tank when no leg stands on it and t
   const legMeshes: THREE.Object3D[] = [];
   scene.traverse((o) => { if (o.name === "Leg") legMeshes.push(o); });
   assert.equal(legMeshes.length, legs.length);
+});
+
+test("a building drawn as two blocks side by side carries one structure across the joint", () => {
+  const d = newDesign(22.5, 88.3, 540);
+  d.building.outline = []; // no roof outline: the blocks are the building
+  d.sketch = { lines: [], solids: [
+    { id: "a", name: "Room 1", outline: [[0, 0], [4, 0], [4, 9], [0, 9]], holes: [], h: 3.02, onRoof: false },
+    { id: "b", name: "Room 2", outline: [[4, 0], [8, 0], [8, 9], [4, 9]], holes: [], h: 3.02, onRoof: false },
+  ] };
+  const b = newParamBlock(d.array, 4, 4.5, 2, 5); // wider than one room, across the joint
+  d.blocks = [b];
+  assert.equal(standingIssue(d, blockCorners(b, {})), null);
+  assert.deepEqual(blockProblems(d, b, {}), []);
+  // a room at another height is another surface: across that joint it hangs over an edge
+  d.sketch.solids[1].h = 4;
+  assert.equal(standingIssue(d, blockCorners(b, {})), "Hangs over the edge of a roof or block");
+  // two blocks of the same height with a gap between them are not one surface either
+  d.sketch.solids[1] = { ...d.sketch.solids[1], h: 3.02, outline: [[4.6, 0], [8, 0], [8, 9], [4.6, 9]] };
+  assert.ok(standingIssue(d, blockCorners(b, {}))?.startsWith("Hangs over"));
+});
+
+test("tin-shed roof with no roof outline slopes the blocks pulled up from the ground", () => {
+  const d = newDesign(22.5, 88.3, 540);
+  d.building.outline = [];
+  d.sketch = { lines: [], solids: [
+    { id: "a", name: "Room 1", outline: [[0, 0], [4, 0], [4, 9], [0, 9]], holes: [], h: 3, onRoof: false },
+    { id: "b", name: "Room 2", outline: [[4, 0], [8, 0], [8, 9], [4, 9]], holes: [], h: 3, onRoof: false },
+  ] };
+  assert.equal(shedOf(d), null); // flat roof: flat tops
+  assert.equal(standAt(d, [6, 4]), 3);
+  d.building.roof = { type: "mono", slopeDeg: 10, downBearing: 180 }; // slopes down to the south (+z)
+  const sh = shedOf(d);
+  assert.ok(sh && sh.ids.has("a") && sh.ids.has("b"));
+  const rise = Math.tan((10 * Math.PI) / 180);
+  // the south (low) edge stays at the block height; the roof rises northwards, one slope across both rooms
+  assert.ok(Math.abs(standAt(d, [2, 8.9]) - (3 + 0.1 * rise)) < 1e-6, `low ${standAt(d, [2, 8.9])}`);
+  assert.ok(Math.abs(standAt(d, [2, 0.1]) - (3 + 8.9 * rise)) < 1e-6, `high ${standAt(d, [2, 0.1])}`);
+  assert.ok(Math.abs(standAt(d, [6, 4.5]) - standAt(d, [2, 4.5])) < 1e-6);
+  // the 3D has a sloped top on each room (and no flat box)
+  const scene = buildDesignScene(d);
+  const tops = scene.children.filter((o) => o.userData.solidId);
+  assert.equal(tops.length, 2);
+  const box = new THREE.Box3().setFromObject(tops[0]);
+  assert.ok(Math.abs(box.max.y - (3 + 9 * rise)) < 0.01, `top ${box.max.y}`);
+  // a structure across both rooms on the slope is fine
+  const b = newParamBlock(d.array, 4, 4.5, 2, 5);
+  d.blocks = [b];
+  assert.deepEqual(blockProblems(d, b, {}), []);
+  // with a roof outline drawn, the slope goes on that roof, not on the blocks
+  d.building.outline = [[20, 0], [30, 0], [30, 8], [20, 8]];
+  assert.equal(shedOf(d), null);
 });

@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
-import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, solidBottom, standAt } from "@/lib/design/layout";
+import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, roofTopAt, shedOf, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
@@ -189,7 +189,10 @@ export function DesignStudio(p: {
         method: "PUT", headers: { "content-type": "application/json" }, keepalive,
         body: JSON.stringify({ design: x, at: Date.now() }),
       });
-      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+      if (!r.ok) {
+        const why = ((await r.json().catch(() => ({}))) as { error?: string }).error;
+        throw new Error(why ?? (r.status === 413 ? "too large for the server" : r.status === 401 ? "signed out — sign in again" : `server error ${r.status}`));
+      }
       setAuto({ state: pendingDraft.current ? "pending" : "saved", at: new Date().toISOString() });
     } catch (e) {
       pendingDraft.current = pendingDraft.current ?? x; // try again with the next change, or in a few seconds
@@ -218,7 +221,35 @@ export function DesignStudio(p: {
   const metasRef = useRef(metas); metasRef.current = metas;
   const showAlertRef = useRef(showEdgeAlert); showAlertRef.current = showEdgeAlert;
   const pullOp = useRef<{ t: PullTarget; before: Design; h0: number } | null>(null);
+  const guardRef = useRef(guardEdges); guardRef.current = guardEdges;
+  const slideOp = useRef<{ id: string; before: Design; x: number; z: number } | null>(null);
   const pull = useMemo<PullHandlers>(() => ({
+    // a structure slid by hand in the 3D: one undo step; a spot where it would hang over an edge or run into
+    // something is refused (it stays at the last good spot), just as when it is dragged in the plan
+    slide: {
+      start: (id) => {
+        const cur = dRef.current, b = cur.blocks.find((x) => x.id === id);
+        if (!b) return false;
+        const h = hist.current;
+        h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
+        slideOp.current = { id, before: cur, x: b.x, z: b.z };
+        return true;
+      },
+      to: (dx, dz) => {
+        const o = slideOp.current;
+        if (!o) return;
+        const x = Math.round((o.x + dx) * 100) / 100, z = Math.round((o.z + dz) * 100) / 100;
+        setD((cur) => guardRef.current(cur, { ...cur, blocks: cur.blocks.map((b) => (b.id === o.id ? { ...b, x, z } : b)) }));
+      },
+      end: (commit) => {
+        const o = slideOp.current;
+        slideOp.current = null;
+        if (!o) return;
+        if (!commit) { hist.current.past.pop(); setD(o.before); return; }
+        const b = dRef.current.blocks.find((q) => q.id === o.id);
+        if (b && b.x === o.x && b.z === o.z) hist.current.past.pop(); // it never moved: no undo step
+      },
+    },
     start: (t) => {
       const cur = dRef.current, h = hist.current;
       // a joined building can't be pulled; a structure (its panels) still goes up and down on its own
@@ -498,7 +529,7 @@ export function DesignStudio(p: {
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyOn && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
-              pulling={!lock3d && (pull3d || tool === "pushpull")} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
+              pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
               onSelect={lock3d ? undefined : (t) => { if (t?.kind === "struct") { setSkSel(null); setSel({ kind: "block", id: t.id }); return; } setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
               onRemoveShaded={lock3d ? undefined : ({ refs, basePaths }) => update((x) => {
@@ -544,7 +575,7 @@ export function DesignStudio(p: {
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
           <span role="status" title={auto.state === "error" ? `Not saved: ${auto.msg}. Trying again…` : "Every change is saved automatically. Save design makes the version with the 3D model."}
             className={`flex items-center rounded-lg px-2 py-1.5 text-[11px] font-semibold ${auto.state === "error" ? "bg-red-50 text-red-700" : auto.state === "saved" ? "text-green-700" : "text-slate-500"}`}>
-            {auto.state === "saving" || auto.state === "pending" ? "☁ Saving…" : auto.state === "error" ? "⚠ Not saved — retrying" : auto.state === "saved" && auto.at ? `☁ Autosaved ${new Date(auto.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : "☁ Autosave on"}
+            {auto.state === "saving" || auto.state === "pending" ? "☁ Saving…" : auto.state === "error" ? `⚠ Not saved${auto.msg ? ` (${auto.msg.slice(0, 60)})` : ""} — retrying` : auto.state === "saved" && auto.at ? `☁ Autosaved ${new Date(auto.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : "☁ Autosave on"}
           </span>
           {show2d && (
             <>
@@ -872,6 +903,13 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
               </select>
             </label>
           </div>
+        )}
+        {d.building.roof.type === "mono" && d.building.outline.length < 3 && (
+          <p className="mt-2 text-[11px] text-slate-600">
+            {shedOf(d)
+              ? "No roof outline is drawn, so the slope goes on the blocks pulled up from the ground (your building): the block height is the low edge, and the roof rises from there."
+              : "Draw the roof (rectangle, site survey or tracing), or pull a block up from the ground as the building: the slope goes on its top."}
+          </p>
         )}
       </div>
     </>

@@ -51,6 +51,8 @@ export type SkSel = { from: "plan" | "3d"; t: PullTarget | null; line?: string }
 /** A height the pull can lock to (SketchUp inference): another block's top, the roof, the parapet, the ground … */
 export interface HeightRef { y: number; name: string; id?: string }
 export interface PullHandlers {
+  /** Sliding a solar structure across the ground / roof by hand in the 3D (like the plan's drag). */
+  slide?: { start: (id: string) => boolean; to: (dx: number, dz: number) => void; end: (commit: boolean) => void };
   /** Starts a pull; says where the pulled top is now and which heights it can lock to. */
   start: (t: PullTarget) => { top: number; refs: HeightRef[] } | null;
   move: (delta: number) => void;
@@ -81,8 +83,10 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: {
-  active: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number };
+function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, onSelect, arm }: {
+  active: boolean;
+  /** The Push/Pull tool is chosen: a structure grabbed goes up / down (otherwise it slides; Shift + drag raises it). */
+  raise?: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number };
   /** A click (no drag) selects what is under the mouse, or clears the selection on empty space. */
   onSelect?: (t: PullTarget | null) => void;
   /** Start pulling this (selected) thing now, without grabbing it: move the mouse or type a distance. */
@@ -91,6 +95,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
   const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null };
   const hr = useRef(h); hr.current = h;
   const activeRef = useRef(active); activeRef.current = active;
+  const raiseRef = useRef(raise); raiseRef.current = raise;
   const selRef = useRef(onSelect); selRef.current = onSelect;
   const armFn = useRef<((t: PullTarget) => void) | null>(null);
   useEffect(() => {
@@ -99,6 +104,10 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
     let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null; t: PullTarget; armed: boolean } | null = null;
     let press: { x: number; y: number; t: PullTarget | null } | null = null; // a press that may turn out to be a click
     let typed = "";
+    // a structure being slid by hand: on a level plane through where it was grabbed
+    let slide: { plane: THREE.Plane; from: THREE.Vector3; sx: number; sy: number; moved: boolean; id: string } | null = null;
+    const slides = (t: PullTarget | null, ev: { shiftKey: boolean }): t is { kind: "struct"; id: string } =>
+      t?.kind === "struct" && !!hr.current.slide && !raiseRef.current && !ev.shiftKey;
     const cast = (ev: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect();
       rc.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
@@ -153,13 +162,35 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
       if (op) { ev.stopImmediatePropagation(); finish(true); return; } // a pull started from the selection ends with a click
       const hit = hitOf(ev);
       press = { x: ev.clientX, y: ev.clientY, t: hit ? pullTargetOf(hit.object) : null };
+      const tg = press.t;
+      if (hit && slides(tg, ev)) {
+        // grab a structure and slide it (onto the roof, along it …); a click without moving selects it
+        if (!hr.current.slide!.start(tg.id)) return;
+        ev.stopImmediatePropagation();
+        if (controls) controls.enabled = false;
+        slide = { plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -hit.point.y), from: hit.point.clone(), sx: ev.clientX, sy: ev.clientY, moved: false, id: tg.id };
+        onInfo("✥ Moving the structure — let go where it should stand (it goes onto a roof or block it is wholly on) · Shift + drag raises / lowers it");
+        return;
+      }
       if (!hit || !activeRef.current) return; // orbit as usual (a click still selects)
       ev.stopImmediatePropagation();
       if (controls) controls.enabled = false;
       begin(pullTargetOf(hit.object)!, hit.point, ev);
     };
     const move = (ev: PointerEvent) => {
-      if (!op) { if (ev.target === el && !ev.buttons) el.style.cursor = activeRef.current && !ev.altKey && hitOf(ev) ? "ns-resize" : ""; return; }
+      if (slide) {
+        if (Math.hypot(ev.clientX - slide.sx, ev.clientY - slide.sy) > 4) slide.moved = true;
+        const p = new THREE.Vector3();
+        if (slide.moved && cast(ev).ray.intersectPlane(slide.plane, p)) hr.current.slide?.to(Math.round((p.x - slide.from.x) * 100) / 100, Math.round((p.z - slide.from.z) * 100) / 100);
+        return;
+      }
+      if (!op) {
+        if (ev.target !== el || ev.buttons) return;
+        const hv = !ev.altKey ? hitOf(ev) : null;
+        const t = hv ? pullTargetOf(hv.object) : null;
+        el.style.cursor = slides(t, ev) ? "move" : activeRef.current && hv ? "ns-resize" : "";
+        return;
+      }
       if (Math.hypot(ev.clientX - op.sx, ev.clientY - op.sy) > 4) op.moved = true;
       const p = new THREE.Vector3();
       if (cast(ev).ray.intersectPlane(op.plane, p)) {
@@ -194,6 +225,16 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
       const pr = press;
       press = null;
       const click = !!pr && Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) < 5;
+      if (slide) {
+        const sl = slide;
+        slide = null;
+        grabbedAt.current = Date.now();
+        if (controls) controls.enabled = true;
+        onInfo(null);
+        hr.current.slide?.end(sl.moved);
+        if (sl.moved || click) selRef.current?.({ kind: "struct", id: sl.id }); // a click (or a move) selects it
+        return;
+      }
       if (op && !op.armed) {
         if (op.moved && !typed) { finish(true); return; }
         if (click && !typed) { const t = op.t; finish(false); selRef.current?.(t); } // a click selects it
@@ -202,6 +243,15 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
       if (!op && click && ev.target === el) selRef.current?.(pr!.t); // click on empty space: nothing selected
     };
     const key = (ev: KeyboardEvent) => {
+      if (slide && ev.key === "Escape") {
+        // Esc while sliding: it goes back where it was
+        ev.preventDefault(); ev.stopImmediatePropagation();
+        slide = null;
+        if (controls) controls.enabled = true;
+        onInfo(null);
+        hr.current.slide?.end(false);
+        return;
+      }
       if (!op) return;
       ev.stopImmediatePropagation();
       if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); return; }
@@ -229,6 +279,7 @@ function PullTool({ active, root, units, h, onInfo, grabbedAt, onSelect, arm }: 
     window.addEventListener("keydown", key, { capture: true });
     return () => {
       finish(false);
+      if (slide) { slide = null; if (controls) controls.enabled = true; hr.current.slide?.end(true); }
       armFn.current = null;
       el.style.cursor = "";
       el.removeEventListener("pointerdown", down, { capture: true });
@@ -277,7 +328,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null }: {
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
@@ -289,6 +340,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   onHide?: (path: string) => void;
   /** Push/Pull tool on: grab blocks, the roof or drawn faces and drag them up or down. */
   pulling?: boolean;
+  /** The Push/Pull tool (P) is chosen: a structure grabbed goes up / down instead of sliding. */
+  raise?: boolean;
   setPulling?: (on: boolean) => void;
   pull?: PullHandlers;
   /** Take out the panels found in shade (shade check). */
@@ -495,7 +548,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           {heatMesh && <primitive object={heatMesh} />}
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
-        {pull && <PullTool active={pulling} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {pull && <PullTool active={pulling} raise={raise} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         <OrbitControls makeDefault zoomToCursor target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -514,7 +567,9 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       {pulling && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
-            {pullInfo ?? "⇕ Drag the building, a block or a blue face up / down (or type 5m + Enter while pulling) · drag elsewhere or Alt+drag to orbit"}
+            {pullInfo ?? (pull?.slide && !raise
+              ? "✥ Drag a solar structure to move it (onto the roof too) · ⇕ drag the building, a block or a blue face up / down · Shift + drag a structure raises it · Alt + drag orbits"
+              : "⇕ Drag the building, a block or a blue face up / down (or type 5m + Enter while pulling) · drag elsewhere or Alt+drag to orbit")}
           </div>
         </div>
       )}

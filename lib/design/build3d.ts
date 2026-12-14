@@ -7,7 +7,7 @@ import type { Design, LibraryBlock, Obstacle, ParamBlock, Pt, TemplateMeta } fro
 import { roofHeight } from "./types";
 import { buildTree } from "./tree3d";
 import { speciesOf } from "./trees";
-import { canRemoveModules, libraryCopies, paramGeometry, paramLegs, paramPanels, roofTopAt, solidBottom, standAt } from "./layout";
+import { canRemoveModules, libraryCopies, paramGeometry, paramLegs, paramPanels, roofTopAt, shedOf, solidBottom, solidTopAt, standAt } from "./layout";
 import { nodeAtPath } from "@/lib/scene/panels";
 
 const D2R = Math.PI / 180;
@@ -63,29 +63,10 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
       }
     } else {
       // single-slope roof surface + gable walls up to it
-      const h = poly.map((p) => roofTopAt(d, p));
-      const tris = ShapeUtils.triangulateShape(poly.map(([x, z]) => new THREE.Vector2(x, z)), []);
-      const pos: number[] = [];
-      tris.forEach(([a, b, c]) => [a, b, c].forEach((k) => pos.push(poly[k][0], h[k] + 0.12, poly[k][1])));
-      const walls: number[] = [];
-      for (let i = 0; i < poly.length; i++) {
-        const j = (i + 1) % poly.length;
-        const [ax, az] = poly[i], [bx, bz] = poly[j];
-        walls.push(ax, top, az, bx, top, bz, bx, h[j], bz, ax, top, az, bx, h[j], bz, ax, h[i], az);
-      }
-      const mk = (arr: number[], m: THREE.Material, name: string) => {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
-        g.computeVertexNormals();
-        const mesh = new THREE.Mesh(g, m);
-        mesh.name = name;
-        return mesh;
-      };
-      const roofMat = M.roof.clone();
-      roofMat.side = THREE.DoubleSide;
-      const wallMat = M.wall.clone();
-      wallMat.side = THREE.DoubleSide;
-      scene.add(mk(pos, roofMat, "Sloped_Roof"), mk(walls, wallMat, "Gable_Walls"));
+      const [roof, walls] = slopedTop(poly, top, poly.map((p) => roofTopAt(d, p)), M.roof, M.wall);
+      roof.name = "Sloped_Roof";
+      walls.name = "Gable_Walls";
+      scene.add(roof, walls);
     }
   }
 
@@ -96,8 +77,22 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     if (!solidMats.has(hex)) solidMats.set(hex, mat(hex === "#e9e4d8" ? "Sketch_Block" : `Sketch_Block_${hex.slice(1)}`, hex));
     return solidMats.get(hex)!;
   };
+  // a tin-shed roof with no roof outline drawn: the blocks pulled up from the ground are the building, sloped on top
+  const shed = shedOf(d);
   for (const s of d.sketch?.solids ?? []) {
     if (s.outline.length < 3 || Math.abs(s.h) < 0.005) continue;
+    if (shed?.ids.has(s.id)) {
+      const base = solidBottom(d, s);
+      const [roof, walls] = slopedTop(s.outline, base, s.outline.map((p) => solidTopAt(d, s, p, shed)), M.roof, solidMat(s.color), 0);
+      const g = new THREE.Group();
+      g.name = (s.name || "Block").replace(/\s+/g, "_");
+      g.userData.solidId = s.id;
+      roof.name = "Sloped_Roof";
+      walls.name = "Walls";
+      g.add(roof, walls);
+      scene.add(g);
+      continue;
+    }
     const shape = planShape(s.outline, s.holes);
     const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: Math.abs(s.h), bevelEnabled: false }), solidMat(s.color));
     mesh.rotation.x = -Math.PI / 2;
@@ -118,6 +113,31 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
   scene.add(array);
   scene.updateMatrixWorld(true);
   return scene;
+}
+
+/**
+ * A single-slope top over a plan outline: the roof sheet at the given height at each corner (it is flat between
+ * them, as a slope is) and the walls from `bottom` up to it. `sheet` lifts the roof sheet a little above the walls.
+ */
+function slopedTop(poly: Pt[], bottom: number, h: number[], roofM: THREE.Material, wallM: THREE.Material, sheet = 0.12): [THREE.Mesh, THREE.Mesh] {
+  const tris = ShapeUtils.triangulateShape(poly.map(([x, z]) => new THREE.Vector2(x, z)), []);
+  const pos: number[] = [];
+  tris.forEach(([a, b, c]) => [a, b, c].forEach((k) => pos.push(poly[k][0], h[k] + sheet, poly[k][1])));
+  const walls: number[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const j = (i + 1) % poly.length;
+    const [ax, az] = poly[i], [bx, bz] = poly[j];
+    walls.push(ax, bottom, az, bx, bottom, bz, bx, h[j], bz, ax, bottom, az, bx, h[j], bz, ax, h[i], az);
+  }
+  const mk = (arr: number[], m: THREE.Material) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+    g.computeVertexNormals();
+    const mm = m.clone();
+    mm.side = THREE.DoubleSide;
+    return new THREE.Mesh(g, mm);
+  };
+  return [mk(pos, roofM), mk(walls, wallM)];
 }
 
 /**

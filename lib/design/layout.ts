@@ -241,12 +241,13 @@ export function blockProblems(d: Design, b: Block, metas: Record<string, Templat
   const level = surfaceKey(d, mid);
   // the height of the surface it stands on (a low wall under part of it doesn't count: it runs into that)
   const own = (d.sketch?.solids ?? []).find((s) => s.id === level);
-  const stand = own ? solidBottom(d, own) + own.h : level === "roof" ? roofTopAt(d, mid) : 0;
+  const stand = own ? solidTopAt(d, own, mid) : level === "roof" ? roofTopAt(d, mid) : 0;
+  const ownLevel = own ? solidBottom(d, own) + own.h : stand; // the eave of a shed building
   const hasRoof = d.building.outline.length >= 3;
   const into = (name: string) => `${name} — a structure can't go into it. Go round it, another way.`;
   // walls and blocks drawn in the sketch that stand up through it (not the one it stands on, nor ones below it)
   for (const s of d.sketch?.solids ?? []) {
-    if (s.id === level || s.h <= 0.02 || solidBottom(d, s) + s.h <= stand + 0.01 || !hitsSolid(c, s)) continue;
+    if (s.id === level || s.h <= 0.02 || solidBottom(d, s) + s.h <= ownLevel + 0.01 || !hitsSolid(c, s)) continue;
     const name = s.name && s.name !== "Wall / block" ? s.name : "a wall or block";
     out.push({ text: `Runs into ${name}`, alert: `⛔ Touches ${into(name)}` });
     break;
@@ -281,7 +282,7 @@ export function blockProblems(d: Design, b: Block, metas: Record<string, Templat
     const qc = blockCorners(q, metas);
     if (qc.length < 3) continue;
     const qm: Pt = [qc.reduce((t, p) => t + p[0], 0) / qc.length, qc.reduce((t, p) => t + p[1], 0) / qc.length];
-    if (surfaceKey(d, qm) !== level || !polygonsOverlap(mine, shrink(qc, 0.02))) continue;
+    if (levelKey(d, qm) !== levelKey(d, mid) || !polygonsOverlap(mine, shrink(qc, 0.02))) continue;
     out.push({ text: "Runs into another structure", alert: `⛔ Touches ${into("another structure")}` });
     break;
   }
@@ -301,7 +302,7 @@ function surfaceKey(d: Design, p: Pt): string {
   let best = "", top = -Infinity;
   for (const s of d.sketch?.solids ?? []) {
     if (s.h <= ROOF_BLOCK_H || !inFace(p, s)) continue;
-    const y = solidBottom(d, s) + s.h;
+    const y = solidTopAt(d, s, p);
     if (y > top) { top = y; best = s.id; }
   }
   if (best) return best;
@@ -310,12 +311,63 @@ function surfaceKey(d: Design, p: Pt): string {
 }
 
 /**
+ * The level a point stands on, for "does the structure stand on one surface": blocks whose tops are at the same
+ * height count as one surface, so a building drawn as two blocks side by side (two rooms) carries one structure
+ * across the joint. On a sloped (shed) building the height compared is the eave, the top at the low edge.
+ */
+function levelKey(d: Design, p: Pt): string {
+  const k = surfaceKey(d, p);
+  if (k === "roof" || k === "ground") return k;
+  const s = d.sketch!.solids.find((x) => x.id === k)!;
+  return `top:${Math.round((solidBottom(d, s) + s.h) * 50)}`; // 2 cm
+}
+
+/** Points over a footprint (its corners, edges and inside, about every 25 cm) to check what it stands on. */
+function footprintSamples(c: Pt[]): Pt[] {
+  const out: Pt[] = [...c];
+  for (let i = 0; i < c.length; i++) {
+    const a = c[i], b = c[(i + 1) % c.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25));
+    for (let k = 1; k < n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  const xs = c.map((p) => p[0]), zs = c.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const nx = Math.min(40, Math.max(1, Math.ceil((x1 - x0) / 0.25))), nz = Math.min(40, Math.max(1, Math.ceil((z1 - z0) / 0.25)));
+  for (let i = 1; i < nx; i++) for (let j = 1; j < nz; j++) {
+    const p: Pt = [x0 + ((x1 - x0) * i) / nx, z0 + ((z1 - z0) * j) / nz];
+    if (pointInPolygon(p, c)) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * A single-slope (tin shed) roof with no roof outline drawn: the building is the blocks pulled up from the ground,
+ * so the slope goes on their tops — one slope across all of them, so two rooms side by side make one shed.
+ * Null when the roof is flat, when a roof outline is drawn (the slope goes on that), or when there are no such blocks.
+ */
+export function shedOf(d: Design): { ids: Set<string>; f: Pt; low: number; tan: number } | null {
+  const roof = d.building.roof;
+  if (roof.type !== "mono" || d.building.outline.length >= 3) return null;
+  const solids = (d.sketch?.solids ?? []).filter((s) => !s.onRoof && s.base == null && s.h > ROOF_BLOCK_H && !s.holes.length);
+  if (!solids.length) return null;
+  const { f } = frame(roof.downBearing); // f points down-slope
+  const low = Math.max(...solids.flatMap((s) => s.outline.map((q) => q[0] * f[0] + q[1] * f[1])));
+  return { ids: new Set(solids.map((s) => s.id)), f, low, tan: Math.tan((roof.slopeDeg * Math.PI) / 180) };
+}
+
+/** The top of a drawn block at a point: flat, or sloped when the block is part of a shed building (see shedOf). */
+export function solidTopAt(d: Design, s: Solid, p: Pt, shed = shedOf(d)): number {
+  const top = solidBottom(d, s) + s.h;
+  if (!shed || !shed.ids.has(s.id)) return top;
+  return top + Math.max(0, shed.low - (p[0] * shed.f[0] + p[1] * shed.f[1])) * shed.tan;
+}
+
+/**
  * A structure must stand wholly on one surface: inside one roof (the roof outline or the top of one drawn block),
  * or wholly on the ground. Any part hanging over an edge is refused. Returns the problem, or null when it is fine.
  */
 export function standingIssue(d: Design, corners: Pt[]): string | null {
   if (corners.length < 3) return null;
-  const keys = new Set(corners.map((p) => surfaceKey(d, p)));
+  const keys = new Set(footprintSamples(corners).map((p) => levelKey(d, p)));
   if (keys.size > 1) return keys.has("ground") ? "Hangs over the roof edge" : "Hangs over the edge of a roof or block";
   const k = [...keys][0];
   const strictlyIn = (v: Pt) => pointInPolygon(v, corners);
@@ -328,8 +380,8 @@ export function standingIssue(d: Design, corners: Pt[]): string | null {
     return null;
   }
   // corners all on one roof, but a notch of an L-shaped roof (or a hole) could still cut through it
-  const own = k === "roof" ? [ol] : (() => { const s = d.sketch!.solids.find((x) => x.id === k)!; return [s.outline, ...s.holes]; })();
-  if (own.some((r) => r.some(strictlyIn))) return "Hangs over the roof edge";
+  // (on blocks the points sampled all over the footprint already found any notch or gap)
+  if (k === "roof" && [ol].some((r) => r.some(strictlyIn))) return "Hangs over the roof edge";
   return null;
 }
 
@@ -359,7 +411,8 @@ export function faceStand(d: Design, f: { outline: Pt[]; holes: Pt[][] }): { onR
 /** The top of the highest drawn block over this point (−∞ when none). */
 export function blockTopAt(d: Design, p: Pt): number {
   let top = -Infinity;
-  for (const s of d.sketch?.solids ?? []) if (s.h > 0.005 && inFace(p, s)) top = Math.max(top, solidBottom(d, s) + s.h);
+  const shed = shedOf(d);
+  for (const s of d.sketch?.solids ?? []) if (s.h > 0.005 && inFace(p, s)) top = Math.max(top, solidTopAt(d, s, p, shed));
   return top;
 }
 
@@ -377,8 +430,10 @@ export function standAt(d: Design, p: Pt): number {
   const roof = roofTopAt(d, p);
   if (ol.length >= 3 && pointInPolygon(p, ol)) return Math.max(block, roof);
   if (Number.isFinite(block)) return block;
-  // outside a drawn roof outline, with no block under it: on the ground (the uploaded-model "ghost" outline excepted)
-  return ol.length >= 3 && !d.building.ghost ? 0 : roof;
+  // outside a drawn roof outline, with no block under it: on the ground (the uploaded-model "ghost" outline excepted).
+  // With no roof outline at all there is no roof to stand on — unless the building is an uploaded model.
+  if (ol.length >= 3) return d.building.ghost ? roof : 0;
+  return d.base ? roof : 0;
 }
 
 export function roofTopAt(d: Design, p: Pt): number {
