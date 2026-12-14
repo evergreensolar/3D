@@ -41,6 +41,8 @@ model User {
   erpSyncedAt  DateTime?
   inRotation   Boolean  @default(true)
   // Password sign-in (not PVERP SSO): changed every 7 days, unusable after 10 (then "Forgot password").
+  // A salesperson's own customer link (/quote/<salesRef>): enquiries from it go straight to them, not round robin
+  salesRef     String?  @unique @db.VarChar(24)
   passwordChangedAt  DateTime?
   // Set when an admin made or reset the password (an auto-generated one): change it at the next sign-in.
   mustChangePassword Boolean @default(false)
@@ -888,6 +890,9 @@ model Quote3D {
   erpStatus     String?
   // When the current owner (createdBy) was given this lead (round robin / reassignment)
   assignedAt    DateTime?
+  // How the lead reached its first owner: LINK (the salesperson's own customer link), ROUND_ROBIN (the website),
+  // ERP (PVERP), STAFF (made by a salesperson). Null for older quotes.
+  leadSource    String?   @db.VarChar(16)
   // Channel partner's top-up (₹): folded into the package price the customer sees; all of it is the CP's. Only on a CP's quote.
   cpTopUp       Int       @default(0)
 

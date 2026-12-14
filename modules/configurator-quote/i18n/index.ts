@@ -259,6 +259,7 @@ const S = {
   // review / finalize
   "self.title": { en: "Make your own solar quotation", bn: "নিজের সোলার কোটেশন নিজেই বানান" },
   "self.sub": { en: "See your rooftop plant in 3D, choose what you want and get the price at once.", bn: "আপনার ছাদের সোলার প্ল্যান্ট থ্রিডিতে দেখুন, যা চান বেছে নিন, সঙ্গে সঙ্গে দাম জানুন।" },
+  "self.contact": { en: "Your Evergreen Solar contact: {name}. Your quotation goes straight to them.", bn: "আপনার এভারগ্রিন সোলার যোগাযোগ: {name}। আপনার কোটেশন সরাসরি ওনার কাছে যাবে।" },
   "self.name": { en: "Your name", bn: "আপনার নাম" },
   "self.mobile": { en: "Your mobile number", bn: "আপনার মোবাইল নম্বর" },
   "self.kw": { en: "About how many kW? (you can change it later)", bn: "মোটামুটি কত কিলোওয়াট? (পরে বদলানো যাবে)" },

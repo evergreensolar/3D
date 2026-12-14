@@ -301,7 +301,9 @@ POST /api/erp/v1/sso          (signed like every call)
    - `target` (optional, one of): `quoteId` (the portal's quote id), `erpInquiryId` (opens that inquiry's newest quotation,
      or the "new quotation" form for it), `erpSurveyId` (design team: opens that survey), or `path` (a portal page under
      `/team`). Default: salespeople → their quotations, design team → their dashboard.
-   - Salespeople see only their own leads and quotations; their dashboard shows "My leads" (newest first).
+   - Salespeople see only their own leads and quotations. Their portal is kept simple: **My leads** (their own customer
+     link, what is waiting for them, every lead with where it came from) and **Quotes** — no design pages in the menu.
+     Default landing: My leads (channel partners: their quotations).
    - Answer `201`: `{ "url": "https://<portal>/sso/Xk3…", "expiresInSec": 60 }`.
    - `403` the user is inactive on the portal (or is a site engineer); `404` unknown user without name/email; `409` the email is linked to another ERP user.
 
@@ -334,6 +336,24 @@ PVERP is the master of who is an active salesperson. Two ways — use either or 
 - Portal admins and site engineers are never changed by this list.
 - Answer: `{ "created": 1, "updated": 7, "deactivated": 1, "reassigned": 4, "skipped": [] }`.
 
+**Read the team back:** `GET /api/erp/v1/users` (signed like every call, empty body) — the sales team as the portal
+sees it, so you can check who is active without keeping a second list:
+
+```
+{ "summary": { "ids": 12, "active": 10, "inactive": 2, "inRotation": 9, "channelPartners": 1, "signedInLast7Days": 7, "fromPverp": 12 },
+  "users": [ { "erpUserId": "U-102", "name": "Rahul Das", "email": "rahul@evergreen.in", "phone": "+919830012345", "role": "SALES",
+               "active": true, "inRotation": true, "fromPverp": true, "firstSeenAt": "…", "lastSignInAt": "…", "lastInPverpListAt": "…",
+               "openLeads": 4, "leadsThisMonth": 6, "fromOwnLinkThisMonth": 2, "approvedThisMonth": 1 }, … ] }
+```
+
+Nobody creates salesperson IDs by hand: the first **Connect** click (section 8) makes the account.
+
+**Each salesperson's own customer link.** Every salesperson has a personal quotation link (`https://<portal>/quote/<code>`,
+shown on their home page with Copy / WhatsApp / QR). A customer who starts a quotation from it becomes **that
+salesperson's lead** — no round robin — and `inquiry.created` carries `"leadSource": "LINK"` with that salesperson. An unknown,
+renewed or switched-off link still works for the customer but the lead goes round robin. A customer who already has an
+open quotation keeps it (and its salesperson).
+
 **Round robin.** Every enquiry made on the website (and every quotation the ERP creates without a salesperson) goes to
 the next active salesperson in turn. When a salesperson is switched off, their open leads go round robin to the others
 (each one is sent to you as `inquiry.reassigned`) — except leads your CRM has marked `LOST`, `WON`, `CLOSED`, `DEAD`,
@@ -353,7 +373,8 @@ Sent to the same webhook URL, signed the same way, retried like API 3.
 
 - **`inquiry.created`** — a customer started a quotation on the website. Body:
   `{ event, eventId, sentAt, source: "WEBSITE", portalQuoteId, quoteCode, customer: { name, salutation, mobile, email, address, language },
-  requestedKw, totalInclGst, salesperson: { name, email, phone, erpUserId }, assignedAt, createdAt, staffUrl }`.
+  requestedKw, totalInclGst, salesperson: { name, email, phone, erpUserId }, leadSource, assignedAt, createdAt, staffUrl }`.
+  `leadSource`: `LINK` (the salesperson's own link), `ROUND_ROBIN`, `WEBSITE` (nobody in the rotation), `ERP` or `STAFF`.
   **Answer `2xx` with `{ "erpInquiryId": "<your id>" }`** — the portal stores it, and every later event (and your section 10 calls)
   use it.
 - **`inquiry.reassigned`** — the same body with the new `salesperson`, `previousSalesperson` and your `erpInquiryId`.

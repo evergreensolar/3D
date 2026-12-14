@@ -313,6 +313,10 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
   download) and one-tap kW sizes taken from the configurable packages.
 - Gifts with a picture (`image` on an offer, a transparent PNG under `public/cq-gifts/`) show it turning round in 3D
   in the price bar and the gift pop-up instead of the emoji; the cleaning brush uses `cq-gifts/brush.png` by default.
+- Each salesperson has an own start link, `/quote/<code>` (`User.salesRef`, 10 random easy characters, made on the
+  first PVERP Connect or page visit, renewable). A quotation started from it goes to that salesperson (`leadSource`
+  `LINK`, event `ASSIGNED` with `why: "LINK"`), not round robin; the page names them to the customer. Unknown, renewed
+  or switched-off codes fall back to the round robin.
 - The size is asked once: the self-start page (`/quote`) asks only name and mobile; the kW (with the "₹1,000 bill ≈
   1 kW" hint, sizes and the guided questions) is asked on the quote after the OTP.
 - The 3D scene draws its own sky, clouds, lawn, road, trees, windows, door and roof textures in code

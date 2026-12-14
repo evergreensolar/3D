@@ -4,6 +4,7 @@ import { authenticateErp, erpError, rawBody } from "@/lib/erp/service";
 import { applyErpUsers, usersPush } from "@/lib/erp/sales";
 import { db } from "@/lib/db";
 import { withApiLog } from "@/lib/erp/apilog";
+import { salesTeamReport } from "@/lib/erp/sales-team";
 
 export const runtime = "nodejs";
 
@@ -23,3 +24,21 @@ async function handlePOST(req: Request) {
 }
 
 export const POST = withApiLog(handlePOST);
+
+/** ERP ← portal: the sales team as the portal sees it (who is active, in the round robin, last sign-in, leads). */
+async function handleGET(req: Request) {
+  const auth = await authenticateErp(req, Buffer.alloc(0));
+  if ("res" in auth) return auth.res;
+  const { rows, summary } = await salesTeamReport();
+  const iso = (d: Date | null) => (d ? d.toISOString() : null);
+  return Response.json({
+    summary,
+    users: rows.map((r) => ({
+      erpUserId: r.erpUserId, name: r.name, email: r.email, phone: r.phone, role: r.kind, active: r.active, inRotation: r.inRotation,
+      fromPverp: r.fromPverp, firstSeenAt: iso(r.firstSeenAt), lastSignInAt: iso(r.lastSignInAt), lastInPverpListAt: iso(r.lastInPverpListAt),
+      openLeads: r.openLeads, leadsThisMonth: r.leadsThisMonth, fromOwnLinkThisMonth: r.fromOwnLinkThisMonth, approvedThisMonth: r.approvedThisMonth,
+    })),
+  }, { headers: { "cache-control": "no-store" } });
+}
+
+export const GET = withApiLog(handleGET);

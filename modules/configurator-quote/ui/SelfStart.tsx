@@ -6,7 +6,8 @@ import { Brand, HeroCard } from "./HeroArt";
 
 export const SELF_MOBILE_KEY = "evg_self_mobile";
 
-export function SelfStart({ lang: initial }: { lang: Lang }) {
+/** salesRef: the salesperson's own link code — the enquiry goes to them. salesName: their first name, shown to the customer. */
+export function SelfStart({ lang: initial, salesRef, salesName }: { lang: Lang; salesRef?: string; salesName?: string }) {
   const [lang, setLang] = useState<Lang>(initial);
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
@@ -18,7 +19,7 @@ export function SelfStart({ lang: initial }: { lang: Lang }) {
     try {
       const res = await fetch("/api/cq/self-quote", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ customerName: name, customerMobile: mobile, language: lang, website: hp || undefined }),
+        body: JSON.stringify({ customerName: name, customerMobile: mobile, language: lang, ref: salesRef, website: hp || undefined }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j.ok || typeof j.path !== "string" || !j.path.startsWith("/q/")) { setErr(j.error ?? t(lang, "err.generic")); return; }
@@ -37,6 +38,7 @@ export function SelfStart({ lang: initial }: { lang: Lang }) {
         <HeroCard title={t(lang, "hero.title")} />
         <h1 className="mt-6 text-2xl font-bold text-ink">{t(lang, "self.title")}</h1>
         <p className="mt-1 text-sm text-muted">{t(lang, "self.sub")}</p>
+        {salesName && <p className="mt-3 rounded-2xl bg-energy-50 px-4 py-2 text-sm text-ink">{t(lang, "self.contact", { name: salesName })}</p>}
         <label className="mt-6 block text-sm font-semibold text-ink" htmlFor="sn">{t(lang, "self.name")}</label>
         <input id="sn" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} className="mt-1 h-12 w-full rounded-2xl bg-white px-4 text-lg ring-1 ring-slate-200 focus:ring-2 focus:ring-energy-500" />
         <label className="mt-4 block text-sm font-semibold text-ink" htmlFor="sm">{t(lang, "self.mobile")}</label>

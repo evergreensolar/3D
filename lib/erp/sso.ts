@@ -83,8 +83,9 @@ async function landing(client: ErpClient, user: User, t: z.infer<typeof ssoReque
     if (!sv) throw new SsoError(404, "Survey not found");
     return `/team/surveys/${sv.id}`;
   }
-  // Default landing by role: sales → quotations, design team → the dashboard (survey queue, projects).
-  return t.path ? safeNext(t.path) : user.role === "SALES" ? "/team/quotes" : "/team";
+  // Default landing by role: sales → "My leads" (their own link and leads; channel partners → quotations),
+  // design team → the dashboard (survey queue, projects).
+  return t.path ? safeNext(t.path) : user.role === "SALES" && user.channelPartner ? "/team/quotes" : "/team";
 }
 
 export async function issueTicket(client: ErpClient, body: z.infer<typeof ssoRequest>) {

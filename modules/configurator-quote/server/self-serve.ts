@@ -1,4 +1,5 @@
-// A customer starts a quotation themselves (no salesperson yet): name + mobile → a quote owned by the default
+// A customer starts a quotation themselves: name + mobile → a quote owned by the salesperson whose link they used
+// (/quote/<code>), else the next one in the round robin, else the default
 // portal user, and the customer's link. The link opens behind the usual gate (OTP, or the mobile number while no WhatsApp
 // provider is connected), so nothing is shown until the mobile number is checked. Limited per IP and per mobile; an open quotation for the same mobile is reused
 // (the enquiry and the customer's own quote stay one quotation that staff and customer both work on).
@@ -8,13 +9,15 @@ import { normaliseMobile } from "@/lib/validation";
 import { loadCatalog } from "./catalog";
 import { LOCKED, QuoteError, createQuote, logQuoteEvent, shareQuote } from "./quotes";
 import { queueQuoteWebhook } from "./erp";
-import { assignQuote, takeTurn } from "@/lib/erp/sales";
+import { SALES_REF_RE, assignQuote, salesUserByRef, takeTurn } from "@/lib/erp/sales";
 
 export const selfQuoteSchema = z.object({
   customerName: z.string().trim().min(2, "Please enter your name").max(120),
   customerMobile: z.string().trim().min(10).max(20),
   requestedKw: z.coerce.number().min(1).max(100).optional(),
   language: z.enum(["bn", "en"]).optional(),
+  /** The salesperson's own link code (/quote/<ref>): the enquiry goes straight to them. */
+  ref: z.string().trim().regex(SALES_REF_RE).optional().or(z.literal("").transform(() => undefined)),
   /** Honeypot: people never fill it in. */
   website: z.string().max(200).optional(),
 });
@@ -56,14 +59,20 @@ export async function startSelfQuote(input: z.infer<typeof selfQuoteSchema>, met
   // the newest open one; without OTP, the newest one this browser has already opened
   let open: (typeof candidates)[number] | null = null;
   for (const c of candidates) if (!opts.mayReuse || await opts.mayReuse(c)) { open = c; break; }
-  // A new enquiry goes to the next active salesperson in turn (round robin); nobody in the rotation → the admin.
-  const turn = open ? null : await takeTurn();
-  const owner = open ? await db.user.findUnique({ where: { id: open.createdById } }) : turn ? await db.user.findUnique({ where: { id: turn.id } }) : null;
+  // A new enquiry from a salesperson's own link goes to that salesperson. Otherwise to the next active salesperson in
+  // turn (round robin); nobody in the rotation → the admin. A customer who already has an open quotation keeps it
+  // (and its salesperson), whichever link they came back through.
+  const viaLink = open ? null : await salesUserByRef(input.ref);
+  const turn = open || viaLink ? null : await takeTurn();
+  const ownerId = open ? open.createdById : viaLink?.id ?? turn?.id ?? null;
+  const owner = ownerId ? await db.user.findUnique({ where: { id: ownerId } }) : null;
   const actor = { type: "SALES" as const, user: owner?.active ? owner : admin };
-  const quote = open ?? await createQuote({ customerName: input.customerName, customerMobile: mobile, requestedKw: input.requestedKw, language: input.language }, actor);
-  await logQuoteEvent(quote.id, open ? "SELF_REOPENED" : "SELF_CREATED", "customer", { kw: input.requestedKw ?? null }, meta);
+  const leadSource = viaLink ? "LINK" as const : turn ? "ROUND_ROBIN" as const : "WEBSITE" as const;
+  const quote = open ?? await createQuote({ customerName: input.customerName, customerMobile: mobile, requestedKw: input.requestedKw, language: input.language, leadSource }, actor);
+  await logQuoteEvent(quote.id, open ? "SELF_REOPENED" : "SELF_CREATED", "customer", { kw: input.requestedKw ?? null, ...(input.ref ? { via: viaLink ? "salesperson link" : "unknown or inactive link" } : {}) }, meta);
   if (!open) {
-    if (turn) await assignQuote(quote.id, actor.user.id, "ROUND_ROBIN");
+    if (viaLink) await assignQuote(quote.id, actor.user.id, "LINK");
+    else if (turn) await assignQuote(quote.id, actor.user.id, "ROUND_ROBIN");
     // Into PVERP's inquiry dashboard (CRM), with the salesperson it went to.
     await queueQuoteWebhook(quote.id, "inquiry.created");
   }

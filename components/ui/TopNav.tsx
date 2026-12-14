@@ -84,7 +84,7 @@ function Menu({ button, children, label }: { button: React.ReactNode; children: 
 }
 
 export function TopNav({ items, review, bell, user, logout, canCreate }: {
-  items: NavItem[]; review: { inReview: number; approved: number }; bell: BellItem[]; canCreate?: boolean;
+  items: NavItem[]; review?: { inReview: number; approved: number } | null; bell: BellItem[]; canCreate?: boolean;
   user: { name: string; role: string }; logout: () => Promise<void>;
 }) {
   const initials = user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -103,7 +103,7 @@ export function TopNav({ items, review, bell, user, logout, canCreate }: {
               <span className="text-base leading-none">+</span><span className="hidden sm:inline">New project</span>
             </Link>
           )}
-          <ReviewPill {...review} />
+          {review && <ReviewPill {...review} />}
           <div onClick={markSeen}>
             <Menu label="Notifications" button={<span className="relative"><Icon name="bell" className="h-[18px] w-[18px] text-ink" />{unread > 0 && <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-sun-500 px-1 text-[10px] font-bold text-white">{unread}</span>}</span>}>
               <p className="eyebrow px-3 pt-2 pb-1">Recent activity</p>

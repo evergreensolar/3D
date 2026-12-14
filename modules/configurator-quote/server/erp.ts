@@ -42,6 +42,8 @@ export async function inquiryPayload(quoteId: string, event: string, eventId: st
   return {
     event, eventId, sentAt: iso(new Date()),
     source: q.erpClientId && q.erpInquiryId ? "ERP" : "WEBSITE",
+    // how the lead reached its salesperson: LINK (their own customer link), ROUND_ROBIN, WEBSITE, ERP or STAFF
+    leadSource: q.leadSource ?? null,
     erpInquiryId: q.erpInquiryId, erpCustomerId: q.erpCustomerId, portalQuoteId: q.id, quoteCode: q.code, status: q.status, erpStatus: q.erpStatus,
     customer: { name: q.customerName, salutation: q.customerSalutation, mobile: q.customerMobile, email: q.customerEmail, address: q.address, language: q.language },
     requestedKw: q.currentVersion?.kw ?? null, totalInclGst: q.currentVersion?.totalPrice ?? null,
@@ -176,7 +178,7 @@ export async function createFromErp(client: ErpClient, body: z.infer<typeof erpQ
     customerSalutation: body.customer.salutation, customerName: body.customer.name, customerMobile: body.customer.mobile,
     customerEmail: body.customer.email ?? undefined, address: body.customer.address ?? undefined, erpInquiryId: body.erpInquiryId,
     erpCustomerId: body.erpCustomerId, erpClientId: client.id, language: body.language, requestedKw: body.requestedKw, packageKey: body.packageKey,
-    subsidyScheme: body.subsidyScheme,
+    subsidyScheme: body.subsidyScheme, leadSource: turn ? "ROUND_ROBIN" : "ERP",
   }, actor);
   await logQuoteEvent(quote.id, "ERP_CREATED", "erp", { client: client.name });
   if (turn) await assignQuote(quote.id, owner.id, "ROUND_ROBIN");

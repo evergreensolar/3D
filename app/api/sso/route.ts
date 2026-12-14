@@ -1,6 +1,7 @@
 // The browser posts the one-time ticket from /sso/<ticket>: used once, then the team session starts.
 import { NextResponse } from "next/server";
 import { startTeamSession } from "@/lib/auth/session";
+import { salesRefFor } from "@/lib/erp/sales";
 import { consumeTicket } from "@/lib/erp/sso";
 import { clientMeta } from "@/lib/request";
 import { sameOrigin } from "@/modules/configurator-quote/server/http";
@@ -21,6 +22,8 @@ export async function POST(req: Request) {
   const go = (path: string) => new NextResponse(null, { status: 303, headers: { location: path, "cache-control": "no-store" } });
   if (!got) { await logLogin({ kind: "PVERP_SSO", ok: false, detail: "Link expired, already used or not valid", req }); return go("/sso/expired"); }
   await startTeamSession(got.user, "sso"); // from PVERP: no password, so the 7-day password rule does not apply
+  // A salesperson's own customer link is made on their first Connect, so it is ready on their page.
+  if (got.user.role === "SALES") await salesRefFor(got.user.id).catch(() => null);
   await logLogin({ kind: "PVERP_SSO", ok: true, userId: got.user.id, who: `${got.user.name} <${got.user.email}>`, detail: got.user.role, req });
   return go(got.next);
 }

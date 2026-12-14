@@ -288,6 +288,13 @@ address — never by SMS (`lib/notify/otp.ts`). Ordinary messages that used to i
 (`SMS_ENABLED=1` brings SMS back for messages only). While WhatsApp and email are both on `console`, customer codes
 are fixed at `000000` (`OTP_FIXED_CODE=off` disables that); a password-reset code is never fixed.
 
+**Sales team.** Salespeople open the portal from PVERP (**Connect**); their ID is made on the first click, nobody adds
+it by hand. Their menu has only **My leads** and **Quotes**: their own customer link (`/quote/<code>`, Copy / WhatsApp /
+QR / make a new one), what is waiting for them, and every lead with where it came from (*Your link*, *Website · round
+robin*, *PVERP*). A customer who starts from a salesperson's link becomes that salesperson's lead — not round robin.
+Admins see every sales ID under **Sales team** (active / inactive, round robin, last sign-in, leads; CSV download), and
+PVERP can read the same list with `GET /api/erp/v1/users` (docs/erp-api.md §9).
+
 **Team passwords** (people who use the sign-in form; opening the portal from PVERP needs no password and is exempt):
 a password must be changed every **7 days** (the portal sends them to *Change password*); after **10 days** it no
 longer signs in and *Forgot password?* sends a 6-digit code by WhatsApp (the phone on the account) and email

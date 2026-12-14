@@ -76,12 +76,50 @@ export async function takeTurn(except?: string | null) {
   return pick;
 }
 
+// ------------------------------------------------------------------ a salesperson's own customer link
+
+/** Letters and digits that can't be confused when read aloud or typed (no 0/o, 1/l/i). */
+const REF_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+export const SALES_REF_RE = /^[a-z2-9]{8,24}$/;
+
+/** A fresh random link code (10 characters ≈ 49 bits: can't be guessed or counted through). */
+export function newSalesRef(randomIndex: (n: number) => number) {
+  let s = "";
+  for (let i = 0; i < 10; i++) s += REF_ALPHABET[randomIndex(REF_ALPHABET.length)];
+  return s;
+}
+
+/** Who may own a customer link: active salespeople (channel partners too — the lead is then theirs). */
+const linkOwner = { role: "SALES" as Role, active: true };
+
+/** The salesperson's link code, made the first time it is asked for. `renew` makes a new one (the old link stops). */
+export async function salesRefFor(userId: string, renew = false): Promise<string | null> {
+  const { randomInt } = await import("node:crypto");
+  const u = await db.user.findFirst({ where: { id: userId, ...linkOwner }, select: { salesRef: true } });
+  if (!u) return null;
+  if (u.salesRef && !renew) return u.salesRef;
+  for (let i = 0; i < 5; i++) {
+    const ref = newSalesRef(randomInt);
+    try {
+      await db.user.update({ where: { id: userId }, data: { salesRef: ref } });
+      return ref;
+    } catch { /* taken: try another */ }
+  }
+  throw new Error("Could not make a link code");
+}
+
+/** The active salesperson a link code belongs to (null when unknown, switched off or no longer sales). */
+export async function salesUserByRef(ref: string | null | undefined) {
+  if (!ref || !SALES_REF_RE.test(ref)) return null;
+  return db.user.findFirst({ where: { salesRef: ref, ...linkOwner }, select: { id: true, name: true, channelPartner: true } });
+}
+
 /** Gives a quote (lead) to `userId`, logs it and tells the ERP. */
-export async function assignQuote(quoteId: string, userId: string, why: "ROUND_ROBIN" | "REASSIGNED" | "ERP", meta: Record<string, unknown> = {}) {
+export async function assignQuote(quoteId: string, userId: string, why: "ROUND_ROBIN" | "REASSIGNED" | "ERP" | "LINK", meta: Record<string, unknown> = {}) {
   const before = await db.quote3D.findUnique({ where: { id: quoteId }, select: { createdById: true } });
   if (!before) return;
   await db.quote3D.update({ where: { id: quoteId }, data: { createdById: userId, assignedAt: new Date() } });
-  await db.quote3DEvent.create({ data: { quoteId, type: why === "ROUND_ROBIN" ? "ASSIGNED" : "REASSIGNED", actor: why === "ERP" ? "erp" : "system", meta: { to: userId, from: before.createdById, why, ...meta } as Prisma.InputJsonValue } });
+  await db.quote3DEvent.create({ data: { quoteId, type: why === "ROUND_ROBIN" || why === "LINK" ? "ASSIGNED" : "REASSIGNED", actor: why === "ERP" ? "erp" : "system", meta: { to: userId, from: before.createdById, why, ...meta } as Prisma.InputJsonValue } });
   if (why === "REASSIGNED") {
     const { queueQuoteWebhook } = await import("@/modules/configurator-quote/server/erp");
     await queueQuoteWebhook(quoteId, "inquiry.reassigned");

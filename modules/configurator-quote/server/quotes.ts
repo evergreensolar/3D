@@ -109,6 +109,8 @@ export interface CreateInput {
   packageKey?: string;
   answers?: Record<string, string | number | boolean | null>;
   subsidyScheme?: "PM_SURYA_GHAR" | "NONE";
+  /** How the lead came: LINK (salesperson's own link), ROUND_ROBIN / WEBSITE (website), ERP, STAFF. */
+  leadSource?: "LINK" | "ROUND_ROBIN" | "WEBSITE" | "ERP" | "STAFF";
 }
 
 export async function createQuote(input: CreateInput, actor: Actor & { type: "SALES" }) {
@@ -128,6 +130,7 @@ export async function createQuote(input: CreateInput, actor: Actor & { type: "SA
         customerEmail: input.customerEmail || null, address: input.address || null, erpInquiryId: input.erpInquiryId || null,
         erpCustomerId: input.erpCustomerId || null, erpClientId: input.erpClientId || null, language: input.language ?? full.settings.defaultLanguage,
         answers: (input.answers ?? undefined) as Prisma.InputJsonValue | undefined, validUntil: validUntilFrom(full.settings), createdById: actor.user.id,
+        leadSource: input.leadSource ?? (input.erpClientId ? "ERP" : "STAFF"),
       },
     });
     const v = await tx.quote3DVersion.create({ data: versionData(q.id, 1, priced, full.catalog, actor, "Created") });

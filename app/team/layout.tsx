@@ -21,7 +21,13 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
     getQuoteSettings().catch(() => null),
   ]);
-  const items: NavItem[] = user.channelPartner ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : [
+  // Salespeople see only what they need: their leads (home) and their quotations. Other pages stay reachable by link
+  // (e.g. a converted quotation's design project), just not in the menu.
+  const sales = user.role === "SALES" && !user.channelPartner;
+  const items: NavItem[] = user.channelPartner ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : sales ? [
+    { href: "/team", label: "My leads", icon: "home" },
+    { href: "/team/quotes", label: "Quotes", icon: "rupee" },
+  ] : [
     { href: "/team", label: "Home", icon: "home" },
     { href: "/team/projects", label: "Projects", icon: "folder" },
     { href: "/team/surveys", label: "Design requests", icon: "clipboard" },
@@ -31,8 +37,15 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/ai", label: "AI", icon: "spark" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
+    ...(user.role === "ADMIN" ? [{ href: "/team/sales-team", label: "Sales team", icon: "users" }] : []),
     ...(user.role === "ADMIN" ? [{ href: "/team/logs", label: "Logs", icon: "shield" }] : []),
   ];
+  // A salesperson's bell: what happened on their own quotations (new lead, customer opened / changed / sent it).
+  const SALES_EVENT: Record<string, string> = { ASSIGNED: "New lead for you", SELF_CREATED: "Customer started a quotation", OPENED: "Customer opened the quotation", SAVED: "Customer changed the quotation", SUBMITTED: "Customer sent it to you", FINALIZED: "Quotation approved", REASSIGNED: "Lead moved" };
+  const salesBell = sales ? await db.quote3DEvent.findMany({
+    where: { type: { in: Object.keys(SALES_EVENT) }, quote: { createdById: user.id } }, orderBy: { createdAt: "desc" }, take: 8,
+    include: { quote: { select: { id: true, customerName: true } } },
+  }) : [];
   return (
     <div className="min-h-full">
       <TopNav
@@ -40,11 +53,14 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
         user={{ name: user.name, role: user.role }}
         logout={logout}
         canCreate={user.role !== "SALES"}
-        review={{
+        review={sales ? null : {
           inReview: byStatus.filter((b) => ["SENT_TO_CUSTOMER", "COMMENTS_PENDING", "MEETING_BOOKED"].includes(b.status)).reduce((n, b) => n + b._count._all, 0),
           approved: byStatus.find((b) => b.status === "APPROVED")?._count._all ?? 0,
         }}
-        bell={events.map((e) => ({
+        bell={sales ? salesBell.map((e) => ({
+          id: e.id, at: e.createdAt.toISOString(), href: `/team/quotes/${e.quote.id}`,
+          text: SALES_EVENT[e.type] ?? e.type, sub: `${e.quote.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
+        })) : events.map((e) => ({
           id: e.id, at: e.createdAt.toISOString(), href: `/team/projects/${e.project.id}`,
           text: eventText(e.type).text, sub: `${e.project.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
         }))}
