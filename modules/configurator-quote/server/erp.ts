@@ -150,6 +150,8 @@ export const erpQuoteSchema = z.object({
   requestedKw: z.coerce.number().min(0.5).max(1000).optional(),
   packageKey: z.string().max(64).optional(),
   language: z.enum(["bn", "en"]).optional(),
+  /** PM Surya Ghar subsidy quote or not (default: the scheme, when subsidy is on in Settings). */
+  subsidyScheme: z.enum(["PM_SURYA_GHAR", "NONE"]).optional(),
   /** Create the customer link and send it (WhatsApp/SMS) right away. */
   share: z.object({ send: z.array(z.enum(["WHATSAPP", "SMS", "EMAIL"])).default([]) }).optional(),
   /** Always create a new quote even if one is open for this inquiry. */
@@ -174,6 +176,7 @@ export async function createFromErp(client: ErpClient, body: z.infer<typeof erpQ
     customerSalutation: body.customer.salutation, customerName: body.customer.name, customerMobile: body.customer.mobile,
     customerEmail: body.customer.email ?? undefined, address: body.customer.address ?? undefined, erpInquiryId: body.erpInquiryId,
     erpCustomerId: body.erpCustomerId, erpClientId: client.id, language: body.language, requestedKw: body.requestedKw, packageKey: body.packageKey,
+    subsidyScheme: body.subsidyScheme,
   }, actor);
   await logQuoteEvent(quote.id, "ERP_CREATED", "erp", { client: client.name });
   if (turn) await assignQuote(quote.id, owner.id, "ROUND_ROBIN");

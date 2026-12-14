@@ -30,7 +30,7 @@ export function priceOnServer(full: Pick<FullCatalog, "catalog">, raw: unknown, 
   const result = price(full.catalog, selection, { discount });
   const panel = findOption(full.catalog, "panels", result.panelOptionKey) ?? full.catalog.options.find((o) => o.key === result.panelOptionKey);
   const tariff = typeof selection.answers?.tariff === "number" ? selection.answers.tariff : null;
-  const finance = financeFor(result, full.catalog.settings, { panelIsDcr: !!panel?.spec?.dcr, tariff });
+  const finance = financeFor(result, full.catalog.settings, { panelIsDcr: !!panel?.spec?.dcr, tariff, scheme: selection.subsidyScheme });
   return { result, finance, selection };
 }
 
@@ -39,10 +39,11 @@ export function forQuote(full: FullCatalog, q: { cpTopUp?: number | null }): Ful
   return q.cpTopUp ? { ...full, catalog: withTopUp(full.catalog, q.cpTopUp) } : full;
 }
 
-/** Fields only staff may set (LA extension). A customer's selection keeps the values from the last saved version. */
+/** Fields only staff may set (LA extension, PM Surya Ghar or not). A customer's selection keeps the values from the
+ *  last saved version. */
 export function keepStaffFields(raw: unknown, prev: unknown): unknown {
-  const p = (prev ?? {}) as { laExtensionM?: number | null; laNote?: string | null };
-  return { ...(raw && typeof raw === "object" ? raw : {}), laExtensionM: p.laExtensionM ?? null, laNote: p.laNote ?? null };
+  const p = (prev ?? {}) as { laExtensionM?: number | null; laNote?: string | null; subsidyScheme?: "PM_SURYA_GHAR" | "NONE" | null };
+  return { ...(raw && typeof raw === "object" ? raw : {}), laExtensionM: p.laExtensionM ?? null, laNote: p.laNote ?? null, subsidyScheme: p.subsidyScheme ?? null };
 }
 
 /** Names, terms and texts of everything a version used, so later catalogue edits never change it. */
@@ -107,6 +108,7 @@ export interface CreateInput {
   requestedKw?: number;
   packageKey?: string;
   answers?: Record<string, string | number | boolean | null>;
+  subsidyScheme?: "PM_SURYA_GHAR" | "NONE";
 }
 
 export async function createQuote(input: CreateInput, actor: Actor & { type: "SALES" }) {
@@ -116,6 +118,7 @@ export async function createQuote(input: CreateInput, actor: Actor & { type: "SA
   let selection: Selection = { requestedKw: input.requestedKw && input.requestedKw > 0 ? input.requestedKw : 3, choices: {}, inverterMode: "AUTO" };
   if (input.answers && Object.keys(input.answers).length) selection = recommend(full.catalog, input.answers, full.recommendRules).selection;
   if (input.packageKey) selection.packageKey = input.packageKey;
+  if (input.subsidyScheme) selection.subsidyScheme = input.subsidyScheme;
   const priced = priceOnServer(full, selection);
   const code = await nextQuoteCode();
   const quote = await db.$transaction(async (tx) => {
@@ -130,7 +133,7 @@ export async function createQuote(input: CreateInput, actor: Actor & { type: "SA
     const v = await tx.quote3DVersion.create({ data: versionData(q.id, 1, priced, full.catalog, actor, "Created") });
     return tx.quote3D.update({ where: { id: q.id }, data: { currentVersionId: v.id } });
   });
-  await logQuoteEvent(quote.id, "CREATED", actor, { erpInquiryId: input.erpInquiryId ?? null, total: priced.result.tax.inclusive });
+  await logQuoteEvent(quote.id, "CREATED", actor, { erpInquiryId: input.erpInquiryId ?? null, total: priced.result.tax.inclusive, subsidyScheme: priced.finance.scheme });
   return quote;
 }
 

@@ -71,7 +71,11 @@ export const engineSettingsSchema = z.object({
     enabled: z.boolean(), maxAmount: pos, requiresDcr: z.boolean(), note: text2,
     slabs: z.array(z.object({ fromKw: pos, toKw: pos, perKw: pos })).max(20),
   }),
-  savings: z.object({ enabled: z.boolean(), unitsPerKwpPerDay: z.coerce.number().min(0).max(10), tariff: pos }),
+  savings: z.object({
+    enabled: z.boolean(), unitsPerKwpPerDay: z.coerce.number().min(0).max(10), tariff: pos,
+    years: z.coerce.number().int().min(1).max(40).optional(), degradationPct: z.coerce.number().min(0).max(5).optional(),
+    tariffRisePct: z.coerce.number().min(0).max(20).optional(), co2KgPerUnit: z.coerce.number().min(0).max(2).optional(),
+  }),
   emi: z.object({ enabled: z.boolean(), ratePct: z.coerce.number().min(0).max(40), months: z.coerce.number().int().min(1).max(360), downPaymentPct: z.coerce.number().min(0).max(100) }),
   sizingStepKw: z.coerce.number().min(0.1).max(5),
   sizePricing: z.enum(["WP", "PANEL", "PACKAGE"]).optional(),

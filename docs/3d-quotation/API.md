@@ -105,6 +105,7 @@ plus `X-Timestamp` and `X-Signature: sha256=<hex HMAC-SHA256(signingSecret, time
   "requestedKw": 3,
   "packageKey": null,
   "language": "bn",
+  "subsidyScheme": "PM_SURYA_GHAR",
   "share": { "send": ["WHATSAPP"] },
   "forceNew": false
 }
@@ -112,7 +113,8 @@ plus `X-Timestamp` and `X-Signature: sha256=<hex HMAC-SHA256(signingSecret, time
 
 Idempotent per ERP client + `erpInquiryId`: an open (not cancelled/expired) quote for the inquiry is
 returned with **200** (no new link is sent; `customerLink` is null — share it from the staff page); a new
-one gives **201**. `forceNew: true` always creates. The owner is the portal
+one gives **201**. `forceNew: true` always creates. `subsidyScheme` is optional: `"PM_SURYA_GHAR"` (price after
+the PM Surya Ghar subsidy) or `"NONE"` (no subsidy); left out, the quote follows the subsidy setting. The owner is the portal
 user with that `erpUserId`, else that `email`, else the first admin.
 
 ```json

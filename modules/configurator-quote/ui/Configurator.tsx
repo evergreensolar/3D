@@ -131,7 +131,10 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     if (r) { lastLocal.current = r; return r; }
     return r === undefined ? lastLocal.current : server.result;
   }, [pricer, selection, discount, server.result]);
-  const finance = useMemo<FinanceView>(() => financeFor(local, cat.settings, { panelIsDcr: !!findOption(cat, "panels", local.panelOptionKey)?.spec.dcr }), [local, cat]);
+  const finance = useMemo<FinanceView>(() => financeFor(local, cat.settings, {
+    panelIsDcr: !!findOption(cat, "panels", local.panelOptionKey)?.spec.dcr, scheme: selection.subsidyScheme,
+    tariff: typeof selection.answers?.tariff === "number" ? selection.answers.tariff : null,
+  }), [local, cat, selection.subsidyScheme, selection.answers]);
   // What is displayed: the local figure while typing; the server figure when it disagrees (authority).
   const shown = server && JSON.stringify(server.selection) === JSON.stringify(selection) ? server.result : local;
   // The size shown: the package's kW (or the kWp when a package's kW was typed wrongly and is far off).
@@ -622,6 +625,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
             </ul>
           )}
           <Savings f={shownFinance} lang={lang} bd={bd} settings={cat.settings} />
+          {mode === "sales" && !readOnly && cat.settings.subsidy.enabled && <SchemeBox value={shownFinance.scheme ?? "PM_SURYA_GHAR"} possible={shownFinance.subsidyPossible ?? 0} onChange={(v) => setSelection((s) => ({ ...s, subsidyScheme: v }))} bd={bd} />}
           {mode === "sales" && p.discountMaxPct !== undefined && <DiscountBox value={asked ?? discount} onChange={onDiscount} maxPct={p.discountMaxPct} total={shown.total + (shown.discount?.amount ?? 0)} needsApproval={!!p.discountNeedsApproval} pending={asked ? asked.amount : p.discountPending ?? null} />}
           {cpCard}
           <div className="sticky bottom-0 mt-6 -mx-4">{priceBar}</div>
@@ -783,9 +787,29 @@ function Savings({ f, lang, bd, settings }: { f: FinanceView; lang: Lang; bd: bo
         <div>☀ {t(lang, "sav.units", { u: N(f.monthlyUnits) })}</div>
         <div>💰 {t(lang, "sav.monthly", { amt: fmt(f.monthlySaving) })}</div>
         {f.paybackYears && <div>⏱ {t(lang, "sav.payback", { y: N(f.paybackYears) })}</div>}
+        {f.lifetimeProfit !== undefined && f.lifetimeProfit > 0 && f.years && <div>📈 {t(lang, "sav.profit", { amt: fmt(f.lifetimeProfit), y: N(f.years) })}</div>}
+        {f.yearlyReturnPct ? <div className="text-xs text-muted">🏦 {t(lang, "sav.return", { p: N(f.yearlyReturnPct) })}</div> : null}
       </>}
       {f.emi && <div>🏦 {t(lang, "sav.emi", { amt: fmt(f.emi.monthly), months: N(f.emi.months) })}</div>}
+      {f.scheme === "NONE" && (f.subsidyPossible ?? 0) > 0 && <p className="mt-1 text-xs text-muted">{t(lang, "sav.noScheme", { amt: fmt(f.subsidyPossible ?? 0) })}</p>}
+      {f.subsidyBlocked === "DCR" && <p className="mt-1 text-xs font-semibold text-alert-600">{t(lang, "sav.needsDcr")}</p>}
       {settings.subsidy.enabled && f.subsidy > 0 && <p className="mt-1 text-xs text-muted">{tx(lang, settings.subsidy.note)}</p>}
+    </div>
+  );
+}
+
+/** Staff only: PM Surya Ghar (subsidy) or not for this quote; the price after subsidy, payback and profit follow. */
+function SchemeBox({ value, possible, onChange, bd }: { value: "PM_SURYA_GHAR" | "NONE"; possible: number; onChange: (v: "PM_SURYA_GHAR" | "NONE") => void; bd: boolean }) {
+  const fmt = (n: number) => inr(n, { bengaliDigits: bd });
+  return (
+    <div className="card mt-4 grid gap-2 p-4 text-sm" role="radiogroup" aria-label="PM Surya Ghar subsidy">
+      <div className="font-bold text-ink">PM Surya Ghar subsidy <span className="font-normal text-muted">(staff only)</span></div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {([["PM_SURYA_GHAR", `With subsidy${possible > 0 ? ` (−${fmt(possible)})` : ""}`], ["NONE", "Without subsidy"]] as const).map(([v, label]) => (
+          <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
+            className={`rounded-xl px-3 py-2 text-left ring-1 ${value === v ? "bg-white ring-2 ring-brand-500" : "bg-white/60 ring-slate-200"}`}>{value === v ? "● " : "○ "}{label}</button>
+        ))}
+      </div>
     </div>
   );
 }

@@ -22,6 +22,7 @@ export const selectionSchema = z.object({
   // Staff only (the server keeps the staff value when a customer saves).
   laExtensionM: z.coerce.number().min(0).max(30).nullable().optional(),
   laNote: z.string().trim().max(300).nullable().optional(),
+  subsidyScheme: z.enum(["PM_SURYA_GHAR", "NONE"]).nullable().optional(),
 });
 export type SelectionInput = z.infer<typeof selectionSchema>;
 
@@ -50,4 +51,5 @@ export const createQuoteSchema = z.object({
   requestedKw: z.coerce.number().min(0).max(1000).optional(),
   packageKey: key.optional().or(z.literal("")),
   answers: z.record(key, answerValue).optional(),
+  subsidyScheme: z.enum(["PM_SURYA_GHAR", "NONE"]).optional(),
 });

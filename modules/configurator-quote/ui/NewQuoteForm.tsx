@@ -4,14 +4,18 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { parseCapacity } from "../engine/parse";
+import { subsidyBreakdown } from "../engine/finance";
+import { groupIndian } from "../engine/format";
+import type { EngineSettings } from "../engine/types";
 import type { Answers, Question } from "../engine/recommend";
 import { Questionnaire } from "./Questionnaire";
 
-export function NewQuoteForm({ prefill, kits, questions, limits, defaultLanguage }: {
+export function NewQuoteForm({ prefill, kits, questions, limits, defaultLanguage, subsidy }: {
   prefill: Record<string, string>; kits: { key: string; name: string }[]; questions: Question[]; limits: { minKw: number; maxKw: number }; defaultLanguage: "bn" | "en";
+  subsidy: EngineSettings["subsidy"];
 }) {
   const router = useRouter();
-  const [f, setF] = useState({ customerSalutation: "NONE", customerName: prefill.customerName, customerMobile: prefill.customerMobile, customerEmail: "", address: prefill.address, erpInquiryId: prefill.erpInquiryId, erpCustomerId: prefill.erpCustomerId, kw: prefill.kw || "3", packageKey: "", language: defaultLanguage });
+  const [f, setF] = useState({ customerSalutation: "NONE", customerName: prefill.customerName, customerMobile: prefill.customerMobile, customerEmail: "", address: prefill.address, erpInquiryId: prefill.erpInquiryId, erpCustomerId: prefill.erpCustomerId, kw: prefill.kw || "3", packageKey: "", language: defaultLanguage, subsidyScheme: (subsidy.enabled ? "PM_SURYA_GHAR" : "NONE") as "PM_SURYA_GHAR" | "NONE" });
   const [answers, setAnswers] = useState<Answers | null>(null);
   const [guided, setGuided] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -72,8 +76,39 @@ export function NewQuoteForm({ prefill, kits, questions, limits, defaultLanguage
           </label>
         )}
       </div>
+      <SubsidyChoice value={f.subsidyScheme} onChange={(v) => setF({ ...f, subsidyScheme: v })} subsidy={subsidy} kw={answers ? null : (() => { const c = parseCapacity(f.kw, limits); return c.ok ? c.kw : null; })()} />
       {err && <p className="text-sm font-semibold text-alert-600 sm:col-span-2" role="alert">{err}</p>}
       <div className="sm:col-span-2"><button type="submit" disabled={busy} className="btn btn-primary">{busy ? "Creating…" : "Create and open in 3D"}</button></div>
     </form>
+  );
+}
+
+/** PM Surya Ghar (subsidy) or not, with what the subsidy comes to for the size typed (the quote works it out exactly
+ *  from the panels chosen: panel watt-peak × count). */
+function SubsidyChoice({ value, onChange, subsidy, kw }: { value: "PM_SURYA_GHAR" | "NONE"; onChange: (v: "PM_SURYA_GHAR" | "NONE") => void; subsidy: EngineSettings["subsidy"]; kw: number | null }) {
+  const b = kw ? subsidyBreakdown(kw, subsidy) : null;
+  const opts: { v: "PM_SURYA_GHAR" | "NONE"; label: string; sub: string }[] = [
+    { v: "PM_SURYA_GHAR", label: "PM Surya Ghar (with subsidy)", sub: subsidy.enabled ? `Price after subsidy, payback and profit after subsidy. Up to Rs. ${groupIndian(subsidy.maxAmount)}.${subsidy.requiresDcr ? " Needs DCR panels." : ""}` : "Subsidy is turned off in Settings" },
+    { v: "NONE", label: "Without subsidy (non PM Surya Ghar)", sub: "Commercial, non-DCR panels, or the customer does not apply. Full price, payback on the full price." },
+  ];
+  return (
+    <div className="sm:col-span-2 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-100" role="radiogroup" aria-label="PM Surya Ghar subsidy">
+      <div className="text-sm font-bold text-ink">PM Surya Ghar subsidy</div>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {opts.map((o) => (
+          <button key={o.v} type="button" role="radio" aria-checked={value === o.v} disabled={o.v === "PM_SURYA_GHAR" && !subsidy.enabled} onClick={() => onChange(o.v)}
+            className={`rounded-xl p-3 text-left ring-1 disabled:opacity-50 ${value === o.v ? "bg-white ring-2 ring-brand-500" : "bg-white/60 ring-slate-200 hover:ring-slate-300"}`}>
+            <span className="block text-sm font-semibold text-ink">{value === o.v ? "● " : "○ "}{o.label}</span>
+            <span className="block text-[11px] text-muted">{o.sub}</span>
+          </button>
+        ))}
+      </div>
+      {value === "PM_SURYA_GHAR" && subsidy.enabled && b && (
+        <p className="mt-2 text-xs text-money-600">
+          For {kw} kW: {b.steps.map((x) => `${x.kw} kW × Rs. ${groupIndian(x.perKw)}`).join(" + ")} = <b>Rs. {groupIndian(b.total)}</b>{b.capped ? ` (capped at Rs. ${groupIndian(subsidy.maxAmount)})` : ""}.
+          {" "}The quote works it out from the panels chosen (panel Wp × number of panels).
+        </p>
+      )}
+    </div>
   );
 }

@@ -2,10 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  price, parseCapacity, inr, inrSigned, roundRupee, groupIndian, subsidyFor, financeFor, emi, buildBom, diffResults, recommend,
+  price, parseCapacity, inr, inrSigned, roundRupee, groupIndian, subsidyFor, subsidyBreakdown, financeFor, emi, buildBom, diffResults, recommend,
   applyPreset, checkDesigns, type Catalog, type Selection,
 } from "../modules/configurator-quote/engine";
 import { SEED_CATALOG, SEED_RECOMMEND_RULES } from "../modules/configurator-quote/seed/catalog";
+import { selectionSchema, createQuoteSchema } from "../modules/configurator-quote/server/schema";
 
 const cat: Catalog = structuredClone(SEED_CATALOG);
 cat.settings.sizePricing = "PANEL"; // these cases describe the older per-panel size pricing; by watt-peak is tested in cq-size-wp.test.ts
@@ -285,6 +286,56 @@ test("PM Surya Ghar slabs: pro-rata, capped; DCR required", () => {
   assert.equal(financeFor(r, cat.settings, { panelIsDcr: false }).subsidy, 0);
   assert.equal(f.yearlyUnits, Math.round(3.3 * cat.settings.savings.unitsPerKwpPerDay * 365));
   assert.ok(f.paybackYears! > 1 && f.paybackYears! < 10);
+});
+
+test("PM Surya Ghar chosen per quote: with / without subsidy, worked out by panel kWp", () => {
+  const s = cat.settings.subsidy;
+  // 1.1 kWp → 1.1 × 30,000; 2.2 kWp → 2 × 30,000 + 0.2 × 18,000; 3.3 kWp → 60,000 + 18,000 (the slabs end at 3 kW)
+  assert.deepEqual(subsidyBreakdown(1.1, s).steps.map((x) => x.amount), [33000]);
+  assert.equal(subsidyBreakdown(2.2, s).total, 63600);
+  const b3 = subsidyBreakdown(3.3, s);
+  assert.deepEqual(b3.steps.map((x) => [x.kw, x.perKw, x.amount]), [[2, 30000, 60000], [1, 18000, 18000]]);
+  assert.equal(b3.total, 78000);
+  assert.equal(subsidyBreakdown(3, { ...s, maxAmount: 70000 }).capped, true);
+
+  const r = price(cat, sel());
+  const withS = financeFor(r, cat.settings, { panelIsDcr: true, scheme: "PM_SURYA_GHAR" });
+  const without = financeFor(r, cat.settings, { panelIsDcr: true, scheme: "NONE" });
+  assert.equal(withS.subsidy, 78000);
+  assert.equal(without.subsidy, 0);
+  assert.equal(without.net, without.gross);
+  assert.equal(without.subsidyPossible, 78000, "a quote without the subsidy still knows what the scheme would give");
+  assert.ok(withS.paybackYears! < without.paybackYears!);
+  assert.equal(withS.paybackYearsNoSubsidy, without.paybackYears);
+  // unset = the scheme when subsidy is on (quotes made before the choice existed)
+  assert.equal(financeFor(r, cat.settings, { panelIsDcr: true }).subsidy, 78000);
+  // non-DCR panel: no subsidy, and the reason is known
+  const nd = financeFor(r, cat.settings, { panelIsDcr: false, scheme: "PM_SURYA_GHAR" });
+  assert.equal(nd.subsidy, 0);
+  assert.equal(nd.subsidyBlocked, "DCR");
+  // the choice is validated: only the two values
+  assert.equal(selectionSchema.parse({ requestedKw: 3, subsidyScheme: "NONE" }).subsidyScheme, "NONE");
+  assert.equal(createQuoteSchema.parse({ customerName: "A B", customerMobile: "9830000001", subsidyScheme: "PM_SURYA_GHAR" }).subsidyScheme, "PM_SURYA_GHAR");
+  assert.throws(() => selectionSchema.parse({ requestedKw: 3, subsidyScheme: "FREE" }));
+});
+
+test("Savings over the years: degradation, payback from the running total, profit, return", () => {
+  const r = price(cat, sel());
+  const f = financeFor(r, cat.settings, { panelIsDcr: true, scheme: "PM_SURYA_GHAR" });
+  const c = f.cumulative!;
+  assert.equal(c.length, 25);
+  assert.ok(c.every((v, i) => i === 0 || v > c[i - 1]), "running total grows");
+  // year 2 saves a little less than year 1 (panels lose 0.5 % a year)
+  assert.ok(c[1] - c[0] < c[0] && c[1] - c[0] > c[0] * 0.99);
+  assert.equal(f.lifetimeSaving, c[24]);
+  assert.equal(f.lifetimeProfit, f.lifetimeSaving! - f.net);
+  const k = Math.floor(f.paybackYears!);
+  assert.ok(c[k - 1] < f.net && c[k] >= f.net, "payback falls in the year the running total passes the cost");
+  assert.equal(f.yearlyReturnPct, Math.round((f.yearlySaving / f.net) * 1000) / 10);
+  assert.ok(f.lifetimeSaving! < f.yearlySaving * 25 && f.lifetimeSaving! > f.yearlySaving * 23);
+  // a tariff rising 3 % a year saves more
+  const up = financeFor(r, { ...cat.settings, savings: { ...cat.settings.savings, tariffRisePct: 3 } }, { panelIsDcr: true });
+  assert.ok(up.lifetimeSaving! > f.lifetimeSaving!);
 });
 
 test("EMI formula", () => {

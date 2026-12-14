@@ -196,7 +196,8 @@ export interface EngineSettings {
   /** Show prices "inclusive" or "exclusive" of GST. */
   taxDisplay: "INCLUSIVE" | "EXCLUSIVE";
   subsidy: { enabled: boolean; slabs: SubsidySlab[]; maxAmount: number; requiresDcr: boolean; note: Text2 };
-  savings: { enabled: boolean; unitsPerKwpPerDay: number; tariff: number };
+  /** Generation and savings. years / degradationPct / tariffRisePct / co2KgPerUnit are optional (SAVINGS_DEFAULTS). */
+  savings: { enabled: boolean; unitsPerKwpPerDay: number; tariff: number; years?: number; degradationPct?: number; tariffRisePct?: number; co2KgPerUnit?: number };
   emi: { enabled: boolean; ratePct: number; months: number; downPaymentPct: number };
   /** Sizing from the bill: kW = monthly units ÷ (units per kWp per day × 30), rounded up to this step. */
   sizingStepKw: number;
@@ -294,6 +295,8 @@ export interface Selection {
   laExtensionM?: number | null;
   /** Staff only: note on the LA extension (site detail, where the mast goes). */
   laNote?: string | null;
+  /** PM Surya Ghar (subsidy) or not, chosen when the quote is made. Unset = the scheme when subsidy is on. */
+  subsidyScheme?: "PM_SURYA_GHAR" | "NONE" | null;
 }
 
 export type OptionStatus = "AVAILABLE" | "RECOMMENDED" | "NOT_NEEDED" | "INCOMPATIBLE" | "HIDDEN";

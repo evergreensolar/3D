@@ -55,7 +55,8 @@ export const SEED_SETTINGS: EngineSettings = {
       "পিএম সূর্য ঘর প্রকল্পে চালু হওয়ার পর সরকার ভর্তুকি সরাসরি আপনার ব্যাংক অ্যাকাউন্টে দেয়। পরিমাণ বর্তমান প্রকল্পের নিয়ম অনুযায়ী।"),
   },
   // West Bengal: ~4 units per kWp per day (yearly average). Edit to your measured figure.
-  savings: { enabled: true, unitsPerKwpPerDay: 3.8, tariff: 7.5 },
+  // Long run: 25 years, panels lose ~0.5 % output a year, tariff kept at today's rate (conservative), ~0.71 kg CO₂ per unit (CEA grid).
+  savings: { enabled: true, unitsPerKwpPerDay: 3.8, tariff: 7.5, years: 25, degradationPct: 0.5, tariffRisePct: 0, co2KgPerUnit: 0.71 },
   emi: { enabled: true, ratePct: 9.5, months: 60, downPaymentPct: 10 },
   sizingStepKw: 1,
   // PLACEHOLDER: GI pipe + fixing per metre of lightning-arrester mast extension.

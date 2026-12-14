@@ -307,6 +307,10 @@ const S = {
   "sav.monthly": { en: "≈ {amt} saved a month", bn: "মাসে ≈ {amt} সাশ্রয়" },
   "sav.payback": { en: "Pays for itself in ≈ {y} years", bn: "≈ {y} বছরে খরচ উঠে আসবে" },
   "sav.emi": { en: "EMI from {amt}/month ({months} months)", bn: "মাসিক কিস্তি {amt} থেকে ({months} মাস)" },
+  "sav.profit": { en: "≈ {amt} left in your pocket over {y} years, after the system has paid for itself", bn: "খরচ উঠে আসার পর {y} বছরে ≈ {amt} আপনার পকেটে থাকবে" },
+  "sav.return": { en: "Like earning ≈ {p}% a year on your money — compare it with your bank's FD interest", bn: "আপনার টাকায় বছরে ≈ {p}% লাভের মতো — ব্যাংকের এফডি-র সুদের সাথে তুলনা করে দেখুন" },
+  "sav.noScheme": { en: "Quoted without PM Surya Ghar subsidy. With the scheme you could get about {amt} back.", bn: "পিএম সূর্য ঘর ভর্তুকি ছাড়া কোটেশন। প্রকল্পে আবেদন করলে প্রায় {amt} ফেরত পেতে পারেন।" },
+  "sav.needsDcr": { en: "The subsidy needs DCR (made-in-India cell) panels. Choose a DCR panel to get it.", bn: "ভর্তুকি পেতে DCR (ভারতে তৈরি সেল) প্যানেল লাগবে। ভর্তুকির জন্য DCR প্যানেল বেছে নিন।" },
 
   // questionnaire
   "q.title": { en: "A few quick questions", bn: "কয়েকটি ছোট প্রশ্ন" },

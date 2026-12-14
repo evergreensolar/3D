@@ -59,7 +59,7 @@ DATABASE_URL=mysql://… npx tsx --test tests/cq-service.test.ts   # OTP limits/
 BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: sales → share → OTP → upgrade → confirm
 ```
 
-- `tests/cq-engine.test.ts` — 30 pricing/parsing/subsidy/BOM/recommendation tests (worked examples below)
+- `tests/cq-engine.test.ts` — 43 pricing/parsing/subsidy/savings/BOM/recommendation tests (worked examples below)
 - `tests/cq-scene.test.ts` — 3D layout geometry and hotspot anchors
 - `tests/cq-service.test.ts` — needs a database; creates and deletes its own quotes
 - `tests/e2e/cq-happy-path.mjs` — needs a running, seeded app with the console OTP provider (code `000000`)
@@ -477,3 +477,41 @@ or sets the package's own count), the quote is that package at its own price —
 Changing the count or the panel prices the size by its watt-peak again. The price screen shows each package's
 panels, kWp and price, and lists problems (a panel that is no longer in the list, a size that does not match the
 panels, packages out of order) with a link to fix each.
+
+## PM Surya Ghar choice, savings in simple words, and the new quotation PDF
+
+**Subsidy or not, per quote.** New 3D quotation has a choice: *PM Surya Ghar (with subsidy)* or *Without subsidy*.
+It is stored in the selection (`subsidyScheme: "PM_SURYA_GHAR" | "NONE"`, validated by zod) and can be changed by
+staff on the review step (*PM Surya Ghar subsidy* box). A customer's save keeps the staff value (`keepStaffFields`).
+PVERP can send it too (`subsidyScheme` in the create-quote payload). Quotes made before this have no value and are
+treated as PM Surya Ghar when the subsidy is on in Settings, as before.
+
+**How the subsidy is worked out** (`engine/finance.ts`, server-side like every price): from the panel DC size
+(panel Wp × number of panels), slab by slab, pro rata inside a slab, then capped (`subsidyBreakdown`). Seed slabs:
+₹30,000/kW for the first 2 kW, ₹18,000 for the 3rd kW, cap ₹78,000. Examples: 1.1 kWp → ₹33,000; 2.2 kWp → ₹63,600;
+3.3 kWp → ₹78,000. With `requiresDcr` the panel must be DCR; otherwise the quote shows why there is no subsidy. A
+quote *without* subsidy still carries what the scheme would give (`subsidyPossible`) so the PDF can mention it.
+The slabs and the cap are in Settings: check them against pmsuryaghar.gov.in whenever the scheme changes.
+
+**Savings** (`financeFor`): units a month/year from `unitsPerKwpPerDay`, ₹ saved at the tariff, and year by year for
+`savings.years` (default 25) with panels losing `degradationPct` (default 0.5 %) a year and the tariff rising
+`tariffRisePct` (default 0: today's rate, conservative). From that: payback from the running total (with and
+without subsidy), total saved, profit after the cost (`lifetimeProfit`), the first-year saving as a % of the cost
+("like a bank paying X % a year") and CO₂ avoided (`co2KgPerUnit`, default 0.71). All four new values are optional
+in Settings → `engine.savings`.
+
+**The PDF** (`server/pdf.ts`), English and Bengali side by side (the customer's language first):
+the system at a glance; three big figures (units a month, ₹ saved a month, money back in N years); what is included;
+the price; *You pay → Government gives back → Your real cost*; how the subsidy is worked out; *Your savings, in
+simple words* (numbered points, one per idea); a money-back chart (bars: savings added up each year; dashed line:
+what you pay); what the estimate assumes; *Our work* photos; terms; the 3D link; page numbers on every page.
+Bengali is set in **Noto Sans Bengali** (`server/fonts`, SIL Open Font License, `OFL.txt` alongside), static
+Regular/Bold cut from the Google Fonts variable font; fontkit shapes the conjuncts. Without the font files the PDF
+is English only.
+
+**Portfolio photos**: Prices & rules → More settings → *Portfolio photos (PDF)*. JPEG/PNG (a photo is made smaller
+in the browser: JPEG, longest side 1600 px), max 4 MB, at most 24; caption in English and Bengali, place, kW, order,
+and an *In PDF* switch. The first 6 shown go into every PDF; with none the section is left out. Stored in the
+portal's storage (`configurator/portfolio/…`, rule type `PORTFOLIO`), served only to signed-in module users
+(`/api/cq/portfolio`); only price editors may upload, edit or remove (same-origin checked). Use your own photos, with
+no faces or house numbers.

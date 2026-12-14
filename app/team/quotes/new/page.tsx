@@ -24,6 +24,7 @@ export default async function NewQuotePage({ searchParams }: { searchParams: Pro
         questions={full.questions}
         limits={{ minKw: full.catalog.settings.minKw, maxKw: full.catalog.settings.maxKw }}
         defaultLanguage={full.settings.defaultLanguage}
+        subsidy={full.catalog.settings.subsidy}
       />
     </main>
   );
