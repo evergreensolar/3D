@@ -21,6 +21,7 @@ import { Questionnaire } from "./Questionnaire";
 import { Coach } from "./Coach";
 import { CpCard, type CpProps } from "./CpCard";
 import { useRouter } from "next/navigation";
+import { inFrame, tellParent } from "@/components/embed/EmbedBridge";
 import type { ClientCatalog, ConfiguratorApi, QuoteInfo, ServerPriced } from "./types";
 import { VoiceProvider, VoiceToggle, useVoice } from "./voice";
 import { upsells } from "../voice/upsell";
@@ -108,7 +109,10 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const readOnly = p.quote.locked || (p.quote.expired && mode === "customer");
   // shown inside the main website's page (iframe): the PDF opens in a new tab instead of replacing the frame
   const [embedded, setEmbedded] = useState(false);
-  useEffect(() => { try { setEmbedded(window.self !== window.top); } catch { setEmbedded(true); } }, []);
+  useEffect(() => { setEmbedded(inFrame()); }, []);
+  // inside the main website: a new step brings the whole frame into view there (not on the first screen)
+  const firstStep = useRef(true);
+  useEffect(() => { if (firstStep.current) { firstStep.current = false; return; } tellParent("step"); }, [step]);
   const pdfTarget = embedded ? { target: "_blank", rel: "noopener" } : {};
 
   useEffect(() => {

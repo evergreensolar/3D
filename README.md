@@ -340,6 +340,21 @@ person, an expired password still opens *Change password* instead, so nobody is 
 also reset it. Admins add members with an **auto-generated password** (shown once, with a copy button); a password
 an admin sets or resets must be changed at the first sign-in. Changes and resets are in Logs → Sign-ins.
 
+**IP shield (Admin → Logs → Security).** Every request passes `middleware.ts`. Suspicious requests count against the
+caller's address: probing for weak spots (`/wp-login.php`, `/.env`, `/.git`, `*.php` …) 10, AI / scraper bots 4,
+too many requests 3, scripts or headless browsers on the customer pages 2, a failed sign-in 1. Ten within 10 minutes
+blocks the address — 1 hour the first time, 24 hours the second, 7 days after that (within 30 days); blocks run out
+because many mobile customers in India share one address. A blocked address gets `403` on every page and API; a
+signed-in team member still gets through. The Security tab shows the address the portal sees for you (check it; set
+`TRUST_PROXY_HOPS` if it is the proxy's), the blocked list with Unblock, a form to block an address or range by hand
+(1 h, 24 h, 7 days, 30 days or until unblocked), a **Never block** list (add the office; PVERP's addresses from the
+ERP connection are included) and the security log (90 days). Private addresses are never blocked, and if the
+database is down nobody is blocked (`lib/security/shield.ts`). A big DDoS has to be stopped before it reaches the
+server (Hostinger's protection, or Cloudflare's free plan in front of the site); the shield handles the rest.
+
+**Main website.** The quotation runs inside the main website's *Get a quote* page — a shortcode plugin or one HTML
+block; see [`docs/3d-quotation/EMBED-WORDPRESS.md`](docs/3d-quotation/EMBED-WORDPRESS.md).
+
 **Adding a provider** (for example a new WhatsApp vendor): implement the interface in `lib/notify/types.ts`, add a
 `case` in `lib/notify/providers.ts`, and set the variable. Template parameter `{{1}}` is always the respectful
 address ("Mr. Amit Roy" / "Sir/Ma'am").

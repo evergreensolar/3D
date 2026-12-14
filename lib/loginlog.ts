@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { callerIp } from "@/lib/erp/guard";
+import { strike } from "@/lib/security/shield";
 
 export type LoginKind = "STAFF_PASSWORD" | "PVERP_SSO" | "FIELD_OTP" | "CUSTOMER_OTP" | "QUOTE_OTP" | "QUOTE_CODE" | "QUOTE_MOBILE" | "SIGN_OUT" | "PASSWORD_CHANGE" | "PASSWORD_RESET";
 
@@ -13,6 +14,8 @@ export async function logLogin(e: { kind: LoginKind; ok: boolean; userId?: strin
     let h: Headers | null = e.req?.headers ?? null;
     if (!h && e.ip === undefined) h = await headers().catch(() => null);
     const ip = e.ip !== undefined ? e.ip : h ? callerIp({ headers: h }).ip : null;
+    // a wrong password or code counts towards blocking the address (10 within 10 minutes)
+    if (!e.ok && e.kind !== "SIGN_OUT" && ip) await strike(ip, "LOGIN_FAIL", { detail: `${e.kind}${e.detail ? ` · ${e.detail}` : ""}`.slice(0, 300), ua: h?.get("user-agent") ?? e.userAgent ?? null });
     await db.loginLog.create({
       data: {
         kind: e.kind, ok: e.ok, userId: e.userId ?? null, who: e.who?.slice(0, 180) ?? null, detail: e.detail?.slice(0, 1000) ?? null,

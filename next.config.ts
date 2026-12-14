@@ -7,6 +7,8 @@ const EMBED_ORIGINS = (process.env.EMBED_ORIGINS ?? "https://evergreensolar.co.i
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  // The embedded quotation tells only these sites (by postMessage) when it moves to the next step.
+  env: { NEXT_PUBLIC_EMBED_ORIGINS: EMBED_ORIGINS.join(" ") },
   // Server-only packages that must not be bundled by webpack.
   serverExternalPackages: ["pdfkit", "playwright-core", "@prisma/client", "@aws-sdk/client-s3"],
   webpack(config) {
@@ -32,7 +34,7 @@ const nextConfig: NextConfig = {
       { source: "/team/:path*", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       // Customer quotation pages: inside a frame only on our own main website (the quotation page embedded there),
       // nowhere else; not indexed, not used for AI training.
-      ...["/q/:path*", "/quote"].map((source) => ({
+      ...["/q/:path*", "/quote", "/quote/:path*"].map((source) => ({
         source,
         headers: [
           { key: "Content-Security-Policy", value: `frame-ancestors 'self' ${EMBED_ORIGINS.join(" ")}` },

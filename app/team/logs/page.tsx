@@ -5,6 +5,10 @@ import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { PageHeader, Chip, rv } from "@/components/ui/kit";
 import { formatIST } from "@/lib/time";
+import { headers } from "next/headers";
+import { callerIp } from "@/lib/erp/guard";
+import { cleanIpEntry, isPrivate, THRESHOLD, WEIGHTS } from "@/lib/security/shield";
+import { AllowForm, BlockForm, RowButton } from "./SecurityAdmin";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Logs" };
@@ -16,7 +20,14 @@ const KIND: Record<string, string> = {
   PASSWORD_CHANGE: "Team · password changed", PASSWORD_RESET: "Team · forgot password",
 };
 
-type SP = { tab?: string; dir?: string; client?: string; res?: string; q?: string; kind?: string; before?: string };
+type SP = { tab?: string; dir?: string; client?: string; res?: string; q?: string; kind?: string; before?: string; ip?: string };
+
+const EVENT: Record<string, { label: string; tone: "alert" | "sun" | "money" | "navy" | "meet" }> = {
+  RATE_LIMIT: { label: "Too many requests", tone: "sun" }, AI_BOT: { label: "AI / scraper bot", tone: "sun" }, SCRIPT: { label: "Script / headless browser", tone: "sun" },
+  PROBE: { label: "Probing for weak spots", tone: "alert" }, LOGIN_FAIL: { label: "Failed sign-in", tone: "sun" },
+  AUTO_BLOCK: { label: "Blocked automatically", tone: "alert" }, MANUAL_BLOCK: { label: "Blocked by an admin", tone: "alert" }, UNBLOCK: { label: "Unblocked", tone: "money" },
+  ALLOW: { label: "Added to never-block", tone: "navy" }, UNALLOW: { label: "Removed from never-block", tone: "meet" },
+};
 
 /** The database this copy of the portal uses (name, host and user only — never the password). */
 function database() {
@@ -33,7 +44,7 @@ const at = (d: Date) => formatIST(d, { day: "numeric", month: "short", hour: "nu
 export default async function LogsPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requireTeamUser(["ADMIN"]);
   const sp = await searchParams;
-  const tab = sp.tab === "signin" ? "signin" : "api";
+  const tab = sp.tab === "signin" || sp.tab === "security" ? sp.tab : "api";
   const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? new Date(sp.before) : null;
   const link = (o: Partial<SP>) => {
     const m = { ...sp, ...o };
@@ -41,19 +52,19 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
     return `/team/logs${qs ? `?${qs}` : ""}`;
   };
   const dbi = database();
-  const tabs = [{ key: "api", label: "API log" }, { key: "signin", label: "Sign-in log" }];
+  const tabs = [{ key: "api", label: "API log" }, { key: "signin", label: "Sign-in log" }, { key: "security", label: "Security · blocked addresses" }];
 
   return (
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <PageHeader eyebrow={["Admin", "Logs"]} title="What came in, what went out, who signed in"
-        sentence={<>Every call between the portal and PVERP, both ways, with its answer — and every sign-in and sign-out. Keys, tickets and link tokens are hidden; site-survey details from PVERP are not kept. API log: 90 days, sign-in log: a year. <Link className="font-semibold text-brand-600" href="/team/surveys/erp">ERP connection &amp; PVERP lock →</Link></>} />
+        sentence={<>Every call between the portal and PVERP, both ways, with its answer — and every sign-in and sign-out. Keys, tickets and link tokens are hidden; site-survey details from PVERP are not kept. API log: 90 days, sign-in log: a year, security log: 90 days. <Link className="font-semibold text-brand-600" href="/team/surveys/erp">ERP connection &amp; PVERP lock →</Link></>} />
       {dbi && <p {...rv(3)} className="reveal mt-3 text-xs text-muted">Database: <b className="text-ink">{dbi.name}</b> on {dbi.host}{dbi.user ? ` · user ${dbi.user}` : ""}</p>}
       <div {...rv(4)} className="reveal mt-6 flex flex-wrap gap-2">
         {tabs.map((t) => (
           <Link key={t.key} href={`/team/logs?tab=${t.key}`} className={`chip ${t.key === tab ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-600 ring-slate-200"}`}>{t.label}</Link>
         ))}
       </div>
-      {tab === "api" ? await ApiLogView(sp, before, link) : await SignInView(sp, before, link)}
+      {tab === "api" ? await ApiLogView(sp, before, link) : tab === "signin" ? await SignInView(sp, before, link) : await SecurityView(sp, before, link)}
     </main>
   );
 }
@@ -160,6 +171,120 @@ async function SignInView(sp: SP, before: Date | null, link: (o: Partial<SP>) =>
                 <td className="px-3 py-2"><Chip tone={r.ok ? "money" : "alert"}>{r.kind === "SIGN_OUT" ? "out" : r.ok ? "signed in" : "failed"}</Chip></td>
                 <td className="px-3 py-2 text-xs text-muted">{r.detail}</td>
                 <td className="max-w-[260px] px-3 py-2 text-xs text-muted"><div>{r.ip ?? "—"}</div><div className="truncate" title={r.userAgent ?? ""}>{r.userAgent}</div></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {more && <div className="mt-3 text-center"><Link className="btn-ghost" href={link({ before: list[list.length - 1].at.toISOString() })}>Older →</Link></div>}
+    </>
+  );
+}
+
+async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) => string) {
+  const h = await headers();
+  const me = callerIp({ headers: h }).ip;
+  const raw = [["x-forwarded-for", h.get("x-forwarded-for")], ["x-real-ip", h.get("x-real-ip")], ["cf-connecting-ip", h.get("cf-connecting-ip")]].filter(([, v]) => v) as [string, string][];
+  const ipq = sp.ip ? cleanIpEntry(sp.ip) ?? sp.ip.trim().slice(0, 64) : null;
+  const now = new Date();
+  const where: Prisma.SecurityEventWhereInput = {
+    ...(ipq ? { ip: { contains: ipq } } : {}),
+    ...(sp.kind && EVENT[sp.kind] ? { kind: sp.kind } : {}),
+    ...(before ? { at: { lt: before } } : {}),
+  };
+  const [blocks, past, allow, erp, events, day] = await Promise.all([
+    db.ipBlock.findMany({ where: { OR: [{ until: null }, { until: { gt: now } }] }, orderBy: { createdAt: "desc" }, take: 500 }),
+    db.ipBlock.findMany({ where: { until: { lte: now } }, orderBy: { until: "desc" }, take: 20 }),
+    db.ipAllow.findMany({ orderBy: { createdAt: "desc" } }),
+    db.erpClient.findMany({ select: { name: true, allowedIps: true } }),
+    db.securityEvent.findMany({ where, orderBy: { at: "desc" }, take: PAGE + 1 }),
+    db.securityEvent.groupBy({ by: ["kind"], where: { at: { gt: new Date(Date.now() - 86_400_000) } }, _count: { _all: true } }),
+  ]);
+  const more = events.length > PAGE;
+  const list = events.slice(0, PAGE);
+  const n = (k: string) => day.find((d) => d.kind === k)?._count._all ?? 0;
+  const erpIps = erp.flatMap((c) => (c.allowedIps ?? "").split(/[\s,;]+/).filter(Boolean).map((ip) => ({ ip, who: c.name })));
+  const left = (d: Date | null) => {
+    if (!d) return "until unblocked";
+    const m = Math.max(0, Math.round((d.getTime() - Date.now()) / 60_000));
+    return m < 60 ? `${m} min left` : m < 48 * 60 ? `${Math.round(m / 60)} h left` : `${Math.round(m / 1440)} days left`;
+  };
+  return (
+    <>
+      <div className="card mt-4 p-4 text-sm">
+        <h2 className="font-bold text-ink">Your address, as the portal sees it: <code className="rounded bg-canvas px-1.5 py-0.5">{me ?? "unknown"}</code>{me && isPrivate(me) ? <Chip tone="sun">a private address</Chip> : null}</h2>
+        <p className="mt-1 text-xs text-muted">Check it against <a className="font-semibold text-brand-600" href="https://www.google.com/search?q=what+is+my+ip" target="_blank" rel="noreferrer">what is my IP</a>. If it is not the same, the hosting&apos;s proxy adds more hops: set <code>TRUST_PROXY_HOPS</code> (now {Math.max(1, Number(process.env.TRUST_PROXY_HOPS) || 1)}) so the right address is blocked. A private address means every visitor looks the same: blocking would then hit everyone, so private addresses are never blocked.</p>
+        {raw.length > 0 && <p className="mt-1 text-[11px] text-muted break-all">{raw.map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>}
+      </div>
+
+      <p className="mt-4 text-xs text-muted">Last 24 hours: <b className="text-alert-600">{n("AUTO_BLOCK")}</b> blocked automatically · <b>{blocks.reduce((a, b) => a + b.hits, 0)}</b> requests refused by the blocks now in force · <b>{n("AI_BOT")}</b> AI bots · <b>{n("SCRIPT")}</b> scripts · <b>{n("PROBE")}</b> probes · <b>{n("RATE_LIMIT")}</b> too fast · <b>{n("LOGIN_FAIL")}</b> failed sign-ins</p>
+      <p className="mt-1 text-xs text-muted">How it works: each suspicious request counts ({Object.entries(WEIGHTS).map(([k, v]) => `${EVENT[k]?.label.toLowerCase() ?? k} ${v}`).join(", ")}). {THRESHOLD} within 10 minutes blocks the address — 1 hour the first time, 24 hours the second, 7 days after that (within 30 days). Blocks run out by themselves because many mobile customers share one address. Signed-in team members are never stopped.</p>
+
+      <section className="card mt-4 p-4">
+        <h2 className="font-bold text-ink">Blocked now <span className="text-sm font-normal text-muted">({blocks.length})</span></h2>
+        <div className="mt-3"><BlockForm /></div>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[760px] text-sm">
+            <thead><tr className="text-left text-[11px] text-muted uppercase"><th className="py-2 pr-3 font-semibold">Address</th><th className="px-3 font-semibold">How</th><th className="px-3 font-semibold">Why</th><th className="px-3 font-semibold">Since · how long</th><th className="px-3 font-semibold">Refused</th><th /></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {blocks.length === 0 && <tr><td colSpan={6} className="py-4 text-center text-muted">Nobody is blocked.</td></tr>}
+              {blocks.map((b) => (
+                <tr key={b.ip} className="align-top">
+                  <td className="py-2 pr-3"><Link className="font-mono font-semibold text-ink hover:text-brand-600" href={`/team/logs?tab=security&ip=${encodeURIComponent(b.ip)}`}>{b.ip}</Link></td>
+                  <td className="px-3 py-2"><Chip tone={b.source === "MANUAL" ? "navy" : "alert"}>{b.source === "MANUAL" ? `by ${b.createdBy ?? "admin"}` : "automatic"}</Chip></td>
+                  <td className="px-3 py-2 text-xs text-muted">{b.reason}</td>
+                  <td className="px-3 py-2 text-xs text-muted whitespace-nowrap">{at(b.createdAt)}<br />{left(b.until)}</td>
+                  <td className="px-3 py-2 text-xs tabular-nums">{b.hits}{b.lastHitAt ? <span className="text-muted"> · last {at(b.lastHitAt)}</span> : null}</td>
+                  <td className="py-2 text-right"><RowButton action="unblock" ip={b.ip} label="Unblock" ask={`Unblock ${b.ip}?`} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {past.length > 0 && (
+          <details className="mt-3 text-xs text-muted">
+            <summary className="cursor-pointer font-semibold">Blocks that ran out ({past.length} latest)</summary>
+            <ul className="mt-2 grid gap-1">{past.map((b) => <li key={b.ip}><Link className="font-mono text-ink" href={`/team/logs?tab=security&ip=${encodeURIComponent(b.ip)}`}>{b.ip}</Link> · {b.reason} · ended {b.until ? at(b.until) : ""} · {b.hits} refused</li>)}</ul>
+          </details>
+        )}
+      </section>
+
+      <section className="card mt-4 p-4">
+        <h2 className="font-bold text-ink">Never block</h2>
+        <p className="mt-1 text-xs text-muted">Add the office&apos;s internet address and anything else that must always get through. PVERP&apos;s addresses from the ERP connection are included by themselves.</p>
+        <div className="mt-3"><AllowForm /></div>
+        <ul className="mt-3 divide-y divide-slate-100 text-sm">
+          {allow.map((a) => (
+            <li key={a.ip} className="flex flex-wrap items-center gap-3 py-2">
+              <code className="font-semibold text-ink">{a.ip}</code><span className="text-xs text-muted">{a.note ?? ""}{a.createdBy ? ` · added by ${a.createdBy}` : ""}</span>
+              <span className="ml-auto"><RowButton action="unallow" ip={a.ip} label="Remove" ask={`Remove ${a.ip} from the never-block list?`} /></span>
+            </li>
+          ))}
+          {erpIps.map((a) => <li key={`erp-${a.ip}`} className="flex gap-3 py-2"><code className="text-ink">{a.ip}</code><span className="text-xs text-muted">PVERP lock · {a.who}</span></li>)}
+          {allow.length === 0 && erpIps.length === 0 && <li className="py-2 text-xs text-muted">Nothing yet.</li>}
+        </ul>
+      </section>
+
+      <h2 className="mt-6 font-bold text-ink">Security log</h2>
+      <form className="mt-2 flex flex-wrap items-end gap-2 text-sm">
+        <input type="hidden" name="tab" value="security" />
+        <select name="kind" defaultValue={sp.kind ?? ""} className="input w-auto" aria-label="Kind"><option value="">Everything</option>{Object.entries(EVENT).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+        <input name="ip" defaultValue={sp.ip} placeholder="Address…" className="input w-56" />
+        <button className="btn-primary px-4">Show</button>
+        {(sp.kind || sp.ip) && <Link href="/team/logs?tab=security" className="btn-ghost px-3 text-xs">Clear</Link>}
+      </form>
+      <div className="card mt-3 overflow-x-auto">
+        <table className="w-full min-w-[760px] text-sm">
+          <thead><tr className="text-left text-[11px] text-muted uppercase"><th className="px-4 py-2.5 font-semibold">When</th><th className="px-3 font-semibold">Address</th><th className="px-3 font-semibold">What</th><th className="px-3 font-semibold">Details</th><th className="px-3 font-semibold">Page · device</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {list.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">Nothing suspicious yet{sp.ip || sp.kind ? " that matches" : ""}.</td></tr>}
+            {list.map((e) => (
+              <tr key={e.id} className="align-top">
+                <td className="px-4 py-2 text-xs text-muted tabular-nums whitespace-nowrap">{at(e.at)}</td>
+                <td className="px-3 py-2"><Link className="font-mono text-xs font-semibold text-ink hover:text-brand-600" href={`/team/logs?tab=security&ip=${encodeURIComponent(e.ip)}`}>{e.ip}</Link></td>
+                <td className="px-3 py-2"><Chip tone={EVENT[e.kind]?.tone ?? "sun"}>{EVENT[e.kind]?.label ?? e.kind}</Chip></td>
+                <td className="max-w-[280px] px-3 py-2 text-xs text-muted">{e.detail}</td>
+                <td className="max-w-[300px] px-3 py-2 text-xs text-muted"><div className="truncate" title={e.path ?? ""}>{e.path}</div><div className="truncate" title={e.userAgent ?? ""}>{e.userAgent}</div></td>
               </tr>
             ))}
           </tbody>

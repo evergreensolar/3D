@@ -1077,3 +1077,37 @@ model LoginLog {
   @@index([at])
   @@index([userId, at])
 }
+
+/** An address that may not use the portal: blocked by hand (admin) or by the shield on suspicious activity. */
+model IpBlock {
+  ip        String    @id @db.VarChar(64) // one address, or a CIDR range (manual blocks)
+  reason    String    @db.Text
+  source    String    @db.VarChar(16) // AUTO | MANUAL
+  until     DateTime? // empty: until unblocked
+  hits      Int       @default(0) // requests refused since it was blocked
+  lastHitAt DateTime?
+  createdAt DateTime  @default(now())
+  createdBy String?   @db.VarChar(180)
+}
+
+/** An address (or range) the shield never blocks: the office, PVERP's servers … */
+model IpAllow {
+  ip        String   @id @db.VarChar(64)
+  note      String?  @db.VarChar(255)
+  createdAt DateTime @default(now())
+  createdBy String?  @db.VarChar(180)
+}
+
+/** What the shield saw: suspicious requests, blocks and unblocks. Kept 90 days. */
+model SecurityEvent {
+  id        String   @id @default(cuid())
+  at        DateTime @default(now())
+  ip        String   @db.VarChar(64)
+  kind      String   @db.VarChar(24) // RATE_LIMIT | AI_BOT | SCRIPT | PROBE | LOGIN_FAIL | AUTO_BLOCK | MANUAL_BLOCK | UNBLOCK | ALLOW | UNALLOW
+  path      String?  @db.Text
+  userAgent String?  @db.Text
+  detail    String?  @db.Text
+
+  @@index([at])
+  @@index([ip, at])
+}
