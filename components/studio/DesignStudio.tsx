@@ -226,23 +226,25 @@ export function DesignStudio(p: {
   const showAlertRef = useRef(showEdgeAlert); showAlertRef.current = showEdgeAlert;
   const pullOp = useRef<{ t: PullTarget; before: Design; h0: number } | null>(null);
   const guardRef = useRef(guardEdges); guardRef.current = guardEdges;
-  const slideOp = useRef<{ id: string; before: Design; x: number; z: number } | null>(null);
+  const slideOp = useRef<{ id: string; before: Design; x: number; z: number; obstacle: boolean } | null>(null);
   const pull = useMemo<PullHandlers>(() => ({
     // a structure slid by hand in the 3D: one undo step; a spot where it would hang over an edge or run into
     // something is refused (it stays at the last good spot), just as when it is dragged in the plan
     slide: {
-      start: (id) => {
-        const cur = dRef.current, b = cur.blocks.find((x) => x.id === id);
+      start: (id, kind) => {
+        // a structure, or an object (tank, stair room, tree …) grabbed in the 3D
+        const cur = dRef.current, b = kind === "obstacle" ? cur.obstacles.find((x) => x.id === id) : cur.blocks.find((x) => x.id === id);
         if (!b) return false;
         const h = hist.current;
         h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
-        slideOp.current = { id, before: cur, x: b.x, z: b.z };
+        slideOp.current = { id, before: cur, x: b.x, z: b.z, obstacle: kind === "obstacle" };
         return true;
       },
       to: (dx, dz) => {
         const o = slideOp.current;
         if (!o) return;
         const x = Math.round((o.x + dx) * 100) / 100, z = Math.round((o.z + dz) * 100) / 100;
+        if (o.obstacle) { setD((cur) => ({ ...cur, obstacles: cur.obstacles.map((q) => (q.id === o.id ? { ...q, x, z } : q)) })); return; }
         setD((cur) => guardRef.current(cur, { ...cur, blocks: cur.blocks.map((b) => (b.id === o.id ? { ...b, x, z } : b)) }));
       },
       end: (commit) => {
@@ -250,7 +252,7 @@ export function DesignStudio(p: {
         slideOp.current = null;
         if (!o) return;
         if (!commit) { hist.current.past.pop(); setD(o.before); return; }
-        const b = dRef.current.blocks.find((q) => q.id === o.id);
+        const b = o.obstacle ? dRef.current.obstacles.find((q) => q.id === o.id) : dRef.current.blocks.find((q) => q.id === o.id);
         if (b && b.x === o.x && b.z === o.z) hist.current.past.pop(); // it never moved: no undo step
       },
     },
@@ -261,6 +263,7 @@ export function DesignStudio(p: {
         showAlertRef.current("🔗 The building is joined, so it can't be pulled. Grab a structure to raise or lower it, or click “🔗 Joined” at the top to unjoin the building.");
         return null;
       }
+      if (t.kind === "obstacle") return null; // a tank, stair room … is moved, not pulled (its height is in the panel)
       const blk = t.kind === "struct" ? cur.blocks.find((x) => x.id === t.id) : undefined;
       if (t.kind === "struct" && !blk) return null;
       h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
@@ -298,7 +301,7 @@ export function DesignStudio(p: {
         x.blocks = x.blocks.map((b) => (b.id !== id ? b : b.kind === "param" ? { ...b, height: Math.max(0.01, v) } : { ...b, lift: Math.max(0, v) }));
       } else if (o.t.kind === "roof") x.building.floorHeight = Math.max(0.3, v / Math.max(1, x.building.floors));
       else if (o.t.kind === "solid") { const id = o.t.id; x.sketch!.solids = x.sketch!.solids.map((q) => (q.id === id ? { ...q, h: v } : q)); }
-      else {
+      else if (o.t.kind === "face") {
         const t = o.t;
         x.sketch = x.sketch ?? { lines: [], solids: [] };
         x.sketch.solids = pushPull(x.sketch.solids, { key: faceKey(t.outline), outline: t.outline, holes: t.holes, area: 0 }, v, t.onRoof, "Wall / block", t.base);
@@ -556,6 +559,7 @@ export function DesignStudio(p: {
             <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
+              onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
               onPlace={!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined}
               onSelect={lock3d ? undefined : (t) => {
                 if (tool === "place:block:auto" && (t?.kind === "roof" || t?.kind === "solid")) {
@@ -564,7 +568,8 @@ export function DesignStudio(p: {
                   const at = s ? interiorPoint(s) : d.building.outline.length >= 3 ? interiorPoint({ outline: d.building.outline, holes: [] }) : null;
                   if (at) { setAutoAt(at); setTool("select"); return; }
                 }
-                if (t?.kind === "struct") { setSkSel(null); setSel({ kind: "block", id: t.id }); return; } setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
+                if (t?.kind === "struct") { setSkSel(null); setSel({ kind: "block", id: t.id }); return; }
+                if (t?.kind === "obstacle") { setSkSel(null); setSel({ kind: "obstacle", id: t.id }); setTab("obstacles"); return; } setSkSel(t ? { from: "3d", t } : null); if (t) setSel(null); }}
               onRemoveShaded={lock3d ? undefined : ({ refs, basePaths }) => update((x) => {
                 // shaded studio panels are left out of their structure; shaded panels of the uploaded model are removed
                 const by = new Map<string, string[]>();
@@ -734,6 +739,12 @@ export function DesignStudio(p: {
     </div>
   );
 }
+
+/** A button in the list that can also be dragged onto the plan or the 3D view and let go where the thing goes. */
+const dragPlace = (tool: string) => ({
+  draggable: true,
+  onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData("text/evg-place", tool); e.dataTransfer.effectAllowed = "copy"; },
+});
 
 // ---------------------------------------------------------------- the uploaded model
 
@@ -1195,10 +1206,10 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
   const u = d.units;
   return (
     <>
-      <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the map. Drag to move.</p>
+      <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the plan or the 3D view where it goes — or drag the button onto either. To move one, drag it in the plan or in the 3D (it stands on whatever roof it is on).</p>
       <div className="grid grid-cols-2 gap-2">
         {(Object.keys(OBSTACLE_PRESETS) as ObstacleKind[]).filter((k) => k !== "tree").map((k) => (
-          <button key={k} className={`btn-secondary px-2 py-2 text-xs ${tool === `place:obstacle:${k}` ? "ring-2 ring-brand-500" : ""}`} onClick={() => setTool(`place:obstacle:${k}`)}>+ {OBSTACLE_PRESETS[k].name}</button>
+          <button key={k} className={`btn-secondary px-2 py-2 text-xs ${tool === `place:obstacle:${k}` ? "ring-2 ring-brand-500" : ""}`} onClick={() => setTool(`place:obstacle:${k}`)} {...dragPlace(`place:obstacle:${k}`)}>+ {OBSTACLE_PRESETS[k].name}</button>
         ))}
       </div>
       <details className="rounded-xl p-3 ring-1 ring-slate-200" open>
@@ -1206,13 +1217,13 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
         <p className="mt-1 text-[11px] text-slate-500">Pick the kind, then click the map. It comes with its usual height and spread (change them after if the real one differs). Pots stand on the roof.</p>
         <div className="mt-2 grid grid-cols-2 gap-1.5">
           {TREE_SPECIES.map((s) => (
-            <button key={s.key} onClick={() => setTool(`place:obstacle:tree:${s.key}`)}
+            <button key={s.key} onClick={() => setTool(`place:obstacle:tree:${s.key}`)} {...dragPlace(`place:obstacle:tree:${s.key}`)}
               className={`rounded-lg px-2 py-1.5 text-left text-xs ring-1 ${tool === `place:obstacle:tree:${s.key}` ? "bg-green-50 ring-2 ring-green-600" : "ring-slate-200 hover:bg-slate-50"}`}>
               <span className="font-semibold text-slate-800">{s.bn}</span> <span className="text-slate-600">{s.name}</span>
               <span className="block text-[10px] text-slate-500">{fmtLen(s.h, u)} high · {fmtLen(s.w, u)} wide</span>
             </button>
           ))}
-          <button onClick={() => setTool("place:obstacle:tree")} className={`rounded-lg px-2 py-1.5 text-left text-xs ring-1 ${tool === "place:obstacle:tree" ? "ring-2 ring-green-600" : "ring-slate-200 hover:bg-slate-50"}`}>
+          <button onClick={() => setTool("place:obstacle:tree")} {...dragPlace("place:obstacle:tree")} className={`rounded-lg px-2 py-1.5 text-left text-xs ring-1 ${tool === "place:obstacle:tree" ? "ring-2 ring-green-600" : "ring-slate-200 hover:bg-slate-50"}`}>
             <span className="font-semibold text-slate-800">Other tree</span><span className="block text-[10px] text-slate-500">set the size yourself</span>
           </button>
         </div>

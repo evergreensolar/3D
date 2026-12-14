@@ -236,7 +236,10 @@ When creating a project, choose **Design in the portal**.
   - Tanks, stair rooms, vents, pots and structures stand on the model's real surface where they are put (read from the
     model itself), even when no roof outline is drawn; off the model they stand on the ground.
   - Objects and structures can be placed in the 3D view too: pick one (Objects or Panel layout), then click where it goes
-    on the model, a block or the ground. Dragging still turns the view; the 3D-only view stays open.
+    on the model, a block or the ground — or drag its button from the list straight onto the 3D (or the plan) and let go
+    there. Dragging empty space still turns the view; the 3D-only view stays open.
+  - A tank, stair room, tree … already placed can be grabbed in the 3D and dragged to a new spot; it follows the surface
+    under the mouse (from one roof level to another) and Esc puts it back. A click on it opens its settings.
   - Saving makes a new version with the model plus everything added. The model's panels keep their rating
     (designer tags included).
 

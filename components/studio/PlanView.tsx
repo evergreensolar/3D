@@ -114,7 +114,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   // the selected face (a drawn face, or the footprint of a selected block)
   const selFace: Face | null = useMemo(() => {
     const t = skSel?.t;
-    if (!t || t.kind === "roof" || t.kind === "struct") return null;
+    if (!t || t.kind === "roof" || t.kind === "struct" || t.kind === "obstacle") return null;
     const o = t.kind === "solid" ? sk.solids.find((s) => s.id === t.id) : t;
     if (!o) return null;
     const k = faceKey(o.outline);
@@ -676,8 +676,11 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   }
 
   function onDrop(e: React.DragEvent) {
+    if (locked) return;
+    const t = e.dataTransfer.getData("text/evg-place"); // a tank, stair room, tree … dragged from the list
+    if (t.startsWith("place:")) { e.preventDefault(); placeWithTool(t, toM(e.clientX, e.clientY), update, setSel, onPlace); setTool("select"); return; }
     const what = e.dataTransfer.getData("text/evg-block");
-    if (!what || locked) return;
+    if (!what) return;
     e.preventDefault();
     onPlace(what, toM(e.clientX, e.clientY));
   }

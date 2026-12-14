@@ -229,6 +229,7 @@ function addLibraryBlock(parent: THREE.Group, d: Design, b: LibraryBlock, lib: L
 function buildObstacle(o: Obstacle, base: number, M: Record<string, THREE.Material>) {
   const g = new THREE.Group();
   g.name = o.name.replace(/\s+/g, "_");
+  g.userData.obstacleId = o.id; // so it can be grabbed and moved in the 3D view
   g.position.set(o.x, base, o.z);
   g.rotation.y = -o.rot * D2R;
   if (o.kind === "tank" || o.kind === "vent") {
