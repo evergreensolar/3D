@@ -24,16 +24,18 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   // Salespeople see only what they need: their leads (home) and their quotations. Other pages stay reachable by link
   // (e.g. a converted quotation's design project), just not in the menu.
   const sales = user.role === "SALES" && !user.channelPartner;
+  const design = user.role === "DESIGNER" || user.role === "DESIGN_HEAD";
   const items: NavItem[] = user.channelPartner ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : sales ? [
     { href: "/team", label: "My leads", icon: "home" },
     { href: "/team/quotes", label: "Quotes", icon: "rupee" },
   ] : [
     { href: "/team", label: "Home", icon: "home" },
-    { href: "/team/projects", label: "Projects", icon: "folder" },
     { href: "/team/surveys", label: "Design requests", icon: "clipboard" },
+    { href: "/team/projects", label: "Projects", icon: "folder" },
     { href: "/team/calendar", label: "Calendar", icon: "calendar" },
     { href: "/team/availability", label: "Hours", icon: "clock" },
-    ...(quoteSettings && isModuleEnabledFor(quoteSettings, user.role) ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : []),
+    // The design team (designers and the design head / CTO) see only design work: no quotations in their menu.
+    ...(!design && quoteSettings && isModuleEnabledFor(quoteSettings, user.role) ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/ai", label: "AI", icon: "spark" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
@@ -46,6 +48,8 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     where: { type: { in: Object.keys(SALES_EVENT) }, quote: { createdById: user.id } }, orderBy: { createdAt: "desc" }, take: 8,
     include: { quote: { select: { id: true, customerName: true } } },
   }) : [];
+  // The design team's bell also rings for new design requests from PVERP.
+  const newRequests = design ? await db.surveyRequest.findMany({ where: { createdAt: { gt: new Date(Date.now() - 14 * 86400000) }, status: { not: "CANCELLED" } }, orderBy: { createdAt: "desc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, createdAt: true } }) : [];
   return (
     <div className="min-h-full">
       <TopNav
@@ -60,10 +64,13 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
         bell={sales ? salesBell.map((e) => ({
           id: e.id, at: e.createdAt.toISOString(), href: `/team/quotes/${e.quote.id}`,
           text: SALES_EVENT[e.type] ?? e.type, sub: `${e.quote.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
-        })) : events.map((e) => ({
+        })) : [...newRequests.map((r) => ({
+          id: `sv-${r.id}`, at: r.createdAt.toISOString(), href: `/team/surveys/${r.id}`,
+          text: "New design request", sub: `${r.customerName} · ${r.capacityKw} kW · ${formatIST(r.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
+        })), ...events.map((e) => ({
           id: e.id, at: e.createdAt.toISOString(), href: `/team/projects/${e.project.id}`,
           text: eventText(e.type).text, sub: `${e.project.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
-        }))}
+        }))].sort((x, y) => y.at.localeCompare(x.at)).slice(0, 10)}
       />
       {children}
     </div>

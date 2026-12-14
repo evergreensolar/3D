@@ -52,6 +52,12 @@ export default async function HomePage() {
     db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER", project: scope }, _count: { _all: true } }),
     db.designVersion.findMany({ where: { status: "FAILED", project: scope }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
+  // Design requests from PVERP waiting for a designer (oldest first) — the first thing the design team sees.
+  const QUEUE = ["RECEIVED", "ROUTED_TO_HUMAN", "AI_DRAFT_READY"] as const;
+  const [queue, queueCount] = await Promise.all([
+    db.surveyRequest.findMany({ where: { status: { in: [...QUEUE] } }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, roofType: true, status: true, createdAt: true } }),
+    db.surveyRequest.count({ where: { status: { in: [...QUEUE] } } }),
+  ]);
   const withEng = new Set((await db.designVersion.findMany({ where: { status: "READY", project: scope, engineering: { not: Prisma.DbNull } }, select: { projectId: true, number: true } })).map((v) => `${v.projectId}|${v.number}`));
 
   const byId = new Map(projects.map((p) => [p.id, p]));
@@ -122,6 +128,24 @@ export default async function HomePage() {
       />
 
       <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
+        <section {...rv(3)} className="reveal card p-6 lg:col-span-12">
+          <CardHead icon="clipboard" tone="sun" title="New design requests" subtitle="From PVERP, waiting for a designer — oldest first" chip={<Chip tone={queueCount ? "sun" : "money"} dot={queueCount > 0}>{queueCount ? `${queueCount} waiting` : "Queue empty"}</Chip>} />
+          {queue.length === 0 ? <p className="mt-4 text-sm text-muted">No design request is waiting. New ones from PVERP appear here (and in the bell) as soon as they arrive.</p> : (
+            <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {queue.map((r) => (
+                <li key={r.id}><Link href={`/team/surveys/${r.id}`} className="flex items-center gap-3 rounded-2xl px-3 py-2 ring-1 ring-slate-100 transition-colors hover:bg-slate-50">
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2 truncate text-sm font-semibold text-ink">{r.customerName}{nowMs - r.createdAt.getTime() < 86400000 && <Chip tone="sun" dot>New</Chip>}</span>
+                    <span className="block truncate text-xs text-muted">{r.code} · {r.capacityKw} kW · {r.roofType.replace(/_/g, " ").toLowerCase()} · {ago(r.createdAt, nowMs)}</span>
+                  </span>
+                  <Icon name="arrow" className="h-4 w-4 text-slate-300" />
+                </Link></li>
+              ))}
+            </ul>
+          )}
+          {queueCount > queue.length && <Link href="/team/surveys" className="mt-3 inline-block text-xs font-semibold text-brand-600">All {queueCount} waiting →</Link>}
+        </section>
+
         {/* hero */}
         <section {...rv(4)} className="reveal lg:col-span-8 lg:row-span-2">
           <HeroScene stages={stages} total={total} />

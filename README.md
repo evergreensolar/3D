@@ -295,6 +295,10 @@ robin*, *PVERP*). A customer who starts from a salesperson's link becomes that s
 Admins see every sales ID under **Sales team** (active / inactive, round robin, last sign-in, leads; CSV download), and
 PVERP can read the same list with `GET /api/erp/v1/users` (docs/erp-api.md §9).
 
+**Design team.** Designers and the design head (CTO) see only design work: Home (with **New design requests** from
+PVERP waiting for a designer, oldest first), Design requests, Projects, Calendar, Hours (the head also AI, Library,
+Team). Quotations are not in their menu, and their bell also rings for new design requests. Admins see everything.
+
 **Team passwords** (people who use the sign-in form; opening the portal from PVERP needs no password and is exempt):
 a password must be changed every **7 days** (the portal sends them to *Change password*); after **10 days** it no
 longer signs in and *Forgot password?* sends a 6-digit code by WhatsApp (the phone on the account) and email
