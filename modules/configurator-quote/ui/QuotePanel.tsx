@@ -68,7 +68,7 @@ export function QuotePanel({ quote: q, versions, events }: Props) {
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => doShare()} className="btn btn-primary px-3 py-2 text-xs">{q.shareActive ? "Show link" : "Create link"}</button>
               <button type="button" onClick={() => doShare({ send: ["WHATSAPP"] })} className="btn bg-money-500 px-3 py-2 text-xs text-white">Send WhatsApp</button>
-              <button type="button" onClick={() => doShare({ send: ["SMS"] })} className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Send SMS</button>
+              <button type="button" onClick={() => doShare({ send: ["EMAIL"] })} className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Send email</button>
               {q.shareActive && <button type="button" onClick={() => { if (confirm("Make a new link? The old link stops working.")) void doShare({ regenerate: true }); }} className="btn bg-white px-3 py-2 text-xs ring-1 ring-slate-200">Regenerate</button>}
               {q.shareActive && <button type="button" onClick={async () => { if (confirm("Revoke the link?") && await call("revoke")) { setShare(null); router.refresh(); } }} className="btn bg-white px-3 py-2 text-xs text-alert-600 ring-1 ring-slate-200">Revoke</button>}
             </div>

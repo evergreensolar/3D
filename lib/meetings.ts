@@ -98,7 +98,7 @@ export async function bookMeeting(project: Project & { designer?: User | null },
 
 const appUrl = () => env.appUrl;
 export const customerLink = (p: Pick<Project, "shareToken">) => `${appUrl()}/p/${p.shareToken}`;
-const channelsFor = (p: Pick<Project, "customerEmail">) => (["WHATSAPP", "SMS", ...(p.customerEmail ? ["EMAIL"] : [])] as ("WHATSAPP" | "SMS" | "EMAIL")[]);
+const channelsFor = (p: Pick<Project, "customerEmail">) => (["WHATSAPP", ...(p.customerEmail ? ["EMAIL"] : [])] as ("WHATSAPP" | "EMAIL")[]);
 export const whenText = (d: Date) => formatIST(d, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + " IST";
 
 async function afterBooking(project: Project, m: Meeting & { designer: User }) {

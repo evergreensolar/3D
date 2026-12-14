@@ -27,7 +27,7 @@ export async function POST(req: Request, ctx: Ctx) {
   try {
     const body = await readJson(req, action === "preview" ? 256 * 1024 : 32 * 1024);
     if (action === "otp") {
-      const b = z.object({ mobile: z.string().max(20), channel: z.enum(["SMS", "WHATSAPP"]).default("SMS") }).parse(body);
+      const b = z.object({ mobile: z.string().max(20), channel: z.enum(["SMS", "WHATSAPP"]).default("WHATSAPP") }).parse(body); // the code always goes by WhatsApp (+ email); SMS is never used
       const r = await sendQuoteOtp(q, b.mobile, b.channel, meta);
       return json(r, r.ok ? 200 : r.code === "MOBILE" ? 400 : 429);
     }

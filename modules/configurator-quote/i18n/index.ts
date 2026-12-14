@@ -323,8 +323,9 @@ const S = {
   // otp
   "otp.title": { en: "Open your solar quotation", bn: "আপনার সোলার কোটেশন খুলুন" },
   "otp.mobile": { en: "Your registered mobile number", bn: "আপনার রেজিস্টার্ড মোবাইল নম্বর" },
-  "otp.send": { en: "Send code by SMS", bn: "এসএমএসে কোড পাঠান" },
+  "otp.send": { en: "Send code on WhatsApp", bn: "হোয়াটসঅ্যাপে কোড পাঠান" },
   "otp.sendWa": { en: "Send code on WhatsApp", bn: "হোয়াটসঅ্যাপে কোড পাঠান" },
+  "otp.where": { en: "The code comes on WhatsApp (and by email, if you gave one). We never send it by SMS.", bn: "কোড আসবে হোয়াটসঅ্যাপে (ইমেল দিলে ইমেলেও)। এসএমএসে কোড পাঠানো হয় না।" },
   "otp.code": { en: "6-digit code", bn: "৬ সংখ্যার কোড" },
   "otp.verify": { en: "Open quotation", bn: "কোটেশন খুলুন" },
   "otp.resend": { en: "Resend in {s}s", bn: "{s} সেকেন্ড পরে আবার পাঠান" },

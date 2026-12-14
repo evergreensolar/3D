@@ -11,7 +11,7 @@ export function OtpGate({ token, maskedMobile }: { token: string; maskedMobile: 
   const [error, setError] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [devCode, setDevCode] = useState<string | null>(null);
-  const [channel, setChannel] = useState<"SMS" | "WHATSAPP">("SMS");
+  const [sentTo, setSentTo] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -20,13 +20,14 @@ export function OtpGate({ token, maskedMobile }: { token: string; maskedMobile: 
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  async function send(ch: "SMS" | "WHATSAPP") {
-    setBusy(true); setError(null); setChannel(ch);
+  // The code goes on WhatsApp (and to the customer's email when we have one) — never by SMS.
+  async function send() {
+    setBusy(true); setError(null);
     try {
-      const r = await fetch(`/api/p/${token}/otp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ channel: ch }) });
+      const r = await fetch(`/api/p/${token}/otp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       const j = await r.json();
       if (j.ok) {
-        setStage("code"); setCooldown(j.resendInSec); setDevCode(j.devCode ?? null); setCode("");
+        setStage("code"); setSentTo(j.sentTo ?? ["WHATSAPP"]); setCooldown(j.resendInSec); setDevCode(j.devCode ?? null); setCode("");
         setTimeout(() => inputRef.current?.focus(), 50);
       } else {
         setError(j.error); if (j.retryInSec) { setCooldown(j.retryInSec); setStage("code"); }
@@ -58,19 +59,18 @@ export function OtpGate({ token, maskedMobile }: { token: string; maskedMobile: 
         <Logo subtitle="Rooftop solar design" />
         <h1 className="mt-6 text-xl font-bold tracking-tight text-ink">Your rooftop solar design</h1>
         <p className="mt-1 text-sm text-slate-600">
-          See your system in 3D with real sun and shadows. For your privacy, we will send a 6-digit code to your registered mobile <b className="whitespace-nowrap">{maskedMobile}</b>.
+          See your system in 3D with real sun and shadows. For your privacy, we will send a 6-digit code on WhatsApp to your registered mobile <b className="whitespace-nowrap">{maskedMobile}</b> (and to your email, if we have it).
         </p>
 
         {stage === "start" ? (
           <div className="mt-6 space-y-3">
-            <button className="btn-primary w-full py-3 text-base" disabled={busy} onClick={() => send("SMS")}>
-              {busy ? "Sending…" : "Send code by SMS"}
+            <button className="btn-primary w-full py-3 text-base" disabled={busy} onClick={() => send()}>
+              {busy ? "Sending…" : "Send code on WhatsApp"}
             </button>
-            <button className="btn-secondary w-full" disabled={busy} onClick={() => send("WHATSAPP")}>Send code on WhatsApp</button>
           </div>
         ) : (
           <form className="mt-6 space-y-3" onSubmit={(e) => { e.preventDefault(); verify(); }}>
-            <label htmlFor="otp" className="label">Enter the code sent by {channel === "SMS" ? "SMS" : "WhatsApp"}</label>
+            <label htmlFor="otp" className="label">Enter the code sent {sentTo.includes("EMAIL") && sentTo.includes("WHATSAPP") ? "on WhatsApp and by email" : sentTo.includes("EMAIL") ? "by email" : "on WhatsApp"}</label>
             <input
               ref={inputRef} id="otp" className="input text-center text-2xl tracking-[0.5em] font-semibold"
               inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} placeholder="••••••"
@@ -80,11 +80,8 @@ export function OtpGate({ token, maskedMobile }: { token: string; maskedMobile: 
             {devCode && <p className="rounded-lg bg-amber-50 p-2 text-center text-xs text-amber-800">Development mode — code: <b>{devCode}</b></p>}
             <button className="btn-primary w-full py-3 text-base" disabled={busy || code.length !== 6}>{busy ? "Checking…" : "View my design"}</button>
             <div className="flex items-center justify-between text-sm">
-              <button type="button" className="text-brand-700 font-medium disabled:text-slate-400" disabled={cooldown > 0 || busy} onClick={() => send(channel)}>
+              <button type="button" className="text-brand-700 font-medium disabled:text-slate-400" disabled={cooldown > 0 || busy} onClick={() => send()}>
                 {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
-              </button>
-              <button type="button" className="text-slate-600 disabled:text-slate-400" disabled={cooldown > 0 || busy} onClick={() => send(channel === "SMS" ? "WHATSAPP" : "SMS")}>
-                Use {channel === "SMS" ? "WhatsApp" : "SMS"} instead
               </button>
             </div>
           </form>

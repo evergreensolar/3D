@@ -30,7 +30,7 @@ export function SlotPicker({ endpoint, onPick, busy }: { endpoint: string; onPic
           </button>
         ))}
       </div>
-      <p className="mt-2 text-xs text-slate-500">Times are in IST. You will get a confirmation and reminders on WhatsApp / SMS.</p>
+      <p className="mt-2 text-xs text-slate-500">Times are in IST. You will get a confirmation and reminders on WhatsApp (and email, if you gave one).</p>
     </div>
   );
 }

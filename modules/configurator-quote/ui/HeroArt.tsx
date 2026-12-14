@@ -61,10 +61,10 @@ export function HeroArt({ className = "", fit = "slice" }: { className?: string;
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <span className="flex items-center gap-2 text-sm font-bold text-ink">
-      <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 shadow-md">
-        <svg viewBox="0 0 24 24" className="h-5 w-5"><circle cx="16.5" cy="7.5" r="4" fill="#ffc233" /><path d="M3 20l3.2-8h9.6l3.2 8z" fill="#fff" opacity=".95" /><path d="M8 12l-1.6 8M12 12v8M16 12l1.6 8M4.4 16h15.2" stroke="#2d4a8a" strokeWidth="1" /></svg>
-      </span>
-      <span className={compact ? "hidden sm:inline" : ""}>Evergreen Solar</span>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={compact ? "/brand/evergreen-mark-64.png" : "/brand/evergreen-logo-sm.png"} alt="Evergreen Solar" className={compact ? "h-9 w-9 object-contain sm:hidden" : "h-10 w-auto"} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {compact && <img src="/brand/evergreen-logo-sm.png" alt="" aria-hidden className="hidden h-10 w-auto sm:block" />}
     </span>
   );
 }

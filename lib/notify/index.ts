@@ -25,10 +25,21 @@ export interface DispatchResult {
   notificationId: string;
 }
 
+/**
+ * SMS is switched off: the portal talks to people on WhatsApp and email only. A request for SMS goes on WhatsApp
+ * instead (to the same mobile). SMS_ENABLED=1 brings SMS back for ordinary messages — never for codes, which
+ * lib/notify/otp always sends by WhatsApp and email.
+ */
+export const smsEnabled = () => process.env.SMS_ENABLED === "1" || process.env.SMS_ENABLED === "true";
+export function allowedChannels(channels: Channel[]): Channel[] {
+  const out = channels.map((c) => (c === "SMS" && !smsEnabled() ? "WHATSAPP" : c));
+  return out.filter((c, i) => out.indexOf(c) === i);
+}
+
 /** Sends one rendered template over the requested channels and logs each attempt in `Notification`. */
 export async function dispatch(o: DispatchOptions): Promise<DispatchResult[]> {
   const results: DispatchResult[] = [];
-  for (const channel of o.channels) {
+  for (const channel of allowedChannels(o.channels)) {
     const to = channel === "EMAIL" ? o.to.email : o.to.mobile;
     if (!to) continue;
     const sms = channel === "SMS" ? smsProvider() : null;

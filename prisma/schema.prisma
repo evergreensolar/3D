@@ -40,6 +40,10 @@ model User {
   // Sales team from PVERP: last time the nightly sync saw this user; false = left out of the round robin
   erpSyncedAt  DateTime?
   inRotation   Boolean  @default(true)
+  // Password sign-in (not PVERP SSO): changed every 7 days, unusable after 10 (then "Forgot password").
+  passwordChangedAt  DateTime?
+  // Set when an admin made or reset the password (an auto-generated one): change it at the next sign-in.
+  mustChangePassword Boolean @default(false)
   headId       String?
   head         User?    @relation("TeamHead", fields: [headId], references: [id], onDelete: SetNull)
   members      User[]   @relation("TeamHead")
@@ -679,6 +683,8 @@ model ErpDelivery {
 /** One-time codes for site engineers' mobile sign-in (customers use OtpChallenge). */
 model StaffOtp {
   id         String    @id @default(cuid())
+  // FIELD = site engineer sign-in, RESET = a team member's "forgot password"
+  purpose    String    @default("FIELD")
   userId     String
   mobile     String
   codeHash   String
@@ -689,6 +695,7 @@ model StaffOtp {
   createdAt  DateTime  @default(now())
 
   @@index([userId, createdAt])
+  @@index([purpose, userId, createdAt])
 }
 
 // ---------------------------------------------------------------- AI drafting
@@ -1054,7 +1061,7 @@ model ApiLog {
 model LoginLog {
   id        String   @id @default(cuid())
   at        DateTime @default(now())
-  kind      String   // STAFF_PASSWORD | PVERP_SSO | FIELD_OTP | CUSTOMER_OTP | QUOTE_OTP | QUOTE_CODE | QUOTE_MOBILE | SIGN_OUT
+  kind      String   // STAFF_PASSWORD | PVERP_SSO | FIELD_OTP | CUSTOMER_OTP | QUOTE_OTP | QUOTE_CODE | QUOTE_MOBILE | SIGN_OUT | PASSWORD_CHANGE | PASSWORD_RESET
   ok        Boolean
   userId    String?
   who       String?  // name / e-mail for staff, masked mobile for customers

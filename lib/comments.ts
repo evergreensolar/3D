@@ -70,7 +70,7 @@ export async function addComment(o: { projectId: string; versionId: string; by: 
   } else {
     await logEvent(project.id, "comment.team", `user:${(o.by as { userId: string }).userId}`, { reply: !!o.c.parentId });
     await dispatch({
-      projectId: project.id, template: "comment_reply", channels: ["WHATSAPP", "SMS"], to: { mobile: project.customerMobile },
+      projectId: project.id, template: "comment_reply", channels: ["WHATSAPP"], to: { mobile: project.customerMobile },
       rendered: templates.commentReply(project, { projectCode: project.code, link: `${appUrl}/p/${project.shareToken}` }),
     });
   }

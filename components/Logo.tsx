@@ -1,26 +1,18 @@
+// The company logo (Evergreen Solar: the sun and the bulb above "everGreen", "Lets shine your dream with solar").
+// Files in public/brand: the full logo (evergreen-logo*.png) and the sun-and-bulb mark (evergreen-mark*.png).
+/* eslint-disable @next/next/no-img-element */
+
 export function LogoMark({ className = "h-9 w-9" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 40 40" className={className} aria-hidden>
-      <defs>
-        <linearGradient id="lg-sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#1d3266" /><stop offset="1" stopColor="#0b1736" /></linearGradient>
-        <linearGradient id="lg-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffd35c" /><stop offset="1" stopColor="#f5a300" /></linearGradient>
-      </defs>
-      <rect width="40" height="40" rx="12" fill="url(#lg-sky)" />
-      <circle cx="26" cy="14" r="6" fill="url(#lg-sun)" />
-      <path d="M8 29l7-9h17l-7 9z" fill="#fff" fillOpacity=".92" />
-      <path d="M12 24.5h16M17 20l-4 9M24 20l-4 9" stroke="#0b1736" strokeOpacity=".35" strokeWidth="1.2" />
-    </svg>
-  );
+  return <img src="/brand/evergreen-mark-64.png" alt="" aria-hidden className={`${className} object-contain`} width={64} height={64} />;
 }
 
-export function Logo({ className = "", subtitle }: { className?: string; subtitle?: string }) {
+/** The full logo; `subtitle` names the part of the software (Design Portal, Site surveys …). */
+export function Logo({ className = "", subtitle, size = "md" }: { className?: string; subtitle?: string; size?: "sm" | "md" | "lg" }) {
+  const h = size === "lg" ? "h-16" : size === "sm" ? "h-9" : "h-11";
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
-      <LogoMark />
-      <span className="leading-tight">
-        <span className="block text-[15px] font-bold tracking-tight text-ink">Evergreen Solar</span>
-        {subtitle && <span className="block text-[11px] font-medium text-muted">{subtitle}</span>}
-      </span>
+      <img src="/brand/evergreen-logo-sm.png" alt="Evergreen Solar" className={`${h} w-auto`} width={280} height={214} />
+      {subtitle && <span className="border-l border-slate-200 pl-2.5 text-[11px] leading-tight font-semibold text-muted">{subtitle}</span>}
     </span>
   );
 }

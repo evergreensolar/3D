@@ -64,7 +64,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   });
   await logEvent(p.id, "design.approved", "customer", { version: v.number, sha256: videoSha256 });
   await dispatch({
-    projectId: p.id, template: "approved", channels: ["WHATSAPP", "SMS", ...(p.customerEmail ? (["EMAIL"] as const) : [])],
+    projectId: p.id, template: "approved", channels: ["WHATSAPP", ...(p.customerEmail ? (["EMAIL"] as const) : [])],
     rendered: templates.approved(p, { projectCode: p.code, version: v.number }), to: { mobile: p.customerMobile, email: p.customerEmail },
   });
   if (p.designer?.email) {

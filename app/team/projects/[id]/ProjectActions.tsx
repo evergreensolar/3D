@@ -17,7 +17,7 @@ export function CopyLink({ url }: { url: string }) {
 
 export function SendToCustomer({ projectId, hasEmail, disabled }: { projectId: string; hasEmail: boolean; disabled?: boolean }) {
   const router = useRouter();
-  const [channels, setChannels] = useState<string[]>(["WHATSAPP", "SMS", ...(hasEmail ? ["EMAIL"] : [])]);
+  const [channels, setChannels] = useState<string[]>(["WHATSAPP", ...(hasEmail ? ["EMAIL"] : [])]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const toggle = (c: string) => setChannels((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c]));
@@ -37,7 +37,7 @@ export function SendToCustomer({ projectId, hasEmail, disabled }: { projectId: s
   return (
     <div>
       <div className="flex flex-wrap gap-3 text-sm">
-        {[["WHATSAPP", "WhatsApp (with PDF)"], ["SMS", "SMS (link)"], ["EMAIL", "Email (PDF attached)"]].map(([c, label]) => (
+        {[["WHATSAPP", "WhatsApp (with PDF)"], ["EMAIL", "Email (PDF attached)"]].map(([c, label]) => (
           <label key={c} className={`flex items-center gap-2 ${c === "EMAIL" && !hasEmail ? "opacity-40" : ""}`}>
             <input type="checkbox" className="h-4 w-4 accent-brand-600" disabled={c === "EMAIL" && !hasEmail} checked={channels.includes(c)} onChange={() => toggle(c)} />
             {label}

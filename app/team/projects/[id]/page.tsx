@@ -182,11 +182,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           )}
           {genMonths && p.systemSizeKw ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={p.systemSizeKw} monthlyKwh={genMonths} canEdit /> : null}
           <section className="card p-5">
-            <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp, SMS or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
-            <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with an OTP on {p.customerMobile}.</p>
-            {fixedOtpCode("SMS") && (
+            <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
+            <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with a code sent on WhatsApp to {p.customerMobile}.</p>
+            {fixedOtpCode({ mobile: p.customerMobile, email: p.customerEmail }) && (
               <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
-                No SMS service is connected yet, so the customer&apos;s code is always <b>{fixedOtpCode("SMS")}</b>. Tell the customer when you share the link.
+                No WhatsApp or email service is connected yet, so the customer&apos;s code is always <b>{fixedOtpCode({ mobile: p.customerMobile, email: p.customerEmail })}</b>. Tell the customer when you share the link. (Codes never go by SMS.)
               </p>
             )}
             {ready && !readyEng ? (

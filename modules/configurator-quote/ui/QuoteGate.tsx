@@ -1,6 +1,7 @@
 "use client";
-// Customer sign-in for a quote link: registered mobile → OTP (SMS or WhatsApp), or the optional access code.
-// While no SMS provider is connected (or an admin chose it), the registered mobile number alone opens the quote.
+// Customer sign-in for a quote link: registered mobile → OTP on WhatsApp (and email, when we have one; never SMS),
+// or the optional access code. While no WhatsApp/email provider is connected (or an admin chose it), the registered
+// mobile number alone opens the quote.
 import { useEffect, useState } from "react";
 import { t, type Lang } from "../i18n";
 import { Brand, HeroCard } from "./HeroArt";
@@ -28,8 +29,8 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
       return j;
     } finally { setBusy(false); }
   };
-  const send = async (channel: "SMS" | "WHATSAPP") => {
-    const j = await call("otp", { mobile, channel });
+  const send = async () => {
+    const j = await call("otp", { mobile, channel: "WHATSAPP" });
     if (j) { setSent(true); setWait(j.resendInSec ?? 45); setDev(j.devCode ?? null); }
   };
   const openWithMobile = async () => {
@@ -60,8 +61,8 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
         )}
         {!mobileOnly && !useAccess && (
           <div className="mt-3 grid gap-2">
-            <button type="button" disabled={busy || wait > 0 || mobile.replace(/\D/g, "").length < 10} onClick={() => send("SMS")} className="btn btn-primary h-12">{wait > 0 && sent ? t(lang, "otp.resend", { s: wait }) : t(lang, "otp.send")}</button>
-            <button type="button" disabled={busy || wait > 0 || mobile.replace(/\D/g, "").length < 10} onClick={() => send("WHATSAPP")} className="btn h-12 bg-money-500 text-white">{t(lang, "otp.sendWa")}</button>
+            <button type="button" disabled={busy || wait > 0 || mobile.replace(/\D/g, "").length < 10} onClick={() => send()} className="btn h-12 bg-money-500 text-white">{wait > 0 && sent ? t(lang, "otp.resend", { s: wait }) : t(lang, "otp.sendWa")}</button>
+            <p className="text-center text-xs text-muted">{t(lang, "otp.where")}</p>
           </div>
         )}
         {(sent || useAccess) && (
@@ -74,7 +75,7 @@ export function QuoteGate({ token, lang: initialLang, maskedMobile, accessCodeEn
           </form>
         )}
         {err && <p className="mt-3 text-sm font-semibold text-alert-600" role="alert">{err}</p>}
-        {accessCodeEnabled && <button type="button" onClick={() => { setUseAccess(!useAccess); setErr(null); }} className="mt-6 text-sm font-semibold text-energy-600 underline">{t(lang, useAccess ? "otp.send" : "otp.accessCode")}</button>}
+        {accessCodeEnabled && <button type="button" onClick={() => { setUseAccess(!useAccess); setErr(null); }} className="mt-6 text-sm font-semibold text-energy-600 underline">{t(lang, useAccess ? "otp.sendWa" : "otp.accessCode")}</button>}
       </div>
     </div>
   );

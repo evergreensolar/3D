@@ -69,9 +69,9 @@ BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: s
 | Variable | Effect |
 |---|---|
 | `CONFIGURATOR_QUOTE=off` | Emergency switch: hides Mode B for every role (overrides `enabledRoles`). |
-| `SMS_PROVIDER` / `WHATSAPP_PROVIDER` | `console` (default, prints messages; OTP is `000000`), `msg91`, `twilio`, `meta`. Same as the rest of the portal. |
+| `WHATSAPP_PROVIDER` / `EMAIL_PROVIDER` | `console` (default, prints messages; OTP is `000000`), `meta` / `webhook`, `smtp`. Codes go on WhatsApp (+ email when the customer gave one) — **never SMS**. Same as the rest of the portal. |
 | `OTP_FIXED_CODE` | `off` forces random codes even with the console provider; a 6-digit value fixes the code (dev only). |
-| `DEV_SHOW_OTP=true` | With the console provider, returns the code to the browser for local testing. |
+| `DEV_SHOW_OTP=true` | With WhatsApp and email both on the console, returns the code to the browser for local testing. |
 
 ## Pricing model (how a number is made)
 
@@ -231,7 +231,7 @@ or a CDN allowed by the CSP). `HouseScene` loads it with `useGLTF` in place of t
 falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compressed GLB is fine.
 
 **Plug in a real OTP provider** — the default sender uses the portal's notification providers
-(`SMS_PROVIDER`, `WHATSAPP_PROVIDER`). For anything else implement `OtpSender`
+(`WHATSAPP_PROVIDER`, `EMAIL_PROVIDER`; SMS is never used for codes). For anything else implement `OtpSender`
 (`server/otp-sender.ts`) and call `setOtpSender(mySender)` once at startup.
 
 ## Security notes
@@ -243,8 +243,8 @@ falls back to the placeholder if it fails. Keep models under ~1 MB; Draco-compre
   quote locked for 30 minutes after 3 failed codes; per-IP miss counter for wrong mobile numbers.
   Customer session = signed, HttpOnly, SameSite=Lax cookie scoped to that quote.
 - **Customer sign-in mode** (admin → Quotes → Settings → *Customer sign-in*, setting `customerLogin`):
-  *Automatic* (default) asks only for the registered mobile number while no SMS / WhatsApp provider is connected
-  (`SMS_PROVIDER` / `WHATSAPP_PROVIDER` unset or `console`, so no code could reach the customer) and switches to OTP
+  *Automatic* (default) asks only for the registered mobile number while no WhatsApp provider is connected
+  (`WHATSAPP_PROVIDER` unset or `console`, so no code could reach the customer; SMS never counts) and switches to OTP
   by itself once one is; *Mobile number only* and *OTP* force one way. Mobile-only: the link (32 random bytes) is the
   secret and the number must match (wrong numbers counted per quote + address, lock as for OTP); action
   `POST /api/q/[token]/mobile`, event `MOBILE_VERIFIED`. On the self-start page the customer goes straight into the
@@ -500,14 +500,19 @@ without subsidy), total saved, profit after the cost (`lifetimeProfit`), the fir
 ("like a bank paying X % a year") and CO₂ avoided (`co2KgPerUnit`, default 0.71). All four new values are optional
 in Settings → `engine.savings`.
 
-**The PDF** (`server/pdf.ts`), English and Bengali side by side (the customer's language first):
+**The PDF** (`server/pdf.ts`) is the whole quotation three times: first all pages in **English**, then all in
+**Bengali**, then all in **Hindi** (each section starts on a new page with the company logo and a language chip;
+fixed texts in `server/pdf-text.ts`). Each section has:
 the system at a glance; three big figures (units a month, ₹ saved a month, money back in N years); what is included;
 the price; *You pay → Government gives back → Your real cost*; how the subsidy is worked out; *Your savings, in
 simple words* (numbered points, one per idea); a money-back chart (bars: savings added up each year; dashed line:
 what you pay); what the estimate assumes; *Our work* photos; terms; the 3D link; page numbers on every page.
-Bengali is set in **Noto Sans Bengali** (`server/fonts`, SIL Open Font License, `OFL.txt` alongside), static
-Regular/Bold cut from the Google Fonts variable font; fontkit shapes the conjuncts. Without the font files the PDF
-is English only.
+Bengali and Hindi are set in **Noto Sans Bengali** / **Noto Sans Devanagari** (`server/fonts`, SIL Open Font
+License, `OFL-Bengali.txt` / `OFL-Devanagari.txt` alongside), static Regular/Bold cut from the Google Fonts variable
+fonts; fontkit shapes the conjuncts. A language whose font files are missing is left out. Product names stay in
+English in the Hindi section (the catalogue has English and Bengali names only); the terms print in the section's
+language from `branding.termsBn` / `branding.termsHi` when set, or from built-in translations while the English
+terms are the defaults. The logo is `public/brand/evergreen-logo-print.png` (also used by the design report).
 
 **Portfolio photos**: Prices & rules → More settings → *Portfolio photos (PDF)*. JPEG/PNG (a photo is made smaller
 in the browser: JPEG, longest side 1600 px), max 4 MB, at most 24; caption in English and Bengali, place, kW, order,

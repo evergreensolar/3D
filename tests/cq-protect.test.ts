@@ -38,19 +38,21 @@ test("rate limit: counts each request's cost and refuses past the limit, per key
   assert.equal(overLimit(`${k}:other`, 10, 60_000, 10), false, "other keys have their own count");
 });
 
-test("customer sign-in: automatic = mobile number only until an SMS / WhatsApp provider is connected", async () => {
+test("customer sign-in: automatic = mobile number only until a WhatsApp provider is connected (SMS never counts)", async () => {
   process.env.SESSION_SECRET ??= "test-secret-test-secret-test-secret-0123";
   const { customerLoginMode } = await import("../modules/configurator-quote/server/customer-auth");
   const keep = { sms: process.env.SMS_PROVIDER, wa: process.env.WHATSAPP_PROVIDER };
   try {
     delete process.env.SMS_PROVIDER; delete process.env.WHATSAPP_PROVIDER;
     assert.equal(customerLoginMode({ customerLogin: "AUTO" }), "MOBILE");
-    process.env.SMS_PROVIDER = "console";
+    process.env.WHATSAPP_PROVIDER = "console";
     assert.equal(customerLoginMode({ customerLogin: "AUTO" }), "MOBILE", "console sends nothing");
     process.env.SMS_PROVIDER = "msg91";
+    assert.equal(customerLoginMode({ customerLogin: "AUTO" }), "MOBILE", "codes never go by SMS");
+    process.env.WHATSAPP_PROVIDER = "meta";
     assert.equal(customerLoginMode({ customerLogin: "AUTO" }), "OTP");
     assert.equal(customerLoginMode({ customerLogin: "MOBILE" }), "MOBILE", "admin's choice wins");
-    delete process.env.SMS_PROVIDER;
+    delete process.env.WHATSAPP_PROVIDER;
     assert.equal(customerLoginMode({ customerLogin: "OTP" }), "OTP");
   } finally {
     if (keep.sms === undefined) delete process.env.SMS_PROVIDER; else process.env.SMS_PROVIDER = keep.sms;

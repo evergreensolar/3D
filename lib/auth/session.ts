@@ -6,11 +6,14 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { isConfigured } from "@/lib/config";
 import { signJwt, verifyJwt, TEAM_COOKIE, customerCookieName } from "./jwt";
+import { passwordState } from "./password-age";
+import { codeCanReach } from "@/lib/notify/otp";
 
 const TEAM_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 const CUSTOMER_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
-type TeamClaims = { sub: string; role: Role; typ: "team" };
+/** via: how the session started. "pw" = the password form (password age rules apply), "sso" = from PVERP (exempt). */
+type TeamClaims = { sub: string; role: Role; typ: "team"; via?: "pw" | "sso" };
 type CustomerClaims = { pid: string; mob: string; typ: "customer" };
 
 const cookieOpts = (maxAge: number) => ({
@@ -22,8 +25,8 @@ const cookieOpts = (maxAge: number) => ({
   maxAge,
 });
 
-export async function startTeamSession(user: { id: string; role: Role }) {
-  const token = await signJwt({ sub: user.id, role: user.role, typ: "team" }, TEAM_MAX_AGE);
+export async function startTeamSession(user: { id: string; role: Role }, via: "pw" | "sso" = "pw") {
+  const token = await signJwt({ sub: user.id, role: user.role, typ: "team", via }, TEAM_MAX_AGE);
   (await cookies()).set(TEAM_COOKIE, token, cookieOpts(TEAM_MAX_AGE));
 }
 
@@ -35,22 +38,42 @@ export async function endTeamSession() {
 /** Channel partners (outside the company) reach only the quotation pages and APIs, which pass `channelPartnerOk`. */
 type TeamOpts = { channelPartnerOk?: boolean };
 
-export async function getTeamUser(o: TeamOpts = {}) {
+/**
+ * The signed-in team member and how they signed in. A password session whose password is over 10 days old ends
+ * (the password no longer works; "Forgot password" sets a new one) — unless no WhatsApp/email can reach the
+ * person, in which case they are sent to change it instead, so nobody is locked out for good.
+ */
+export async function teamSession() {
   if (!isConfigured()) return null;
   const claims = await verifyJwt<TeamClaims>((await cookies()).get(TEAM_COOKIE)?.value);
   if (!claims || claims.typ !== "team") return null;
   const user = await db.user.findUnique({ where: { id: claims.sub } });
   // site engineers have their own session (/field) and never reach team pages or APIs
   if (!user || !user.active || user.role === "SITE_ENGINEER") return null;
-  if (user.channelPartner && !o.channelPartnerOk) return null;
-  return user;
+  const via: "pw" | "sso" = claims.via === "sso" ? "sso" : "pw"; // sessions from before this rule count as password sessions
+  let pw = via === "sso" ? "OK" : passwordState(user);
+  if (pw === "EXPIRED") {
+    if (codeCanReach({ mobile: user.phone, email: user.email })) return null;
+    pw = "CHANGE";
+  }
+  return { user, via, password: pw as "OK" | "CHANGE" };
+}
+
+export async function getTeamUser(o: TeamOpts = {}) {
+  const s = await teamSession();
+  if (!s) return null;
+  if (s.user.channelPartner && !o.channelPartnerOk) return null;
+  return s.user;
 }
 
 export async function requireTeamUser(roles?: Role[], o: TeamOpts = {}) {
   await cookies(); // marks the page dynamic before any redirect decision
   if (!isConfigured()) redirect("/setup");
-  const user = await getTeamUser({ channelPartnerOk: true });
-  if (!user) redirect("/login");
+  const s = await teamSession();
+  if (!s) redirect("/login");
+  // password sign-in: the password is 7+ days old, or an admin set it — change it before going on
+  if (s.password === "CHANGE") redirect("/login/change-password");
+  const user = s.user;
   if (user.channelPartner && !o.channelPartnerOk) redirect("/team/quotes");
   if (roles && !roles.includes(user.role)) redirect("/team?error=forbidden");
   return user;

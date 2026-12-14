@@ -64,7 +64,7 @@ export function ApprovalFlow({ token, versionId, versionNumber, consent, onClose
 
   async function sendOtp() {
     setError(null);
-    const r = await fetch(`/api/p/${token}/approval/otp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ channel: "SMS" }) });
+    const r = await fetch(`/api/p/${token}/approval/otp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ channel: "WHATSAPP" }) });
     const j = await r.json();
     if (j.ok) { setOtpSent(true); setDevCode(j.devCode ?? null); } else setError(j.error);
   }

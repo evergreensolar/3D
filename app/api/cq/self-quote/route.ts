@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   if (!sameOrigin(req)) return fail(403, "Cross-site request blocked");
   try {
     const b = selfQuoteSchema.parse(await readJson(req, 4 * 1024));
-    // Without OTP (no SMS provider yet): the customer who just typed their name and mobile goes straight into
+    // Without OTP (no WhatsApp provider yet): the customer who just typed their name and mobile goes straight into
     // their new quotation; an existing one is reused only for the browser that already opened it.
     const mobileOnly = customerLoginMode(await getSettings()) === "MOBILE";
     const r = await startSelfQuote(b, clientMeta(req), mobileOnly ? { mayReuse: (q) => hasQuoteSession(q) } : {});

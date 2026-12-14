@@ -5,7 +5,7 @@ import { getTeamUser } from "@/lib/auth/session";
 import { canAccessProject } from "@/lib/scope";
 import { latestReadyVersion, logEvent } from "@/lib/projects";
 import { storage, absoluteUrl } from "@/lib/storage";
-import { dispatch } from "@/lib/notify";
+import { allowedChannels, dispatch } from "@/lib/notify";
 import { templates } from "@/lib/notify/templates";
 import { env } from "@/lib/env";
 import { savedEngineering } from "@/lib/engineering/store";
@@ -17,7 +17,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   if (!(await canAccessProject(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const { channels } = (await req.json().catch(() => ({}))) as { channels?: Channel[] };
-  const chosen = (channels ?? []).filter((c): c is Channel => ["WHATSAPP", "SMS", "EMAIL"].includes(c));
+  // SMS is off unless SMS_ENABLED=1 (WhatsApp and email only); a request for it goes on WhatsApp.
+  const chosen = allowedChannels((channels ?? []).filter((c): c is Channel => ["WHATSAPP", "SMS", "EMAIL"].includes(c)));
   if (!chosen.length) return NextResponse.json({ error: "Choose at least one channel" }, { status: 400 });
 
   const project = await db.project.findUnique({ where: { id } });

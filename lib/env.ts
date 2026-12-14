@@ -17,9 +17,9 @@ export const env = {
     return s;
   },
   get isProd() { return process.env.NODE_ENV === "production"; },
-  // Shows the OTP on screen. Only possible while SMS_PROVIDER=console (nothing is really sent).
-  // Turn off before giving links to real customers.
-  get devShowOtp() { return opt("DEV_SHOW_OTP") === "true" && opt("SMS_PROVIDER", "console") === "console"; },
+  // Shows the OTP on screen. Only possible while WhatsApp and email are both on the console (nothing is really
+  // sent — codes never go by SMS). Turn off before giving links to real customers.
+  get devShowOtp() { return opt("DEV_SHOW_OTP") === "true" && opt("WHATSAPP_PROVIDER", "console") === "console" && opt("EMAIL_PROVIDER", "console") === "console"; },
   opt,
   req,
 };

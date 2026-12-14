@@ -7,15 +7,17 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { isConfigured } from "@/lib/config";
-import { dispatch } from "@/lib/notify";
+import { fixedOtpCode, sendCode } from "@/lib/notify/otp";
 import { staffTemplates } from "@/lib/notify/templates";
-import { fixedOtpCode } from "./otp";
 import { signJwt, verifyJwt } from "./jwt";
 
 export const FIELD_COOKIE = "evg_f";
 const MAX_AGE = 60 * 60 * 24 * 30; // a month: no sign-in on every roof
 const TTL_MIN = 10, COOLDOWN_SEC = 45, MAX_PER_HOUR = 6, MAX_ATTEMPTS = 5;
 type Claims = { sub: string; typ: "field" };
+
+/** Engineers made without an email get a placeholder address (…@field.invalid) that must never be mailed. */
+const realEmail = (e?: string | null) => (e && !e.endsWith(".invalid") ? e : null);
 
 const hash = (id: string, code: string) => createHmac("sha256", env.sessionSecret).update(`field:${id}:${code}`).digest("hex");
 
@@ -43,22 +45,23 @@ export async function endFieldSession() {
 export async function sendFieldOtp(mobile: string, ip?: string): Promise<{ ok: true; devCode?: string } | { ok: false; error: string }> {
   const user = await db.user.findFirst({ where: { phone: mobile, role: "SITE_ENGINEER", active: true } });
   if (!user) return { ok: true };
-  const recent = await db.staffOtp.findMany({ where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 3600_000) } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+  const recent = await db.staffOtp.findMany({ where: { userId: user.id, purpose: "FIELD", createdAt: { gt: new Date(Date.now() - 3600_000) } }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
   if (recent[0]) {
     const wait = COOLDOWN_SEC - Math.floor((Date.now() - recent[0].createdAt.getTime()) / 1000);
     if (wait > 0) return { ok: false, error: `Please wait ${wait} seconds before asking for another code.` };
   }
   if (recent.length >= MAX_PER_HOUR) return { ok: false, error: "Too many codes asked for. Try again in an hour." };
   const id = randomUUID();
-  const code = fixedOtpCode("SMS") ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = fixedOtpCode({ mobile, email: realEmail(user.email) }) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.staffOtp.create({ data: { id, userId: user.id, mobile, codeHash: hash(id, code), expiresAt: new Date(Date.now() + TTL_MIN * 60_000), ip } });
-  const r = await dispatch({ template: "engineer_otp", rendered: staffTemplates.engineerOtp({ name: user.name, code, minutes: TTL_MIN }), channels: ["SMS"], to: { mobile }, vars: { code } });
-  if (r[0] && !r[0].ok) return { ok: false, error: "The code could not be sent right now. Please try again." };
+  // WhatsApp (and email when the engineer has a real address) — never SMS
+  const r = await sendCode({ template: "engineer_otp", rendered: staffTemplates.engineerOtp({ name: user.name, code, minutes: TTL_MIN }), code, mobile, email: realEmail(user.email) });
+  if (!r.ok) return { ok: false, error: "The code could not be sent right now. Please try again." };
   return { ok: true, devCode: env.devShowOtp ? code : undefined };
 }
 
 export async function verifyFieldOtp(mobile: string, code: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  const c = await db.staffOtp.findFirst({ where: { mobile, consumedAt: null }, orderBy: { createdAt: "desc" } });
+  const c = await db.staffOtp.findFirst({ where: { mobile, purpose: "FIELD", consumedAt: null }, orderBy: { createdAt: "desc" } });
   if (!c || c.expiresAt < new Date()) return { ok: false, error: "The code has expired. Ask for a new one." };
   if (c.attempts >= MAX_ATTEMPTS) return { ok: false, error: "Too many wrong tries. Ask for a new code." };
   await db.staffOtp.update({ where: { id: c.id }, data: { attempts: { increment: 1 } } });

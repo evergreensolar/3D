@@ -552,7 +552,7 @@ export async function notifyEngineer(surveyId: string): Promise<{ ok: boolean; e
   const { dispatch } = await import("@/lib/notify");
   const { staffTemplates } = await import("@/lib/notify/templates");
   const [r] = await dispatch({
-    template: "survey_files_needed", channels: ["SMS"], to: { mobile: s.engineer.phone },
+    template: "survey_files_needed", channels: ["WHATSAPP"], to: { mobile: s.engineer.phone },
     rendered: staffTemplates.surveyAssigned({ name: s.engineer.name, code: s.code, customer: s.customerName, missing, link: `${env.appUrl}/field/surveys/${s.id}` }),
   });
   if (r && !r.ok) return { ok: false, error: r.error };

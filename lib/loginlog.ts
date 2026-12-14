@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { callerIp } from "@/lib/erp/guard";
 
-export type LoginKind = "STAFF_PASSWORD" | "PVERP_SSO" | "FIELD_OTP" | "CUSTOMER_OTP" | "QUOTE_OTP" | "QUOTE_CODE" | "QUOTE_MOBILE" | "SIGN_OUT";
+export type LoginKind = "STAFF_PASSWORD" | "PVERP_SSO" | "FIELD_OTP" | "CUSTOMER_OTP" | "QUOTE_OTP" | "QUOTE_CODE" | "QUOTE_MOBILE" | "SIGN_OUT" | "PASSWORD_CHANGE" | "PASSWORD_RESET";
 
 export const maskMobile = (m: string | null | undefined) => (m ? `******${m.replace(/\D/g, "").slice(-4)}` : null);
 

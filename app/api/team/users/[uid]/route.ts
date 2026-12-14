@@ -2,21 +2,38 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
-import { hashPassword } from "@/lib/auth/password";
+import { randomInt } from "node:crypto";
+import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { generatePassword, newPasswordProblem } from "@/lib/auth/password-age";
 
-/** Admin: change role, (de)activate, reset password. Anyone: change own password. */
+/**
+ * Admin: change role, (de)activate, reset a password (resetPassword: a random one, shown once; the member must
+ * change it at the next sign-in). Anyone: change their own password (the current one is required).
+ */
 export async function PATCH(req: Request, { params }: { params: Promise<{ uid: string }> }) {
   const user = await getTeamUser();
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const { uid } = await params;
   if (user.role !== "ADMIN" && uid !== user.id) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  const p = z.object({ role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES", "CP"]).optional(), active: z.boolean().optional(), password: z.string().min(8).max(100).optional(), headId: z.string().max(40).nullable().optional() })
+  const p = z.object({ role: z.enum(["ADMIN", "DESIGN_HEAD", "DESIGNER", "SALES", "CP"]).optional(), active: z.boolean().optional(), password: z.string().min(8).max(100).optional(), currentPassword: z.string().max(200).optional(), resetPassword: z.boolean().optional(), headId: z.string().max(40).nullable().optional() })
     .safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid" }, { status: 400 });
   if (uid === user.id && (p.data.active === false || (p.data.role && p.data.role !== "ADMIN" && user.role === "ADMIN"))) {
     return NextResponse.json({ error: "You cannot deactivate or demote yourself" }, { status: 400 });
   }
-  if (p.data.role || p.data.password) {
+  const self = uid === user.id;
+  if (p.data.resetPassword && user.role !== "ADMIN") return NextResponse.json({ error: "Only admins can reset a password" }, { status: 403 });
+  let newPassword: string | null = null;
+  if (p.data.resetPassword) newPassword = generatePassword(randomInt);
+  else if (p.data.password) {
+    if (self && !(p.data.currentPassword && (await verifyPassword(p.data.currentPassword, user.passwordHash)))) {
+      return NextResponse.json({ error: "Enter your current password correctly" }, { status: 400 });
+    }
+    const weak = newPasswordProblem(p.data.password, { email: user.email });
+    if (weak) return NextResponse.json({ error: weak }, { status: 400 });
+    newPassword = p.data.password;
+  }
+  if (p.data.role || newPassword) {
     const target = await db.user.findUnique({ where: { id: uid }, select: { role: true } });
     if (target?.role === "SITE_ENGINEER") return NextResponse.json({ error: "Site engineers sign in with mobile + OTP; their role and password cannot be changed" }, { status: 400 });
   }
@@ -32,8 +49,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ uid: s
       ...(user.role === "ADMIN" && p.data.headId !== undefined ? { headId: p.data.headId } : {}),
       // only designers sit in a design head's team
       ...(user.role === "ADMIN" && p.data.role && p.data.role !== "DESIGNER" ? { headId: null } : {}),
-      ...(p.data.password ? { passwordHash: await hashPassword(p.data.password) } : {}),
+      // a password set by an admin for someone else must be changed by them at the next sign-in
+      ...(newPassword ? { passwordHash: await hashPassword(newPassword), passwordChangedAt: new Date(), mustChangePassword: !self } : {}),
     },
   });
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, ...(p.data.resetPassword ? { password: newPassword } : {}) }, { headers: { "cache-control": "no-store" } });
 }

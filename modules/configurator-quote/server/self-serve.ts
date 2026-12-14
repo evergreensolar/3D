@@ -1,5 +1,5 @@
 // A customer starts a quotation themselves (no salesperson yet): name + mobile → a quote owned by the default
-// portal user, and the customer's link. The link opens behind the usual gate (OTP, or the mobile number while no SMS
+// portal user, and the customer's link. The link opens behind the usual gate (OTP, or the mobile number while no WhatsApp
 // provider is connected), so nothing is shown until the mobile number is checked. Limited per IP and per mobile; an open quotation for the same mobile is reused
 // (the enquiry and the customer's own quote stay one quotation that staff and customer both work on).
 import { z } from "zod";

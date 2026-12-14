@@ -15,6 +15,13 @@ export interface Rendered {
 
 /** Staff messages (site engineers). Not customer-facing, so they address the person by name. */
 export const staffTemplates = {
+  passwordReset(v: { name: string; code: string; minutes: number }): Rendered {
+    return {
+      subject: "Evergreen Solar password reset code",
+      text: `Dear ${v.name}, ${v.code} is your Evergreen Solar Design Portal password reset code. It is valid for ${v.minutes} minutes. Do not share it. If you did not ask for it, tell your admin. ${SIGN}`,
+      params: [v.name, v.code, String(v.minutes)],
+    };
+  },
   engineerOtp(v: { name: string; code: string; minutes: number }): Rendered {
     return {
       subject: "Evergreen Solar sign-in code",

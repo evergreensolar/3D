@@ -1,23 +1,25 @@
-// OTP sender adapter. The default sends through the portal's notify layer (lib/notify), which already has
-// console (dev), MSG91 / Twilio SMS and Meta WhatsApp Cloud API / webhook providers chosen by env vars.
+// OTP sender adapter. The default sends through the portal's notify layer (lib/notify/otp): WhatsApp to the
+// mobile and email when the customer gave one — never SMS. Providers are chosen by env vars (Meta WhatsApp Cloud
+// API / webhook, SMTP; console in dev).
 // To plug in another provider for quotes only, implement OtpSender and register it with setOtpSender().
-import { dispatch } from "@/lib/notify";
+import { sendCode } from "@/lib/notify/otp";
 import type { Rendered } from "@/lib/notify/templates";
 
+/** Kept for older callers; codes always go by WhatsApp (+ email), whatever is passed. */
 export type OtpChannel = "SMS" | "WHATSAPP";
 
 export interface OtpSender {
   readonly name: string;
   /** Sends the rendered OTP message. Throw (or return ok:false) when it could not be sent. */
-  send(o: { to: string; code: string; channel: OtpChannel; rendered: Rendered }): Promise<{ ok: boolean; error?: string }>;
+  send(o: { to: string; email?: string | null; code: string; channel: OtpChannel; rendered: Rendered }): Promise<{ ok: boolean; error?: string; channels?: string[] }>;
 }
 
 /** Default: lib/notify (logged in the Notification table; prints to the server console with *_PROVIDER=console). */
 export const notifyOtpSender: OtpSender = {
   name: "notify",
-  async send({ to, code, channel, rendered }) {
-    const [r] = await dispatch({ template: "quote_otp", rendered, channels: [channel], to: { mobile: to }, vars: { code } });
-    return r ? { ok: r.ok, error: r.error } : { ok: false, error: "No recipient" };
+  async send({ to, email, code, rendered }) {
+    const r = await sendCode({ template: "quote_otp", rendered, code, mobile: to, email });
+    return { ok: r.ok, error: r.error, channels: r.channels };
   },
 };
 

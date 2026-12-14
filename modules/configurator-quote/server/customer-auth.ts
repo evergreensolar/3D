@@ -7,7 +7,7 @@ import type { Quote3D } from "@prisma/client";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { signJwt, verifyJwt } from "@/lib/auth/jwt";
-import { fixedOtpCode } from "@/lib/auth/otp";
+import { fixedOtpCode, whatsappConnected } from "@/lib/notify/otp";
 import { normaliseMobile } from "@/lib/validation";
 import { getSettings, type CqSettings } from "./settings";
 import { otpSender, type OtpChannel } from "./otp-sender";
@@ -21,7 +21,7 @@ type Meta = { ip?: string; userAgent?: string };
 
 const hmac = (id: string, code: string) => createHmac("sha256", env.sessionSecret).update(`quote:${id}:${code}`).digest("hex");
 
-export type AuthResult = { ok: true; resendInSec?: number; devCode?: string } | { ok: false; error: string; code: string; retryInSec?: number };
+export type AuthResult = { ok: true; resendInSec?: number; devCode?: string; sentTo?: string[] } | { ok: false; error: string; code: string; retryInSec?: number };
 
 // A wrong mobile number is counted per quote + IP in memory (no DB row is created for it).
 const g = globalThis as unknown as { __cqMobileMiss?: Map<string, number[]> };
@@ -60,13 +60,13 @@ export async function sendQuoteOtp(q: Quote3D, mobileInput: string, channel: Otp
   if (recent.length >= s.otp.maxPerHour) return { ok: false, code: "RATE", error: "Too many codes requested. Please try again in an hour." };
 
   const id = randomUUID();
-  const code = fixedOtpCode(channel) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = fixedOtpCode({ mobile: q.customerMobile, email: q.customerEmail }) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.quote3DOtp.create({ data: { id, quoteId: q.id, mobile: q.customerMobile, codeHash: hmac(id, code), expiresAt: new Date(Date.now() + s.otp.ttlMin * 60_000), ip: meta.ip } });
   const lang = q.language === "en" ? "en" : "bn";
-  const r = await otpSender().send({ to: q.customerMobile, code, channel, rendered: quoteMessages.otp(q, { code, minutes: s.otp.ttlMin, lang }) }).catch((e) => ({ ok: false, error: String(e) }));
-  await logQuoteEvent(q.id, "OTP_SENT", "customer", { channel, ok: r.ok }, meta);
+  const r = await otpSender().send({ to: q.customerMobile, email: q.customerEmail, code, channel: "WHATSAPP", rendered: quoteMessages.otp(q, { code, minutes: s.otp.ttlMin, lang }) }).catch((e) => ({ ok: false, error: String(e) }));
+  await logQuoteEvent(q.id, "OTP_SENT", "customer", { channel: "channels" in r && r.channels?.length ? r.channels.join("+") : "WHATSAPP", ok: r.ok }, meta);
   if (!r.ok) return { ok: false, code: "SEND", error: "We could not send the code right now. Please try again shortly." };
-  return { ok: true, resendInSec: s.otp.cooldownSec, devCode: env.devShowOtp ? code : undefined };
+  return { ok: true, resendInSec: s.otp.cooldownSec, sentTo: "channels" in r ? r.channels : undefined, devCode: env.devShowOtp ? code : undefined };
 }
 
 /** Checks the code only; on success the route starts the customer session (cookie). */
@@ -104,9 +104,12 @@ async function maybeLock(quoteId: string, n: number, minutes: number) {
   }
 }
 
-/** True while a real SMS or WhatsApp provider is connected (a code can reach the customer). */
+/**
+ * True while a real WhatsApp provider is connected, so a code can reach every customer (all have a mobile; an email
+ * is optional, so email alone is not enough). SMS never counts: codes are not sent by SMS.
+ */
 export function otpProviderConnected() {
-  return [process.env.SMS_PROVIDER, process.env.WHATSAPP_PROVIDER].some((p) => !!p && p !== "console");
+  return whatsappConnected();
 }
 
 /** How customers open a quotation now: "OTP" (a code) or "MOBILE" (the registered mobile number only). */
@@ -116,7 +119,7 @@ export function customerLoginMode(s: Pick<CqSettings, "customerLogin">): "OTP" |
   return otpProviderConnected() ? "OTP" : "MOBILE";
 }
 
-/** Sign-in with the registered mobile number only (customerLogin "MOBILE", or "AUTO" with no SMS provider). */
+/** Sign-in with the registered mobile number only (customerLogin "MOBILE", or "AUTO" with no WhatsApp provider). */
 export async function verifyMobileOnly(q: Quote3D, mobileInput: string, meta: Meta): Promise<AuthResult> {
   const s = await getSettings();
   if (customerLoginMode(s) !== "MOBILE") return { ok: false, code: "DISABLED", error: "Please sign in with the code sent to your mobile." };

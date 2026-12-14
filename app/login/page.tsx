@@ -8,9 +8,9 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Team sign in" };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; reset?: string }> }) {
   if (!isConfigured()) redirect("/setup");
-  const { next } = await searchParams;
+  const { next, reset } = await searchParams;
   return (
     <AuthShell eyebrow="Evergreen Solar · Design Portal" title="Design rooftops customers say yes to"
       sentence="3D designs with real sun and shadows, a PDF report, and approval on video — all from one link."
@@ -22,6 +22,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           Sales and design team: open the portal from <b>PVERP</b> (click a quotation there) — no password needed. This form is for admins.
         </p>
       )}
+      {reset === "1" && <p className="-mt-3 mb-6 rounded-xl bg-green-50 px-3 py-2 text-sm text-green-800" role="status">Your new password is set. Sign in with it now.</p>}
       <LoginForm next={next} />
     </AuthShell>
   );

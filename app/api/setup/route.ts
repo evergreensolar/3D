@@ -54,8 +54,8 @@ export async function POST(req: Request) {
     const applied = await runMigrations(client);
     const existing = await client.user.findUnique({ where: { email: d.adminEmail } });
     const admin = existing
-      ? await client.user.update({ where: { id: existing.id }, data: { role: "ADMIN", active: true, passwordHash: await hashPassword(d.adminPassword) } })
-      : await client.user.create({ data: { name: d.adminName, email: d.adminEmail, role: "ADMIN", passwordHash: await hashPassword(d.adminPassword) } });
+      ? await client.user.update({ where: { id: existing.id }, data: { role: "ADMIN", active: true, passwordHash: await hashPassword(d.adminPassword), passwordChangedAt: new Date(), mustChangePassword: false } })
+      : await client.user.create({ data: { name: d.adminName, email: d.adminEmail, role: "ADMIN", passwordHash: await hashPassword(d.adminPassword), passwordChangedAt: new Date() } });
     if (!(await client.weeklyAvailability.count({ where: { userId: admin.id } }))) {
       await client.weeklyAvailability.createMany({ data: [1, 2, 3, 4, 5, 6].map((weekday) => ({ userId: admin.id, weekday, startMinute: 660, endMinute: 1140 })) });
     }

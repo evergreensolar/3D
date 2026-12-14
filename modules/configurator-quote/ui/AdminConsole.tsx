@@ -44,7 +44,7 @@ async function api(entity: Entity | "library-sync" | "library", init?: RequestIn
   return j;
 }
 
-/** How customers open their quotation link: OTP, or the registered mobile number only (until SMS is connected). */
+/** How customers open their quotation link: OTP, or the registered mobile number only (until WhatsApp is connected). */
 function CustomerLogin({ onMsg, onSaved }: { onMsg: (m: { ok: boolean; text: string }) => void; onSaved: () => void }) {
   const [st, setSt] = useState<{ setting: "AUTO" | "OTP" | "MOBILE"; now: "OTP" | "MOBILE"; provider: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,16 +60,16 @@ function CustomerLogin({ onMsg, onSaved }: { onMsg: (m: { ok: boolean; text: str
   };
   if (!st) return null;
   const opts: { v: "AUTO" | "OTP" | "MOBILE"; label: string; sub: string }[] = [
-    { v: "AUTO", label: "Automatic", sub: "Mobile number only until an SMS / WhatsApp provider is connected, then OTP" },
+    { v: "AUTO", label: "Automatic", sub: "Mobile number only until a WhatsApp provider is connected, then OTP" },
     { v: "MOBILE", label: "Mobile number only", sub: "No code: the registered mobile number opens the link" },
-    { v: "OTP", label: "OTP", sub: "A code by SMS / WhatsApp (needs a connected provider)" },
+    { v: "OTP", label: "OTP", sub: "A code on WhatsApp (+ email when given; never SMS). Needs WhatsApp connected" },
   ];
   return (
     <section className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200" aria-label="Customer sign-in">
       <div className="text-sm font-bold text-ink">Customer sign-in</div>
       <p className="mt-0.5 text-xs text-muted">
         Now: <b className={st.now === "OTP" ? "text-money-600" : "text-sun-600"}>{st.now === "OTP" ? "OTP code" : "mobile number only (no OTP)"}</b>
-        {" · "}SMS / WhatsApp provider: {st.provider ? "connected" : "not connected"}
+        {" · "}WhatsApp provider: {st.provider ? "connected" : "not connected"}
       </p>
       {st.now === "OTP" && !st.provider && <p className="mt-1 text-xs font-semibold text-alert-600">No provider is connected: customers cannot receive a code and cannot open their quotation. Choose Automatic or Mobile number only.</p>}
       <div className="mt-2 grid gap-2 sm:grid-cols-3" role="radiogroup">

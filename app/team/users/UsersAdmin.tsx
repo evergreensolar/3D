@@ -10,13 +10,19 @@ const ENG = "SITE_ENGINEER";
 
 export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads: { id: string; name: string }[]; meId: string; isAdmin: boolean }) {
   const router = useRouter();
-  const empty = { name: "", email: "", phone: "", role: "DESIGNER", password: "", headId: "" };
+  const empty = { name: "", email: "", phone: "", role: "DESIGNER", password: "", headId: "", autoPassword: true };
   const [f, setF] = useState(empty);
   const [msg, setMsg] = useState<string | null>(null);
+  // a generated password, shown once (it is not stored in clear anywhere)
+  const [made, setMade] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const showOnce = (name: string, email: string, password: string) => { setMade({ name, email, password }); setCopied(false); };
   async function add() {
-    const r = await fetch("/api/team/users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, phone: f.phone || undefined, headId: f.headId || null }) });
+    const body = { ...f, phone: f.phone || undefined, headId: f.headId || null, password: f.autoPassword ? undefined : f.password };
+    const r = await fetch("/api/team/users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    setMsg(r.ok ? (f.role === ENG ? `Added ${f.name}. They sign in at /field with their mobile number.` : `Added ${f.name}. Share the email and password with them.`) : j.error ?? "Failed");
+    setMsg(r.ok ? (f.role === ENG ? `Added ${f.name}. They sign in at /field with their mobile number.` : `Added ${f.name}. They must choose their own password at the first sign-in.`) : j.error ?? "Failed");
+    if (r.ok && j.password) showOnce(f.name, f.email, j.password); else if (r.ok) setMade(null);
     if (r.ok) { setF(empty); router.refresh(); }
   }
   async function patch(id: string, body: object) {
@@ -24,7 +30,17 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
     const j = await r.json().catch(() => ({}));
     setMsg(r.ok ? "Saved." : j.error ?? "Failed");
     router.refresh();
+    return r.ok ? j : null;
   }
+  async function resetPw(u: U) {
+    if (!confirm(`Make a new password for ${u.name}? Their old password stops working at once.`)) return;
+    const j = await patch(u.id, { resetPassword: true });
+    if (j?.password) { showOnce(u.name, u.email, j.password); setMsg(`New password made for ${u.name}. They must change it at the next sign-in.`); }
+  }
+  const copy = async () => {
+    if (!made) return;
+    try { await navigator.clipboard.writeText(`Evergreen Solar Design Portal\nSign in: ${location.origin}/login\nEmail: ${made.email}\nPassword: ${made.password}\n(You will be asked to choose your own password.)`); setCopied(true); } catch { setCopied(false); }
+  };
   const headName = (id: string | null) => heads.find((h) => h.id === id)?.name ?? "—";
   return (
     <div className="space-y-6">
@@ -56,7 +72,7 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
                 {isAdmin && (
                   <td className="p-3 text-right whitespace-nowrap">
                     {u.id !== meId && <button className="text-xs text-brand-700" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? "Deactivate" : "Reactivate"}</button>}
-                    {u.role !== ENG && <button className="ml-3 text-xs text-slate-600" onClick={() => { const pw = prompt(`New password for ${u.name} (min 8 characters)`); if (pw) patch(u.id, { password: pw }); }}>Reset password</button>}
+                    {u.role !== ENG && <button className="ml-3 text-xs text-slate-600" onClick={() => resetPw(u)}>Reset password</button>}
                   </td>
                 )}
               </tr>
@@ -80,9 +96,17 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
                 {heads.map((h) => <option key={h.id} value={h.id}>Team of {h.name}</option>)}
               </select>
             )}
-            {f.role !== ENG && <input className="input" placeholder="Password (min 8 characters)" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />}
+            {f.role !== ENG && (
+              <div className="sm:col-span-2 space-y-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.autoPassword} onChange={(e) => setF({ ...f, autoPassword: e.target.checked })} />
+                  Auto-generate a strong password (recommended) — shown to you once
+                </label>
+                {!f.autoPassword && <input className="input" placeholder="Password (min 8 characters, letters + a number)" type="text" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />}
+              </div>
+            )}
           </div>
-          <button className="btn-primary mt-3" disabled={!f.name || (f.role === ENG ? f.phone.length < 10 : !f.email || f.password.length < 8)} onClick={add}>Add member</button>
+          <button className="btn-primary mt-3" disabled={!f.name || (f.role === ENG ? f.phone.length < 10 : !f.email || (!f.autoPassword && f.password.length < 8))} onClick={add}>Add member</button>
           <p className="mt-2 text-xs text-slate-500">
             Admin: everything. Design head: their team&apos;s projects, designing, the equipment library (.PAN / .OND). Designer: only their own projects. Sales: sees all projects, cannot design. Site engineer: signs in on the phone with mobile + OTP and only sees their own surveys (engineers named in ERP surveys are added automatically).
             New designers start with Mon–Sat 11:00–19:00 working hours.
@@ -90,6 +114,17 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
         </section>
       )}
       {msg && <p className="text-sm text-slate-700">{msg}</p>}
+      {made && (
+        <section className="card border-2 border-sun-300 p-4" role="status">
+          <h2 className="font-semibold">Password for {made.name}</h2>
+          <p className="mt-1 text-xs text-slate-500">Shown only now — copy it and give it to them privately. They choose their own at the first sign-in; passwords then change every 7 days.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <code className="rounded-lg bg-slate-100 px-3 py-2 font-mono text-lg tracking-wider select-all">{made.password}</code>
+            <button type="button" className="btn-primary" onClick={copy}>{copied ? "Copied ✓" : "Copy sign-in details"}</button>
+            <button type="button" className="text-sm text-slate-600 underline" onClick={() => setMade(null)}>Done — hide it</button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

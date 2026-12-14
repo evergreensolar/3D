@@ -282,6 +282,20 @@ Everything essential is set on the /setup page. Optional settings (S3 storage, M
 Meta/webhook WhatsApp, SMTP email, test OTP display) are listed in [`docs/env-reference.txt`](docs/env-reference.txt).
 Add them as environment variables on the host, or as extra keys in `~/.evergreen-portal/config.json`.
 
+**Codes and messages: WhatsApp and email only.** Every one-time code (customer design link, approval, quotation
+link, site engineer sign-in, team "forgot password") goes on WhatsApp to the mobile and by email when there is an
+address — never by SMS (`lib/notify/otp.ts`). Ordinary messages that used to include SMS now go on WhatsApp
+(`SMS_ENABLED=1` brings SMS back for messages only). While WhatsApp and email are both on `console`, customer codes
+are fixed at `000000` (`OTP_FIXED_CODE=off` disables that); a password-reset code is never fixed.
+
+**Team passwords** (people who use the sign-in form; opening the portal from PVERP needs no password and is exempt):
+a password must be changed every **7 days** (the portal sends them to *Change password*); after **10 days** it no
+longer signs in and *Forgot password?* sends a 6-digit code by WhatsApp (the phone on the account) and email
+(HMAC-hashed, 10 minutes, 5 tries, 60 s gap, 5 an hour, single use). If no WhatsApp or email service can reach the
+person, an expired password still opens *Change password* instead, so nobody is locked out for good; an admin can
+also reset it. Admins add members with an **auto-generated password** (shown once, with a copy button); a password
+an admin sets or resets must be changed at the first sign-in. Changes and resets are in Logs → Sign-ins.
+
 **Adding a provider** (for example a new WhatsApp vendor): implement the interface in `lib/notify/types.ts`, add a
 `case` in `lib/notify/providers.ts`, and set the variable. Template parameter `{{1}}` is always the respectful
 address ("Mr. Amit Roy" / "Sir/Ma'am").

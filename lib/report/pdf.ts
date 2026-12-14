@@ -9,6 +9,7 @@ import HelveticaBold from "pdfkit/standard-fonts/HelveticaBold";
 const registerStdFonts = (pdfkitModule as unknown as { registerStdFonts?: (...f: unknown[]) => void }).registerStdFonts;
 if (typeof registerStdFonts !== "function") throw new Error("pdfkit.registerStdFonts is missing — check the pdfkit version");
 registerStdFonts(Helvetica, HelveticaBold);
+import { printLogo, LOGO_ASPECT } from "@/lib/brand/logo";
 import QRCode from "qrcode";
 import type { Project, DesignVersion } from "@prisma/client";
 import type { ShadingSummary } from "@/lib/scene/shading";
@@ -71,12 +72,14 @@ export async function buildReportPdf(o: {
 
   const header = (title: string) => {
     const w = doc.page.width - 80;
-    doc.rect(0, 0, doc.page.width, 64).fill(GREEN);
-    doc.rect(0, 64, doc.page.width, 3).fill(AMBER);
-    doc.circle(49, 32, 9).fill(AMBER);
-    doc.fill("#ffffff").font("Helvetica-Bold").fontSize(16).text("Evergreen Solar", 66, 18);
-    doc.font("Helvetica").fontSize(9).fill("#c7d0e6").text("Rooftop Solar EPC  ·  West Bengal", 66, 40);
-    doc.fill("#ffffff").font("Helvetica-Bold").fontSize(11).text(pdfText(title), 40, 26, { width: w, align: "right" });
+    // White band with the company logo; the title on the right; green + amber rules under it.
+    const logo = printLogo();
+    if (logo) doc.image(logo, 40, 8, { height: 54 });
+    else doc.fill(GREEN).font("Helvetica-Bold").fontSize(16).text("Evergreen Solar", 40, 18);
+    doc.fill(MUTED).font("Helvetica").fontSize(8.5).text("Rooftop Solar EPC  ·  West Bengal", 40 + 54 * LOGO_ASPECT + 10, 42, { lineBreak: false });
+    doc.fill(GREEN).font("Helvetica-Bold").fontSize(11).text(pdfText(title), 40, 28, { width: w, align: "right" });
+    doc.rect(0, 66, doc.page.width, 2.5).fill(GREEN);
+    doc.rect(0, 68.5, doc.page.width, 2).fill(AMBER);
     doc.fill(INK);
     doc.y = 84;
   };

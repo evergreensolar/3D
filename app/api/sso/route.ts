@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   // Relative redirects: always back to this same site, whatever host name it is reached by.
   const go = (path: string) => new NextResponse(null, { status: 303, headers: { location: path, "cache-control": "no-store" } });
   if (!got) { await logLogin({ kind: "PVERP_SSO", ok: false, detail: "Link expired, already used or not valid", req }); return go("/sso/expired"); }
-  await startTeamSession(got.user);
+  await startTeamSession(got.user, "sso"); // from PVERP: no password, so the 7-day password rule does not apply
   await logLogin({ kind: "PVERP_SSO", ok: true, userId: got.user.id, who: `${got.user.name} <${got.user.email}>`, detail: got.user.role, req });
   return go(got.next);
 }

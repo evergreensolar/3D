@@ -29,7 +29,7 @@ export interface CqSettings {
   customerLogin: "AUTO" | "OTP" | "MOBILE";
   /** Customers may start a quotation themselves at /quote (mobile verified by OTP before they see it). */
   selfServeEnabled: boolean;
-  branding: { companyName: string; phone: string; email: string; website: string; address: string; gstin: string; terms: string[] };
+  branding: { companyName: string; phone: string; email: string; website: string; address: string; gstin: string; terms: string[]; termsBn?: string[]; termsHi?: string[] };
   offering: Record<string, Text2>;
   engine: EngineSettings;
 }
@@ -113,6 +113,8 @@ export const settingsSchema = z.object({
   branding: z.object({
     companyName: z.string().max(120), phone: z.string().max(60), email: z.string().max(120), website: z.string().max(200),
     address: z.string().max(500), gstin: z.string().max(30), terms: z.array(z.string().max(500)).max(20),
+    // The same terms in Bengali / Hindi for the PDF (empty: the built-in translation of the default terms, else English).
+    termsBn: z.array(z.string().max(500)).max(20).optional(), termsHi: z.array(z.string().max(500)).max(20).optional(),
   }),
   offering: z.record(z.string().regex(/^[a-zA-Z0-9_]{1,40}$/), text2),
   engine: engineSettingsSchema,

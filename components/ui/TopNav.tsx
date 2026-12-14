@@ -123,6 +123,7 @@ export function TopNav({ items, review, bell, user, logout, canCreate }: {
               <div className="text-sm font-semibold text-ink">{user.name}</div>
               <div className="text-xs text-muted">{({ ADMIN: "Admin", DESIGN_HEAD: "Design head", DESIGNER: "Designer", SALES: "Sales" } as Record<string, string>)[user.role] ?? user.role}</div>
             </div>
+            <Link href="/login/change-password" className="block rounded-2xl px-3 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50">Change password</Link>
             <form action={logout}><button className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-sm font-semibold text-alert-600 hover:bg-alert-50"><Icon name="out" className="h-4 w-4" />Sign out</button></form>
           </Menu>
         </div>

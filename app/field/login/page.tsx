@@ -15,7 +15,7 @@ export default async function FieldLoginPage() {
       <div className="card p-6">
         <Logo subtitle="Site surveys" />
         <h1 className="mt-6 text-2xl font-bold tracking-tight text-ink">Site engineer sign in</h1>
-        <p className="mt-1 mb-6 text-sm text-muted">Enter the mobile number you use with the ERP. We send a 6-digit code by SMS.</p>
+        <p className="mt-1 mb-6 text-sm text-muted">Enter the mobile number you use with the ERP. We send a 6-digit code on WhatsApp (and to your email, if we have it).</p>
         <FieldLogin />
       </div>
       <p className="mt-4 text-center text-xs text-muted">Office staff? <a className="font-semibold text-brand-600" href="/login">Team sign in</a></p>

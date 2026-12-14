@@ -13,6 +13,7 @@ const PAGE = 50;
 const KIND: Record<string, string> = {
   STAFF_PASSWORD: "Team · password", PVERP_SSO: "Team · from PVERP", FIELD_OTP: "Site engineer · OTP", CUSTOMER_OTP: "Customer · project OTP",
   QUOTE_OTP: "Customer · quotation OTP", QUOTE_MOBILE: "Customer · quotation mobile", QUOTE_CODE: "Customer · access code", SIGN_OUT: "Signed out",
+  PASSWORD_CHANGE: "Team · password changed", PASSWORD_RESET: "Team · forgot password",
 };
 
 type SP = { tab?: string; dir?: string; client?: string; res?: string; q?: string; kind?: string; before?: string };

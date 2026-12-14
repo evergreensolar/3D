@@ -43,7 +43,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       const { dispatch } = await import("@/lib/notify");
       const { templates } = await import("@/lib/notify/templates");
       await dispatch({
-        projectId: project.id, template: "new_version", channels: ["WHATSAPP", "SMS", ...(project.customerEmail ? (["EMAIL"] as const) : [])],
+        projectId: project.id, template: "new_version", channels: ["WHATSAPP", ...(project.customerEmail ? (["EMAIL"] as const) : [])],
         rendered: templates.newVersion(project, { projectCode: project.code, version: v.number, link: `${env.appUrl}/p/${project.shareToken}` }),
         to: { mobile: project.customerMobile, email: project.customerEmail },
       }).catch(() => null);

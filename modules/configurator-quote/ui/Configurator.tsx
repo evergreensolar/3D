@@ -290,7 +290,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   };
   // Staff never confirm for the customer: they save their changes and send the customer the link; the customer
   // (after the OTP on that link) can change it further and is the only one who confirms.
-  const saveAndShare = async (send?: "WHATSAPP" | "SMS") => {
+  const saveAndShare = async (send?: "WHATSAPP") => {
     if (!p.api.share) return;
     setSaving("saving"); setError(null);
     try {

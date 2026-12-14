@@ -7,7 +7,7 @@ import { clientMeta } from "@/lib/request";
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const p = await customerProject((await params).token);
   if (!p) return NextResponse.json({ error: "Please verify your mobile number first" }, { status: 401 });
-  const { channel } = (await req.json().catch(() => ({}))) as { channel?: string };
-  const r = await sendOtp(p, "APPROVAL", channel === "WHATSAPP" ? "WHATSAPP" : "SMS", clientMeta(req));
+  // WhatsApp (and email when we have one) — never SMS
+  const r = await sendOtp(p, "APPROVAL", "WHATSAPP", clientMeta(req));
   return NextResponse.json(r, { status: r.ok ? 200 : 429 });
 }
