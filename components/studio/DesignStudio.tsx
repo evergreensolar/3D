@@ -23,6 +23,8 @@ import { autoLayout, blocksOnLevel, slopeAt, type AutoOptions } from "@/lib/desi
 import { TREE_SPECIES, speciesOf } from "@/lib/design/trees";
 import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSource } from "@/lib/design/base";
 import { baseKey, setBaseSurface } from "@/lib/design/base-surface";
+import { imageryFor } from "@/lib/design/imagery";
+import { ImageryPicker, metresBetween } from "./ImageryPicker";
 
 type Tab = "roof" | "structures" | "obstacles" | "inverter";
 /** The design steps, in order (left rail, "Next"). */
@@ -52,8 +54,12 @@ export function DesignStudio(p: {
   const router = useRouter();
   const [d, setD] = useState<Design>(() => {
     let out: Design;
-    if (p.initial) out = migrateDesign(p.initial);
-    else {
+    if (p.initial) {
+      out = migrateDesign(p.initial);
+      // nothing drawn yet: the design follows the project's (perhaps corrected) location
+      const empty = !out.building.outline.length && !out.blocks.length && !out.obstacles.length && !out.sketch?.lines.length && !out.sketch?.solids.length;
+      if (empty && (out.site.lat !== p.lat || out.site.lng !== p.lng)) out = { ...out, site: { ...out.site, lat: p.lat, lng: p.lng } };
+    } else {
       const fresh = newDesign(p.lat, p.lng, p.defaultWp);
       // start with the real size of a module of the project's rating
       const m = (p.modules ?? []).find((x) => x.wp === p.defaultWp);
@@ -128,6 +134,8 @@ export function DesignStudio(p: {
   const [sel, setSel] = useState<Selection>(null);
   const [snap, setSnap] = useState(true);
   const [satellite, setSatellite] = useState(1);
+  const [imgOpen, setImgOpen] = useState(false);
+  const tileUrl = imageryFor(d, p.tileUrl); // the photo chosen for this design, else the newest
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const metas = useMemo(() => Object.fromEntries(p.templates.map((t) => [t.id, t])), [p.templates]);
@@ -521,7 +529,7 @@ export function DesignStudio(p: {
     erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
   };
   const hint = tool === "place:block:auto" ? "⚡ Auto layout: click on the roof (or on the block that is the building) to fill it with panels." : tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={p.tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} />;
   const show2d = view !== "3d", show3d = view !== "2d";
 
   return (
@@ -556,7 +564,7 @@ export function DesignStudio(p: {
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyOn && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}
-            <Preview3D d={d} metas={metas} tileUrl={p.tileUrl} satellite={satellite} bad={badIds} compact={show2d}
+            <Preview3D d={d} metas={metas} tileUrl={tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
               onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
@@ -610,6 +618,9 @@ export function DesignStudio(p: {
           <span className="mx-1 w-px bg-slate-200" />
           <button onClick={undo} title="Undo (Ctrl+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↶</button>
           <button onClick={redo} title="Redo (Ctrl+Shift+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↷</button>
+          <button onClick={() => setImgOpen(!imgOpen)} title="Site location (sun path) and the satellite photo under the design"
+            className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${imgOpen ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🛰 Photo{d.site.imagery ? " ✓" : ""}{metresBetween(d.site, p) >= 0.5 ? " ⚠" : ""}</button>
+          {imgOpen && <ImageryPicker d={d} project={{ lat: p.lat, lng: p.lng }} update={update} onClose={() => setImgOpen(false)} />}
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
           <span role="status" title={auto.state === "error" ? `Not saved: ${auto.msg}. Trying again…` : "Every change is saved automatically. Save design makes the version with the 3D model."}
             className={`flex items-center rounded-lg px-2 py-1.5 text-[11px] font-semibold ${auto.state === "error" ? "bg-red-50 text-red-700" : auto.state === "saved" ? "text-green-700" : "text-slate-500"}`}>

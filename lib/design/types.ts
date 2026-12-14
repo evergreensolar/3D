@@ -94,7 +94,8 @@ export interface BaseModel {
 
 export interface Design {
   version: 2;
-  site: { lat: number; lng: number };
+  /** The site point (the origin; sun path and map are worked out here). `imagery`: the satellite photo chosen (an Esri Wayback release), else the newest. */
+  site: { lat: number; lng: number; imagery?: number | null };
   units: import("./units").Units;
   /** Lines, faces and pushed/pulled blocks drawn SketchUp-style. */
   sketch?: import("./sketch").Sketch;

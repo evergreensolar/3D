@@ -13,6 +13,7 @@ import { electricalView } from "@/lib/engineering/store";
 import { addressCustomer } from "@/lib/notify/address";
 import { readEstimate } from "@/lib/energy/model";
 import { mapTiles } from "@/lib/map";
+import { imageryFor } from "@/lib/design/imagery";
 import { formatIST } from "@/lib/time";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import type { Layout } from "@/lib/scene/layout";
@@ -142,7 +143,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   electrical={electricalView(p, v, addressCustomer(p))}
                   annotations={v.annotations as unknown as Measure[] | null}
                   heightMarks={(v.layout as unknown as Layout | null)?.heightMarks ?? null}
-                  satellite={v.designJson ? { tileUrl: mapTiles().tileUrl } : null}
+                  satellite={v.designJson ? { tileUrl: imageryFor(v.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null}
                   comments={null}
                 />
               ) : <p className="grid h-full place-items-center text-sm text-muted">The 3D model is not available.</p>}

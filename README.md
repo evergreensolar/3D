@@ -120,6 +120,14 @@ When creating a project, choose **Design in the portal**.
 - **Obstructions** (stair room, tank, neighbouring building, tree…), **inverter** with DC/AC check, live **3D view**.
 - Saving creates a design version processed exactly like an uploaded model. Satellite imagery: Esri World Imagery by
   default; set `MAP_TILE_URL` (with `{z}/{x}/{y}`) and `MAP_ATTRIBUTION` for another provider.
+- **Site location and satellite photo (🛰 Photo, top bar):** the sun path, shade and map are worked out at the project's
+  latitude / longitude (new-project form, site survey or ERP). The studio shows the point with a Google Maps link. A
+  design with nothing drawn yet follows the project when its location is corrected. A design already drawn shows ⚠ and
+  offers **Use the project's location**.
+  - **Satellite photo:** pick an older capture of the site from Esri's free World Imagery Wayback archive. Each one shows
+    its date, cm per pixel and satellite, and the newest and sharpest are marked.
+  - The choice is kept with the design and used on the team page and the customer link too. Free imagery is 30–60 cm
+    per pixel, so check details against the site survey.
 - Example library file: `public/samples/structure-2x3-550.glb` (elevated GI, 2 × 3 modules of 550 Wp).
 - **Draw like SketchUp** (toolbar on the left of the plan; same keys as SketchUp):
   - **Line (L):** click point to point. It snaps to endpoints (green), midpoints (cyan), edges (red square) and the
