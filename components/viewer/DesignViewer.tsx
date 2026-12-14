@@ -60,7 +60,20 @@ export interface DesignViewerProps {
 type Tab = "sun" | "energy" | "savings" | "comments" | "summary" | "details" | "electrical";
 const PLAY_SECONDS = 14;
 
-export function DesignViewer(p: DesignViewerProps) {
+/**
+ * The same file keeps the link it was first loaded with. A page refresh (after cancelling a meeting, sending to the
+ * customer …) signs every file link afresh; a new link for the same model would make the 3D load it all over again.
+ */
+function useSameFile<T extends string | null | undefined>(url: T): T {
+  const r = useRef(url);
+  const path = (u: string | null | undefined) => (u ? u.split("?")[0] : u);
+  if (path(url) !== path(r.current)) r.current = url;
+  return r.current;
+}
+
+export function DesignViewer(p0: DesignViewerProps) {
+  const modelUrl = useSameFile(p0.modelUrl), panelsUrl = useSameFile(p0.panelsUrl);
+  const p = useMemo(() => ({ ...p0, modelUrl, panelsUrl }), [p0, modelUrl, panelsUrl]);
   const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [day, setDay] = useState(MONTH_DAY);
   const [hour, setHour] = useState(11);
@@ -203,7 +216,7 @@ export function DesignViewer(p: DesignViewerProps) {
   return (
     <div className="flex h-full w-full flex-col lg:flex-row bg-white">
       {/* 3D canvas */}
-      <div ref={viewRef} className={full ? "fixed inset-0 z-50 bg-sky-200" : "relative min-h-[46vh] flex-1 bg-sky-200 lg:min-h-0"}>
+      <div ref={viewRef} className={full ? "fixed inset-0 z-50 bg-sky-200" : "relative min-h-[46vh] min-w-0 flex-1 overflow-hidden bg-sky-200 lg:min-h-0"}>
         <ErrorCatcher onError={setError}>
           <Suspense fallback={null}>
             {panels !== undefined && <Scene3D
