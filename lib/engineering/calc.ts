@@ -12,6 +12,7 @@ import { bifacialResult } from "./bifacial";
 import { diodePoint, moduleLosses } from "./module-model";
 import { compassPoint } from "@/lib/scene/sun";
 import { cellTemp, fmtHour, moduleV, mpptVoltage, nominalDcV, thermal, DEFAULT_NOCT } from "./sim";
+import { acAmps, acVolts, derateText, phaseIssue, yearEff } from "./inverter-data";
 import type {
   BomLine, CableSize, Check, CheckLevel, EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec,
   MpptInput, MpptResult, OrientationGroup, PvString,
@@ -269,7 +270,12 @@ export function panelSizeMatch(m: Pick<ModuleSpec, "lengthMm" | "widthMm">, mode
 
 export interface EvalContext { lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; panelsAvailable: number; shadingPct?: number | null;
   /** String-wise shading for this design (live in the editor); otherwise the one saved with the design. */
-  stringShade?: import("./stringshade").StringShade | null }
+  stringShade?: import("./stringshade").StringShade | null;
+  /** The site's electricity supply from the survey (phase, sanctioned load), when known. */
+  supply?: Supply | null }
+
+/** The site's supply as the survey records it. */
+export interface Supply { phase: 1 | 3 | null; sanctionedKw: number | null; discom?: string | null }
 
 export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Record<string, number[][]>): EngineeringResult {
   const m = d.module, inv = d.inverter, nInv = Math.max(1, d.inverterCount);
@@ -383,6 +389,23 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   if (d.groups.length > 1 && inv.mpptCount * nInv < d.groups.length) add("warn", "More directions than MPPTs", `${d.groups.length} panel directions but ${inv.mpptCount * nInv} MPPT input${inv.mpptCount * nInv > 1 ? "s" : ""}. A dual-MPPT inverter lets each direction work at its own best point.`);
   if (!m.dcr) add("warn", "Module is not DCR", "PM Surya Ghar subsidy needs DCR (domestic content) modules.");
   if (inv.phase === 1 && acKw > 7) add("warn", "Single-phase above 7 kW", "Most DISCOMs (WBSEDCL / CESC) need a three-phase connection above about 5–7 kW. Check the sanctioned load.");
+  // the inverter's phase must fit its own AC current (an OND file can say "Tri" for a single-phase model)
+  const pi = phaseIssue(inv);
+  if (pi) add("fail", `Inverter phase looks wrong: ${pi.looks === 1 ? "single" : "three"} phase?`, `${pi.text} Fix it in Library → Inverters; the AC cable, MCB, SPD and meter all follow the phase.`);
+  else add("ok", `Inverter: ${inv.phase === 1 ? "single" : "three"} phase, ${acVolts(inv)} V`, `Rated ${inv.acKw} kW → ${acAmps(inv.acKw, inv.phase, acVolts(inv)).toFixed(1)} A AC (${inv.phase === 1 ? `${inv.acKw * 1000} W ÷ ${acVolts(inv)} V` : `${inv.acKw * 1000} W ÷ (√3 × ${acVolts(inv)} V)`})${inv.nomAcA ? `; the datasheet says ${inv.nomAcA} A` : ""}, max ${inv.maxAcA} A.${inv.phaseNote ? ` ${inv.phaseNote}` : ""}`);
+  // the site's supply (survey): a three-phase inverter can't go on a single-phase supply
+  const sup = ctx.supply;
+  if (sup?.phase === 1 && inv.phase === 3) add("fail", "Three-phase inverter on a single-phase supply", `The survey says this site has a single-phase supply${sup.sanctionedKw ? ` (${sup.sanctionedKw} kW sanctioned)` : ""}. A three-phase inverter cannot connect: choose a single-phase inverter, or the customer applies to the DISCOM for a three-phase connection first.`);
+  else if (sup?.phase === 3 && inv.phase === 1) add(acKw > 5 ? "warn" : "ok", "Single-phase inverter on a three-phase supply", `The site has a three-phase supply; a single-phase inverter feeds one phase only.${acKw > 5 ? ` At ${acKw} kW that unbalances the phases — DISCOMs usually want a three-phase inverter above about 5 kW.` : " Fine at this size."}`);
+  else if (sup?.phase) add("ok", "Inverter matches the supply", `${sup.phase === 1 ? "Single" : "Three"}-phase supply (survey) and a ${inv.phase === 1 ? "single" : "three"}-phase inverter.`);
+  if (sup?.sanctionedKw && acKw > sup.sanctionedKw) add("warn", "Above the sanctioned load", `${acKw} kW AC is more than the ${sup.sanctionedKw} kW sanctioned load in the survey. Rooftop solar is normally allowed up to the sanctioned load: the customer may need a load enhancement from the DISCOM.`);
+  // output by temperature (OND file): the inverter is usually in a shaded, airy spot, but a hot wall cuts its power
+  const dt = derateText(inv);
+  if (dt && inv.derate) {
+    const hot = d.site.maxAmbC;
+    const cut = inv.derate.nomC !== undefined && hot > inv.derate.nomC;
+    add(cut ? "warn" : "ok", "Inverter heat derating", `${dt}. Hottest day here ${hot} °C${cut ? `: above ${inv.derate.nomC} °C the inverter gives less than ${inv.acKw} kW — mount it in shade with free air around it (not in a closed box or on a sunny wall).` : " — full rated power as long as it is mounted in shade with free air around it."}`);
+  }
 
   // losses
   const kwpTot = dcKwp;
@@ -400,7 +423,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const dcAuto = pickCable(DC_CABLE.slice(0, 3), dcDesignA, dcDrop, 1.5);
   const dcMm2 = d.dcMm2 && DC_CABLE.some(([s]) => s === d.dcMm2) ? d.dcMm2 : dcAuto;
   const acI = inv.maxAcA;
-  const acV = inv.phase === 1 ? 230 : 415;
+  const acV = acVolts(inv);
   const acType = AC_CABLE_TYPES[d.acCable ?? "cu"] ?? AC_CABLE_TYPES.cu;
   const acAl = acType.metal === "Al";
   const acDrop = (mm2: number) => ((inv.phase === 1 ? 2 : Math.sqrt(3)) * d.acRunM * acI * (acAl ? RHO_AL : RHO_CU) / (mm2 * acV)) * 100;
@@ -436,7 +459,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { label: "Panel temperature", pct: th.annualLossPct, note: `NOCT ${th.noct} °C, ${m.tkPmax} %/°C · ${th.hotDay.cellC.toFixed(0)} °C cells on a ${d.site.maxAmbC} °C day` },
     { label: "String voltage (start-up, MPPT range, efficiency)", pct: totVolt, note: totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter" },
     { label: "Inverter clipping (average day)", pct: clip, note: `${clipSunny.toFixed(1)} % on clear sunny days` },
-    { label: "Inverter conversion", pct: 100 - inv.effPct, note: `${inv.effPct} % max efficiency` },
+    (() => { const e = yearEff(inv); return { label: "Inverter conversion", pct: 100 - e.pct, note: e.from === "euro" ? `European weighted efficiency ${e.pct} % (max ${inv.effPct} %)` : e.from === "curve" ? `Weighted from the efficiency curve: ${e.pct} % (max ${inv.effPct} %)` : `${inv.effPct} % max efficiency` }; })(),
     { label: "DC cable (at full sun)", pct: dcDrop(dcMm2), note: `${d.dcRunM} m of ${dcMm2} mm²` },
     { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm² ${acMetal}` },
   ];
@@ -527,7 +550,7 @@ export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, in
   // reflection, weak-light and tolerance are not in the estimate at all (older saved results lack them)
   const ml = r.moduleLoss;
   const modK = ml ? (1 - ml.iamPct / 100) * (1 - ml.lowLightPct / 100) * (1 - ml.qualityPct / 100) : 1;
-  const k = modK * (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, inv.effPct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
+  const k = modK * (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, yearEff(inv).pct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
   return { base, adjusted: base * k };
 }
 
@@ -549,6 +572,7 @@ export function rankInverters<T extends { spec: InverterSpec }>(list: T[], kwp: 
       s += (count - 1) * 3; // fewer, larger inverters are simpler to install
       if (x.spec.mpptCount * count < Math.min(2, directions)) s += 8;
       if (x.spec.phase === 1 && x.spec.acKw * count > 7) s += 15; // DISCOMs want three-phase above ~7 kW
+      if (phaseIssue(x.spec)) s += 12; // its phase and AC current disagree: check its data first
       return { ...x, count, score: s, fits: s < 50 };
     })
     .sort((a, b) => a.score - b.score);

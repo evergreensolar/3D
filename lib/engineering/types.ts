@@ -47,6 +47,10 @@ export interface ModuleSpec {
   lowLight?: [number, number][];
   /** PVsyst one-diode model. */
   diode?: { rs: number; rsh: number; rsh0?: number; rshExp?: number; gamma: number; muGamma?: number; ncs: number; ncp?: number; muIscMa?: number };
+  /** Operating points measured by the test house (PAN "OperPoints"): irradiance W/m², cell °C, Voc, Isc, Vmp, Imp, Pmp. */
+  measured?: { g: number; t: number; voc: number; isc: number; vmp: number; imp: number; pmp: number }[];
+  /** Max reverse current of a bypass diode (A). */
+  diodeMaxA?: number;
 }
 
 export interface InverterSpec {
@@ -68,6 +72,40 @@ export interface InverterSpec {
   nomDcV?: number; // nominal DC (MPP) voltage
   source?: string; // "ond" when imported from a PVsyst .OND file
   note?: string;
+  // ---- more from a PVsyst .OND file (all optional)
+  /** Nominal AC voltage: 230 V phase–neutral (single phase) or 400 / 415 V line–line (three phase). */
+  acV?: number;
+  /** AC current at rated power (A). */
+  nomAcA?: number;
+  /** Max AC output (kW), above the rated power when it is cool. */
+  maxAcKw?: number;
+  /** European weighted efficiency (%). */
+  euroEffPct?: number;
+  /** Efficiency curve: [% of rated AC output, efficiency %]. */
+  effCurve?: [number, number][];
+  /** DC power the inverter needs before it feeds anything (W). */
+  thresholdW?: number;
+  /** Output by temperature: max power up to fullC, rated up to nomC, limKw at limC, off above offC (°C). */
+  derate?: { fullC?: number; nomC?: number; limC?: number; limKw?: number; offC?: number };
+  /** Lowest power factor it can run at (e.g. 0.8 lead / lag). */
+  pfMin?: number;
+  /** Night-time consumption (W). */
+  nightLossW?: number;
+  widthMm?: number;
+  heightMm?: number;
+  depthMm?: number;
+  weightKg?: number;
+  /** "Transformerless" or "With transformer". */
+  transformer?: string;
+  /** String inputs in total. */
+  nInputs?: number;
+  /** Max DC current as written in the file (PVsyst: all inputs together). */
+  dcTotalA?: number;
+  /** Rated DC power (kW). */
+  nomDcKw?: number;
+  dataSource?: string;
+  /** Set when the file's phase was corrected from its AC current. */
+  phaseNote?: string;
 }
 
 /** Panels that face the same way (one roof face / one side of an east–west structure). */

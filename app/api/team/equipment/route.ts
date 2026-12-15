@@ -16,8 +16,8 @@ export async function GET(req: Request) {
 }
 
 const body = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("module"), spec: moduleSpecSchema }),
-  z.object({ kind: z.literal("inverter"), spec: inverterSpecSchema }),
+  z.object({ kind: z.literal("module"), spec: moduleSpecSchema, overwrite: z.boolean().optional() }),
+  z.object({ kind: z.literal("inverter"), spec: inverterSpecSchema, overwrite: z.boolean().optional() }),
 ]);
 
 /** Admin: add a module or inverter with its datasheet values. */
@@ -27,7 +27,17 @@ export async function POST(req: Request) {
   const p = body.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid data" }, { status: 400 });
   const { kind, spec } = p.data;
-  const row = await db.equipment.create({ data: { kind, make: spec.make, model: spec.model, rating: kind === "module" ? spec.wp : (spec as { acKw: number }).acKw * 1000, spec } });
+  const rating = kind === "module" ? spec.wp : (spec as { acKw: number }).acKw * 1000;
+  // the same make and model already in the list: replace it only when the person said yes (overwrite)
+  const same = (await db.equipment.findMany({ where: { kind }, select: { id: true, make: true, model: true } }))
+    .find((e) => e.make.trim().toLowerCase() === spec.make.trim().toLowerCase() && e.model.trim().toLowerCase() === spec.model.trim().toLowerCase());
+  if (same && !p.data.overwrite) return NextResponse.json({ error: `${spec.make} ${spec.model} is already in the list.`, exists: same.id }, { status: 409 });
+  if (same) {
+    await db.equipment.update({ where: { id: same.id }, data: { make: spec.make, model: spec.model, rating, spec, seeded: false, active: true } });
+    scheduleLibraryResync();
+    return NextResponse.json({ ok: true, id: same.id, updated: true });
+  }
+  const row = await db.equipment.create({ data: { kind, make: spec.make, model: spec.model, rating, spec } });
   scheduleLibraryResync();
   return NextResponse.json({ ok: true, id: row.id });
 }

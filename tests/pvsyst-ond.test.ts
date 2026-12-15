@@ -1,0 +1,201 @@
+// .OND / .PAN reading: phase from the AC current, the extra inverter data, measured module points, and the
+// checks that use them (cases from real Deye SUN-5K-G03 / G04 files and a TÜV-tested 620 Wp TOPCon PAN).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parsePvsyst } from "@/lib/engineering/pvsyst";
+import { euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
+import { evaluate, orientationGroups, rankInverters, suggestDesign } from "@/lib/engineering/calc";
+import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
+import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+
+const ond = (o: { model: string; vMin: number; vMax: number; vAbs: number; iNom: number; iMax: number; iDc: number; pts: string }) => `PVObject_=pvGInverter
+  PVObject_Commercial=pvCommercial
+    Manufacturer=Deye
+    Model=${o.model}
+    DataSource=Deye
+    Width=0.330
+    Height=0.323
+    Depth=0.190
+    Weight=7.500
+  End of PVObject pvCommercial
+  Transfo=Without
+  Converter=TConverter
+    PNomConv=5.000
+    PMaxOUT=5.500
+    VOutConv=400.0
+    VMppMin=${o.vMin}
+    VMPPMax=${o.vMax}
+    VAbsMax=${o.vAbs}
+    PSeuil=24.8
+    EfficMax=97.50
+    EfficEuro=97.30
+    MonoTri=Tri
+    PNomDC=5.000
+    PMaxDC=6.500
+    IMaxDC=${o.iDc}
+    INomAC=${o.iNom}
+    IMaxAC=${o.iMax}
+    TPNom=45.0
+    TPMax=25.0
+    TPLim1=47.0
+    TPLimAbs=65.0
+    PLim1=4.800
+    ProfilPIO=TCubicProfile
+      ${o.pts}
+      Point_9=0,0
+    End of TCubicProfile
+  End of TConverter
+  NbInputs=2
+  NbMPPT=2
+  TanPhiMin=-0.750
+  TanPhiMax=0.750
+  Night_Loss=1.00
+End of PVObject pvGInverter
+`;
+const PTS4 = "Point_1=25,0\n      Point_2=150,140\n      Point_3=250,238\n      Point_4=500,483\n      Point_5=1000,972\n      Point_6=1500,1461\n      Point_7=3000,2925\n      Point_8=5000,4868";
+const PTS3 = "Point_1=25,0\n      Point_2=150,120\n      Point_3=250,220\n      Point_4=500,471\n      Point_5=1000,972\n      Point_6=1500,1470\n      Point_7=3000,2949\n      Point_8=5000,4888";
+// G04: the file says "Tri" and 400 V, but 21.7 A at 5 kW is single phase (5000 / 230)
+const G04 = ond({ model: "SUN-5K-G04", vMin: 70, vMax: 500, vAbs: 550, iNom: 21.7, iMax: 23.9, iDc: 19.5, pts: PTS4 });
+// G03: truly three phase (5000 / (√3 × 400) = 7.2 A)
+const G03 = ond({ model: "SUN-5K-G03", vMin: 120, vMax: 1000, vAbs: 1100, iNom: 7.2, iMax: 8, iDc: 40, pts: PTS3 });
+
+test("phase from AC current", () => {
+  assert.equal(phaseFromCurrent(5, 21.7), 1);
+  assert.equal(phaseFromCurrent(5, 7.2), 3);
+  assert.equal(phaseFromCurrent(10, 16.7), 3);
+  assert.equal(phaseFromCurrent(5, 3), undefined); // fits neither
+});
+
+test("an OND file that says three phase for a single-phase inverter is corrected from its current", () => {
+  const p = parsePvsyst(G04, "SUN-5K-G04.OND");
+  assert.equal(p.kind, "inverter");
+  const s = p.spec as InverterSpec;
+  assert.equal(s.phase, 1);
+  assert.equal(s.acV, 230);
+  assert.equal(p.warnings.length, 1);
+  assert.match(p.warnings[0], /says three phase.*21\.7 A.*single-phase 230 V/);
+  assert.match(s.phaseNote!, /Taken as single phase/);
+  assert.ok(inverterSpecSchema.safeParse(s).success, "valid spec");
+  assert.ok(inverterSpecSchema.parse(s).phaseNote, "the schema keeps the new fields");
+});
+
+test("a true three-phase OND stays three phase, with all the extra data read", () => {
+  const p = parsePvsyst(G03, "SUN-5K-G03.OND");
+  const s = p.spec as InverterSpec;
+  assert.equal(s.phase, 3);
+  assert.equal(s.acV, 400);
+  assert.equal(p.warnings.length, 0);
+  assert.equal(s.nomAcA, 7.2);
+  assert.equal(s.maxAcA, 8);
+  assert.equal(s.maxAcKw, 5.5);
+  assert.equal(s.euroEffPct, 97.3);
+  assert.equal(s.thresholdW, 24.8);
+  assert.deepEqual(s.derate, { fullC: 25, nomC: 45, limC: 47, limKw: 4.8, offC: 65 });
+  assert.equal(s.pfMin, 0.8);
+  assert.equal(s.nightLossW, 1);
+  assert.equal(s.widthMm, 330);
+  assert.equal(s.weightKg, 7.5);
+  assert.equal(s.transformer, "Transformerless");
+  assert.equal(s.dcTotalA, 40);
+  assert.equal(s.maxInputA, 20); // 40 A for both inputs ÷ 2 MPPT
+  assert.ok(p.guessed.some((g) => /all inputs ÷ 2 MPPT/.test(g)), "says how the per-MPPT current was worked out");
+  assert.equal(s.effCurve!.length, 7);
+  const eu = euroFromCurve(s.effCurve!);
+  assert.ok(eu > 96 && eu < 98.5, `euro from curve ${eu}`);
+});
+
+test("a saved inverter whose phase does not fit its current is flagged, and fails the design check", () => {
+  const wrong = { ...(parsePvsyst(G04, "x.OND").spec as InverterSpec), phase: 3 as const, phaseNote: undefined, acV: undefined };
+  const pi = phaseIssue(wrong);
+  assert.equal(pi?.looks, 1);
+  assert.equal(phaseIssue({ ...wrong, phase: 1 }), null);
+  // hand-entered catalogue values (no rated current): judged from the max current
+  assert.equal(phaseIssue({ phase: 1, acKw: 5, maxAcA: 22.7 }), null);
+  assert.equal(phaseIssue({ phase: 3, acKw: 10, maxAcA: 16.7 }), null);
+  assert.equal(phaseIssue({ phase: 3, acKw: 5, maxAcA: 22.7 })?.looks, 1);
+  assert.equal(acVolts({ phase: 3, acV: 230 }), 415, "a single-phase voltage on a three-phase inverter is not used");
+});
+
+const D2R = Math.PI / 180;
+const facing = (az: number, tilt: number): [number, number, number] => [Math.sin(az * D2R) * Math.sin(tilt * D2R), Math.cos(tilt * D2R), -Math.cos(az * D2R) * Math.sin(tilt * D2R)];
+const PAN = `PVObject_=pvModule
+  PVObject_Commercial=pvCommercial
+    Manufacturer=WAAREE ENERGIES LIMITED
+    Model=BiN-21-620
+    DataSource=TUV Rheinland
+    Width=1.134
+    Height=2.382
+    Remarks, Count=1
+      Str_1=G12R TOPCON solar cell 16BB
+    End of Remarks=x
+  End of PVObject pvCommercial
+  Technol=mtSiMono
+  NCelS=66
+  NCelP=2
+  NDiode=3
+  PNom=620.0
+  PNomTolLow=0.00
+  PNomTolUp=2.00
+  BifacialityFactor=0.782
+  Isc=16.020
+  Voc=49.10
+  Imp=15.000
+  Vmp=41.33
+  muISC=6.98
+  muPmpReq=-0.296
+  RShunt=350
+  Rp_0=1400
+  Rp_Exp=5.50
+  RSerie=0.174
+  Gamma=1.061
+  muGamma=-0.0004
+  VMaxIEC=1500
+  IMaxDiode=30.0
+  OperPoints, list of=3 tOperPoint
+    Point_1=True,1000,25.0,0.00,48.87,15.718,14.897,41.28,614.95
+    Point_2=True,200,25.0,-2.31,46.12,3.205,3.021,39.79,120.21
+    Point_3=False,400,25.0,-0.35,0.00,0.000,0.000,0.00,245.24
+  End of List OperPoints
+End of PVObject pvModule
+`;
+
+test("PAN: TOPCon from the remarks, measured operating points, bypass diode current", () => {
+  const p = parsePvsyst(PAN, "BiN-21-620.PAN");
+  const m = p.spec as ModuleSpec;
+  assert.equal(m.tech, "N-type TOPCon bifacial");
+  assert.equal(m.measured?.length, 2, "only the measured (True) points");
+  assert.deepEqual(m.measured![0], { g: 1000, t: 25, voc: 48.87, isc: 15.718, vmp: 41.28, imp: 14.897, pmp: 614.95 });
+  assert.equal(m.diodeMaxA, 30);
+  assert.ok(moduleSpecSchema.safeParse({ ...m, weightKg: 34, dcr: false }).success);
+});
+
+test("design checks: supply phase from the survey, sanctioned load, Euro efficiency, heat derating", () => {
+  const mod = { ...(parsePvsyst(PAN, "m.PAN").spec as ModuleSpec), weightKg: 34, dcr: true };
+  const g04 = parsePvsyst(G04, "a.OND").spec as InverterSpec;
+  const g03 = parsePvsyst(G03, "b.OND").spec as InverterSpec;
+  const { groups } = orientationGroups([...Array(8)].map(() => facing(180, 15)), 0);
+  const ctx = { lat: 22.57, lng: 88.36, northOffsetDeg: 0, energy: null, panelsAvailable: 8 };
+
+  // three-phase inverter on a single-phase supply: fail
+  const r3 = evaluate(suggestDesign(groups, mod, g03), { ...ctx, supply: { phase: 1, sanctionedKw: 4 } });
+  assert.ok(r3.checks.some((c) => c.level === "fail" && /Three-phase inverter on a single-phase supply/.test(c.title)));
+  assert.ok(r3.checks.some((c) => c.level === "warn" && /Above the sanctioned load/.test(c.title)));
+  // the single-phase one matches
+  const r1 = evaluate(suggestDesign(groups, mod, g04), { ...ctx, supply: { phase: 1, sanctionedKw: 5 } });
+  assert.ok(r1.checks.some((c) => c.level === "ok" && /Inverter matches the supply/.test(c.title)));
+  assert.ok(!r1.checks.some((c) => /sanctioned/.test(c.title)));
+  assert.ok(r1.checks.some((c) => /single phase, 230 V/.test(c.title)));
+  assert.ok(r1.checks.some((c) => /heat derating/.test(c.title)));
+  // the year's conversion loss uses the European efficiency, not the max
+  const conv = r1.losses.find((l) => l.label === "Inverter conversion")!;
+  assert.equal(+conv.pct.toFixed(2), +(100 - 97.3).toFixed(2));
+  assert.equal(yearEff(g04).from, "euro");
+  // AC voltage drop at 230 V for the single-phase inverter
+  assert.match(r1.cables[1].spec, /2C/);
+  // a wrongly saved phase fails the check and drops the inverter down the recommendations
+  const wrong = { ...g04, phase: 3 as const, phaseNote: undefined };
+  const rw = evaluate(suggestDesign(groups, mod, wrong), ctx);
+  assert.ok(rw.checks.some((c) => c.level === "fail" && /phase looks wrong/.test(c.title)));
+  const ranked = rankInverters([{ id: "w", spec: wrong }, { id: "ok", spec: g04 }], 4.96, 1);
+  assert.equal(ranked[0].id, "ok");
+});

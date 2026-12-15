@@ -1,7 +1,8 @@
 "use client";
 // Bulk import of PVsyst files: many .PAN (modules) and .OND (inverters) at once, or a .zip of them as
-// manufacturers send it. Every file is read in the browser and listed for review — new, update (same make
-// and model already in the list) or not readable — then the ticked ones are saved in one go.
+// manufacturers send it. Every file is read in the browser. New ones are saved straight away; a file whose
+// make and model are already in the list is shown with what would change, and replaces the saved one only
+// after the person says yes ("Overwrite").
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { unzipSync } from "fflate";
@@ -16,8 +17,33 @@ export type KindItem = EqItem & { kind: Kind };
 interface Row {
   file: string; kind: Kind | null; spec: Record<string, unknown>;
   status: "new" | "update" | "error"; error?: string; missing: string[]; guessed: string[]; include: boolean;
+  /** The file contradicts itself and a value was corrected (e.g. its phase). */
+  warnings: string[];
+  /** What the list has now, for an update. */
+  old?: Record<string, unknown>;
   /** Result of saving. */
-  saved?: "added" | "updated" | "error"; saveError?: string;
+  saved?: "added" | "updated" | "exists" | "error"; saveError?: string;
+}
+
+/** Values worth showing when a file would replace a saved entry: [key, label, format]. */
+const DIFF: Record<Kind, [string, string, ((v: unknown) => string)?][]> = {
+  inverter: [["phase", "Phase", (v) => (v === 3 ? "three" : v === 1 ? "single" : "—")], ["acKw", "AC kW"], ["acV", "AC volts"], ["maxAcA", "Max AC A"], ["maxDcV", "Max DC V"], ["mpptMinV", "MPPT min V"], ["mpptMaxV", "MPPT max V"],
+    ["startV", "Start V"], ["mpptCount", "MPPTs"], ["stringsPerMppt", "Strings / MPPT"], ["maxInputA", "A / MPPT"], ["maxIscA", "Isc / MPPT"], ["effPct", "Max eff. %"], ["euroEffPct", "Euro eff. %"], ["maxDcKw", "Max PV kWp"]],
+  module: [["wp", "Wp"], ["tech", "Technology"], ["voc", "Voc"], ["isc", "Isc"], ["vmp", "Vmp"], ["imp", "Imp"], ["tkVoc", "Voc coeff."], ["tkPmax", "Pmax coeff."], ["tkIsc", "Isc coeff."],
+    ["lengthMm", "Length mm"], ["widthMm", "Width mm"], ["weightKg", "Weight kg"], ["maxSystemV", "Max system V"], ["bifaciality", "Bifaciality"], ["dcr", "DCR", (v) => (v ? "yes" : "no")]],
+};
+const fmtV = (v: unknown) => (v === undefined || v === null || v === "" ? "—" : String(v));
+/** "Phase: three → single", … and how many other values the file adds or changes. */
+export function changes(r: Pick<Row, "kind" | "spec" | "old">): { lines: string[]; more: number } {
+  if (!r.kind || !r.old) return { lines: [], more: 0 };
+  const lines: string[] = [];
+  const shown = new Set(DIFF[r.kind].map(([k]) => k));
+  for (const [k, label, f] of DIFF[r.kind]) {
+    const a = r.old[k], b = r.spec[k];
+    if (JSON.stringify(a) !== JSON.stringify(b)) lines.push(`${label}: ${(f ?? fmtV)(a)} → ${(f ?? fmtV)(b)}`);
+  }
+  const more = Object.keys(r.spec).filter((k) => !shown.has(k) && JSON.stringify(r.old![k]) !== JSON.stringify(r.spec[k])).length;
+  return { lines, more };
 }
 
 const decode = (b: Uint8Array) => new TextDecoder("windows-1252").decode(b);
@@ -59,10 +85,10 @@ export function rowsFrom(files: { name: string; text: string }[], all: KindItem[
       rows.push({
         file: f.name, kind: p.kind, spec, status: v.success ? (ex ? "update" : "new") : "error",
         error: v.success ? undefined : p.missing.length ? `Not in the file: ${p.missing.join(", ")}` : v.error.issues[0]?.message,
-        missing: p.missing, guessed, include: v.success,
+        missing: p.missing, guessed, include: v.success, warnings: p.warnings, old: ex ? old : undefined,
       });
     } catch (e) {
-      rows.push({ file: f.name, kind: null, spec: {}, status: "error", error: e instanceof Error ? e.message : String(e), missing: [], guessed: [], include: false });
+      rows.push({ file: f.name, kind: null, spec: {}, status: "error", error: e instanceof Error ? e.message : String(e), missing: [], guessed: [], include: false, warnings: [] });
     }
   }
   return rows;
@@ -75,41 +101,63 @@ const summary = (r: Row) => {
   return "";
 };
 
-export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: Kind, spec: Record<string, unknown>, check: { missing: string[]; guessed: string[] }) => void }) {
+export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: Kind, spec: Record<string, unknown>, check: { missing: string[]; guessed: string[]; warnings?: string[] }) => void }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [dcr, setDcr] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  /** Files read that match saved entries: waiting for "Overwrite" or "Keep the old ones". */
+  const [ask, setAsk] = useState<Row[] | null>(null);
 
-  // pick the files → read them → save every readable one straight away; only problems need a look
+  // pick the files → read them → save the new ones; files already in the list wait for a yes to overwrite
   async function choose(list: FileList | null) {
     if (!list?.length) return;
-    setMsg(null); setRows(null); setBusy("Reading files…");
+    setMsg(null); setRows(null); setAsk(null); setBusy("Reading files…");
     try {
       const files = await readFiles(Array.from(list));
       if (!files.length) { setBusy(null); setMsg({ ok: false, text: "No .PAN or .OND files found." }); return; }
       const read = rowsFrom(files, all).map((r) => (r.kind === "module" && r.status === "new" && dcr ? { ...r, spec: { ...r.spec, dcr: true } } : r));
       const go = read.filter((r) => r.include && r.status !== "error");
       if (!go.length) { setBusy(null); setRows(read); setMsg({ ok: false, text: "None of the files could be imported." }); return; }
-      setBusy(`Saving ${go.length} item${go.length === 1 ? "" : "s"}…`);
-      const res = await fetch("/api/team/equipment/bulk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: go.map((r) => ({ kind: r.kind, spec: r.spec })) }) });
-      const j = await res.json().catch(() => ({}));
-      setBusy(null);
-      if (!res.ok) { setRows(read); setMsg({ ok: false, text: j.error ?? "Could not import" }); return; }
-      const results = j.results as { status: "added" | "updated" | "error"; error?: string }[];
-      let k = 0;
-      const done: Row[] = read.map((r) => { if (!r.include || r.status === "error") return r; const x = results[k++]; return { ...r, saved: x?.status, saveError: x?.error }; });
-      // files that need a look first
-      setRows([...done.filter((r) => r.saved !== "added" && r.saved !== "updated"), ...done.filter((r) => r.saved === "added" || r.saved === "updated")]);
-      const bad = done.filter((r) => r.saved !== "added" && r.saved !== "updated").length;
-      setMsg({ ok: !bad, text: `${j.added} added, ${j.updated} updated${bad ? ` · ${bad} file${bad === 1 ? "" : "s"} not imported — see below` : " — all files imported"}.` });
-      router.refresh();
+      if (go.some((r) => r.status === "update")) { setBusy(null); setRows(read); setAsk(read); return; }
+      await save(read, false);
     } catch (e) { setBusy(null); setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
   }
 
-  const tone = (r: Row) => (r.saved === "added" ? "money" : r.saved === "updated" ? "energy" : "alert") as "money" | "energy" | "alert";
-  const label = (r: Row) => (r.saved === "added" ? "Added" : r.saved === "updated" ? "Updated" : r.include || r.status === "error" ? "Not imported" : "Skipped (same model twice)");
+  /** Saves the readable rows; files of saved entries only when overwrite is true. */
+  async function save(read: Row[], overwrite: boolean) {
+    setAsk(null);
+    const go = read.filter((r) => r.include && r.status !== "error" && (overwrite || r.status === "new"));
+    const keep = (r: Row) => r.include && r.status === "update" && !overwrite;
+    const kept = read.filter(keep);
+    let done: Row[] = read.map((r) => (keep(r) ? { ...r, saved: "exists" as const } : r));
+    let added = 0, updated = 0;
+    if (go.length) {
+      setBusy(`Saving ${go.length} item${go.length === 1 ? "" : "s"}…`);
+      try {
+        const res = await fetch("/api/team/equipment/bulk", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ overwrite, items: go.map((r) => ({ kind: r.kind, spec: r.spec })) }) });
+        const j = await res.json().catch(() => ({}));
+        setBusy(null);
+        if (!res.ok) { setRows(read); setMsg({ ok: false, text: j.error ?? "Could not import" }); return; }
+        const results = j.results as { status: "added" | "updated" | "exists" | "error"; error?: string }[];
+        const by = new Map(go.map((r, i) => [r, results[i]]));
+        done = done.map((r, i) => { const x = by.get(read[i]); return x ? { ...r, saved: x.status, saveError: x.error } : r; });
+        added = j.added; updated = j.updated;
+      } catch (e) { setBusy(null); setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); return; }
+    }
+    setBusy(null);
+    const ok = (r: Row) => r.saved === "added" || r.saved === "updated" || r.saved === "exists";
+    setRows([...done.filter((r) => !ok(r)), ...done.filter(ok)]);
+    const bad = done.filter((r) => !ok(r)).length;
+    setMsg({ ok: !bad, text: `${added} added, ${updated} overwritten${kept.length ? `, ${kept.length} kept as they were` : ""}${bad ? ` · ${bad} file${bad === 1 ? "" : "s"} not imported — see below` : ""}.` });
+    router.refresh();
+  }
+
+  const tone = (r: Row) => (r.saved === "added" ? "money" : r.saved === "updated" || r.saved === "exists" ? "energy" : "alert") as "money" | "energy" | "alert";
+  const label = (r: Row) => (r.saved === "added" ? "Added" : r.saved === "updated" ? "Overwritten" : r.saved === "exists" ? "Kept the old one" : r.include || r.status === "error" ? "Not imported" : "Skipped (same model twice)");
+  const updates = ask?.filter((r) => r.include && r.status === "update") ?? [];
+  const news = ask?.filter((r) => r.include && r.status === "new") ?? [];
 
   return (
     <>
@@ -120,10 +168,33 @@ export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: K
         {busy ?? "Import .PAN / .OND / .zip"}
         <input type="file" multiple className="hidden" accept=".pan,.PAN,.ond,.OND,.zip,.ZIP" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
       </label>
-      {(msg || rows) && (
+      {ask && (
+        <div role="alertdialog" aria-labelledby="ow-title" className="basis-full rounded-2xl bg-sun-50 p-4 ring-1 ring-sun-400/60">
+          <p id="ow-title" className="text-sm font-semibold text-ink">
+            {updates.length === 1 ? "This file is already in the list." : `${updates.length} of these files are already in the list.`} Overwrite the saved {updates.length === 1 ? "one" : "ones"} with the new file?
+          </p>
+          <p className="mt-0.5 text-xs text-muted">Designs saved earlier keep their own copy of the old values; new designs and the 3D quote use the new ones.{news.length ? ` ${news.length} new file${news.length === 1 ? " is" : "s are"} added either way.` : ""}</p>
+          <ul className="mt-2 max-h-[300px] space-y-2 overflow-y-auto">
+            {updates.map((r) => { const c = changes(r); return (
+              <li key={r.file} className="rounded-lg bg-white p-2 text-xs ring-1 ring-slate-200">
+                <div className="font-semibold text-ink">{String(r.spec.make ?? "")} {String(r.spec.model ?? "")} <span className="font-normal text-muted">· {r.file}</span></div>
+                {c.lines.length ? <ul className="mt-1 list-disc pl-4 text-ink">{c.lines.map((l) => <li key={l}>{l}</li>)}</ul> : <div className="mt-1 text-muted">The main values are the same.</div>}
+                {c.more > 0 && <div className="mt-0.5 text-muted">and {c.more} more value{c.more === 1 ? "" : "s"} from the file (efficiency curve, sizes, …)</div>}
+                {r.warnings.map((w) => <div key={w} className="mt-1 text-sun-600">⚠ {w}</div>)}
+              </li>
+            ); })}
+          </ul>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="btn-primary" onClick={() => save(ask, true)}>Overwrite {updates.length === 1 ? "it" : `all ${updates.length}`}</button>
+            <button type="button" className="btn-secondary" onClick={() => save(ask, false)}>{news.length ? "Keep the old ones, add only the new" : "Keep the old one"}</button>
+            <button type="button" className="btn-ghost" onClick={() => { setAsk(null); setRows(null); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {(msg || (rows && !ask)) && (
         <div className="basis-full rounded-2xl bg-canvas p-4 ring-1 ring-black/5">
           {msg && <p className={`rounded-lg p-2 text-xs font-semibold ${msg.ok ? "bg-money-50 text-money-600" : "bg-alert-50 text-alert-600"}`}>{msg.text}</p>}
-          {rows && (
+          {rows && !ask && (
             <ul className="mt-2 max-h-[360px] divide-y divide-slate-200/70 overflow-y-auto">
               {rows.map((r, i) => (
                 <li key={i} className="flex flex-wrap items-start gap-2 py-1.5">
@@ -135,14 +206,15 @@ export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: K
                     </div>
                     <div className="truncate text-xs text-muted">{r.kind ? `${summary(r)} · ${r.file}` : ""}</div>
                     {(r.error || r.saveError) && <div className="text-xs text-alert-600">{r.error ?? r.saveError}</div>}
+                    {r.warnings.map((w) => <div key={w} className="text-[11px] text-sun-600">⚠ {w}</div>)}
                     {r.saved && r.guessed.length > 0 && <div className="text-[11px] text-sun-600">Typical value used — check with Edit: {r.guessed.join(", ")}</div>}
                   </div>
-                  {onEdit && r.kind && !r.saved && <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => onEdit(r.kind!, r.spec, { missing: r.missing, guessed: r.guessed })}>Fill in &amp; save</button>}
+                  {onEdit && r.kind && (!r.saved || r.saved === "exists") && <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => onEdit(r.kind!, r.spec, { missing: r.missing, guessed: r.guessed, warnings: r.warnings })}>{r.saved === "exists" ? "Review & overwrite" : "Fill in & save"}</button>}
                 </li>
               ))}
             </ul>
           )}
-          <button type="button" className="btn-ghost mt-2 px-2 py-1 text-xs" onClick={() => { setRows(null); setMsg(null); }}>Close</button>
+          <button type="button" className="btn-ghost mt-2 px-2 py-1 text-xs" onClick={() => { setRows(null); setMsg(null); setAsk(null); }}>Close</button>
         </div>
       )}
     </>

@@ -1,6 +1,7 @@
 "use client";
 // Electrical design of a version: pick module & inverter from the equipment list, string the panels onto
 // MPPTs, see every check / loss live, the single line diagram, earthing plan and BOM, then save.
+import { phaseIssue } from "@/lib/engineering/inverter-data";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { EnergyEstimate } from "@/lib/energy/model";
@@ -52,6 +53,8 @@ export function EngineeringEditor(p: {
   climate?: { minC: number; maxAmbC: number; from: string };
   /** Grid operator name for the connection diagram. */
   discom?: string;
+  /** The site's supply from the survey (phase, sanctioned load). */
+  supply?: import("@/lib/engineering/calc").Supply | null;
   /** Panel size drawn in the 3D model. */
   modelPanel?: ModelPanelSize | null;
   /** Height of the panels' middle above the roof, measured in the 3D model (m). */
@@ -70,7 +73,7 @@ export function EngineeringEditor(p: {
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
   const ss = useMemo(() => (plan && p.shapes ? stringShading(plan, p.shapes, ctx) : null), [plan, p.shapes, ctx]);
-  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss]);
+  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   const conn = useMemo(() => buildConnection(d, r, { code: p.title.code, customer: p.title.customer, discom: p.discom, unitsYear: adjustedYield(p.energy, r, d.inverter)?.adjusted ? Math.round(adjustedYield(p.energy, r, d.inverter)!.adjusted) : null }), [d, r, p.title, p.discom, p.energy]);
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
@@ -200,7 +203,7 @@ export function EngineeringEditor(p: {
             <div>
               <label className="label" htmlFor="inv">All inverters</label>
               <SearchSelect id="inv" value={d.inverterId ?? ""} disabled={ro} onChange={pickInverter} placeholder="Search make, model, kW, phase…" emptyLabel={`${d.inverter.make} ${d.inverter.model} (saved)`}
-                options={invMakes.flatMap((mk) => p.inverters.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.acKw} kW · ${m.model}`, hint: `${m.spec.phase === 1 ? "1-ph" : "3-ph"} · ${m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · ${m.spec.maxInputA} A` })))} />
+                options={invMakes.flatMap((mk) => p.inverters.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.acKw} kW · ${m.model}`, hint: `${m.spec.phase === 1 ? "1-ph" : "3-ph"}${phaseIssue(m.spec) ? " (phase? check data)" : ""}${p.supply?.phase && p.supply.phase !== m.spec.phase ? ` · site is ${p.supply.phase}-ph` : ""} · ${m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · ${m.spec.maxInputA} A` })))} />
             </div>
             <div>
               <label className="label" htmlFor="ninv">How many</label>

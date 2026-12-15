@@ -14,6 +14,8 @@ export const moduleSpecSchema = z.object({
   cellLayout: z.string().max(60).optional(), cellMm: z.tuple([n(10, 400), n(10, 400)]).optional(), nDiodes: z.number().int().min(1).max(12).optional(),
   frontSurface: z.string().max(60).optional(), dataSource: z.string().max(120).optional(), lidPct: n(0, 10).optional(),
   iam: z.array(z.tuple([n(0, 90), n(0, 1.2)])).max(30).optional(), lowLight: z.array(z.tuple([n(10, 1100), n(-30, 10)])).max(20).optional(),
+  measured: z.array(z.object({ g: n(10, 1500), t: n(-40, 100), voc: n(0, 150), isc: n(0, 40), vmp: n(0, 150), imp: n(0, 40), pmp: n(0, 2000) })).max(20).optional(),
+  diodeMaxA: n(1, 100).optional(),
   diode: z.object({ rs: n(0, 20), rsh: n(1, 1e6), rsh0: n(1, 1e7).optional(), rshExp: n(0, 50).optional(), gamma: n(0.5, 3), muGamma: n(-0.05, 0.05).optional(), ncs: z.number().int().min(1).max(300), ncp: z.number().int().min(1).max(10).optional(), muIscMa: n(-50, 50).optional() }).optional(),
 }).refine((m) => m.vmp < m.voc && m.imp < m.isc, { message: "Vmp must be below Voc and Imp below Isc" });
 
@@ -22,6 +24,13 @@ export const inverterSpecSchema = z.object({
   maxDcV: n(100, 1500), mpptMinV: n(10, 1000), mpptMaxV: n(50, 1500), startV: n(10, 1000),
   mpptCount: z.number().int().min(1).max(20), stringsPerMppt: z.number().int().min(1).max(10),
   maxInputA: n(1, 100), maxIscA: n(1, 120), effPct: n(80, 99.9), maxDcKw: n(0.5, 400).optional(), nomDcV: n(50, 1500).optional(), source: z.string().max(20).optional(), note: z.string().max(300).optional(),
+  acV: n(100, 1000).optional(), nomAcA: n(0.5, 400).optional(), maxAcKw: n(0.5, 300).optional(), euroEffPct: n(80, 99.9).optional(),
+  effCurve: z.array(z.tuple([n(0, 150), n(0, 100)])).max(20).optional(), thresholdW: n(0, 5000).optional(),
+  derate: z.object({ fullC: n(-20, 100).optional(), nomC: n(-20, 100).optional(), limC: n(-20, 100).optional(), limKw: n(0, 300).optional(), offC: n(-20, 120).optional() }).optional(),
+  pfMin: n(0.3, 1).optional(), nightLossW: n(0, 500).optional(),
+  widthMm: n(50, 3000).optional(), heightMm: n(50, 3000).optional(), depthMm: n(20, 2000).optional(), weightKg: n(1, 2000).optional(),
+  transformer: z.string().max(40).optional(), nInputs: z.number().int().min(1).max(60).optional(), dcTotalA: n(1, 1000).optional(), nomDcKw: n(0.5, 400).optional(),
+  dataSource: z.string().max(120).optional(), phaseNote: z.string().max(400).optional(),
 }).refine((i) => i.mpptMinV < i.mpptMaxV && i.mpptMaxV <= i.maxDcV, { message: "MPPT range must be inside the max DC voltage" });
 
 const vec = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);

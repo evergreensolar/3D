@@ -10,7 +10,7 @@ import { adjustedYield, evaluate, orientationGroups } from "./calc";
 import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
-import type { ModelPanelSize } from "./calc";
+import type { ModelPanelSize, Supply } from "./calc";
 import { stringShading, type StringShade } from "./stringshade";
 import { DEFAULT_REAR } from "./bifacial";
 import type { Layout } from "@/lib/scene/layout";
@@ -141,7 +141,17 @@ export async function versionStringShade(p: Pick<Project, "latitude" | "longitud
 }
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
-export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }): { design: EngineeringDesign; result: EngineeringResult } | null {
+/** The site's supply (phase, sanctioned load) from the survey this project was made from, when it has one. */
+export async function projectSupply(projectId: string): Promise<Supply | null> {
+  const s = await db.surveyRequest.findUnique({ where: { projectId }, select: { payload: true } }).catch(() => null);
+  const e = (s?.payload as { electrical?: { connectionPhase?: string | null; sanctionedLoadKw?: number | null; discom?: string | null } } | null)?.electrical;
+  if (!e) return null;
+  const phase = e.connectionPhase === "SINGLE" ? 1 : e.connectionPhase === "THREE" ? 3 : null;
+  const sanctionedKw = typeof e.sanctionedLoadKw === "number" && e.sanctionedLoadKw > 0 ? e.sanctionedLoadKw : null;
+  return phase || sanctionedKw ? { phase, sanctionedKw, discom: e.discom ?? null } : null;
+}
+
+export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, supply?: Supply | null): { design: EngineeringDesign; result: EngineeringResult } | null {
   const raw = v.engineering as unknown as EngineeringDesign | null;
   if (!raw?.module || !raw.inverter) return null;
   // designs saved before the bifacial gain: panel height and mounting from the 3D model
@@ -155,6 +165,7 @@ export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "no
     lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg,
     energy: readEstimate(v.energyEstimate), panelsAvailable: v.detectedPanelCount ?? 0,
     shadingPct: (v.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? null,
+    supply,
   });
   return { design, result };
 }

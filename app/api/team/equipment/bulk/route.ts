@@ -8,11 +8,13 @@ import { scheduleLibraryResync } from "@/modules/configurator-quote/server/libra
 
 export const runtime = "nodejs";
 
-const body = z.object({ items: z.array(z.object({ kind: z.enum(["module", "inverter"]), spec: z.unknown() })).min(1).max(500) });
+// overwrite: replace entries that are already in the list. Without it they are left as they are ("exists"),
+// so a re-upload never changes saved data unless the person said yes to it.
+const body = z.object({ items: z.array(z.object({ kind: z.enum(["module", "inverter"]), spec: z.unknown() })).min(1).max(500), overwrite: z.boolean().optional() });
 
 /**
  * Admin: add or update many modules / inverters at once (bulk .PAN / .OND import). An entry with the same
- * kind, make and model is updated (shown again if it was hidden); others are added.
+ * kind, make and model is updated (shown again if it was hidden) only with overwrite: true; others are added.
  */
 export async function POST(req: Request) {
   const user = await getTeamUser();
@@ -23,7 +25,7 @@ export async function POST(req: Request) {
   const existing = await db.equipment.findMany({ select: { id: true, kind: true, make: true, model: true } });
   const key = (k: string, make: string, model: string) => `${k}|${make.trim().toLowerCase()}|${model.trim().toLowerCase()}`;
   const byKey = new Map(existing.map((e) => [key(e.kind, e.make, e.model), e.id]));
-  const results: { make: string; model: string; status: "added" | "updated" | "error"; error?: string }[] = [];
+  const results: { make: string; model: string; status: "added" | "updated" | "exists" | "error"; error?: string }[] = [];
   for (const it of p.data.items) {
     const s = (it.kind === "module" ? moduleSpecSchema : inverterSpecSchema).safeParse(it.spec);
     const raw = it.spec as { make?: string; model?: string };
@@ -32,6 +34,7 @@ export async function POST(req: Request) {
     const data = { spec: s.data as object, make: spec.make, model: spec.model, rating: it.kind === "module" ? spec.wp! : spec.acKw! * 1000, seeded: false, active: true };
     const k = key(it.kind, spec.make, spec.model);
     const id = byKey.get(k);
+    if (id && !p.data.overwrite) { results.push({ make: spec.make, model: spec.model, status: "exists" }); continue; }
     if (id) { await db.equipment.update({ where: { id }, data }); results.push({ make: spec.make, model: spec.model, status: "updated" }); }
     else { const row = await db.equipment.create({ data: { kind: it.kind, ...data } }); byKey.set(k, row.id); results.push({ make: spec.make, model: spec.model, status: "added" }); }
   }
@@ -40,6 +43,7 @@ export async function POST(req: Request) {
     ok: true, results,
     added: results.filter((r) => r.status === "added").length,
     updated: results.filter((r) => r.status === "updated").length,
+    exists: results.filter((r) => r.status === "exists").length,
     failed: results.filter((r) => r.status === "error").length,
   });
 }

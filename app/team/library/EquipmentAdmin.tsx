@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { Chip } from "@/components/ui/kit";
 import { BulkImport, type KindItem } from "./BulkImport";
+import { derateText, effAt, phaseIssue } from "@/lib/engineering/inverter-data";
 
 type Kind = "module" | "inverter";
 type Spec = ModuleSpec | InverterSpec;
@@ -27,10 +28,36 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "maxDcV", label: "Max DC voltage", type: "num", unit: "V" }, { k: "mpptMinV", label: "MPPT min", type: "num", unit: "V" }, { k: "mpptMaxV", label: "MPPT max", type: "num", unit: "V" }, { k: "startV", label: "Start voltage", type: "num", unit: "V" },
     { k: "mpptCount", label: "Number of MPPTs", type: "num" }, { k: "stringsPerMppt", label: "Strings per MPPT", type: "num" }, { k: "maxInputA", label: "Max input current / MPPT", type: "num", unit: "A" },
     { k: "maxIscA", label: "Max Isc / MPPT", type: "num", unit: "A" }, { k: "effPct", label: "Max efficiency", type: "num", unit: "%" }, { k: "maxDcKw", label: "Max PV power", type: "num", unit: "kWp" }, { k: "nomDcV", label: "Nominal DC voltage", type: "num", unit: "V" },
+    { k: "acV", label: "AC voltage", type: "num", unit: "V, 230 or 415" }, { k: "nomAcA", label: "Rated AC current", type: "num", unit: "A" }, { k: "maxAcKw", label: "Max AC power", type: "num", unit: "kW" },
+    { k: "euroEffPct", label: "European efficiency", type: "num", unit: "%" }, { k: "weightKg", label: "Weight", type: "num", unit: "kg" },
   ],
 };
 
-const PAN_ONLY = ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode"] as const;
+/** Data only a PVsyst file gives (curves, models, measurements): kept as it is when the form is saved. */
+const FILE_ONLY: Record<Kind, readonly string[]> = {
+  module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA"],
+  inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote"],
+};
+
+/** What the OND file added beyond the form fields (read-only). */
+function OndExtras({ v }: { v: Partial<InverterSpec> }) {
+  const rows: [string, string][] = [];
+  if (v.effCurve?.length) rows.push(["Efficiency curve", [10, 20, 50, 100].map((l) => `${l} %: ${effAt(v.effCurve!, l).toFixed(1)}`).join(" · ")]);
+  const dt = v.acKw ? derateText(v as InverterSpec) : null;
+  if (dt) rows.push(["By temperature", dt]);
+  if (v.pfMin) rows.push(["Power factor", `${v.pfMin} lead – ${v.pfMin} lag`]);
+  if (v.thresholdW !== undefined) rows.push(["Starts above", `${v.thresholdW} W`]);
+  if (v.widthMm) rows.push(["Size", `${v.widthMm} × ${v.heightMm ?? "?"} × ${v.depthMm ?? "?"} mm${v.transformer ? ` · ${v.transformer}` : ""}`]);
+  if (v.dcTotalA) rows.push(["DC current in file", `${v.dcTotalA} A (all inputs)`]);
+  if (v.phaseNote) rows.push(["Phase", v.phaseNote]);
+  if (!rows.length) return null;
+  return (
+    <div className="mt-3 rounded-lg bg-energy-50 p-2 text-[11px] text-ink">
+      <p className="mb-1 font-semibold">From the PVsyst file — used in the calculations and the PDF</p>
+      {rows.map(([k, x]) => <p key={k}><span className="text-muted">{k}:</span> {x}</p>)}
+    </div>
+  );
+}
 
 /** What the PAN file added beyond the datasheet fields (read-only). */
 function PanExtras({ v }: { v: Partial<ModuleSpec> }) {
@@ -59,11 +86,12 @@ const BLANK: Record<Kind, Record<string, unknown>> = {
 
 export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem[]; all: KindItem[] }) {
   const router = useRouter();
-  const [edit, setEdit] = useState<{ id: string | null; v: Record<string, unknown> } | null>(null);
+  /** fromFile: the values came from an uploaded file (saving over a saved entry asks first). */
+  const [edit, setEdit] = useState<{ id: string | null; v: Record<string, unknown>; fromFile?: boolean } | null>(null);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [check, setCheck] = useState<{ missing: string[]; guessed: string[] } | null>(null);
+  const [check, setCheck] = useState<{ missing: string[]; guessed: string[]; warnings?: string[] } | null>(null);
 
   const list = items.filter((i) => !q || `${i.make} ${i.model}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -79,12 +107,23 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
       else spec[f.k] = String(raw ?? "");
     }
     if (typeof edit.v.source === "string") spec.source = edit.v.source;
-    // data only a PAN file gives (IAM, low light, diode model …) is kept as it is
-    for (const k of PAN_ONLY) if (edit.v[k] !== undefined && edit.v[k] !== null && edit.v[k] !== "") spec[k] = edit.v[k];
-    const res = edit.id
+    // data only a PVsyst file gives (IAM, diode model, efficiency curve …) is kept as it is
+    for (const k of FILE_ONLY[kind]) if (edit.v[k] !== undefined && edit.v[k] !== null && edit.v[k] !== "") spec[k] = edit.v[k];
+    // a note about the file's phase no longer applies once the phase is changed by hand
+    const before = items.find((i) => i.id === edit.id)?.spec as InverterSpec | undefined;
+    if (kind === "inverter" && spec.phaseNote && before && before.phase !== spec.phase && !edit.fromFile) delete spec.phaseNote;
+    const name = `${String(spec.make ?? "")} ${String(spec.model ?? "")}`.trim();
+    if (edit.id && edit.fromFile && !confirm(`${name} is already in the list.\n\nOverwrite the saved values with this file?`)) { setBusy(false); return; }
+    let res = edit.id
       ? await fetch(`/api/team/equipment/${edit.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) })
       : await fetch("/api/team/equipment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, spec }) });
-    const j = await res.json().catch(() => ({}));
+    let j = await res.json().catch(() => ({}));
+    // the same make and model is already in the list: overwrite only after a yes
+    if (res.status === 409 && j.exists) {
+      if (!confirm(`${name} is already in the list.\n\nOverwrite the saved values with these?`)) { setBusy(false); setMsg({ ok: false, text: "Not saved: the saved values were kept." }); return; }
+      res = await fetch("/api/team/equipment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, spec, overwrite: true }) });
+      j = await res.json().catch(() => ({}));
+    }
     setBusy(false);
     if (!res.ok) { setMsg({ ok: false, text: j.error ?? "Could not save" }); return; }
     setMsg({ ok: true, text: "Saved" }); setEdit(null); router.refresh();
@@ -108,6 +147,17 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
     router.refresh();
   }
 
+  /** One click for a saved inverter whose phase does not fit its AC current (e.g. imported from an OND file that said "Tri"). */
+  async function fixPhase(i: EqItem, phase: 1 | 3) {
+    const v = i.spec as InverterSpec;
+    if (!confirm(`Change ${i.make} ${i.model} to ${phase === 1 ? "single" : "three"} phase (${phase === 1 ? 230 : 415} V)?\n\nNew designs and the 3D quote will use it as ${phase === 1 ? "single" : "three"} phase. Saved designs keep their copy until re-saved.`)) return;
+    const spec = { ...v, phase, acV: phase === 1 ? 230 : 415, phaseNote: `Phase changed to ${phase === 1 ? "single" : "three"} from its AC current (${v.nomAcA ?? v.maxAcA} A at ${v.acKw} kW).` };
+    const res = await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) });
+    const j = await res.json().catch(() => ({}));
+    setMsg(res.ok ? { ok: true, text: `${i.make} ${i.model} is now ${phase === 1 ? "single" : "three"} phase.` } : { ok: false, text: j.error ?? "Could not save" });
+    router.refresh();
+  }
+
   async function toggle(i: EqItem) {
     await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ active: !i.active }) });
     router.refresh();
@@ -115,7 +165,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
 
   const sub = (i: EqItem) => {
     if (kind === "module") { const m = i.spec as ModuleSpec; return `${m.wp} Wp · ${m.tech} · Voc ${m.voc} V · Isc ${m.isc} A`; }
-    const v = i.spec as InverterSpec; return `${v.acKw} kW · ${v.phase === 1 ? "1-ph" : "3-ph"} · ${v.mpptCount} MPPT × ${v.stringsPerMppt} · ${v.mpptMinV}–${v.mpptMaxV} V · ${v.maxInputA} A`;
+    const v = i.spec as InverterSpec; return `${v.acKw} kW · ${v.phase === 1 ? "1-ph" : "3-ph"}${v.acV ? ` ${v.acV} V` : ""} · ${v.mpptCount} MPPT × ${v.stringsPerMppt} · ${v.mpptMinV}–${v.mpptMaxV} V · ${v.maxInputA} A`;
   };
 
   return (
@@ -128,7 +178,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
           <BulkImport all={all} onEdit={(k, spec, chk) => {
             if (k !== kind) { setMsg({ ok: false, text: `That is ${k === "module" ? "a module" : "an inverter"} — open the ${k === "module" ? "Modules" : "Inverters"} tab to edit it there, or import it from this list.` }); return; }
             const ex = items.find((i) => i.make.toLowerCase() === String(spec.make ?? "").toLowerCase() && i.model.toLowerCase() === String(spec.model ?? "").toLowerCase());
-            setEdit({ id: ex?.id ?? null, v: { ...BLANK[kind], ...spec } }); setCheck(chk); setMsg(null);
+            setEdit({ id: ex?.id ?? null, v: { ...BLANK[kind], ...spec }, fromFile: true }); setCheck(chk); setMsg(null);
           }} />
           <button className="btn-primary" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); setCheck(null); }}>Add {kind}</button>
           {items.length > 0 && <button className="btn-ghost px-3 text-xs text-alert-600" onClick={removeAll}>Delete all</button>}
@@ -142,8 +192,15 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                   {i.seeded && <Chip>Typical values</Chip>}
                   {(i.spec as { source?: string }).source && <Chip tone="energy">{(i.spec as { source?: string }).source === "pan" ? ".PAN" : ".OND"}</Chip>}
                   {kind === "module" && (i.spec as ModuleSpec).diode && <Chip tone="energy">Diode model · IAM</Chip>}
+                  {kind === "inverter" && phaseIssue(i.spec as InverterSpec) && <Chip tone="alert">Phase looks wrong</Chip>}
+                  {kind === "inverter" && (i.spec as InverterSpec).phaseNote && !phaseIssue(i.spec as InverterSpec) && <Chip tone="energy">Phase corrected from current</Chip>}
                 </div>
                 <div className="truncate text-xs text-muted">{sub(i)}</div>
+                {kind === "inverter" && (() => { const pi = phaseIssue(i.spec as InverterSpec); return pi ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-alert-600">
+                    <span className="min-w-0 flex-1">{pi.text}</span>
+                    <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => fixPhase(i, pi.looks)}>Set to {pi.looks === 1 ? "single" : "three"} phase</button>
+                  </div>) : null; })()}
               </div>
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => { setEdit({ id: i.id, v: { ...(i.spec as unknown as Record<string, unknown>) } }); setMsg(null); }}>Edit</button>
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => toggle(i)}>{i.active ? "Hide" : "Show"}</button>
@@ -158,10 +215,11 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
           <>
             <h2 className="text-[15px] font-semibold text-ink">{edit.id ? "Edit" : "Add"} {kind}</h2>
             <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC), or import the manufacturer's PVsyst {kind === "module" ? ".PAN" : ".OND"} files (many at once, or their .zip).</p>
-            {check && (check.missing.length > 0 || check.guessed.length > 0) && (
+            {check && (check.missing.length > 0 || check.guessed.length > 0 || !!check.warnings?.length) && (
               <div className="mt-2 space-y-1 rounded-lg bg-sun-50 p-2 text-[11px] text-sun-600">
                 {check.missing.length > 0 && <p><b>Not in the file — enter from the datasheet:</b> {check.missing.join(", ")}</p>}
                 {check.guessed.length > 0 && <p><b>Filled with a typical value — check:</b> {check.guessed.join(", ")}</p>}
+                {!!check.warnings?.length && <p><b>Corrected — check the datasheet:</b> {check.warnings.join(" ")}</p>}
               </div>
             )}
             <div className="mt-3 grid grid-cols-2 gap-2.5">
@@ -179,6 +237,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
               ))}
             </div>
             {kind === "module" && <PanExtras v={edit.v as Partial<ModuleSpec>} />}
+            {kind === "inverter" && <OndExtras v={edit.v as Partial<InverterSpec>} />}
             <div className="mt-4 flex gap-2">
               <button className="btn-primary flex-1" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
               <button className="btn-ghost" onClick={() => { setEdit(null); setCheck(null); }}>Cancel</button>

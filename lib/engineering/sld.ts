@@ -1,6 +1,7 @@
 // Single-line diagram (SLD) layout from an electrical design. Produces simple drawing primitives in a
 // fixed coordinate space so the same drawing renders as SVG on screen and with pdfkit in the report.
 import type { EngineeringDesign, EngineeringResult } from "./types";
+import { acVolts } from "./inverter-data";
 
 export type Pt = [number, number];
 export type Tone = "pv" | "dc" | "inv" | "ac" | "grid" | "earth" | "la";
@@ -121,7 +122,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "wire", pts: [[sx2 + 15, outY], [nx - 20, outY]], kind: "ac" });
   items.push({ type: "sym", kind: "meter", x: nx, y: outY, label: "Net meter (bi-dir.)" });
   items.push({ type: "wire", pts: [[nx + 20, outY], [nx + 45, outY]], kind: "ac" });
-  items.push({ type: "box", x: nx + 45, y: outY - 40, w: 86, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", inv.phase === 1 ? "230 V" : "415 V", "50 Hz"] });
+  items.push({ type: "box", x: nx + 45, y: outY - 40, w: 86, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", `${acVolts(inv)} V`, "50 Hz"] });
 
   // ---- earth buses and pits
   items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: `DC earth bus · ${earthTxt(r.cables[2])}`, labelAt: [DCDB.x - 140, busY - 6] });

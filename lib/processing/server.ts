@@ -11,7 +11,7 @@ import { PIPELINE_VERSION } from "./version";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { designStringShade, savedEngineering } from "@/lib/engineering/store";
+import { designStringShade, projectSupply, savedEngineering } from "@/lib/engineering/store";
 import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
 import { env } from "@/lib/env";
@@ -108,7 +108,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
     project, version: { ...version, processedAt }, images, summary: r.summary,
     liveUrl: `${appUrl}/p/${project.shareToken}`, detectedPanelCount: r.panelCount, energy: r.energy, layout: r.layout,
     engineering: engineering
-      ? savedEngineering(project, { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount, layout: r.layout })
+      ? savedEngineering(project, { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount, layout: r.layout }, await projectSupply(project.id))
       : null,
     panels: r.panelsFile.panels,
     finance: projectFinance(project, r.energy),
@@ -149,7 +149,7 @@ export async function rebuildReport(versionId: string) {
     project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
     liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,
     energy: readEstimate(v.energyEstimate)!, layout: v.layout as unknown as Layout,
-    engineering: savedEngineering(v.project, v),
+    engineering: savedEngineering(v.project, v, await projectSupply(v.project.id)),
     panels: v.panelsKey ? await s.get(v.panelsKey).then((b) => (JSON.parse(b.toString("utf8")) as PanelsFile).panels).catch(() => null) : null,
     finance: projectFinance(v.project, readEstimate(v.energyEstimate)!),
   });

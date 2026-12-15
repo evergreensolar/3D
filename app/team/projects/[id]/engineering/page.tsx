@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { canAccessProject } from "@/lib/scope";
-import { listEquipment, versionGroups } from "@/lib/engineering/store";
+import { listEquipment, projectSupply, versionGroups } from "@/lib/engineering/store";
 import { panelSizeMatch, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { siteExtremes } from "@/lib/engineering/climate";
 import { discomFor } from "@/lib/engineering/connection";
@@ -41,10 +41,11 @@ export default async function EngineeringPage({ params, searchParams }: { params
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("Upload or design the system first. Once the 3D model is processed, the panel directions are found and you can choose the inverter and strings here.")}</main>;
   }
 
-  const [{ groups, of, shapes, panelCount, wp, panelSize }, modules, inverters] = await Promise.all([
+  const [{ groups, of, shapes, panelCount, wp, panelSize }, modules, inverters, supply] = await Promise.all([
     versionGroups(project, version),
     listEquipment<ModuleSpec>("module"),
     listEquipment<InverterSpec>("inverter"),
+    projectSupply(project.id),
   ]);
   const hasSaved = !!(version.engineering as unknown as EngineeringDesign | null)?.module;
   if (!groups.length || (!hasSaved && (!modules.length || !inverters.length))) {
@@ -67,7 +68,9 @@ export default async function EngineeringPage({ params, searchParams }: { params
     const mod = (named && fits(named) === 0 ? named : null)
       ?? [...modules].sort((a, b) => fits(a) - fits(b) || Math.abs(a.spec.wp - targetWp) - Math.abs(b.spec.wp - targetWp) || Number(b.spec.dcr) - Number(a.spec.dcr))[0];
     const kwp = (panelCount * mod.spec.wp) / 1000;
-    const inv = rankInverters(inverters, kwp, groups.length)[0];
+    // an inverter of the site's phase first (survey), then the best fit
+    const ranked = rankInverters(inverters, kwp, groups.length);
+    const inv = (supply?.phase ? ranked.find((x) => x.spec.phase === supply.phase && x.fits) : undefined) ?? ranked[0];
     initial = suggestDesign(groups, { ...mod.spec, id: mod.id }, { ...inv.spec, id: inv.id }, inv.count, climate);
   }
 
@@ -85,7 +88,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={readEstimate(version.energyEstimate)} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
-        climate={climate} modelPanel={panelSize} modelHeightM={modelHeightM} discom={discomFor(project.latitude, project.longitude)}
+        climate={climate} supply={supply} modelPanel={panelSize} modelHeightM={modelHeightM} discom={discomFor(project.latitude, project.longitude)}
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}

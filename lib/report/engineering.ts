@@ -4,13 +4,14 @@ import type PDFKit from "pdfkit";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { buildSld, SLD_COLORS, type Sld, type SldItem } from "@/lib/engineering/sld";
 import { buildConnection, type Diagram } from "@/lib/engineering/connection";
-import { adjustedYield, stringLimits } from "@/lib/engineering/calc";
+import { adjustedYield, stringLimits, RHO_AL, RHO_CU } from "@/lib/engineering/calc";
+import { acAmps, acVolts, derateText, effAt, phaseIssue, yearEff } from "@/lib/engineering/inverter-data";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
 
 /** Standard PDF fonts only have WinAnsi glyphs: swap the few symbols they lack. */
 export const pdfText = (s: string) =>
-  s.replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/≈/g, "~").replace(/−/g, "-").replace(/Ω/g, " ohm").replace(/η/g, "eff.")
+  s.replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/≈/g, "~").replace(/−/g, "-").replace(/Ω/g, " ohm").replace(/η/g, "eff.").replace(/γ/g, "gamma ")
     .replace(/→/g, "->").replace(/ /g, " ").replace(/[^\n\x20-\x7e -ÿ–—‘’“”•…]/g, "");
 
 export interface EngPdfCtx {
@@ -108,7 +109,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   h2("Equipment", tA);
   table([{ h: "", w: 90 }, { h: "Make & model", w: 170 }, { h: "Key ratings", w: 260 }], [
     ["Solar module", `${m.make} ${m.model}`, `${m.wp} Wp ${m.tech}${m.cells ? ` · ${m.cells}` : ""}${m.dcr ? " · DCR" : ""} · Voc ${m.voc} V · Vmp ${m.vmp} V · Isc ${m.isc} A · Imp ${m.imp} A · Voc coeff ${m.tkVoc} %/°C`],
-    ["Inverter", `${nInv > 1 ? `${nInv} × ` : ""}${inv.make} ${inv.model}`, `${inv.acKw} kW ${inv.phase === 1 ? "single" : "three"} phase · ${inv.mpptCount} MPPT × ${inv.stringsPerMppt} string · MPPT ${inv.mpptMinV}–${inv.mpptMaxV} V · max ${inv.maxDcV} V DC · ${inv.maxInputA} A per MPPT (Isc ${inv.maxIscA} A) · max AC ${inv.maxAcA} A · eff. ${inv.effPct} %`],
+    ["Inverter", `${nInv > 1 ? `${nInv} × ` : ""}${inv.make} ${inv.model}`, `${inv.acKw} kW ${inv.phase === 1 ? "single" : "three"} phase ${acVolts(inv)} V · ${inv.mpptCount} MPPT × ${inv.stringsPerMppt} string · MPPT ${inv.mpptMinV}–${inv.mpptMaxV} V · max ${inv.maxDcV} V DC · ${inv.maxInputA} A per MPPT (Isc ${inv.maxIscA} A) · max AC ${inv.maxAcA} A · eff. ${inv.effPct} %`],
     ["Site temperatures", `${d.site.minC} °C coldest · ${d.site.maxAmbC} °C hottest`, `Module Voc at ${d.site.minC} °C = ${L.vocCold.toFixed(1)} V; Vmp at ${L.cellHotC.toFixed(0)} °C cell = ${L.vmpHot.toFixed(1)} V. Allowed string length ${L.nMin}–${L.nMax} modules.`],
   ], { title: tA });
 
@@ -129,8 +130,41 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     if (m.diode) rows.push(["Electrical model (PVsyst)", `Rs ${m.diode.rs} Ω · Rsh ${m.diode.rsh} Ω · γ ${m.diode.gamma}`, `${m.diode.rsh0 ? `Rsh ${m.diode.rsh0} Ω at 0 W/m² (exp. ${m.diode.rshExp}) · ` : ""}used for the string voltages through the day`]);
     if (m.lidPct !== undefined) rows.push(["LID", `${m.lidPct} %`, "Light-induced degradation in the first weeks"]);
     if (m.dataSource) rows.push(["Tested by", m.dataSource, m.source === "pan" ? "Data from the manufacturer's PVsyst .PAN file" : ""]);
+    if (m.diodeMaxA) rows.push(["Bypass diode", `${m.diodeMaxA} A max`, ""]);
     h2("Module datasheet", tA);
     table([{ h: "", w: 120 }, { h: "Value", w: 190 }, { h: "Note", w: 210 }], rows, { title: tA });
+    if (m.measured?.length) {
+      const stc = m.measured.find((x) => x.g === 1000 && x.t === 25);
+      h2(`Module measured by the test house${m.dataSource ? ` (${m.dataSource})` : ""}`, tA);
+      table([{ h: "Sun (W/m²)", w: 70, align: "right" }, { h: "Cell °C", w: 55, align: "right" }, { h: "Voc V", w: 60, align: "right" }, { h: "Isc A", w: 60, align: "right" }, { h: "Vmp V", w: 60, align: "right" }, { h: "Imp A", w: 60, align: "right" }, { h: "Pmax W", w: 65, align: "right" }, { h: "Efficiency", w: 70, align: "right" }],
+        m.measured.map((x) => [String(x.g), String(x.t), x.voc.toFixed(2), x.isc.toFixed(2), x.vmp.toFixed(2), x.imp.toFixed(2), x.pmp.toFixed(1), `${((x.pmp / ((m.lengthMm * m.widthMm) / 1e6 * x.g)) * 100).toFixed(1)} %`]),
+        { title: tA, bold: (i) => m.measured![i] === stc });
+      if (stc) doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`At STC the test house measured ${stc.pmp.toFixed(1)} W against the ${m.wp} Wp label (${(((stc.pmp - m.wp) / m.wp) * 100).toFixed(1)} %). The design uses the label values; the measured points show how the module behaves in weak sun.`), 40, doc.y - 4, { width: W() });
+      doc.moveDown(0.6);
+    }
+  }
+
+  // full inverter datasheet: everything known about the inverter (a PVsyst .OND file gives the most)
+  {
+    const rows: string[][] = [];
+    const pi = phaseIssue(inv);
+    rows.push(["AC output", `${inv.acKw} kW rated${inv.maxAcKw ? ` · ${inv.maxAcKw} kW max` : ""}`, `${inv.phase === 1 ? "Single phase" : "Three phase"}, ${acVolts(inv)} V${inv.phase === 1 ? " (phase–neutral)" : " (line–line)"}, 50 Hz`]);
+    rows.push(["AC current", `${inv.nomAcA ? `${inv.nomAcA} A rated · ` : ""}${inv.maxAcA} A max`, `Check: ${inv.acKw * 1000} W ÷ ${inv.phase === 1 ? `${acVolts(inv)} V` : `(1.732 × ${acVolts(inv)} V)`} = ${acAmps(inv.acKw, inv.phase, acVolts(inv)).toFixed(1)} A${pi ? ` — DOES NOT MATCH: ${pi.text}` : " — matches the phase"}`]);
+    if (inv.pfMin) rows.push(["Power factor", `${inv.pfMin} leading to ${inv.pfMin} lagging`, "Range it can run at when the DISCOM asks for reactive power"]);
+    rows.push(["DC input", `max ${inv.maxDcV} V · MPPT ${inv.mpptMinV}–${inv.mpptMaxV} V · start ${inv.startV} V`, `${inv.nomDcV ? `Nominal ${inv.nomDcV} V · ` : ""}${inv.mpptCount} MPPT × ${inv.stringsPerMppt} string${inv.nInputs ? ` (${inv.nInputs} inputs)` : ""}`]);
+    rows.push(["DC current", `${inv.maxInputA} A per MPPT · Isc ${inv.maxIscA} A per MPPT`, inv.dcTotalA ? `File: ${inv.dcTotalA} A for all inputs together` : ""]);
+    if (inv.maxDcKw || inv.nomDcKw) rows.push(["PV power", `${inv.nomDcKw ? `${inv.nomDcKw} kW rated · ` : ""}${inv.maxDcKw ? `${inv.maxDcKw} kWp max` : ""}`, inv.maxDcKw ? `Max DC/AC ${(inv.maxDcKw / inv.acKw).toFixed(2)}` : ""]);
+    const ye = yearEff(inv);
+    rows.push(["Efficiency", `${inv.effPct} % max${inv.euroEffPct ? ` · ${inv.euroEffPct} % European` : ""}`, ye.from === "max" ? "Max efficiency used for the year" : `${ye.pct} % ${ye.from === "euro" ? "European weighted" : "weighted from the curve"} used for the year's energy`]);
+    if (inv.effCurve?.length) rows.push(["Efficiency curve", [5, 10, 20, 30, 50, 75, 100].map((l) => `${l} %: ${effAt(inv.effCurve!, l).toFixed(1)}`).join(" · "), "Efficiency at each share of rated output (from the OND file)"]);
+    const dt = derateText(inv);
+    if (dt) rows.push(["Output by temperature", dt, "Ambient air around the inverter"]);
+    if (inv.thresholdW !== undefined || inv.nightLossW !== undefined) rows.push(["Start / night", `${inv.thresholdW !== undefined ? `starts feeding above ${inv.thresholdW} W` : ""}${inv.nightLossW !== undefined ? `${inv.thresholdW !== undefined ? " · " : ""}${inv.nightLossW} W at night` : ""}`, ""]);
+    if (inv.widthMm || inv.weightKg || inv.transformer) rows.push(["Size & build", `${inv.widthMm ? `${inv.widthMm} × ${inv.heightMm ?? "?"} × ${inv.depthMm ?? "?"} mm` : ""}${inv.weightKg ? ` · ${inv.weightKg} kg` : ""}`, inv.transformer ?? ""]);
+    if (inv.dataSource || inv.source === "ond") rows.push(["Data from", inv.dataSource ?? "", inv.source === "ond" ? "Manufacturer's PVsyst .OND file" : ""]);
+    if (inv.phaseNote) rows.push(["Phase corrected", inv.phaseNote, ""]);
+    h2("Inverter datasheet", tA);
+    table([{ h: "", w: 110 }, { h: "Value", w: 200 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "Phase corrected" || (rows[i][0] === "AC current" && pi) ? "#fef3c7" : null) });
   }
 
   h2("Strings on each MPPT", tA);
@@ -150,6 +184,37 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   }), { title: tA, tint: (i) => (used[i].mismatchPct > 3 ? "#fef3c7" : null) });
   doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Group letters: ${d.groups.map((g) => `${g.id} = ${g.label}`).join(", ")}. Voc limit ${Math.min(inv.maxDcV, m.maxSystemV)} V; MPPT window ${inv.mpptMinV}–${inv.mpptMaxV} V.`), 40, doc.y - 4, { width: W() });
   doc.moveDown(0.7);
+
+  // ---- how the numbers are worked out, step by step with this design's values
+  {
+    const worst = used.reduce<(typeof used)[number] | null>((a, x) => (!a || x.seriesMax > a.seriesMax ? x : a), null);
+    const shortest = used.reduce<(typeof used)[number] | null>((a, x) => (!a || x.vmpHot < a.vmpHot ? x : a), null);
+    const maxV = Math.min(inv.maxDcV, m.maxSystemV);
+    const vA = acVolts(inv), iAc = acAmps(inv.acKw, inv.phase, vA);
+    const dc = r.cables[0], ac = r.cables[1];
+    const acAl = (d.acCable ?? "cu") === "al";
+    const nSer = Math.max(1, ...used.map((x) => x.seriesMax));
+    const ye = yearEff(inv);
+    const rows: string[][] = [
+      ["1. Module Voc on the coldest morning", `Voc × [1 + (Voc coeff ÷ 100) × (Tmin − 25)] = ${m.voc} × [1 + (${m.tkVoc} ÷ 100) × (${d.site.minC} − 25)]`, `${L.vocCold.toFixed(2)} V`],
+      ["2. Most modules in series", `0.98 × ${maxV} V (lower of inverter ${inv.maxDcV} V and module ${m.maxSystemV} V) ÷ ${L.vocCold.toFixed(2)} V, rounded down`, `${L.nMax} modules`],
+      ...(worst ? [["3. Longest string, cold morning", `${worst.seriesMax} × ${L.vocCold.toFixed(2)} V, must stay below ${maxV} V`, `${worst.vocCold.toFixed(0)} V ${worst.vocCold <= maxV ? "OK" : "TOO HIGH"}`]] : []),
+      ["4. Module Vmp on a hot afternoon", m.diode ? `PVsyst one-diode model of the module at ${L.cellHotC.toFixed(0)} °C cell (${d.site.maxAmbC} °C air + 28 °C on the roof)` : `Vmp × [1 + ((Pmax coeff − Isc coeff) ÷ 100) × (Tcell − 25)] = ${m.vmp} × [1 + ((${m.tkPmax} − ${m.tkIsc}) ÷ 100) × (${L.cellHotC.toFixed(0)} − 25)]`, `${L.vmpHot.toFixed(2)} V`],
+      ["5. Fewest modules in series", `MPPT min ${inv.mpptMinV} V ÷ ${L.vmpHot.toFixed(2)} V, and start ${inv.startV} V ÷ hot Voc, rounded up`, `${L.nMin} modules`],
+      ...(shortest ? [["6. Shortest string, hot afternoon", `${Math.round(shortest.vmpHot / L.vmpHot)} × ${L.vmpHot.toFixed(2)} V, must stay above ${inv.mpptMinV} V`, `${shortest.vmpHot.toFixed(0)} V ${shortest.vmpHot >= inv.mpptMinV ? "OK" : "TOO LOW"}`]] : []),
+      ...used.map((x) => [`7. Current, ${nInv > 1 ? `inv ${Math.floor(x.index / inv.mpptCount) + 1} ` : ""}MPPT ${(x.index % inv.mpptCount) + 1}`, `${x.strings} string × Imp ${m.imp} A = ${x.impTotal.toFixed(1)} A (limit ${inv.maxInputA} A); ${x.strings} × Isc ${m.isc} A = ${x.iscTotal.toFixed(1)} A (limit ${inv.maxIscA} A)`, x.iscTotal > inv.maxIscA ? "Isc TOO HIGH" : x.impTotal > inv.maxInputA ? "Clips a little" : "OK"]),
+      ["8. DC / AC ratio", `${r.dcKwp.toFixed(2)} kWp ÷ ${r.acKw} kW`, r.dcAcRatio.toFixed(2)],
+      ["9. AC current", inv.phase === 1 ? `${inv.acKw * 1000} W ÷ ${vA} V (single phase)` : `${inv.acKw * 1000} W ÷ (1.732 × ${vA} V) (three phase)`, `${iAc.toFixed(1)} A per inverter (max ${inv.maxAcA} A)`],
+      ["10. AC MCB", `next standard size above 1.25 × ${inv.maxAcA} A = ${(1.25 * inv.maxAcA).toFixed(1)} A`, r.protection.acMcb],
+      ["11. DC cable voltage drop", `2 × ${dc.lengthM} m × ${m.imp} A × ${RHO_CU} ÷ (${dc.mm2} mm² × ${(nSer * m.vmp).toFixed(0)} V) × 100`, `${dc.dropPct.toFixed(2)} %`],
+      ["12. AC cable voltage drop", `${inv.phase === 1 ? "2" : "1.732"} × ${ac.lengthM} m × ${inv.maxAcA} A × ${acAl ? RHO_AL : RHO_CU} (${acAl ? "Al" : "Cu"}) ÷ (${ac.mm2} mm² × ${vA} V) × 100`, `${ac.dropPct.toFixed(2)} %`],
+      ["13. Inverter efficiency for the year", ye.from === "euro" ? `European weighted (5 % to 100 % load) from the OND file` : ye.from === "curve" ? "Weighted from the efficiency curve: 3 % × η5 + 6 % × η10 + 13 % × η20 + 10 % × η30 + 48 % × η50 + 20 % × η100" : "Max efficiency (no curve known)", `${ye.pct} %`],
+    ];
+    h2("How the numbers are worked out", tA);
+    table([{ h: "Step", w: 150 }, { h: "Working", w: 270 }, { h: "Result", w: 100, align: "right" }], rows, { title: tA, tint: (i) => (/TOO|DOES NOT/.test(rows[i][2]) ? "#fee2e2" : null) });
+    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Site temperatures ${d.site.minC} °C (coldest morning) and ${d.site.maxAmbC} °C (hottest afternoon). Cable resistance at 70 °C: copper ${RHO_CU}, aluminium ${RHO_AL} ohm·mm²/m. Values from the module and inverter data above.`), 40, doc.y - 4, { width: W() });
+    doc.moveDown(0.7);
+  }
 
   h2("Losses from the electrical design", tA);
   table([{ h: "Loss", w: 170 }, { h: "%", w: 50, align: "right" }, { h: "Why", w: 280 }], r.losses.map((l) => [l.label, f1(l.pct), l.note]), { title: tA });

@@ -3,8 +3,10 @@
 // documented and varies between PVsyst versions, so keys are matched case-insensitively and every value
 // that is missing or guessed is reported back for the admin to check before saving.
 import type { InverterSpec, ModuleSpec } from "./types";
+import { acAmps, euroFromCurve, phaseFromCurrent } from "./inverter-data";
 
-export interface Parsed<T> { kind: "module" | "inverter"; spec: Partial<T>; missing: string[]; guessed: string[] }
+/** missing: not in the file · guessed: a typical value was used · warnings: the file contradicts itself and was corrected. */
+export interface Parsed<T> { kind: "module" | "inverter"; spec: Partial<T>; missing: string[]; guessed: string[]; warnings: string[] }
 
 function readKeys(text: string) {
   if (/[\x00-\x08\x0e-\x1f]/.test(text.slice(0, 2000))) throw new Error("This looks like an old binary PVsyst file. Open it in PVsyst 6 or later and save it again (text format), or enter the datasheet values by hand.");
@@ -51,7 +53,7 @@ export function parsePvsyst(text: string, fileName = ""): Parsed<ModuleSpec> | P
   const m = readKeys(text);
   const obj = (str(m, "PVObject_") ?? "").toLowerCase();
   const isInv = obj.includes("inverter") || /\.ond$/i.test(fileName) || m.has("pnomconv");
-  return isInv ? parseOnd(m) : parsePan(m, text);
+  return isInv ? parseOnd(m, text) : parsePan(m, text);
 }
 
 const K_B = 8.617333e-5; // eV/K
@@ -100,7 +102,9 @@ function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   const spec: Partial<ModuleSpec> = {
     make: str(m, "Manufacturer"), model: str(m, "Model"), wp: num(m, "PNom"),
     voc, isc, vmp, imp,
-    tech: (tech.includes("hit") || tech.includes("hjt") ? "HJT" : tech.includes("cdte") ? "CdTe thin film" : tech.includes("poly") ? "Poly" : "Mono") + (bif ? " bifacial" : ""),
+    // PVsyst only says "mono"; the cell type is often in the remarks (e.g. "G12R TOPCON solar cell")
+    tech: (tech.includes("hit") || tech.includes("hjt") || /\bhjt\b|heterojunction/i.test(text) ? "HJT" : tech.includes("cdte") ? "CdTe thin film" : tech.includes("poly") ? "Poly"
+      : /topcon/i.test(text) ? "N-type TOPCon" : /\bperc\b/i.test(text) ? "Mono PERC" : "Mono") + (bif ? " bifacial" : ""),
     cells: ncs ? `${ncs * (ncp ?? 1)}${(ncp ?? 1) > 1 ? " half-cut" : ""}` : "",
     // PVsyst gives mA/°C and mV/°C; convert to %/°C
     tkIsc: muI !== undefined && isc ? r2(muI / (10 * isc), 3) : undefined,
@@ -133,6 +137,20 @@ function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   if (gam !== undefined && rs !== undefined && rsh !== undefined && ncs) {
     extra.diode = { rs, rsh, rsh0: num(m, "Rp_0"), rshExp: num(m, "Rp_Exp"), gamma: gam, muGamma: num(m, "muGamma"), ncs, ncp: ncp ?? 1, muIscMa: muI };
   }
+  // operating points measured by the test house: "True,G,T,relEff,Voc,Isc,Imp,Vmp,Pmp" (only the measured ones)
+  const measured: NonNullable<ModuleSpec["measured"]> = [];
+  {
+    const lines = text.split(/\r?\n/);
+    const i = lines.findIndex((l) => /^\s*OperPoints/i.test(l));
+    for (let k = i + 1; i >= 0 && k < lines.length && !/End of List/i.test(lines[k]); k++) {
+      const f = lines[k].trim().replace(/^Point_\d+=/i, "").split(",").map((x) => x.trim());
+      if (f.length < 9 || f[0].toLowerCase() !== "true") continue;
+      const [g, t, , voc, isc, imp, vmp, pmp] = f.slice(1).map(Number);
+      if ([g, t, voc, isc, imp, vmp, pmp].every(Number.isFinite) && voc > 0 && isc > 0 && pmp > 0) measured.push({ g, t, voc, isc, vmp, imp, pmp });
+    }
+  }
+  if (measured.length) extra.measured = measured;
+  extra.diodeMaxA = num(m, "IMaxDiode");
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") (spec as Record<string, unknown>)[k] = v;
 
   if (spec.tkVoc === undefined && voc && isc) {
@@ -151,22 +169,44 @@ function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   for (const [k, label] of [["make", "Manufacturer"], ["model", "Model"], ["wp", "Power (PNom)"], ["voc", "Voc"], ["isc", "Isc"], ["vmp", "Vmp"], ["imp", "Imp"], ["tkVoc", "Voc temperature coefficient"], ["lengthMm", "Length"], ["widthMm", "Width"]] as const) {
     if (spec[k] === undefined || spec[k] === "") missing.push(label);
   }
-  return { kind: "module", spec, missing, guessed };
+  return { kind: "module", spec, missing, guessed, warnings: [] };
 }
 
-function parseOnd(m: Map<string, string>): Parsed<InverterSpec> {
-  const missing: string[] = [], guessed: string[] = [];
+function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
+  const missing: string[] = [], guessed: string[] = [], warnings: string[] = [];
   const nMppt = num(m, "NbMPPT") ?? (str(m, "MPPTMulti")?.toLowerCase() === "true" ? num(m, "NbInputs") : undefined);
   const inputs = num(m, "NbInputs");
   const iDc = num(m, "IMaxDC");
   const mppt = nMppt ?? 1;
+  const kw = (k: string) => { const p = num(m, k); return p !== undefined ? (p > 1000 ? r2(p / 1000) : p) : undefined; };
+  const pAc = kw("PNomConv"), pMaxAc = kw("PMaxOUT");
+  const iNom = num(m, "INomAC"), iMax = num(m, "IMaxAC");
+  const vOut = num(m, "VOutConv");
+
+  // ---- single or three phase. The file says so (MonoTri), but some files say "Tri" for a single-phase model:
+  // the AC current settles it (single phase: P ÷ 230 V; three phase: P ÷ (√3 × 400 V), a third of that).
   const mono = (str(m, "MonoTri") ?? "").toLowerCase();
-  const pAc = num(m, "PNomConv");
+  const filePhase: 1 | 3 | undefined = mono.startsWith("tri") ? 3 : mono.startsWith("mono") || mono.startsWith("bi") ? 1 : undefined;
+  const byCurrent = pAc && iNom ? phaseFromCurrent(pAc, iNom) : (pMaxAc ?? pAc) && iMax ? phaseFromCurrent((pMaxAc ?? pAc)!, iMax) : undefined;
+  let phase = filePhase ?? byCurrent;
+  let phaseNote: string | undefined;
+  if (filePhase && byCurrent && filePhase !== byCurrent) {
+    phase = byCurrent;
+    const amps = iNom ?? iMax!, at = iNom ? pAc! : (pMaxAc ?? pAc)!;
+    phaseNote = `The file says ${filePhase === 3 ? "three phase (MonoTri=Tri)" : "single phase"}${vOut ? `, ${vOut} V` : ""}, but its AC current ${amps} A at ${at} kW is that of a ${byCurrent === 1 ? "single-phase 230 V" : "three-phase 400 V"} inverter (single phase ${acAmps(at, 1, 230).toFixed(1)} A, three phase ${acAmps(at, 3, 400).toFixed(1)} A). Taken as ${byCurrent === 1 ? "single" : "three"} phase — check the datasheet.`;
+    warnings.push(phaseNote);
+  }
+  const acV = phase === 1 ? (vOut && vOut >= 200 && vOut <= 260 ? vOut : 230) : phase === 3 ? (vOut && vOut >= 360 && vOut <= 440 ? vOut : 415) : undefined;
+
+  // ---- efficiency curve: ProfilPIO points are (DC in W, AC out W)
+  const pio = blockPoints(text, /ProfilPIO=/i, /End of TCubicProfile/i).filter(([pin, pout]) => pin > 0 && pout > 0);
+  const effCurve = pAc ? pio.map(([pin, pout]) => [r2((pout / (pAc * 1000)) * 100, 1), r2((pout / pin) * 100, 2)] as [number, number]).filter(([l, e]) => l > 0 && l <= 150 && e > 0 && e <= 100) : [];
+
   const spec: Partial<InverterSpec> = {
     make: str(m, "Manufacturer"), model: str(m, "Model"),
-    acKw: pAc !== undefined ? (pAc > 1000 ? r2(pAc / 1000) : pAc) : undefined,
-    phase: mono.startsWith("tri") ? 3 : mono.startsWith("mono") ? 1 : undefined,
-    maxAcA: num(m, "IMaxAC", "INomAC"),
+    acKw: pAc,
+    phase,
+    maxAcA: iMax ?? iNom,
     maxDcV: num(m, "VAbsMax"),
     mpptMinV: num(m, "VMppMin", "VMPPMin"), mpptMaxV: num(m, "VMppMax", "VMPPMax"),
     nomDcV: num(m, "VmppNom", "VNomEff"),
@@ -174,21 +214,44 @@ function parseOnd(m: Map<string, string>): Parsed<InverterSpec> {
     stringsPerMppt: inputs && mppt ? Math.max(1, Math.round(inputs / mppt)) : 1,
     maxInputA: iDc !== undefined ? r2(iDc / mppt, 1) : undefined,
     effPct: num(m, "EfficMax", "EfficEuro"),
-    maxDcKw: (() => { const p = num(m, "PMaxDC", "PNomDC"); return p !== undefined ? (p > 1000 ? r2(p / 1000) : p) : undefined; })(),
+    maxDcKw: kw("PMaxDC") ?? kw("PNomDC"),
     source: "ond",
   };
+  // ---- everything else the file says (shown in the library and the report, used in the calculations)
+  const mm = (k: string) => { const v = num(m, k); return v !== undefined && v > 0 ? Math.round(v < 10 ? v * 1000 : v) : undefined; };
+  const tanMax = Math.max(Math.abs(num(m, "TanPhiMin") ?? 0), Math.abs(num(m, "TanPhiMax") ?? 0));
+  const tr = (str(m, "Transfo") ?? "").toLowerCase();
+  const derate = { fullC: num(m, "TPMax"), nomC: num(m, "TPNom"), limC: num(m, "TPLim1"), limKw: kw("PLim1"), offC: num(m, "TPLimAbs") };
+  const extra: Partial<InverterSpec> = {
+    acV, nomAcA: iNom, maxAcKw: pMaxAc,
+    euroEffPct: num(m, "EfficEuro"),
+    effCurve: effCurve.length >= 3 ? effCurve : undefined,
+    thresholdW: num(m, "PSeuil"),
+    derate: Object.values(derate).some((v) => v !== undefined) ? Object.fromEntries(Object.entries(derate).filter(([, v]) => v !== undefined)) as InverterSpec["derate"] : undefined,
+    pfMin: tanMax > 0 ? r2(1 / Math.sqrt(1 + tanMax * tanMax), 2) : undefined,
+    nightLossW: num(m, "Night_Loss"),
+    widthMm: mm("Width"), heightMm: mm("Height"), depthMm: mm("Depth"), weightKg: num(m, "Weight"),
+    transformer: tr.startsWith("without") ? "Transformerless" : tr ? "With transformer" : undefined,
+    nInputs: inputs, dcTotalA: iDc, nomDcKw: kw("PNomDC"),
+    dataSource: str(m, "DataSource"),
+    phaseNote,
+  };
+  for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") (spec as Record<string, unknown>)[k] = v;
+
   const isc = num(m, "IscMax", "ISCMax", "IMaxSC");
   spec.maxIscA = isc !== undefined ? r2(isc / (isc > (spec.maxInputA ?? 0) * 1.6 ? mppt : 1), 1) : spec.maxInputA ? r2(spec.maxInputA * 1.25, 1) : undefined;
   if (isc === undefined) guessed.push("Max Isc per MPPT (1.25 × max input current)");
+  if (iDc !== undefined && mppt > 1) guessed.push(`Max input current per MPPT (${spec.maxInputA} A = the file's ${iDc} A for all inputs ÷ ${mppt} MPPT; if the datasheet gives ${iDc} A per MPPT, enter that)`);
   const vStart = num(m, "VStart", "VSeuil");
   spec.startV = vStart ?? (spec.mpptMinV !== undefined ? Math.round(spec.mpptMinV * 1.2) : undefined);
   if (vStart === undefined) guessed.push("Start voltage (1.2 × MPPT minimum) — check the datasheet");
   if (nMppt === undefined) guessed.push("Number of MPPTs (1) — check the datasheet");
-  if (spec.phase === undefined) { spec.phase = (spec.acKw ?? 0) > 7 ? 3 : 1; guessed.push(`Phase (${spec.phase === 3 ? "three" : "single"})`); }
+  if (spec.phase === undefined) { spec.phase = (spec.acKw ?? 0) > 7 ? 3 : 1; spec.acV = spec.phase === 1 ? 230 : 415; guessed.push(`Phase (${spec.phase === 3 ? "three" : "single"})`); }
   if (spec.maxDcKw === undefined && spec.acKw) { spec.maxDcKw = r2(spec.acKw * 1.4); guessed.push("Max PV power (1.4 × AC)"); }
   if (spec.maxAcA === undefined && spec.acKw) { spec.maxAcA = r2((spec.acKw * 1000) / (spec.phase === 3 ? Math.sqrt(3) * 415 : 230) * 1.05, 1); guessed.push("Max AC current"); }
+  if (spec.euroEffPct === undefined && spec.effCurve) { spec.euroEffPct = euroFromCurve(spec.effCurve); guessed.push(`European efficiency (${spec.euroEffPct} %, worked out from the efficiency curve)`); }
   for (const [k, label] of [["make", "Manufacturer"], ["model", "Model"], ["acKw", "AC power (PNomConv)"], ["maxDcV", "Max DC voltage (VAbsMax)"], ["mpptMinV", "MPPT min (VMppMin)"], ["mpptMaxV", "MPPT max (VMPPMax)"], ["maxInputA", "Max DC current (IMaxDC)"], ["effPct", "Efficiency"]] as const) {
     if (spec[k] === undefined) missing.push(label);
   }
-  return { kind: "inverter", spec, missing, guessed };
+  return { kind: "inverter", spec, missing, guessed, warnings };
 }
