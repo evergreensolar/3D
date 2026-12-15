@@ -152,7 +152,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     rows.push(["AC current", `${inv.nomAcA ? `${inv.nomAcA} A rated · ` : ""}${inv.maxAcA} A max`, `Check: ${inv.acKw * 1000} W ÷ ${inv.phase === 1 ? `${acVolts(inv)} V` : `(1.732 × ${acVolts(inv)} V)`} = ${acAmps(inv.acKw, inv.phase, acVolts(inv)).toFixed(1)} A${pi ? ` — DOES NOT MATCH: ${pi.text}` : " — matches the phase"}`]);
     if (inv.pfMin) rows.push(["Power factor", `${inv.pfMin} leading to ${inv.pfMin} lagging`, "Range it can run at when the DISCOM asks for reactive power"]);
     rows.push(["DC input", `max ${inv.maxDcV} V · MPPT ${inv.mpptMinV}–${inv.mpptMaxV} V · start ${inv.startV} V`, `${inv.nomDcV ? `Nominal ${inv.nomDcV} V · ` : ""}${inv.mpptCount} MPPT × ${inv.stringsPerMppt} string${inv.nInputs ? ` (${inv.nInputs} inputs)` : ""}`]);
-    rows.push(["DC current", `${inv.maxInputA} A per MPPT · Isc ${inv.maxIscA} A per MPPT`, inv.dcTotalA ? `File: ${inv.dcTotalA} A for all inputs together` : ""]);
+    rows.push(["DC current", `${inv.maxInputA} A per MPPT · Isc ${inv.maxIscA} A per MPPT`, inv.dcTotalA ? (inv.dcPerMppt ? `File: ${inv.dcTotalA} A per MPPT (short-circuit limit)` : `File: ${inv.dcTotalA} A for all inputs together`) : ""]);
     if (inv.maxDcKw || inv.nomDcKw) rows.push(["PV power", `${inv.nomDcKw ? `${inv.nomDcKw} kW rated · ` : ""}${inv.maxDcKw ? `${inv.maxDcKw} kWp max` : ""}`, inv.maxDcKw ? `Max DC/AC ${(inv.maxDcKw / inv.acKw).toFixed(2)}` : ""]);
     const ye = yearEff(inv);
     rows.push(["Efficiency", `${inv.effPct} % max${inv.euroEffPct ? ` · ${inv.euroEffPct} % European` : ""}`, ye.from === "max" ? "Max efficiency used for the year" : `${ye.pct} % ${ye.from === "euro" ? "European weighted" : "weighted from the curve"} used for the year's energy`]);
@@ -163,8 +163,9 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     if (inv.widthMm || inv.weightKg || inv.transformer) rows.push(["Size & build", `${inv.widthMm ? `${inv.widthMm} × ${inv.heightMm ?? "?"} × ${inv.depthMm ?? "?"} mm` : ""}${inv.weightKg ? ` · ${inv.weightKg} kg` : ""}`, inv.transformer ?? ""]);
     if (inv.dataSource || inv.source === "ond") rows.push(["Data from", inv.dataSource ?? "", inv.source === "ond" ? "Manufacturer's PVsyst .OND file" : ""]);
     if (inv.phaseNote) rows.push(["Phase corrected", inv.phaseNote, ""]);
+    if (inv.dcNote) rows.push(["DC current read as", inv.dcNote, ""]);
     h2("Inverter datasheet", tA);
-    table([{ h: "", w: 110 }, { h: "Value", w: 200 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "Phase corrected" || (rows[i][0] === "AC current" && pi) ? "#fef3c7" : null) });
+    table([{ h: "", w: 110 }, { h: "Value", w: 200 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "Phase corrected" || rows[i][0] === "DC current read as" || (rows[i][0] === "AC current" && pi) ? "#fef3c7" : null) });
   }
 
   h2("Strings on each MPPT", tA);

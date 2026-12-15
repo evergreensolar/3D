@@ -106,6 +106,10 @@ export interface InverterSpec {
   dataSource?: string;
   /** Set when the file's phase was corrected from its AC current. */
   phaseNote?: string;
+  /** The file's DC current (dcTotalA) is a per-MPPT short-circuit limit, not a total for all inputs. */
+  dcPerMppt?: boolean;
+  /** How the per-MPPT current was read from the file. */
+  dcNote?: string;
 }
 
 /** Panels that face the same way (one roof face / one side of an east–west structure). */

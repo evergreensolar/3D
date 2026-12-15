@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parsePvsyst } from "@/lib/engineering/pvsyst";
-import { euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
+import { dcIssue, euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
 import { evaluate, orientationGroups, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
@@ -72,8 +72,14 @@ test("an OND file that says three phase for a single-phase inverter is corrected
   const s = p.spec as InverterSpec;
   assert.equal(s.phase, 1);
   assert.equal(s.acV, 230);
-  assert.equal(p.warnings.length, 1);
+  assert.equal(p.warnings.length, 2);
   assert.match(p.warnings[0], /says three phase.*21\.7 A.*single-phase 230 V/);
+  // IMaxDC=19.5 for 2 MPPTs is Deye's per-MPPT Isc limit (datasheet: 13 A input, 19.5 A Isc per MPPT), not 9.8 A each
+  assert.equal(s.maxIscA, 19.5);
+  assert.equal(s.maxInputA, 13);
+  assert.equal(s.dcPerMppt, true);
+  assert.match(p.warnings[1], /short-circuit limit per MPPT/);
+  assert.ok(!p.guessed.some((g) => /all inputs ÷/.test(g)));
   assert.match(s.phaseNote!, /Taken as single phase/);
   assert.ok(inverterSpecSchema.safeParse(s).success, "valid spec");
   assert.ok(inverterSpecSchema.parse(s).phaseNote, "the schema keeps the new fields");
@@ -198,4 +204,25 @@ test("design checks: supply phase from the survey, sanctioned load, Euro efficie
   assert.ok(rw.checks.some((c) => c.level === "fail" && /phase looks wrong/.test(c.title)));
   const ranked = rankInverters([{ id: "w", spec: wrong }, { id: "ok", spec: g04 }], 4.96, 1);
   assert.equal(ranked[0].id, "ok");
+});
+
+test("620 W panels on the Deye G04: Isc fits 19.5 A per MPPT, a little clipping at 13 A", () => {
+  const mod = { ...(parsePvsyst(PAN, "m.PAN").spec as ModuleSpec), weightKg: 34, dcr: true };
+  const g04 = parsePvsyst(G04, "a.OND").spec as InverterSpec;
+  const { groups } = orientationGroups([...Array(8)].map(() => facing(180, 15)), 0);
+  const r = evaluate(suggestDesign(groups, mod, g04), { lat: 22.57, lng: 88.36, northOffsetDeg: 0, energy: null, panelsAvailable: 8 });
+  assert.ok(!r.checks.some((c) => /short-circuit current too high/.test(c.title)), "Isc 16 A < 19.5 A");
+  assert.ok(r.checks.some((c) => c.level === "warn" && /current limited/.test(c.title)), "Imp 15 A > 13 A usable");
+});
+
+test("an inverter saved with the file's per-MPPT current split over the MPPTs is flagged with a fix", () => {
+  const old = { ...(parsePvsyst(G04, "a.OND").spec as InverterSpec), maxInputA: 9.8, maxIscA: 12.3, dcPerMppt: undefined, dcNote: undefined };
+  const d = dcIssue(old);
+  assert.deepEqual([d?.maxIscA, d?.maxInputA], [19.5, 13]);
+  assert.equal(dcIssue({ ...old, maxInputA: 13, maxIscA: 19.5 }), null, "already fixed by hand");
+  assert.equal(dcIssue({ ...old, dcPerMppt: true }), null);
+  // a real total (G03: 40 A for 2 MPPTs = 20 A each) is left alone
+  const g03 = parsePvsyst(G03, "b.OND").spec as InverterSpec;
+  assert.equal(g03.dcPerMppt, undefined);
+  assert.equal(dcIssue(g03), null);
 });

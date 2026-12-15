@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { Chip } from "@/components/ui/kit";
 import { BulkImport, type KindItem } from "./BulkImport";
-import { derateText, effAt, phaseIssue } from "@/lib/engineering/inverter-data";
+import { dcIssue, derateText, effAt, phaseIssue } from "@/lib/engineering/inverter-data";
 
 type Kind = "module" | "inverter";
 type Spec = ModuleSpec | InverterSpec;
@@ -36,7 +36,7 @@ const FIELDS: Record<Kind, F[]> = {
 /** Data only a PVsyst file gives (curves, models, measurements): kept as it is when the form is saved. */
 const FILE_ONLY: Record<Kind, readonly string[]> = {
   module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA"],
-  inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote"],
+  inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote", "dcPerMppt", "dcNote"],
 };
 
 /** What the OND file added beyond the form fields (read-only). */
@@ -48,7 +48,8 @@ function OndExtras({ v }: { v: Partial<InverterSpec> }) {
   if (v.pfMin) rows.push(["Power factor", `${v.pfMin} lead – ${v.pfMin} lag`]);
   if (v.thresholdW !== undefined) rows.push(["Starts above", `${v.thresholdW} W`]);
   if (v.widthMm) rows.push(["Size", `${v.widthMm} × ${v.heightMm ?? "?"} × ${v.depthMm ?? "?"} mm${v.transformer ? ` · ${v.transformer}` : ""}`]);
-  if (v.dcTotalA) rows.push(["DC current in file", `${v.dcTotalA} A (all inputs)`]);
+  if (v.dcTotalA) rows.push(["DC current in file", v.dcPerMppt ? `${v.dcTotalA} A per MPPT (short-circuit limit)` : `${v.dcTotalA} A (all inputs)`]);
+  if (v.dcNote) rows.push(["DC current", v.dcNote]);
   if (v.phaseNote) rows.push(["Phase", v.phaseNote]);
   if (!rows.length) return null;
   return (
@@ -158,6 +159,19 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
     router.refresh();
   }
 
+  /** One click for a saved inverter whose per-MPPT current came from splitting the file's per-MPPT figure over the MPPTs. */
+  async function fixDc(i: EqItem) {
+    const v = i.spec as InverterSpec;
+    const d = dcIssue(v);
+    if (!d) return;
+    if (!confirm(`Read ${i.make} ${i.model}'s ${v.dcTotalA} A as per MPPT?\n\nIsc limit per MPPT: ${v.maxIscA} → ${d.maxIscA} A\nUsable input per MPPT: ${v.maxInputA} → ${d.maxInputA} A\n\nMatch these with the datasheet. Saved designs keep their copy until re-saved.`)) return;
+    const spec = { ...v, maxIscA: d.maxIscA, maxInputA: d.maxInputA, dcPerMppt: true, dcNote: `Changed by hand: the file's ${v.dcTotalA} A read as the short-circuit limit per MPPT, usable input ${d.maxInputA} A.` };
+    const res = await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) });
+    const j = await res.json().catch(() => ({}));
+    setMsg(res.ok ? { ok: true, text: `${i.make} ${i.model}: ${d.maxInputA} A per MPPT, Isc ${d.maxIscA} A.` } : { ok: false, text: j.error ?? "Could not save" });
+    router.refresh();
+  }
+
   async function toggle(i: EqItem) {
     await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ active: !i.active }) });
     router.refresh();
@@ -194,12 +208,18 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                   {kind === "module" && (i.spec as ModuleSpec).diode && <Chip tone="energy">Diode model · IAM</Chip>}
                   {kind === "inverter" && phaseIssue(i.spec as InverterSpec) && <Chip tone="alert">Phase looks wrong</Chip>}
                   {kind === "inverter" && (i.spec as InverterSpec).phaseNote && !phaseIssue(i.spec as InverterSpec) && <Chip tone="energy">Phase corrected from current</Chip>}
+                  {kind === "inverter" && dcIssue(i.spec as InverterSpec) && <Chip tone="alert">MPPT current looks low</Chip>}
                 </div>
                 <div className="truncate text-xs text-muted">{sub(i)}</div>
                 {kind === "inverter" && (() => { const pi = phaseIssue(i.spec as InverterSpec); return pi ? (
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-alert-600">
                     <span className="min-w-0 flex-1">{pi.text}</span>
                     <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => fixPhase(i, pi.looks)}>Set to {pi.looks === 1 ? "single" : "three"} phase</button>
+                  </div>) : null; })()}
+                {kind === "inverter" && (() => { const d = dcIssue(i.spec as InverterSpec); return d ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-alert-600">
+                    <span className="min-w-0 flex-1">{d.text}</span>
+                    <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => fixDc(i)}>Use {(i.spec as InverterSpec).dcTotalA} A per MPPT</button>
                   </div>) : null; })()}
               </div>
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => { setEdit({ id: i.id, v: { ...(i.spec as unknown as Record<string, unknown>) } }); setMsg(null); }}>Edit</button>

@@ -3,7 +3,7 @@
 // documented and varies between PVsyst versions, so keys are matched case-insensitively and every value
 // that is missing or guessed is reported back for the admin to check before saving.
 import type { InverterSpec, ModuleSpec } from "./types";
-import { acAmps, euroFromCurve, phaseFromCurrent } from "./inverter-data";
+import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent } from "./inverter-data";
 
 /** missing: not in the file · guessed: a typical value was used · warnings: the file contradicts itself and was corrected. */
 export interface Parsed<T> { kind: "module" | "inverter"; spec: Partial<T>; missing: string[]; guessed: string[]; warnings: string[] }
@@ -239,9 +239,16 @@ function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") (spec as Record<string, unknown>)[k] = v;
 
   const isc = num(m, "IscMax", "ISCMax", "IMaxSC");
-  spec.maxIscA = isc !== undefined ? r2(isc / (isc > (spec.maxInputA ?? 0) * 1.6 ? mppt : 1), 1) : spec.maxInputA ? r2(spec.maxInputA * 1.25, 1) : undefined;
-  if (isc === undefined) guessed.push("Max Isc per MPPT (1.25 × max input current)");
-  if (iDc !== undefined && mppt > 1) guessed.push(`Max input current per MPPT (${spec.maxInputA} A = the file's ${iDc} A for all inputs ÷ ${mppt} MPPT; if the datasheet gives ${iDc} A per MPPT, enter that)`);
+  if (isc === undefined && dcFileIsPerMppt(iDc, mppt)) {
+    // e.g. Deye SUN-5K-G04: IMaxDC=19.5 for 2 MPPTs is the per-MPPT Isc limit (datasheet 13 A input, 19.5 A Isc each), not 9.8 A each
+    Object.assign(spec, perMpptFromIsc(iDc!), { dcPerMppt: true });
+    spec.dcNote = dcNoteText(iDc!, mppt, spec.maxInputA!);
+    warnings.push(spec.dcNote);
+  } else {
+    spec.maxIscA = isc !== undefined ? r2(isc / (isc > (spec.maxInputA ?? 0) * 1.6 ? mppt : 1), 1) : spec.maxInputA ? r2(spec.maxInputA * 1.25, 1) : undefined;
+    if (isc === undefined) guessed.push("Max Isc per MPPT (1.25 × max input current)");
+    if (iDc !== undefined && mppt > 1) guessed.push(`Max input current per MPPT (${spec.maxInputA} A = the file's ${iDc} A for all inputs ÷ ${mppt} MPPT; if the datasheet gives ${iDc} A per MPPT, enter that)`);
+  }
   const vStart = num(m, "VStart", "VSeuil");
   spec.startV = vStart ?? (spec.mpptMinV !== undefined ? Math.round(spec.mpptMinV * 1.2) : undefined);
   if (vStart === undefined) guessed.push("Start voltage (1.2 × MPPT minimum) — check the datasheet");

@@ -73,3 +73,34 @@ export function derateText(inv: Pick<InverterSpec, "acKw" | "maxAcKw" | "derate"
   if (d.offC !== undefined) parts.push(`stops above ${d.offC} °C`);
   return parts.length ? parts.join(" · ") : null;
 }
+
+/**
+ * Below this a per-MPPT current can't take even one string of today's panels (a 182/210 mm cell panel
+ * has Isc 13.5–18 A), so a file figure that only gets this low by dividing it over the MPPTs is a
+ * per-MPPT figure — Deye, for one, writes its per-MPPT short-circuit limit (19.5 A) in IMaxDC.
+ */
+export const MIN_MPPT_A = 12.5;
+/** Usable input current from a per-MPPT short-circuit limit (Deye: 13 A input, 19.5 A Isc). Low on purpose: going over it only clips a little. */
+export const ISC_TO_INPUT = 1.5;
+
+/** Is a file's DC current (IMaxDC) per MPPT rather than for all inputs? */
+export const dcFileIsPerMppt = (fileA: number | undefined, mppt: number) =>
+  fileA !== undefined && mppt > 1 && fileA >= MIN_MPPT_A && fileA / mppt < MIN_MPPT_A;
+
+/** Per-MPPT limits when the file's figure is the per-MPPT short-circuit limit. */
+export const perMpptFromIsc = (iscA: number) => ({ maxIscA: iscA, maxInputA: +(iscA / ISC_TO_INPUT).toFixed(1) });
+
+export const dcNoteText = (fileA: number, mppt: number, input: number) =>
+  `The file's ${fileA} A DC current can't be for all ${mppt} MPPTs together (${(fileA / mppt).toFixed(1)} A each is less than one string of any panel above 400 W), so it is read as the short-circuit limit per MPPT, as Deye datasheets give it. Usable input ${input} A per MPPT (${fileA} ÷ ${ISC_TO_INPUT}) — check the datasheet.`;
+
+/**
+ * A saved inverter whose per-MPPT current was worked out by dividing the file's figure over the MPPTs
+ * and came out too low for one string (imported before the per-MPPT reading). Null when fine.
+ */
+export function dcIssue(inv: Pick<InverterSpec, "dcTotalA" | "dcPerMppt" | "mpptCount" | "maxInputA" | "maxIscA">): { maxIscA: number; maxInputA: number; text: string } | null {
+  const f = inv.dcTotalA;
+  if (!f || inv.dcPerMppt || !dcFileIsPerMppt(f, inv.mpptCount)) return null;
+  if (Math.abs(inv.maxInputA - f / inv.mpptCount) > 0.15 || inv.maxIscA >= MIN_MPPT_A * 1.25) return null; // edited by hand since
+  const fix = perMpptFromIsc(f);
+  return { ...fix, text: `Saved with ${inv.maxInputA} A per MPPT (Isc ${inv.maxIscA} A) — the file's ${f} A split over ${inv.mpptCount} MPPTs. That is less than one string of a modern panel; the datasheet most likely gives ${f} A per MPPT (Isc), with about ${fix.maxInputA} A usable input.` };
+}
