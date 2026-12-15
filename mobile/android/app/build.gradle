@@ -1,0 +1,40 @@
+plugins { id "com.android.application" }
+
+// The portal the app opens. Change with -PportalUrl=https://… when building.
+def portalUrl = project.findProperty("portalUrl") ?: "https://design.evergreensolar.co.in"
+
+android {
+    namespace "in.evergreensolar.survey"
+    compileSdk 35
+    defaultConfig {
+        applicationId "in.evergreensolar.survey"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+        buildConfigField "String", "PORTAL_URL", "\"${portalUrl}\""
+    }
+    buildFeatures { buildConfig true }
+    // Signing: a keystore kept OUT of the repository. Pass its path and passwords as Gradle properties
+    // (-PsigningStore=… -PsigningStorePassword=… -PsigningKeyAlias=… -PsigningKeyPassword=…).
+    signingConfigs {
+        release {
+            if (project.hasProperty("signingStore")) {
+                storeFile file(project.property("signingStore"))
+                storePassword project.property("signingStorePassword")
+                keyAlias project.property("signingKeyAlias")
+                keyPassword project.property("signingKeyPassword")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (project.hasProperty("signingStore")) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

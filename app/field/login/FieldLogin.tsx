@@ -16,7 +16,11 @@ export function FieldLogin() {
     setBusy(false);
     if (!r?.ok) { setMsg(j.error ?? "Something went wrong"); return; }
     if (action === "send") { setSent(true); setDev(j.devCode ?? null); setMsg("If this number belongs to a site engineer, a code is on its way."); }
-    else window.location.href = "/field";
+    else {
+      // back to where the engineer was going (only the survey app or a field page: never another site)
+      const next = new URLSearchParams(window.location.search).get("next") ?? "";
+      window.location.href = /^\/(survey-app|field)(\/[\w-]*)*$/.test(next) ? next : "/field";
+    }
   }
 
   return (

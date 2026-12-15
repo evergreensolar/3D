@@ -121,6 +121,21 @@ export function SenderProvider({ forms, update, children }: { forms: SurveyForm[
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); clearInterval(t); };
   }, [pending, run]);
 
+  // inside the Android app (mobile/android): while anything is still to go, the app shows a notification and keeps
+  // running in the background, so videos go on the way even with the screen off
+  useEffect(() => {
+    const app = (window as Window & { EvergreenApp?: { setUploading: (busy: boolean, text: string) => void } }).EvergreenApp;
+    if (!app) return;
+    const all = Object.values(progress).flatMap((p) => p.files);
+    const left = all.filter((f) => !f.done);
+    const sent = left.reduce((a, f) => a + f.sent, 0), total = left.reduce((a, f) => a + f.bytes, 0);
+    const mbs = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
+    const vids = left.filter((f) => f.type === "VIDEO").length;
+    const text = !online ? "নেট নেই: নেট ফিরলে নিজে থেকে আবার যাবে · No network: carries on when it is back"
+      : left.length ? `${vids ? `ভিডিও ${vids}টা` : "ছবি"} যাচ্ছে · ${mbs(sent)} / ${mbs(total)}` : "সার্ভে পাঠানো হচ্ছে… · Sending the survey…";
+    try { app.setUploading(pending, text); } catch { /* older app */ }
+  }, [pending, progress, online]);
+
   // keep the screen (and so the upload) awake while something is still going out
   useEffect(() => {
     const busy = Object.values(progress).some((p) => p.busy);

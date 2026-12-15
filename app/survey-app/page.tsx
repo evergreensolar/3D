@@ -17,7 +17,7 @@ export default async function SurveyAppPage() {
   const field = await getFieldUser();
   const team = field ? null : await getTeamUser();
   const user = field ?? team;
-  if (!user) redirect("/field/login");
+  if (!user) redirect("/field/login?next=%2Fsurvey-app");
   let assigned: Assigned[] = [];
   if (field) {
     const rows = await db.surveyRequest.findMany({
