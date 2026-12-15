@@ -6,7 +6,7 @@
 import { Suspense, type DragEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { Html, OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import type { Design, TemplateMeta } from "@/lib/design/types";
 import { faceStand, standAt, surfaceAt } from "@/lib/design/layout";
@@ -26,6 +26,141 @@ import { ShadingEngine } from "@/lib/scene/shading";
 /** A panel that can be taken out of the design: a studio structure's panel, or a part of the uploaded model. */
 export interface ShadedPanels { refs: { blockId: string; key: string }[]; basePaths: string[] }
 const SHADE_OVER = new THREE.MeshBasicMaterial({ color: "#ef4444", transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
+/**
+ * Tape measure in the 3D (T): click two points anywhere on the model — roof, parapet top, a block, a structure, the
+ * ground — and read the true distance with its upright and level parts (a parapet's height: click the roof by the
+ * parapet, then its top edge). Corners and edges of what is under the mouse pull the point to them; straight up from
+ * the first point locks to the blue (upright) axis. The last measurement stays until the next one; Esc clears it.
+ */
+function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | null) => void }) {
+  const { camera, gl, scene: world } = useThree();
+  const [a, setA] = useState<THREE.Vector3 | null>(null);
+  const [b, setB] = useState<THREE.Vector3 | null>(null);
+  const [done, setDone] = useState(false);
+  const [snapName, setSnapName] = useState<string | null>(null);
+  const st = useRef({ a, done }); st.current = { a, done };
+  useEffect(() => {
+    const el = gl.domElement;
+    const rc = new THREE.Raycaster();
+    rc.params.Line = { threshold: 0.05 };
+    const toScreen = (v: THREE.Vector3) => { const r = el.getBoundingClientRect(); const q = v.clone().project(camera); return { x: ((q.x + 1) / 2) * r.width + r.left, y: ((1 - q.y) / 2) * r.height + r.top }; };
+    const pick = (ev: { clientX: number; clientY: number }): { p: THREE.Vector3; name: string } | null => {
+      const r = el.getBoundingClientRect();
+      rc.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+      const hit = rc.intersectObjects(world.children, true).find((x) => {
+        const m = x.object as THREE.Mesh;
+        if (!m.isMesh || x.distance > 5000 || m.userData?.measure) return false;
+        for (let n: THREE.Object3D | null = m; n; n = n.parent) if (!n.visible) return false;
+        return true;
+      });
+      let p: THREE.Vector3, name = "On face";
+      if (hit) {
+        p = hit.point.clone();
+        // the corners and edges of the triangle under the mouse (in the world)
+        const g = (hit.object as THREE.Mesh).geometry as THREE.BufferGeometry;
+        const pos = g.getAttribute("position");
+        if (hit.face && pos) {
+          const vs = [hit.face.a, hit.face.b, hit.face.c].map((k) => new THREE.Vector3().fromBufferAttribute(pos, k).applyMatrix4(hit.object.matrixWorld));
+          const at = toScreen(p);
+          let best: { v: THREE.Vector3; px: number } | null = null;
+          for (const v of vs) { const s2 = toScreen(v), px = Math.hypot(s2.x - at.x, s2.y - at.y); if (px < 14 && (!best || px < best.px)) best = { v, px }; }
+          if (best) { p = best.v.clone(); name = "Endpoint"; }
+          else {
+            for (let k = 0; k < 3; k++) {
+              const line = new THREE.Line3(vs[k], vs[(k + 1) % 3]), q = new THREE.Vector3();
+              line.closestPointToPoint(p, true, q);
+              const s2 = toScreen(q);
+              if (Math.hypot(s2.x - at.x, s2.y - at.y) < 8) { p = q; name = "On edge"; break; }
+            }
+          }
+        }
+      } else {
+        const q = new THREE.Vector3();
+        if (!rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), q)) return null;
+        p = q; name = "On ground";
+      }
+      // straight up / down from the first point: lock to the upright (blue) axis
+      const a0 = st.current.done ? null : st.current.a;
+      if (a0) {
+        const flat = Math.hypot(p.x - a0.x, p.z - a0.z), up = Math.abs(p.y - a0.y);
+        const sa = toScreen(a0), sp = toScreen(new THREE.Vector3(a0.x, p.y, a0.z)), sm = toScreen(p);
+        if (up > 0.02 && (flat < 0.04 * up || Math.hypot(sp.x - sm.x, sp.y - sm.y) < 10) && Math.hypot(sa.x - sm.x, sa.y - sm.y) > 6) { p = new THREE.Vector3(a0.x, p.y, a0.z); name = "On blue axis (straight up)"; }
+      }
+      return { p, name };
+    };
+    let press: { x: number; y: number } | null = null;
+    const down = (ev: PointerEvent) => { if (ev.button === 0) press = { x: ev.clientX, y: ev.clientY }; };
+    const up = (ev: PointerEvent) => {
+      const pr = press; press = null;
+      if (!pr || ev.button !== 0 || Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) > 5) return; // a drag turns the view
+      const k = pick(ev);
+      if (!k) return;
+      const { a: a0, done: d0 } = st.current;
+      if (!a0 || d0) { setA(k.p); setB(k.p); setDone(false); }
+      else { setB(k.p); setDone(true); }
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.buttons || ev.target !== el) return;
+      const k = pick(ev);
+      el.style.cursor = "crosshair";
+      setSnapName(k?.name ?? null);
+      if (k && st.current.a && !st.current.done) setB(k.p);
+    };
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape" && st.current.a) { ev.stopImmediatePropagation(); setA(null); setB(null); setDone(false); } };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointermove", move);
+    window.addEventListener("keydown", key, { capture: true });
+    return () => {
+      el.style.cursor = "";
+      el.removeEventListener("pointerdown", down); el.removeEventListener("pointerup", up); el.removeEventListener("pointermove", move);
+      window.removeEventListener("keydown", key, { capture: true });
+    };
+  }, [camera, gl, world]);
+  const parts = a && b ? { all: a.distanceTo(b), up: b.y - a.y, flat: Math.hypot(b.x - a.x, b.z - a.z) } : null;
+  const f = (v: number) => fmtLen(Math.abs(v), units);
+  useEffect(() => {
+    if (!a) { onInfo(`📏 Measure — click the first point (roof, parapet, block, structure, ground)${snapName ? ` · ${snapName}` : ""} · drag turns the view`); return; }
+    if (!parts) return;
+    onInfo(`📏 ${f(parts.all)}  ·  ↕ upright ${parts.up >= 0 ? "+" : "−"}${f(parts.up)}  ·  ↔ level ${f(parts.flat)}${done ? " — click to measure again · Esc clears" : ` — click the second point${snapName ? ` · ${snapName}` : ""}`}`);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onInfo(null), [onInfo]);
+  const lineObj = useMemo(() => {
+    if (!a || !b) return null;
+    const g = new THREE.Group();
+    const mk = (pts: THREE.Vector3[], color: string, dashed = false) => {
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const m = dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.15, gapSize: 0.1, depthTest: false }) : new THREE.LineBasicMaterial({ color, depthTest: false });
+      const l = new THREE.Line(geo, m);
+      if (dashed) l.computeLineDistances();
+      l.renderOrder = 20; l.userData.measure = true;
+      return l;
+    };
+    g.add(mk([a, b], "#f97316"));
+    const corner = new THREE.Vector3(a.x, b.y, a.z);
+    if (Math.abs(b.y - a.y) > 0.01 && Math.hypot(b.x - a.x, b.z - a.z) > 0.01) { g.add(mk([a, corner], "#2563eb", true)); g.add(mk([corner, b], "#16a34a", true)); }
+    for (const p of [a, b]) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: "#ea580c", depthTest: false }));
+      m.position.copy(p); m.renderOrder = 21; m.userData.measure = true; g.add(m);
+    }
+    g.traverse((o) => { o.userData.measure = true; o.raycast = () => {}; });
+    return g;
+  }, [a, b]);
+  if (!lineObj || !parts || parts.all < 0.005) return lineObj ? <primitive object={lineObj} /> : null;
+  const mid = a!.clone().add(b!).multiplyScalar(0.5);
+  return (
+    <>
+      <primitive object={lineObj} />
+      <Html position={mid} center style={{ pointerEvents: "none" }} zIndexRange={[20, 0]}>
+        <div className="whitespace-nowrap rounded-md bg-slate-900/90 px-2 py-1 text-[11px] font-semibold text-white shadow">
+          {f(parts.all)}{Math.abs(parts.up) > 0.01 && parts.flat > 0.01 && <span className="font-normal text-white/75"> · ↕ {f(parts.up)} · ↔ {f(parts.flat)}</span>}
+          {Math.abs(parts.up) > 0.01 && parts.flat <= 0.01 && <span className="font-normal text-white/75"> upright</span>}
+        </div>
+      </Html>
+    </>
+  );
+}
 
 /** Standard views (SketchUp's Scenes → Standard views): top, front (from the south), 3D. */
 function ViewSetter({ cmd, c, r }: { cmd: { v: "top" | "front" | "iso"; n: number } | null; c: THREE.Vector3; r: number }) {
@@ -86,7 +221,9 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace, pickRef }: {
+function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace, onHover, pickRef }: {
+  /** Placing / drawing: where the mouse is over the model, the blocks or the ground (null when it leaves). */
+  onHover?: (p: Pt | null) => void;
   /** Set here: where on the model / blocks / ground a screen point falls (for a tank dropped from the list). */
   pickRef?: { current: ((cx: number, cy: number) => Pt | null) | null };
   /** A thing to put down (tank, tree, structure …) is chosen: a click puts it where the mouse is (orbiting still works). */
@@ -101,6 +238,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
 }) {
   const { camera, gl, controls, scene: world } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null; scene: THREE.Scene };
   const placeRef = useRef(onPlace); placeRef.current = onPlace;
+  const hoverRef = useRef(onHover); hoverRef.current = onHover;
   const hr = useRef(h); hr.current = h;
   const activeRef = useRef(active); activeRef.current = active;
   const raiseRef = useRef(raise); raiseRef.current = raise;
@@ -109,7 +247,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
   useEffect(() => {
     const el = gl.domElement;
     const rc = new THREE.Raycaster();
-    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null; t: PullTarget; armed: boolean } | null = null;
+    let op: { plane: THREE.Plane; y0: number; sx: number; sy: number; moved: boolean; delta: number; top0: number; refs: HeightRef[]; gx: number; gz: number; snap: string | null; t: PullTarget; armed: boolean; free?: boolean } | null = null;
     let press: { x: number; y: number; t: PullTarget | null; place?: boolean } | null = null; // a press that may turn out to be a click
     let typed = "";
     // a structure being slid by hand: on a level plane through where it was grabbed
@@ -143,7 +281,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
       if (!op) { onInfo(null); return; }
       const t = typedSigned();
       const v = t != null ? t : op.delta;
-      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : op.snap ? `  = same height as ${op.snap}` : ""} · ${op.armed ? "move the mouse up / down or " : ""}type a distance + Enter${op.armed ? " (-5 = down)" : ""} · Esc cancels`);
+      onInfo(`${v >= 0 ? "↑" : "↓"} ${fmtLen(Math.abs(v), units)}${typed ? `  (typed ${typed})` : op.snap ? `  = same height as ${op.snap}` : ""} · ${op.armed || op.free ? "move the mouse up / down, click to fix it, or " : ""}type a height + Enter${op.armed ? " (-5 = down)" : ""} · Esc cancels`);
     };
     const finish = (commit: boolean) => {
       if (!op) return;
@@ -210,12 +348,21 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
         return;
       }
       if (!op) {
+        if (placeRef.current && hoverRef.current) {
+          // drawing / placing: follow the mouse over the roof, the blocks or the ground
+          if (ev.target !== el) return;
+          const at = pointUnder(ev);
+          hoverRef.current(at ? [Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100] : null);
+          el.style.cursor = "crosshair";
+          return;
+        }
         if (ev.target !== el || ev.buttons) return;
         const hv = !ev.altKey ? hitOf(ev) : null;
         const t = hv ? pullTargetOf(hv.object) : null;
         el.style.cursor = slides(t, ev) ? "move" : activeRef.current && hv ? "ns-resize" : "";
         return;
       }
+      if (op.free && ev.buttons & 4) return; // turning the view with the middle button: the height stays
       if (Math.hypot(ev.clientX - op.sx, ev.clientY - op.sy) > 4) op.moved = true;
       const p = new THREE.Vector3();
       if (cast(ev).ray.intersectPlane(op.plane, p)) {
@@ -269,8 +416,12 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
         return;
       }
       if (op && !op.armed) {
-        if (op.moved && !typed) { finish(true); return; }
-        if (click && !typed) { const t = op.t; finish(false); selRef.current?.(t); } // a click selects it
+        // like SketchUp: letting go does not fix the height. The pull keeps following the mouse up and down until
+        // the next left click (or a typed height + Enter); Esc puts it back.
+        // the middle button still turns the view meanwhile (as in SketchUp)
+        if (op.moved || typed) { op.free = true; if (controls) controls.enabled = true; show(); return; }
+        if (click && raiseRef.current) { op.free = true; if (controls) controls.enabled = true; show(); return; } // Push/Pull tool: a click starts the pull
+        if (click) { const t = op.t; finish(false); selRef.current?.(t); } // otherwise a click selects it
         return;
       }
       if (!op && click && ev.target === el) selRef.current?.(pr!.t); // click on empty space: nothing selected
@@ -362,7 +513,15 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false }: {
+  /** Tape measure (T) chosen: click two points in the 3D for the true distance (upright and level parts too). */
+  measure?: boolean;
+  /** Placing / drawing: the point under the mouse (plan metres). */
+  onHover?: (p: Pt | null) => void;
+  /** A line / rectangle / circle being drawn in the 3D: its outline so far (plan metres), shown on what is under it. */
+  ghost?: { pts: Pt[]; closed?: boolean; dot?: Pt | null } | null;
+  /** What a click does now (shown at the top while placing / drawing). */
+  placeHint?: string;
   /** A thing to put down is chosen (tank, tree, structure …): a click in the 3D puts it there. */
   onPlace?: (p: Pt) => void;
   /** Something dragged from the list (its "place:…" tool) and let go over the 3D, at the spot it fell on. */
@@ -393,6 +552,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   heat?: HeatMap | null;
 }) {
   const [pullInfo, setPullInfo] = useState<string | null>(null);
+  const [measureInfo, setMeasureInfo] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [viewCmd, setViewCmd] = useState<{ v: "top" | "front" | "iso"; n: number } | null>(null);
   const [shadeOn, setShadeOn] = useState(false);
@@ -422,6 +582,30 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     const id = setInterval(() => setHour((h) => (h >= 18.5 ? 6 : Math.round((h + 0.1) * 10) / 10)), 120);
     return () => clearInterval(id);
   }, [playing]);
+
+  // the line / rectangle / circle being drawn in the 3D: orange, on what is under it
+  const ghostKey = ghost ? JSON.stringify(ghost) : "";
+  const ghostObj = useMemo(() => {
+    if (!ghost || (!ghost.pts.length && !ghost.dot)) return null;
+    const g = new THREE.Group();
+    g.name = "Draw_Ghost";
+    const at = (p: Pt) => new THREE.Vector3(p[0], surfaceAt(live, p) + 0.05, p[1]);
+    if (ghost.pts.length >= 2) {
+      const pts = ghost.pts.map(at);
+      if (ghost.closed) pts.push(pts[0].clone());
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#f97316", depthTest: false }));
+      line.renderOrder = 10;
+      g.add(line);
+    }
+    for (const p of [...ghost.pts.slice(0, 1), ...(ghost.dot ? [ghost.dot] : [])]) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), new THREE.MeshBasicMaterial({ color: "#ea580c", depthTest: false }));
+      m.position.copy(at(p));
+      m.renderOrder = 11;
+      g.add(m);
+    }
+    g.traverse((o) => { o.raycast = () => {}; }); // never picked: the click goes to what is under it
+    return g;
+  }, [ghostKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const badKey = [...bad].sort().join(",");
   const scene = useMemo(() => {
@@ -600,10 +784,12 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           {shade && <primitive object={shade.over} />}
           {selBox && <primitive object={selBox} />}
           {heatMesh && <primitive object={heatMesh} />}
+          {ghostObj && <primitive object={ghostObj} />}
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
-        {pull && <PullTool active={pulling} raise={raise} onPlace={onPlace} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
-        <OrbitControls makeDefault zoomToCursor target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
+        {measure && <MeasureTool units={d.units} onInfo={setMeasureInfo} />}
+        {pull && !measure && <PullTool active={pulling} raise={raise} onPlace={onPlace} onHover={onHover} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
       {part && onHide && (
@@ -618,12 +804,17 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           </div>
         </div>
       )}
-      {(pulling || onPlace) && (
+      {measure && measureInfo && (
+        <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
+          <div className="max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-white shadow">{measureInfo}</div>
+        </div>
+      )}
+      {!measure && (pulling || onPlace) && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
-            {pullInfo ?? (onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : pull?.slide && !raise
-              ? "✥ Drag a solar structure to move it (onto the roof too) · ⇕ drag the building, a block or a blue face up / down · Shift + drag a structure raises it · Alt + drag orbits"
-              : "⇕ Drag the building, a block or a blue face up / down (or type 5m + Enter while pulling) · drag elsewhere or Alt+drag to orbit")}
+            {pullInfo ?? (onPlace && placeHint ? placeHint : onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : pull?.slide && !raise
+              ? "✥ Drag a solar structure to move it (onto the roof too) · ⇕ pull the building, a block or a blue face up / down, let go, click to fix (or type a height + Enter) · Shift + drag a structure raises it · middle button / Alt + drag orbits"
+              : "⇕ Pull the building, a block or a blue face up / down — it keeps following the mouse after you let go; click to fix it, or type 5m + Enter · middle button, Alt + drag or drag elsewhere orbits")}
           </div>
         </div>
       )}

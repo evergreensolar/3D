@@ -15,9 +15,9 @@ function Value({ v, linkOk, kind }: { v: unknown; linkOk: (u: string) => boolean
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (isLink(v)) {
     if (!linkOk(v)) return <span className="text-alert-600" title={v}>link not on PVERP&apos;s domain — not opened</span>;
-    if (kind === "video" || (!kind && isVideo(v))) return <video src={v} controls preload="metadata" className="h-20 w-28 rounded-lg bg-black object-cover ring-1 ring-black/10" />;
+    if (kind === "video" || (!kind && isVideo(v))) return <a href={v} data-media-view="video" target="_blank" rel="noopener noreferrer" className="relative block h-20 w-28"><video src={`${v}#t=0.5`} muted preload="metadata" className="h-20 w-28 rounded-lg bg-black object-cover ring-1 ring-black/10" /><span className="absolute inset-0 grid place-items-center text-xl text-white drop-shadow">▶</span></a>;
     return kind === "image" || (!kind && isImage(v))
-      ? <a href={v} target="_blank" rel="noopener noreferrer"><img src={v} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-28 rounded-lg object-cover ring-1 ring-black/10" /></a>
+      ? <a href={v} data-media-view="image" target="_blank" rel="noopener noreferrer"><img src={v} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-20 w-28 rounded-lg object-cover ring-1 ring-black/10" /></a>
       : <a href={v} target="_blank" rel="noopener noreferrer" className="font-semibold break-all text-brand-600">Open ↗</a>;
   }
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !Number.isNaN(Date.parse(v))) return <span title={v}>{formatIST(v)}</span>;

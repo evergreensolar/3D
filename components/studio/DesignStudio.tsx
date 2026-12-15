@@ -14,6 +14,7 @@ import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SketchToolbar, type Selection, type Tool } from "./PlanView";
+import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { addLoop, BLOCK_COLORS, deleteShape, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
@@ -31,7 +32,7 @@ type Tab = "roof" | "structures" | "obstacles" | "inverter";
 const STEPS: { tab: Tab; label: string; icon: string; hint: string }[] = [
   { tab: "roof", label: "Roof", icon: "⌂", hint: "Draw the roof: a rectangle, walk the edges, or trace it on the satellite photo. Set floors and parapet." },
   { tab: "obstacles", label: "Objects", icon: "◍", hint: "Add everything that casts shade: water tanks, stair room (mumty), trees, neighbouring buildings. Drag to place, resize in the panel." },
-  { tab: "structures", label: "Panel layout", icon: "▦", hint: "Fill the roof automatically or drop structures. Drag to move; select a structure and click a panel to remove it." },
+  { tab: "structures", label: "Panel layout", icon: "▦", hint: "Fill the roof automatically or drop structures. Drag to move. To take a panel out: Eraser (E) on the panel, or Alt + click it." },
   { tab: "inverter", label: "Inverter", icon: "⚡", hint: "Choose the inverter and check the DC/AC ratio, then save the design." },
 ];
 const DIRS = [["N", 0], ["NE", 45], ["E", 90], ["SE", 135], ["S", 180], ["SW", 225], ["W", 270], ["NW", 315]] as const;
@@ -125,10 +126,15 @@ export function DesignStudio(p: {
   const [view, setView0] = useState<"split" | "2d" | "3d">("2d");
   // the site survey shown in place of the 3D (or of the only view shown); choosing a view brings the views back
   const [surveyOn, setSurveyOn] = useState(false);
+  /** Which side the site survey is shown on (2D + 3D view): the designer works on the other side. */
+  const [surveySide, setSurveySide] = useState<"2d" | "3d">("2d");
+  /** The right-hand panel folded away: the drawing gets the whole width. */
+  const [panelOpen, setPanelOpen] = useState(true);
   // Lock a view: nothing done in it changes the design or moves it (it still shows the changes made in the other)
   const [lock2d, setLock2d] = useState(false);
   const [lock3d, setLock3d] = useState(false);
-  const setView: typeof setView0 = (v) => { setSurveyOn(false); setView0(v); };
+  // one view only: the survey would cover it, so it closes (2D + 3D keeps it on its side)
+  const setView: typeof setView0 = (v) => { if (v !== "split") setSurveyOn(false); setView0(v); };
   // wide screens open with the plan and the 3D side by side
   useEffect(() => { if (window.innerWidth >= 1100) setView("split"); }, []);
   const [sel, setSel] = useState<Selection>(null);
@@ -430,13 +436,16 @@ export function DesignStudio(p: {
         if (k === "s") { e.preventDefault(); if (!saving) save(); return; }
       }
       if (inField || (e.target as HTMLElement).closest("select")) return;
-      if (DRAW_TOOLS.includes(tool) && !mod) return; // the plan handles typed lengths while drawing
+      // drawing in the 3D (plan hidden or locked): typed lengths, Enter and Esc go to the 3D drawing
+      if (draw3.onKey(e)) { e.preventDefault(); return; }
+      if (draw3.active && e.key === "Escape") { setTool("select"); return; }
+      if (DRAW_TOOLS.includes(tool) && !mod && !planHidden) return; // the plan handles typed lengths while drawing (when it can be drawn in)
       if (!mod && (k === "2" || k === "3")) { setView((v) => (v === (k === "2" ? "2d" : "3d") ? "split" : k === "2" ? "2d" : "3d")); return; }
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
       const it = getItem(d, sel);
       // SketchUp keys: L line, R rectangle, F offset, P push/pull, E eraser, T tape measure, Space select
       const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", q: "rotate", d: "dim", ...(it ? {} : { r: "rect", m: "move" }) };
-      if (!mod && sk[k]) { setTool(sk[k]); if (sk[k] === "pushpull") setPull3d(true); else setView0((v) => (v === "3d" ? "split" : v)); return; }
+      if (!mod && sk[k]) { pickTool(sk[k]); return; }
       if (!mod && k === " " && tool !== "select") { e.preventDefault(); setTool("select"); return; }
       if (mod && k === "c" && it) { clip.current = it; return; }
       if (mod && k === "v" && clip.current) { e.preventDefault(); const c = copyOf(clip.current); clip.current = c; addAndSelect([c]); return; }
@@ -518,19 +527,32 @@ export function DesignStudio(p: {
 
   const toolHint: Partial<Record<string, string>> = {
     outline: "Click each corner. Lines snap straight, 90° and 45° (red = east–west, green = north–south, pink = along the first side) and line up with other corners. Type a length and press Enter for an exact side. Click the first corner to close.",
-    measure: "Click two points to measure. Click again to start a new measurement.",
+    measure: "Tape measure (T): click two points to measure. In the 3D it measures true distances, with the upright and level parts (a parapet: click the roof by it, then its top edge); corners and edges snap.",
     line: "Line (L): click a start point, then each next point. Snaps to endpoints (green), midpoints (cyan), edges (red) and the axes (red line = east–west, green = north–south). Type a length and press Enter for an exact line; → / ← lock an axis. Closing a loop makes a face.",
     rect: "Rectangle (R): click one corner, then the opposite corner — or type width,depth (e.g. 5,3) and press Enter. Tap Ctrl to draw from the centre.",
     offset: "Offset (F): click a face (or the roof), move the mouse inside for an inward offset or outside for an outward one, or type a distance (e.g. 230mm for a parapet wall) and click/Enter. Then Push/Pull the ring up.",
     rotate: "Rotate (Q): grab a line near the end that should turn — it turns about its other end — then move round or type degrees (45, 20, 6 …) + Enter. Or click inside a face, click the point to turn about, click where the angle starts, and turn. Snaps every 15°; Esc cancels.",
     dim: "Dimension (D): click two points; the measurement stays on the drawing (like SketchUp's Dimension tool). Erase it with the Eraser.",
     move: "Move (M): click a line or inside a face, then click where it goes — or type a distance + Enter (→ / ← lock an axis). Lines joined to it stretch to follow.",
-    pushpull: "Push/Pull (P): click a face or the roof, move the mouse up to raise it (down to lower it), or type how far — it goes that way — and press Enter. In the 3D view: press on it and drag up or down. Esc cancels; Ctrl+Z undoes.",
-    erase: "Eraser (E): click a line to delete it, or inside a pulled block to remove the block.",
+    pushpull: "Push/Pull (P): click a face or the roof, move the mouse up to raise it (down to lower it), or type how far — it goes that way — and press Enter. In the 3D view: pull it up or down and let go — it keeps following the mouse until you click again (or type a height + Enter). Esc cancels; Ctrl+Z undoes.",
+    erase: "Eraser (E): click a line to delete it, inside a pulled block to remove the block, or on a panel of a structure to take it out (again to put it back).",
   };
   const hint = tool === "place:block:auto" ? "⚡ Auto layout: click on the roof (or on the block that is the building) to fill it with panels." : tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
   const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} />;
   const show2d = view !== "3d", show3d = view !== "2d";
+  // drawing in the 3D: when only the 3D is shown (or the plan is locked), Line / Rectangle … work right in the 3D
+  const surveyAt: "2d" | "3d" | null = !surveyOn || !p.survey ? null : view === "split" ? surveySide : view;
+  const planHidden = view === "3d" || lock2d || surveyAt === "2d"; // the plan can't be drawn in: draw in the 3D
+  const draw3 = useDraw3d({ d, tool, on: view !== "2d" && !lock3d && surveyAt !== "3d" && planHidden, update, setTool });
+  /** Choose a tool. The view stays as it is: drawing, measuring and moving work in the 3D too; only Rotate needs the plan. */
+  const pickTool = (t: Tool) => {
+    setTool(t);
+    if (t === "pushpull") { setPull3d(true); return; }
+    // (Move in the 3D: drag a structure or an object; drawn lines move in the plan)
+    const planNeeded = t !== "select" && t !== "measure" && t !== "move" && !t.startsWith("place:") && !isDraw3d(t);
+    if (planNeeded && view === "3d") setView0("split");
+    if (planNeeded && surveyAt === "2d") setSurveySide("3d"); // the plan is needed: the survey goes to the other side
+  };
 
   return (
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
@@ -563,12 +585,14 @@ export function DesignStudio(p: {
       <div className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
-            {surveyOn && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}
+            {surveyAt === "3d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="3d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("2d") : undefined} onLocation={() => setImgOpen(true)} />}
             <Preview3D d={d} metas={metas} tileUrl={tileUrl} satellite={satellite} bad={badIds} compact={show2d}
               pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
               onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
-              onPlace={!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined}
+              onPlace={draw3.onPlace ?? (!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined)}
+              onHover={draw3.onHover} ghost={draw3.ghost} placeHint={draw3.hint}
+              measure={tool === "measure" && surveyAt !== "3d"}
               onSelect={lock3d ? undefined : (t) => {
                 if (tool === "place:block:auto" && (t?.kind === "roof" || t?.kind === "solid")) {
                   // the auto layout picked in the 3D: the roof, or the block clicked
@@ -587,16 +611,16 @@ export function DesignStudio(p: {
                 return x;
               })}
               base={placed?.group ?? null} onHide={d.base && !lock3d ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
-            {/* only the 3D shown: the drawing tools stay at hand (Select and Push/Pull work in the 3D; drawing opens the plan beside it) */}
+            {/* the plan hidden (3D only, locked, or the survey on its side): the drawing tools work right in the 3D */}
             {lock3d && <LockBadge what="3D" onUnlock={() => setLock3d(false)} />}
-            {(!show2d || lock2d) && !lock3d && (
+            {planHidden && !lock3d && surveyAt !== "3d" && (
               <SketchToolbar tool={tool} units={d.units} setUnits={(u) => update((x) => { x.units = u; return x; })}
-                setTool={(t) => { setTool(t); if (t === "pushpull") setPull3d(true); else if (t !== "select") setView("split"); }} />
+                setTool={pickTool} />
             )}
           </div>
         )}
-        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyOn && p.survey && view === "2d" && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} />}{lock2d && !(surveyOn && view === "2d") && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
-        <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"}`}>
+        {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyAt === "2d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="2d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("3d") : undefined} onLocation={() => setImgOpen(true)} />}{lock2d && surveyAt !== "2d" && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
+        <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : "left-3 right-3 w-fit"}`}>
           {(["split", "2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}
@@ -612,15 +636,20 @@ export function DesignStudio(p: {
             title={d.building.joined ? "The building is joined into one piece: Push/Pull, Move, drawing and erasing can't change it. Structures still move, and pulling a structure in 3D raises or lowers only the structure. Click to unjoin." : "Join the finished building into one piece (like a SketchUp group): it can't be changed by mistake, and pulling a structure up or down in 3D moves only the structure."}
             className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${d.building.joined ? "bg-emerald-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🔗 {d.building.joined ? "Joined" : "Join building"}</button>
           {p.survey && (
-            <button onClick={() => setSurveyOn(!surveyOn)} title={`Site survey ${p.survey.code}: shown in place of the ${view === "2d" ? "plan" : "3D"}; click Plan / 3D to go back`}
+            <button onClick={() => {
+              if (surveyOn) { setSurveyOn(false); return; }
+              // wide screen: the survey on one side, the design on the other (the side being worked on stays)
+              if (view !== "split" && window.innerWidth >= 1024) { setSurveySide(view === "3d" ? "2d" : "3d"); setView0("split"); }
+              setSurveyOn(true);
+            }} title={`Site survey ${p.survey.code}: on one side, the design on the other (⇄ in the survey swaps the sides)`}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${surveyOn ? "bg-energy-500 text-white" : "text-slate-700"}`}>📋 Site survey</button>
           )}
           <span className="mx-1 w-px bg-slate-200" />
           <button onClick={undo} title="Undo (Ctrl+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↶</button>
           <button onClick={redo} title="Redo (Ctrl+Shift+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↷</button>
           <button onClick={() => setImgOpen(!imgOpen)} title="Site location (sun path) and the satellite photo under the design"
-            className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${imgOpen ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🛰 Photo{d.site.imagery ? " ✓" : ""}{metresBetween(d.site, p) >= 0.5 ? " ⚠" : ""}</button>
-          {imgOpen && <ImageryPicker d={d} project={{ lat: p.lat, lng: p.lng }} update={update} onClose={() => setImgOpen(false)} />}
+            className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${imgOpen ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🛰 Location &amp; photo{d.site.imagery ? " ✓" : ""}{metresBetween(d.site, p) >= 0.5 ? " ⚠" : ""}</button>
+          {imgOpen && <ImageryPicker d={d} project={{ lat: p.lat, lng: p.lng }} update={update} onClose={() => setImgOpen(false)} projectId={p.projectId} onMoved={() => router.refresh()} />}
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
           <span role="status" title={auto.state === "error" ? `Not saved: ${auto.msg}. Trying again…` : "Every change is saved automatically. Save design makes the version with the 3D model."}
             className={`flex items-center rounded-lg px-2 py-1.5 text-[11px] font-semibold ${auto.state === "error" ? "bg-red-50 text-red-700" : auto.state === "saved" ? "text-green-700" : "text-slate-500"}`}>
@@ -681,8 +710,18 @@ export function DesignStudio(p: {
         {show2d && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
       </div>
 
-      <aside className="flex max-h-[45vh] w-full flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-[400px] lg:border-l lg:border-t-0">
-        <div className="border-b border-slate-100 p-3">
+      {/* the panel folded away: a thin strip to bring it back */}
+      {!panelOpen && (
+        <button type="button" onClick={() => setPanelOpen(true)} title="Show the settings panel again"
+          className="flex shrink-0 items-center justify-center gap-2 border-t border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-brand-50 lg:w-10 lg:flex-col lg:border-l lg:border-t-0 lg:px-0 lg:py-3">
+          <span className="text-base leading-none">⟨</span>
+          <span className="lg:[writing-mode:vertical-rl]">{STEPS[stepIdx]?.label ?? "Settings"} · show panel</span>
+        </button>
+      )}
+      <aside className={`${panelOpen ? "flex" : "hidden"} max-h-[45vh] w-full flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-[400px] lg:border-l lg:border-t-0`}>
+        <div className="relative border-b border-slate-100 p-3 pr-10">
+          <button type="button" onClick={() => setPanelOpen(false)} title="Hide this panel: the drawing gets the whole width (bring it back with the strip at the side)" aria-label="Hide the panel"
+            className="absolute right-2 top-2 rounded-lg px-2 py-1 text-sm font-bold text-slate-500 ring-1 ring-slate-200 hover:bg-slate-100">⟩</button>
           <div className="text-xs text-slate-500"><Link href={`/team/projects/${p.projectId}`} className="hover:underline">{p.projectCode}</Link> · {p.customerName}</div>
           {p.base && d.base && (
             <BaseCard src={p.base} d={d} update={update} loaded={!!placed} error={baseError} panels={placed?.panels ?? 0} roofFromModel={roofFromModel} />
@@ -704,7 +743,7 @@ export function DesignStudio(p: {
           <span className="text-xs text-slate-500">Step {stepIdx + 1} of {STEPS.length}</span>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
-          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={(t) => { setTool(t); if (!t.startsWith("place:")) setView0((v) => (v === "3d" ? "2d" : v)); }} snap={snap} setSnap={setSnap} />}
+          {tab === "roof" && <RoofTab d={d} update={update} tool={tool} setTool={pickTool} snap={snap} setSnap={setSnap} />}
           {tab === "structures" && (
             <div className="rounded-xl p-3 ring-1 ring-slate-200">
               <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={heatOn} onChange={(e) => setHeatOn(e.target.checked)} /> 🌡 Shade map of the roof</label>
@@ -727,10 +766,10 @@ export function DesignStudio(p: {
           )}
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
-              tool={tool} setTool={(t) => { setTool(t); if (!t.startsWith("place:")) setView0((v) => (v === "3d" ? "2d" : v)); }} isAdmin={p.isAdmin} modules={p.modules ?? []}
+              tool={tool} setTool={pickTool} isAdmin={p.isAdmin} modules={p.modules ?? []}
               tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
-          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={(t) => { setTool(t); if (!t.startsWith("place:")) setView0((v) => (v === "3d" ? "2d" : v)); }}
+          {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={pickTool}
             tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
@@ -1086,7 +1125,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               {d.building.roof.type === "mono" && (
                 <button className="btn-secondary w-full text-xs" onClick={() => d.building.roof.type === "mono" && setBlock(selBlock.id, { tilt: d.building.roof.slopeDeg, facing: d.building.roof.downBearing, height: 0.12, rowGap: 0.02 })}>Flush on the sloped roof</button>
               )}
-              <p className="text-xs text-slate-500">Click a panel (when the structure is selected) to remove it; click again to put it back.</p>
+              <p className="text-xs text-slate-500">To take a panel out: Eraser (E) on it, or Alt + click it when the structure is selected; do it again to put it back.</p>
               {selBlock.removed.length > 0 && <button className="text-xs font-semibold text-brand-700" onClick={() => setBlock(selBlock.id, { removed: [] })}>Restore {selBlock.removed.length} removed panel(s)</button>}
             </>
           ) : (
@@ -1094,7 +1133,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               <Stepper label="Copies side by side" value={selBlock.repeat} min={1} max={20} onChange={(v) => setBlock(selBlock.id, { repeat: v })} />
               <Len label="Raise the structure by" zero value={selBlock.lift ?? 0} units={u} onChange={(m) => setBlock(selBlock.id, { lift: Math.max(0, m) })} />
               {metas[selBlock.templateId] && (canRemoveModules(metas[selBlock.templateId])
-                ? <p className="text-xs text-slate-500">Click a panel (when the structure is selected) to take it out; click again to put it back. The panel count and kWp follow.</p>
+                ? <p className="text-xs text-slate-500">To take a panel out: Eraser (E) on it, or Alt + click it when the structure is selected; do it again to put it back. The panel count and kWp follow.</p>
                 : <p className="text-xs text-slate-500">Single panels of this model can&apos;t be taken out: its modules aren&apos;t named in the file (name each one “Solar Panel …” in SketchUp and upload it again).</p>)}
               {(selBlock.removed?.length ?? 0) > 0 && <button className="text-xs font-semibold text-brand-700" onClick={() => setBlock(selBlock.id, { removed: [] })}>Restore {selBlock.removed!.length} removed panel(s)</button>}
               <div>
@@ -1394,12 +1433,15 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
 }
 
 /** The site survey (design request from the ERP) inside the studio, over one of the views. */
-function SurveyPane({ survey, onClose }: { survey: { id: string; code: string }; onClose: () => void }) {
+function SurveyPane({ survey, onClose, side, under, onSwap, onLocation }: { survey: { id: string; code: string }; onClose: () => void; side: "2d" | "3d"; under: boolean; onSwap?: () => void; onLocation?: () => void }) {
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-white">
-      <div className="flex items-center gap-2 border-b border-slate-200 bg-energy-50 px-3 py-2 pt-14 text-xs">
+      <div className={`flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-energy-50 px-3 py-2 text-xs ${under ? "pt-14" : ""}`}>
         <b className="text-ink">📋 Site survey {survey.code}</b>
-        <a className="ml-auto font-semibold text-brand-700" href={`/team/surveys/${survey.id}`} target="_blank" rel="noreferrer">Open in a new tab ↗</a>
+        <span className="ml-auto" />
+        {onSwap && <button className="rounded-md bg-white px-2 py-0.5 font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50" onClick={onSwap} title="Show the survey on the other side; the design moves here">⇄ Show on the {side === "2d" ? "3D" : "plan"} side</button>}
+        {onLocation && <button className="rounded-md bg-white px-2 py-0.5 font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50" onClick={onLocation} title="The survey's latitude / longitude is wrong? Correct it: the design follows the corrected point">📍 Correct location</button>}
+        <a className="font-semibold text-brand-700" href={`/team/surveys/${survey.id}`} target="_blank" rel="noreferrer" title="The full request page, in a new tab">Full page ↗</a>
         <button className="rounded-md px-2 py-0.5 font-semibold text-slate-600 hover:bg-white" onClick={onClose} aria-label="Close the site survey">✕</button>
       </div>
       <iframe src={`/team/surveys/${survey.id}?embed=1`} title={`Site survey ${survey.code}`} className="min-h-0 w-full flex-1 border-0" />

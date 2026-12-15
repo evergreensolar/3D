@@ -127,6 +127,24 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const setSketch = (fn: (s: NonNullable<Design["sketch"]>) => void) => update((q) => { q.sketch = q.sketch ?? emptySketch(); fn(q.sketch); return q; });
   const pendingOp = useRef<Op>(null); // "Push/Pull…" on a selected face starts the tool on that face
   const [xf, setXf] = useState<Xf>(null); // move / rotate
+  // Move on a solar structure or an object (tank, stair room, tree …): picked up with a click, follows the mouse,
+  // put down with the next click (or a typed distance + Enter); Esc puts it back
+  const [itemMv, setItemMv] = useState<{ kind: "block" | "obstacle"; id: string; base: Pt; ox: number; oz: number } | null>(null);
+  useEffect(() => { if (tool !== "move") setItemMv(null); }, [tool]);
+  const itemTo = (p: Pt): Pt => {
+    if (!itemMv) return p;
+    const len = typed ? parseLen(typed, d.units) : null;
+    const q = lock === "ew" ? [p[0], itemMv.base[1]] as Pt : lock === "ns" ? [itemMv.base[0], p[1]] as Pt : p;
+    return len && len > 0 ? lineTo(itemMv.base, q, len) : q;
+  };
+  const putItem = (mv: NonNullable<typeof itemMv>, at: Pt) => {
+    const dx = at[0] - mv.base[0], dz = at[1] - mv.base[1];
+    update((q) => {
+      if (mv.kind === "block") q.blocks = q.blocks.map((b) => (b.id === mv.id ? { ...b, x: r2(mv.ox + dx), z: r2(mv.oz + dz) } : b));
+      else q.obstacles = q.obstacles.map((o) => (o.id === mv.id ? { ...o, x: r2(mv.ox + dx), z: r2(mv.oz + dz) } : o));
+      return q;
+    });
+  };
   const [copyMode, setCopyMode] = useState(false); // Move / Rotate + Ctrl: leave the original, place a copy
   const [rectCentre, setRectCentre] = useState(false); // Rectangle + Ctrl: draw from the centre
   const [dimA, setDimA] = useState<Pt | null>(null); // Dimension: first point
@@ -375,6 +393,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         const ch = typedChar(e);
         if (ch && (/^[0-9.,;'"\-]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)) || (!typed && ch === "x" && lastCopy.current && !xf))) { e.preventDefault(); setTyped((t) => (t + ch).slice(0, 20)); return; }
         if (k === "Backspace") { e.preventDefault(); setTyped((t) => t.slice(0, -1)); return; }
+        if (k === "Escape" && itemMv) { e.preventDefault(); putItem(itemMv, itemMv.base); setItemMv(null); setTyped(""); setLock(null); return; }
         if (k === "Escape") { e.preventDefault(); if (chain || op || xf || dimA || typed) { setChain(null); setOp(null); setXf(null); setDimA(null); setTyped(""); setLock(null); } else setTool("select"); return; }
         if (k === "Enter") {
           e.preventDefault();
@@ -383,6 +402,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           else if (tool === "circle" && chain) { const r = circleR(); if (r && r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, circleLoop(chain, r)); }); setChain(null); setTyped(""); }
           else if (tool === "offset" && op) commitOffset();
           else if (tool === "pushpull" && op) commitPull();
+          else if (tool === "move" && itemMv) { if (hover) putItem(itemMv, itemTo(hover)); setItemMv(null); setTyped(""); setLock(null); }
           else if ((tool === "move" || tool === "rotate") && xf) commitXf();
           else if ((tool === "move" || tool === "rotate") && !xf) arrayCopies();
         }
@@ -523,6 +543,21 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       setDimA(null);
       return;
     }
+    if (tool === "move" && itemMv) {
+      if (e.button === 2) return;
+      putItem(itemMv, itemTo(p)); setItemMv(null); setTyped(""); setLock(null);
+      return;
+    }
+    if (tool === "move" && !xf && !e.shiftKey && (t?.dataset.h === "block" || t?.dataset.h === "panel" || t?.dataset.h === "obstacle") && t.dataset.id) {
+      // a structure or an object: pick it up
+      if (e.button === 2) return;
+      const id = t.dataset.id;
+      const b = d.blocks.find((q) => q.id === id), o = d.obstacles.find((q) => q.id === id);
+      if (b) { setItemMv({ kind: "block", id, base: p, ox: b.x, oz: b.z }); setSel({ kind: "block", id }); }
+      else if (o) { setItemMv({ kind: "obstacle", id, base: p, ox: o.x, oz: o.z }); setSel({ kind: "obstacle", id }); }
+      setTyped("");
+      return;
+    }
     if (tool === "move" || tool === "rotate") {
       if (e.button === 2) return;
       // Shift + click: pick several things first (a row of posts …), then click the base point / pivot
@@ -572,6 +607,20 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       return;
     }
     if (tool === "erase") {
+      // a panel of a structure: the Eraser takes it out (or puts a taken-out one back)
+      if (t?.dataset.h === "panel" && t.dataset.id && t.dataset.key) {
+        const id = t.dataset.id, key = t.dataset.key;
+        update((q) => {
+          q.blocks = q.blocks.map((b) => {
+            if (b.id !== id) return b;
+            const s = new Set(b.removed ?? []);
+            if (s.has(key)) s.delete(key); else s.add(key);
+            return { ...b, removed: [...s] };
+          });
+          return q;
+        });
+        return;
+      }
       const tol = 8 / cam.scale;
       const dim = (sk.dims ?? []).find((x) => onSegment(p, x.a, x.b).dist < tol);
       if (dim) { setSketch((q) => { q.dims = (q.dims ?? []).filter((x) => x.id !== dim.id); }); return; }
@@ -605,7 +654,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       const b = d.blocks.find((q) => q.id === t!.dataset.id)!;
       const wasSelected = sel?.kind === "block" && sel.id === b.id;
       setSel({ kind: "block", id: b.id });
-      drag.current = { kind: "block", id: b.id, sx: p[0], sz: p[1], ox: b.x, oz: b.z, moved: false, panel: kind === "panel" && wasSelected ? t!.dataset.key : undefined };
+      drag.current = { kind: "block", id: b.id, sx: p[0], sz: p[1], ox: b.x, oz: b.z, moved: false, panel: kind === "panel" && wasSelected && e.altKey ? t!.dataset.key : undefined }; // Select only selects; Alt + click (or the Eraser) takes a panel out
     } else drag.current = { kind: "pan", sx: e.clientX, sz: e.clientY, ox: cam.cx, oz: cam.cz, moved: false };
   }
 
@@ -615,6 +664,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (tool === "outline") { const s = inferPoint(d.building.outline, p, cam.scale, snap, others()); setSnapInfo(s); setHover(s.p); }
     else if (tool === "measure") setHover(p);
     else if (tool === "line" || tool === "rect" || tool === "circle" || tool === "dim") { setSnapInfo(null); const k = snapPoint(p, tool === "dim" ? dimA : chain); setPick(k); setHover(k.p); }
+    else if (tool === "move" && itemMv) { setSnapInfo(null); setPick(null); setHover(p); putItem(itemMv, itemTo(p)); }
     else if ((tool === "move" || tool === "rotate") && xf) { setSnapInfo(null); const k = snapPoint(p, xf.base); setPick(k); setHover(k.p); }
     else { setHover(p); setClientY(e.clientY); }
     const g = drag.current;
@@ -909,7 +959,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           {lock && <span className="ml-2 rounded bg-white/15 px-1.5">{lock === "ew" ? "Locked east–west (→)" : "Locked north–south (←)"}</span>}
           {(tool === "move" || tool === "rotate") && copyMode && <span className="ml-2 rounded bg-emerald-500/90 px-1.5 font-semibold">＋ Copy</span>}
           {tool === "rect" && rectCentre && <span className="ml-2 rounded bg-violet-500/90 px-1.5 font-semibold">From centre</span>}
-          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "rect" ? "Tap Ctrl to draw from the centre · Esc = cancel" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · point at another block to take its height · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face · Shift + click to pick several" : !xf.base ? "Click the point to turn about (Shift + click adds more)" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15° · tap Ctrl to copy") : tool === "move" ? (!xf ? (lastCopy.current ? "Copied — type 3x + Enter for 3 in a row, or pick the next thing" : "Click a line or inside a face to pick it up · Shift + click to pick several · tap Ctrl to copy") : !xf.base ? "Shift + click more, then click the point to move from" : "Move and click, or type a distance + Enter · → / ← lock an axis · tap Ctrl to copy") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
+          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "rect" ? "Tap Ctrl to draw from the centre · Esc = cancel" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · point at another block to take its height · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face · Shift + click to pick several" : !xf.base ? "Click the point to turn about (Shift + click adds more)" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15° · tap Ctrl to copy") : tool === "move" ? (itemMv ? "Moving it — click where it goes, or type a distance + Enter · → / ← lock an axis · Esc puts it back" : !xf ? (lastCopy.current ? "Copied — type 3x + Enter for 3 in a row, or pick the next thing" : "Click a structure, an object, a line or inside a face to pick it up · Shift + click to pick several · tap Ctrl to copy") : !xf.base ? "Shift + click more, then click the point to move from" : "Move and click, or type a distance + Enter · → / ← lock an axis · tap Ctrl to copy") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
         </div>
       )}
       {skSel && (selFace || selLine || skSel.t?.kind === "roof") && (
@@ -1073,7 +1123,7 @@ function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Rec
         <circle key={`leg${i}`} cx={p[0]} cy={p[1]} r={0.07} fill="#111827" stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
       ))}
       {b.kind === "library" && (metas[b.templateId] && (canRemoveModules(metas[b.templateId])
-          // each module can be taken out (click it when the structure is selected), like the panels of an adjustable one
+          // each module can be taken out (Eraser, or Alt + click when the structure is selected), like the panels of an adjustable one
           ? libraryModuleList(b, metas[b.templateId]).map((m) => (
             <polygon key={m.key} data-h="panel" data-id={b.id} data-key={m.key} points={poly(m.corners)}
               fill={m.removed ? "rgba(255,255,255,0.15)" : "rgba(30,58,138,0.88)"} stroke={m.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}

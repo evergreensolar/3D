@@ -17,6 +17,7 @@ import { SurveyActions } from "./SurveyActions";
 import { AssignSelect } from "../AssignControls";
 import { DESIGN_ROLES } from "@/lib/erp/assign";
 import { AiDraftPanel } from "./AiDraftPanel";
+import { MediaViewerHost } from "@/components/MediaViewerHost";
 import type { AiDraft } from "@/lib/ai/run";
 
 export const dynamic = "force-dynamic";
@@ -58,6 +59,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
+      <MediaViewerHost />
       <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Design requests</Link>
       <div {...rv(0)} className="reveal mt-2 flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -199,8 +201,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {slots.map((f) => (
                 <li key={f.slot} className="overflow-hidden rounded-xl ring-1 ring-black/5">
-                  {f.url && f.mimeType?.startsWith("image/") ? <a href={f.url} target="_blank" rel="noreferrer"><img src={f.url} alt={f.label} className="aspect-[4/3] w-full bg-canvas object-cover" /></a>
-                    : f.url && f.mimeType?.startsWith("video/") ? <video src={f.url} controls preload="metadata" className="aspect-[4/3] w-full bg-black" />
+                  {f.url && f.mimeType?.startsWith("image/") ? <a href={f.url} data-media-view="image" data-label={f.label} target="_blank" rel="noreferrer"><img src={f.url} alt={f.label} className="aspect-[4/3] w-full bg-canvas object-cover" /></a>
+                    : f.url && f.mimeType?.startsWith("video/") ? <a href={f.url} data-media-view="video" data-label={f.label} target="_blank" rel="noreferrer" className="relative block"><video src={`${f.url}#t=0.5`} muted preload="metadata" className="aspect-[4/3] w-full bg-black object-cover" /><span className="absolute inset-0 grid place-items-center text-3xl text-white drop-shadow">▶</span></a>
                     : f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="grid aspect-[4/3] place-items-center bg-canvas text-xs font-semibold text-brand-600">Open file</a>
                     : <div className="grid aspect-[4/3] place-items-center bg-canvas text-[11px] text-muted">{f.state === "downloading" ? "Downloading…" : f.state === "awaiting" ? "Waiting for upload" : f.state === "failed" ? "Download failed" : "Not sent"}</div>}
                   <div className="p-2">

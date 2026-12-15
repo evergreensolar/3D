@@ -1,0 +1,193 @@
+"use client";
+// Drawing in the 3D view (no need to open the plan): Line, Rectangle, Circle, Tape-measure dimension, Eraser
+// and Offset work on the roof, a block top or the ground under the mouse. Clicks give plan points (x, z);
+// the lines go into the same sketch the plan draws, so both views stay the same drawing.
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Design, Pt } from "@/lib/design/types";
+import { addLine, addLoop, circleLoop, depthInside, dimId, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, lineAt, lineTo, offsetPolygon, onSegment, rectLoop, rp, type Face } from "@/lib/design/sketch";
+import { pointInPolygon } from "@/lib/design/layout";
+import { fmtLen, parseLen } from "@/lib/design/units";
+import type { Tool } from "./PlanView";
+
+// (Measure has its own tool in the 3D: true distances with height, see MeasureTool in Scene3D.)
+export const DRAW3D_TOOLS = ["line", "rect", "circle", "dim", "erase", "offset", "outline"] as const;
+export type Draw3dTool = (typeof DRAW3D_TOOLS)[number];
+export const isDraw3d = (t: Tool): t is Draw3dTool => (DRAW3D_TOOLS as readonly string[]).includes(t);
+
+const SNAP = 0.25; // m: an end, a corner or a mid-point this close is taken
+
+export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: Tool; on: boolean; update: (fn: (x: Design) => Design) => void; setTool: (t: Tool) => void }) {
+  const [chain, setChain] = useState<Pt | null>(null); // line start / rectangle corner / circle centre / dimension start
+  const [face, setFace] = useState<(Face & { fromOutline?: boolean }) | null>(null); // offset: the face picked
+  const [hover, setHover] = useState<Pt | null>(null);
+  const [typed, setTyped] = useState("");
+  const sk = d.sketch ?? emptySketch();
+  const fs = useMemo(() => sketchFaces(sk.lines), [sk.lines]);
+  const active = on && isDraw3d(tool);
+  useEffect(() => { setChain(null); setFace(null); setTyped(""); }, [tool, on]);
+  const setSketch = (fn: (s: NonNullable<Design["sketch"]>) => void) => update((q) => { q.sketch = q.sketch ?? emptySketch(); fn(q.sketch); return q; });
+
+  /** SketchUp-like inference: ends and corners, mid-points, then the red / green axis from the start point. */
+  const snapPt = (raw: Pt, from: Pt | null): { p: Pt; label: string | null } => {
+    const ends = [...endpoints(sk.lines), ...d.building.outline, ...sk.solids.flatMap((x) => x.outline)];
+    const mids = sk.lines.map((l) => [(l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2] as Pt);
+    let best: { p: Pt; dist: number; label: string } | null = null;
+    for (const [list, label] of [[ends, "Endpoint"], [mids, "Midpoint"]] as const)
+      for (const p of list) { const dist = Math.hypot(p[0] - raw[0], p[1] - raw[1]); if (dist < SNAP && (!best || dist < best.dist)) best = { p, dist, label }; }
+    if (best) return { p: rp(best.p), label: best.label };
+    if (from) {
+      const dx = raw[0] - from[0], dz = raw[1] - from[1], len = Math.hypot(dx, dz);
+      if (len > 0.2) {
+        if (Math.abs(dz) / len < 0.06) return { p: rp([raw[0], from[1]]), label: "On red axis (east–west)" };
+        if (Math.abs(dx) / len < 0.06) return { p: rp([from[0], raw[1]]), label: "On green axis (north–south)" };
+      }
+    }
+    const edges = [...sk.lines.map((l) => [l.a, l.b] as [Pt, Pt])];
+    for (const [a, b] of edges) { const o = onSegment(raw, a, b); if (o.dist < SNAP / 2) return { p: rp(o.q), label: "On edge" }; }
+    return { p: rp(raw), label: null };
+  };
+  const typedLen = () => (typed ? parseLen(typed, d.units) : null);
+  const roofFace: Face | null = d.building.outline.length >= 3 ? { key: "roof", outline: d.building.outline, holes: [], area: 0 } : null;
+  const faceUnder = (p: Pt) => faceAt(fs, p) ?? (roofFace && pointInPolygon(p, roofFace.outline) ? { ...roofFace, fromOutline: true } : null);
+
+  const from = tool === "outline" ? d.building.outline[d.building.outline.length - 1] ?? null : chain;
+  const cur = hover ? snapPt(hover, from) : null;
+  /** Where the next click lands: a typed length wins over the mouse. */
+  const target = (): Pt | null => {
+    if (!cur) return null;
+    const len = typedLen();
+    if (!from || !len) return cur.p;
+    if (tool === "line" || tool === "dim" || tool === "outline") return lineTo(from, cur.p, len);
+    return cur.p;
+  };
+  const rectAB = (): [Pt, Pt] | null => {
+    if (!chain || !cur) return null;
+    const m = typed.match(/^\s*([^,;x*]+)\s*[,;x*]\s*([^,;x*]+)\s*$/i);
+    if (m) {
+      const w = parseLen(m[1], d.units), h = parseLen(m[2], d.units);
+      if (w && h) return [chain, [chain[0] + Math.sign(cur.p[0] - chain[0] || 1) * w, chain[1] + Math.sign(cur.p[1] - chain[1] || 1) * h]];
+    }
+    return [chain, cur.p];
+  };
+  const radius = () => (chain ? typedLen() ?? (cur ? Math.hypot(cur.p[0] - chain[0], cur.p[1] - chain[1]) : null) : null);
+  const offsetDist = (): number | null => {
+    if (!face) return null;
+    const side = cur ? depthInside(cur.p, face.outline) : 1;
+    const t = typed ? parseLen(typed.replace(/^-/, ""), d.units) : null;
+    if (t) return typed.startsWith("-") || side < 0 ? -t : t;
+    return cur ? (side < 0 ? Math.min(-0.01, side) : Math.max(0.01, side)) : null;
+  };
+
+  const click = (raw: Pt) => {
+    setHover(raw);
+    const k = snapPt(raw, chain);
+    if (tool === "erase") {
+      const l = lineAt(sk.lines, raw, SNAP);
+      if (l) setSketch((q) => { q.lines = eraseLine(q.lines, l.id); });
+      return;
+    }
+    if (tool === "offset") {
+      if (!face) { const f = faceUnder(raw); if (f) { setFace(f); setTyped(""); } return; }
+      commitOffset(); return;
+    }
+    if (tool === "outline") {
+      // the roof outline: click its corners; back on the first corner closes it
+      const o = d.building.outline, first = o[0];
+      if (o.length >= 3 && first && Math.hypot(first[0] - raw[0], first[1] - raw[1]) < SNAP) { setTyped(""); setTool("select"); return; }
+      const last = o[o.length - 1], len = typedLen();
+      const p = len && last ? rp(lineTo(last, k.p, len)) : k.p;
+      if (last && Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.02) return;
+      update((q) => { q.building.outline.push([p[0], p[1]]); return q; });
+      setTyped("");
+      return;
+    }
+    if (!chain) { setChain(k.p); setTyped(""); return; }
+    commitAt(k.p);
+  };
+  const commitAt = (p0: Pt) => {
+    if (!chain) return;
+    const len = typedLen();
+    if (tool === "line") {
+      const end = len ? lineTo(chain, p0, len) : p0;
+      if (Math.hypot(end[0] - chain[0], end[1] - chain[1]) < 0.005) return;
+      const closes = !len && endpoints(sk.lines).some((e) => Math.hypot(e[0] - end[0], e[1] - end[1]) < 1e-3);
+      setSketch((q) => { q.lines = addLine(q.lines, chain, end); });
+      setChain(closes ? null : end);
+    } else if (tool === "rect") {
+      const [ra, rb] = rectAB() ?? [chain, p0];
+      if (Math.abs(rb[0] - ra[0]) > 1e-3 && Math.abs(rb[1] - ra[1]) > 1e-3) setSketch((q) => { q.lines = addLoop(q.lines, rectLoop(ra, rb)); });
+      setChain(null);
+    } else if (tool === "circle") {
+      const r = len ?? Math.hypot(p0[0] - chain[0], p0[1] - chain[1]);
+      if (r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, circleLoop(chain, r)); });
+      setChain(null);
+    } else if (tool === "dim") {
+      const b = len ? lineTo(chain, p0, len) : p0;
+      if (Math.hypot(b[0] - chain[0], b[1] - chain[1]) > 0.005) setSketch((q) => { q.dims = [...(q.dims ?? []), { id: dimId(), a: chain, b }]; });
+      setChain(null);
+    }
+    setTyped("");
+  };
+  const commitOffset = () => {
+    const dist = offsetDist();
+    if (!face || !dist) return;
+    const inner = offsetPolygon(face.outline, dist);
+    if (!inner) return;
+    setSketch((k) => { if (face.fromOutline) k.lines = addLoop(k.lines, face.outline); k.lines = addLoop(k.lines, inner); });
+    setFace(null); setTyped("");
+  };
+
+  /** Keys while drawing in the 3D: a length typed + Enter, Backspace, Esc. True when the key was used. */
+  const onKey = (e: KeyboardEvent): boolean => {
+    if (!active || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === "Escape") {
+      if (!chain && !face && !typed) return false;
+      setChain(null); setFace(null); setTyped(""); return true;
+    }
+    if (tool === "outline" && e.key === "Enter" && !typed) { setTool("select"); return true; }
+    if (!chain && !face && !(tool === "outline" && from)) return false;
+    if (e.key === "Enter") {
+      if (tool === "offset") commitOffset();
+      else if (tool === "outline") { const t = target(); if (t) click(t); }
+      else { const t = target(); if (t) commitAt(t); }
+      return true;
+    }
+    if (e.key === "Backspace") { setTyped((t) => t.slice(0, -1)); return true; }
+    if (/^[0-9.,'"x*;-]$/i.test(e.key) || (typed && /^[a-z ]$/i.test(e.key))) { setTyped((t) => (t + e.key).slice(0, 20)); return true; }
+    return false;
+  };
+
+  // what is shown in the 3D while drawing
+  let ghost: { pts: Pt[]; closed?: boolean; dot?: Pt | null } | null = null;
+  if (active) {
+    const t = target();
+    if (tool === "erase") { const l = hover ? lineAt(sk.lines, hover, SNAP) : null; ghost = l ? { pts: [l.a, l.b] } : null; }
+    else if (tool === "offset") {
+      const f = face ?? (hover ? faceUnder(hover) : null);
+      const dist = offsetDist();
+      const inner = face && dist ? offsetPolygon(face.outline, dist) : null;
+      ghost = f ? { pts: inner ?? f.outline, closed: true } : null;
+    } else if (tool === "outline") {
+      const o = d.building.outline;
+      ghost = { pts: t ? [...o, t] : o, dot: t, closed: o.length >= 2 };
+    } else if (!chain) ghost = t ? { pts: [], dot: t } : null;
+    else if (tool === "rect") { const ab = rectAB(); ghost = ab ? { pts: rectLoop(ab[0], ab[1]), closed: true } : { pts: [chain] }; }
+    else if (tool === "circle") { const r = radius(); ghost = r && r > 0.01 ? { pts: circleLoop(chain, r), closed: true, dot: chain } : { pts: [chain] }; }
+    else ghost = { pts: t ? [chain, t] : [chain], dot: t };
+  }
+  const u = d.units;
+  const measure = !active || !from || !cur ? null
+    : tool === "outline" ? (() => { const t = target(); return t ? fmtLen(Math.hypot(t[0] - from[0], t[1] - from[1]), u) : null; })()
+    : tool === "rect" ? (() => { const ab = rectAB(); return ab ? `${fmtLen(Math.abs(ab[1][0] - ab[0][0]), u)} × ${fmtLen(Math.abs(ab[1][1] - ab[0][1]), u)}` : null; })()
+    : tool === "circle" ? `radius ${fmtLen(radius() ?? 0, u)}`
+    : (() => { const t = target(); return t ? fmtLen(Math.hypot(t[0] - from[0], t[1] - from[1]), u) : null; })();
+  const name = tool === "outline" ? "Roof outline" : tool === "rect" ? "Rectangle" : tool === "circle" ? "Circle" : tool === "dim" ? "Tape measure" : tool === "erase" ? "Eraser" : tool === "offset" ? "Offset" : "Line";
+  const hint = !active ? undefined
+    : tool === "erase" ? "⌫ Eraser — click a line (it turns orange) to delete it · drag to turn the view"
+    : tool === "offset" ? (face ? `Offset ${fmtLen(Math.abs(offsetDist() ?? 0), u)} ${(offsetDist() ?? 0) < 0 ? "outside" : "inside"}${typed ? ` (typed ${typed})` : ""} — mouse inside / outside, or type a distance + Enter · click to finish · Esc cancels` : "Offset — click a face or the roof first (then move in / out, or type 230mm + Enter)")
+    : tool === "outline" ? `✎ Roof outline: click each corner of the roof${measure ? ` · ${measure}` : ""}${typed ? `  (typed ${typed})` : ""} — type a length + Enter for an exact side · click the first corner (or Enter) to close · drag to turn the view${cur?.label ? ` · ${cur.label}` : ""}`
+    : !chain ? `✎ ${name} — click on the roof, a block or the ground to start · drag to turn the view${cur?.label ? ` · ${cur.label}` : ""}`
+    : `✎ ${name}: ${measure ?? ""}${typed ? `  (typed ${typed})` : ""} — click to ${tool === "line" ? "add the next point" : "finish"}, or type a ${tool === "rect" ? "size (4,3)" : tool === "circle" ? "radius" : "length"} + Enter · Esc = ${tool === "line" ? "stop" : "cancel"}${cur?.label ? ` · ${cur.label}` : ""}`;
+  const busy = useRef(false); busy.current = !!(chain || face);
+  return { active, onPlace: active ? click : undefined, onHover: active ? setHover : undefined, ghost, hint, onKey, busy };
+}

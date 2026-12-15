@@ -13,8 +13,22 @@ export function metresBetween(a: { lat: number; lng: number }, b: { lat: number;
   return Math.hypot(dx, dz);
 }
 
-export function ImageryPicker({ d, project, update, onClose }: {
+/** A point typed or pasted: "22.5726, 88.3639", or a Google Maps link (…@22.57,88.36… / ?q=22.57,88.36 / !3d22.57!4d88.36). */
+export function parseLatLng(text: string): { lat: number; lng: number } | null {
+  const t = decodeURIComponent(text.trim());
+  const m = t.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/) ?? t.match(/[@=](-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/) ?? t.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (!m) return null;
+  const lat = Number(m[1]), lng = Number(m[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+export function ImageryPicker({ d, project, update, onClose, projectId, onMoved }: {
   d: Design;
+  /** Set: the designer can correct the site's latitude / longitude (saved to the project and its design request). */
+  projectId?: string;
+  /** After a correction is saved (the page reloads the project's location). */
+  onMoved?: () => void;
   /** The project's latitude / longitude (new project form, the site survey or the ERP). */
   project: { lat: number; lng: number };
   update: (fn: (x: Design) => Design) => void;
@@ -29,6 +43,27 @@ export function ImageryPicker({ d, project, update, onClose }: {
     return () => { on = false; };
   }, [d.site.lat, d.site.lng]);
   const away = metresBetween(d.site, project);
+  const [edit, setEdit] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const typed = text ? parseLatLng(text) : null;
+  const moveBy = typed ? metresBetween(d.site, typed) : 0;
+  async function saveLocation() {
+    if (!typed || !projectId) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetch(`/api/team/projects/${projectId}/location`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(typed) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { setMsg({ ok: false, t: j.error ?? "Could not save the location" }); return; }
+      // the design is worked out at the corrected point from now on: map, satellite photo, sun path and shade
+      update((x) => ({ ...x, site: { ...x.site, lat: j.lat, lng: j.lng } }));
+      setMsg({ ok: true, t: "Saved. The map, sun path and shade now use this point (the project and its design request too)." });
+      setEdit(false); setText("");
+      onMoved?.();
+    } catch { setMsg({ ok: false, t: "No connection — try again" }); }
+    finally { setBusy(false); }
+  }
   const sharpest = list?.length ? Math.min(...list.map((c) => c.res ?? 99)) : null;
   const pick = (release: number | null) => update((x) => ({ ...x, site: { ...x.site, imagery: release } }));
   const chosen = d.site.imagery ?? null;
@@ -42,6 +77,26 @@ export function ImageryPicker({ d, project, update, onClose }: {
         <div className="text-slate-600">Sun path, shade and map are worked out at:</div>
         <div className="mt-0.5 font-mono text-[12px] font-semibold">{d.site.lat.toFixed(6)}, {d.site.lng.toFixed(6)}
           <a className="ml-2 font-sans font-normal text-brand-600 underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${d.site.lat},${d.site.lng}`}>Google Maps ↗</a></div>
+        {projectId && !edit && (
+          <button className="mt-1.5 rounded-lg bg-white px-2 py-1 font-semibold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-50" onClick={() => { setEdit(true); setText(`${d.site.lat.toFixed(6)}, ${d.site.lng.toFixed(6)}`); setMsg(null); }}>
+            ✎ Wrong point? Correct the latitude / longitude
+          </button>
+        )}
+        {projectId && edit && (
+          <div className="mt-1.5 rounded-lg bg-white p-2 ring-1 ring-brand-200">
+            <label className="block text-[11px] text-slate-600" htmlFor="site-latlng">Latitude, longitude — or paste a Google Maps link of the roof</label>
+            <input id="site-latlng" value={text} onChange={(e) => setText(e.target.value)} placeholder="22.572600, 88.363900" autoFocus
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") saveLocation(); if (e.key === "Escape") setEdit(false); }}
+              className={`mt-1 w-full rounded-md px-2 py-1 font-mono text-[12px] ring-1 ${text && !typed ? "ring-red-400" : "ring-slate-300"}`} />
+            {text && !typed && <div className="mt-1 text-[11px] text-red-700">Write it as 22.5726, 88.3639 (latitude first), or paste a Google Maps link.</div>}
+            {typed && moveBy >= 0.5 && <div className="mt-1 text-[11px] text-slate-600">Moves the site {moveBy < 1000 ? `${Math.round(moveBy)} m` : `${(moveBy / 1000).toFixed(1)} km`}. What is drawn stays put on the screen; the map, sun path and shade move to the new point.</div>}
+            <div className="mt-1.5 flex gap-1.5">
+              <button disabled={!typed || busy || moveBy < 0.05} onClick={saveLocation} className="rounded-lg bg-brand-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50">{busy ? "Saving…" : "Save the location"}</button>
+              <button onClick={() => setEdit(false)} className="rounded-lg px-2 py-1 text-slate-600 hover:bg-slate-100">Cancel</button>
+            </div>
+          </div>
+        )}
+        {msg && <div className={`mt-1.5 text-[11px] ${msg.ok ? "text-green-700" : "text-red-700"}`}>{msg.t}</div>}
         {away < 0.5 ? (
           <div className="mt-1 text-green-700">✓ The project&apos;s location (from the new-project form / site survey).</div>
         ) : (
