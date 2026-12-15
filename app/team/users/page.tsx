@@ -1,6 +1,8 @@
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { UsersAdmin } from "./UsersAdmin";
+import { MasterOtp } from "./MasterOtp";
+import { masterEnvCode, masterSwitch } from "@/lib/auth/master-otp";
 import { PageHeader, StatStrip, rv } from "@/components/ui/kit";
 
 export const metadata = { title: "Team" };
@@ -12,6 +14,7 @@ export default async function UsersPage() {
     where: isAdmin ? {} : { OR: [{ id: me.id }, { headId: me.id }] },
     orderBy: [{ active: "desc" }, { name: "asc" }], select: { id: true, name: true, email: true, phone: true, role: true, active: true, headId: true, channelPartner: true },
   });
+  const master = isAdmin ? { on: await masterSwitch(), code: masterEnvCode() } : null;
   const heads = users.filter((u) => u.role === "DESIGN_HEAD" && u.active).map((u) => ({ id: u.id, name: u.name }));
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
@@ -24,7 +27,7 @@ export default async function UsersPage() {
           { label: "Designers", value: users.filter((u) => u.active && u.role === "DESIGNER").length },
           ...(isAdmin ? [{ label: "Sales", value: users.filter((u) => u.active && u.role === "SALES").length }, { label: "Admins", value: users.filter((u) => u.active && u.role === "ADMIN").length }] : []),
         ]} />} />
-      <div {...rv(4)} className="reveal mt-8"><UsersAdmin users={users} heads={heads} meId={me.id} isAdmin={isAdmin} /></div>
+      <div {...rv(4)} className="reveal mt-8">{master && <MasterOtp on={master.on} envOff={master.code === null} code={master.code} />}<UsersAdmin users={users} heads={heads} meId={me.id} isAdmin={isAdmin} /></div>
     </main>
   );
 }

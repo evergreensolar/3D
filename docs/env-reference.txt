@@ -10,6 +10,8 @@
 # EVG_DATA_DIR="/path/for/config-and-uploads"   # default ~/.evergreen-portal
 # DEV_SHOW_OTP="true"          # show OTP on screen while WhatsApp and email are both "console" (testing only)
 # OTP_FIXED_CODE="off"         # off = random codes even with nothing connected; or a 6-digit test code
+# OTP_MASTER_CODE="off"        # master test code for site engineers (sign-in + phone-survey confirm): 000000 by default,
+#                               # switched on/off by an admin on the Team page; off here wins; or another 6-digit value
 #
 # STORAGE_DRIVER="local"       # local | s3
 # STORAGE_LOCAL_DIR=""         # default <data dir>/storage

@@ -10,6 +10,7 @@ import { isConfigured } from "@/lib/config";
 import { fixedOtpCode, sendCode } from "@/lib/notify/otp";
 import { staffTemplates } from "@/lib/notify/templates";
 import { signJwt, verifyJwt } from "./jwt";
+import { isMasterCode } from "./master-otp";
 
 export const FIELD_COOKIE = "evg_f";
 const MAX_AGE = 60 * 60 * 24 * 30; // a month: no sign-in on every roof
@@ -60,18 +61,35 @@ export async function sendFieldOtp(mobile: string, ip?: string): Promise<{ ok: t
   return { ok: true, devCode: env.devShowOtp ? code : undefined };
 }
 
-export async function verifyFieldOtp(mobile: string, code: string): Promise<{ ok: true } | { ok: false; error: string }> {
+const WRONG = "That code is not correct, or this number is not set up as a site engineer. Check the number, or ask the admin to add it on the Team page.";
+
+async function startSession(userId: string) {
+  const token = await signJwt({ sub: userId, typ: "field" }, MAX_AGE);
+  (await cookies()).set(FIELD_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: env.appUrl.startsWith("https://"), path: "/", maxAge: MAX_AGE });
+}
+
+export async function verifyFieldOtp(mobile: string, code: string): Promise<{ ok: true; master?: boolean } | { ok: false; error: string }> {
+  code = code.trim();
+  if (!/^\d{6}$/.test(code)) return { ok: false, error: "Enter the 6-digit code." };
+  // The master code (when an admin left it on) signs in any active engineer, even with no code sent.
+  if (await isMasterCode(code)) {
+    const user = await db.user.findFirst({ where: { phone: mobile, role: "SITE_ENGINEER", active: true } });
+    if (!user) return { ok: false, error: WRONG };
+    await db.staffOtp.updateMany({ where: { mobile, purpose: "FIELD", consumedAt: null }, data: { consumedAt: new Date() } });
+    await startSession(user.id);
+    return { ok: true, master: true };
+  }
   const c = await db.staffOtp.findFirst({ where: { mobile, purpose: "FIELD", consumedAt: null }, orderBy: { createdAt: "desc" } });
-  if (!c || c.expiresAt < new Date()) return { ok: false, error: "The code has expired. Ask for a new one." };
+  if (!c) return { ok: false, error: WRONG };
+  if (c.expiresAt < new Date()) return { ok: false, error: "The code has expired. Ask for a new one." };
   if (c.attempts >= MAX_ATTEMPTS) return { ok: false, error: "Too many wrong tries. Ask for a new code." };
   await db.staffOtp.update({ where: { id: c.id }, data: { attempts: { increment: 1 } } });
-  const a = Buffer.from(hash(c.id, code.trim())), b = Buffer.from(c.codeHash);
-  if (!/^\d{6}$/.test(code.trim()) || a.length !== b.length || !timingSafeEqual(a, b)) return { ok: false, error: "That code is not correct." };
+  const a = Buffer.from(hash(c.id, code)), b = Buffer.from(c.codeHash);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return { ok: false, error: "That code is not correct." };
   const used = await db.staffOtp.updateMany({ where: { id: c.id, consumedAt: null }, data: { consumedAt: new Date() } });
   if (used.count !== 1) return { ok: false, error: "This code was already used." };
   const user = await db.user.findUnique({ where: { id: c.userId } });
   if (!user || !user.active || user.role !== "SITE_ENGINEER") return { ok: false, error: "This account is not active." };
-  const token = await signJwt({ sub: user.id, typ: "field" }, MAX_AGE);
-  (await cookies()).set(FIELD_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: env.appUrl.startsWith("https://"), path: "/", maxAge: MAX_AGE });
+  await startSession(user.id);
   return { ok: true };
 }

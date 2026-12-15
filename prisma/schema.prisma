@@ -1176,35 +1176,36 @@ enum FieldSubmissionStatus {
  * A survey sent from the site-survey phone app (docs/mobile-survey/PLAN.md, "Two-level sending").
  */
 model FieldSubmission {
-  id             String                @id @default(cuid())
-  engineerId     String
-  engineer       User                  @relation(fields: [engineerId], references: [id], onDelete: Cascade)
+  id               String                @id @default(cuid())
+  engineerId       String
+  engineer         User                  @relation(fields: [engineerId], references: [id], onDelete: Cascade)
   // the phone's own id for the form (one submission per form)
-  formId         String                @db.VarChar(64)
-  enquiryNo      String                @db.VarChar(64)
+  formId           String                @db.VarChar(64)
+  enquiryNo        String                @db.VarChar(64)
   // the API 1 body (lib/erp/schema.ts surveySchema), checked; the roof as drawn on the phone, kept beside it
-  payload        Json
-  roofSketch     Json?
-  customerName   String                @db.VarChar(120)
-  customerMobile String                @db.VarChar(16)
-  customerEmail  String?               @db.VarChar(200)
-  status         FieldSubmissionStatus @default(DRAFT)
+  payload          Json
+  roofSketch       Json?
+  customerName     String                @db.VarChar(120)
+  customerMobile   String                @db.VarChar(16)
+  customerEmail    String?               @db.VarChar(200)
+  status           FieldSubmissionStatus @default(DRAFT)
   // the customer's confirmation code: only its HMAC is kept
-  otpId          String?               @db.VarChar(40)
-  otpHash        String?               @db.VarChar(64)
-  otpExpiresAt   DateTime?
-  otpAttempts    Int                   @default(0)
-  otpSentAt      DateTime?
-  otpSends       Int                   @default(0)
-  otpWindowAt    DateTime?
-  verifiedAt     DateTime?
-  verifiedIp     String?               @db.VarChar(64)
-  submittedAt    DateTime?
-  completedAt    DateTime?
-  surveyId       String?               @unique
-  survey         SurveyRequest?        @relation(fields: [surveyId], references: [id], onDelete: SetNull)
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
+  otpId            String?               @db.VarChar(40)
+  otpHash          String?               @db.VarChar(64)
+  otpExpiresAt     DateTime?
+  otpAttempts      Int                   @default(0)
+  otpSentAt        DateTime?
+  otpSends         Int                   @default(0)
+  otpWindowAt      DateTime?
+  verifiedAt       DateTime?
+  verifiedIp       String?               @db.VarChar(64)
+  verifiedByMaster Boolean               @default(false)
+  submittedAt      DateTime?
+  completedAt      DateTime?
+  surveyId         String?               @unique
+  survey           SurveyRequest?        @relation(fields: [surveyId], references: [id], onDelete: SetNull)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
 
   files FieldSubmissionFile[]
 

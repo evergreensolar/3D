@@ -12,6 +12,7 @@ import { fixedOtpCode, sendCode, sentTo } from "@/lib/notify/otp";
 import { dropUpload, joinToFile, receivedParts, saveChunk, startUpload, uploadDir } from "@/lib/chunked-upload";
 import { crossCheck, MAX_FILE_BYTES, surveySchema, zodErrors, type SurveyPayload } from "@/lib/erp/schema";
 import { acceptPhoneSurvey } from "@/lib/erp/service";
+import { isMasterCode } from "@/lib/auth/master-otp";
 import { laterLevel, partSize, partsFor, type SubmissionView } from "./send";
 
 const OTP_TTL_MIN = 10, OTP_COOLDOWN_SEC = 45, OTP_PER_HOUR = 5, OTP_TRIES = 5;
@@ -131,6 +132,15 @@ export async function sendCustomerCode(s: Sub, engineerName: string): Promise<{ 
 /** Level 1, step 3: the code the customer read out. Right code → the engineer may leave. */
 export async function verifyCustomerCode(s: Sub, code: string, ip?: string): Promise<{ ok: true } | Fail> {
   if (s.status !== "DRAFT") return { ok: true };
+  // The master code (when an admin left it on) confirms without a code being sent, for testing.
+  if (await isMasterCode(code)) {
+    const done = await db.fieldSubmission.updateMany({
+      where: { id: s.id, status: "DRAFT" },
+      data: { status: "VERIFIED", verifiedAt: new Date(), verifiedIp: ip?.slice(0, 64) ?? null, verifiedByMaster: true, otpHash: null, otpId: null, otpExpiresAt: null },
+    });
+    if (done.count) await advance(s.id);
+    return { ok: true };
+  }
   if (!s.otpId || !s.otpHash || !s.otpExpiresAt || s.otpExpiresAt.getTime() < Date.now()) return { ok: false, status: 400, error: "The code has expired. Send a new one." };
   const tried = await db.fieldSubmission.updateMany({ where: { id: s.id, otpId: s.otpId, otpAttempts: { lt: OTP_TRIES } }, data: { otpAttempts: { increment: 1 } } });
   if (!tried.count) return { ok: false, status: 429, error: "Too many wrong tries. Send a new code." };
@@ -214,7 +224,10 @@ export async function advance(id: string) {
     if (claim.count) {
       try {
         const videos = s.files.filter((f) => laterLevel(f.type) && f.status !== "STORED").length;
-        const note = `Sent from the survey phone app; the customer confirmed with the code sent to their mobile at ${s.verifiedAt?.toISOString().slice(0, 16).replace("T", " ")} UTC.` +
+        const when = s.verifiedAt?.toISOString().slice(0, 16).replace("T", " ");
+        const note = (s.verifiedByMaster
+          ? `Sent from the survey phone app; confirmed with the master test code at ${when} UTC, not by the customer.`
+          : `Sent from the survey phone app; the customer confirmed with the code sent to their mobile at ${when} UTC.`) +
           (videos ? ` ${videos} video${videos === 1 ? "" : "s"} still coming from the engineer.` : "");
         const survey = await acceptPhoneSurvey(s.payload as unknown as SurveyPayload, s.engineerId, s.id,
           s.files.map((f) => ({ slot: f.slot, type: f.type, mimeType: f.mimeType, bytes: f.bytes, storageKey: f.status === "STORED" ? f.storageKey : null, sha256: f.sha256 })), note);
