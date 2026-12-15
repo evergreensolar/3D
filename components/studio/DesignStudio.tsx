@@ -10,10 +10,11 @@ import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
 import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, levelKey, roofTopAt, shedOf, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
+import { followMe, paintTarget, parseScale, scaleTarget, targetName, type EditTarget } from "@/lib/design/tools3";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
-import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SketchToolbar, type Selection, type Tool } from "./PlanView";
+import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
 import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { addLoop, BLOCK_COLORS, deleteShape, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
@@ -446,7 +447,7 @@ export function DesignStudio(p: {
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
       const it = getItem(d, sel);
       // SketchUp keys: L line, R rectangle, F offset, P push/pull, E eraser, T tape measure, Space select
-      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", q: "rotate", d: "dim", ...(it ? {} : { r: "rect", m: "move" }) };
+      const sk: Record<string, Tool> = { l: "line", f: "offset", p: "pushpull", e: "erase", t: "measure", c: "circle", q: "rotate", d: "dim", a: "arc", g: "polygon", k: "rrect", u: "protractor", w: "text", s: "scale", j: "followme", b: "paint", ...(it ? {} : { r: "rect", m: "move" }) };
       if (!mod && sk[k]) { pickTool(sk[k]); return; }
       if (!mod && k === " " && tool !== "select") { e.preventDefault(); setTool("select"); return; }
       if (mod && k === "c" && it) { clip.current = it; return; }
@@ -535,28 +536,143 @@ export function DesignStudio(p: {
     offset: "Offset (F): click a face (or the roof), move the mouse inside for an inward offset or outside for an outward one, or type a distance (e.g. 230mm for a parapet wall) and click/Enter. Then Push/Pull the ring up.",
     rotate: "Rotate (Q): grab a line near the end that should turn — it turns about its other end — then move round or type degrees (45, 20, 6 …) + Enter. Or click inside a face, click the point to turn about, click where the angle starts, and turn. Snaps every 15°; Esc cancels.",
     dim: "Dimension (D): click two points; the measurement stays on the drawing (like SketchUp's Dimension tool). Erase it with the Eraser.",
+    arc: "Arc (A): click both ends, then how far it bulges — or type the bulge + Enter.",
+    polygon: "Polygon (G): click the centre, then a corner or type the radius + Enter. Type 8s + Enter for 8 sides (default 6).",
+    rrect: "Rotated rectangle (K): click two points for one side in any direction, then the width (or type it + Enter) — for roofs not square to north.",
+    protractor: "Protractor (U): in the plan, click the corner, then along one side; it shows the angle to the mouse; click (or type degrees + Enter) to leave a guide line. In the 3D: click the corner and one point on each side for the true angle (panel tilt …).",
+    text: "Text (W): click where the note goes and type it. The Eraser removes it.",
     move: "Move (M): click a line or inside a face, then click where it goes — or type a distance + Enter (→ / ← lock an axis). Lines joined to it stretch to follow.",
     pushpull: "Push/Pull (P): click a face or the roof, move the mouse up to raise it (down to lower it), or type how far — it goes that way — and press Enter. In the 3D view: pull it up or down and let go — it keeps following the mouse until you click again (or type a height + Enter). Esc cancels; Ctrl+Z undoes.",
+    paint: "Paint bucket (B): pick a colour in the bar at the top, then click a block, an object, the roof, the walls or the parapet — in the plan or the 3D. Ctrl+Z undoes.",
+    scale: "Scale (S): click a block, an object (tank, tree, stair room …), a library object or the roof; move the mouse right to grow it, left to shrink it, and click — or type a factor (1.5, 80%, or 2,1 = twice as wide, same height) + Enter. Esc puts it back.",
+    followme: "Follow Me (J): type the wall in the bar at the top (width,height — e.g. 230mm,1m), then click the roof, a block or a drawn face: the wall runs along its whole edge, on the inside.",
     erase: "Eraser (E): click a line to delete it, inside a pulled block to remove the block, or on a panel of a structure to take it out (again to put it back).",
   };
   const hint = tool === "place:block:auto" ? "⚡ Auto layout: click on the roof (or on the block that is the building) to fill it with panels." : tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} onPick={!lock2d && (tool === "paint" || tool === "scale" || tool === "followme") ? (t) => onPick(t) : undefined} />;
   const show2d = view !== "3d", show3d = view !== "2d";
   // drawing in the 3D: when only the 3D is shown (or the plan is locked), Line / Rectangle … work right in the 3D
   const surveyAt: "2d" | "3d" | null = !surveyOn || !p.survey ? null : view === "split" ? surveySide : view;
   const planHidden = view === "3d" || lock2d || surveyAt === "2d"; // the plan can't be drawn in: draw in the 3D
   const draw3 = useDraw3d({ d, tool, on: view !== "2d" && !lock3d && surveyAt !== "3d" && planHidden, update, setTool });
   /** Choose a tool. The view stays as it is: drawing, measuring and moving work in the 3D too; only Rotate needs the plan. */
+  // ---- Paint bucket, Scale, Follow Me (the plan and the 3D both pick; the change is the same) ----
+  const [paintHex, setPaintHex] = useState("#b4613f");
+  const [followSpec, setFollowSpec] = useState("230mm,1m");
+  const [scaleOp, setScaleOp] = useState<{ t: EditTarget; before: Design; f: number; fh: number; typed: string } | null>(null);
+  const scaleRef = useRef(scaleOp); scaleRef.current = scaleOp;
+  /** Runs an edit on a copy of the design: kept as one undo step, or the reason shown when it can't be done. */
+  const tryEdit = (fn: (x: Design) => string | null) => {
+    const x = structuredClone(dRef.current);
+    const why = fn(x);
+    if (why) { showEdgeAlert(`⛔ ${why}`); return false; }
+    update(() => x);
+    return true;
+  };
+  const onPick = (t: EditTarget | null) => {
+    if (!t) return;
+    if (tool === "paint") { tryEdit((x) => paintTarget(x, t, paintHex)); return; }
+    if (tool === "followme") {
+      const [w, h] = followSpec.split(/[,;]/).map((q) => parseLen(q.trim(), d.units));
+      if (w == null || h == null) { showEdgeAlert("⛔ Type the wall as width,height in the bar at the top (e.g. 230mm,1m)."); return; }
+      tryEdit((x) => followMe(x, t, w, h));
+      return;
+    }
+    if (tool === "scale") {
+      const cur = dRef.current;
+      if (cur.building.joined && (t.kind === "solid" || t.kind === "face" || t.kind === "roof" || t.kind === "wall" || t.kind === "parapet")) { showEdgeAlert("⛔ The building is joined — unjoin it first (🔗 Joined at the top)."); return; }
+      const why = scaleTarget(structuredClone(cur), t, 1, 1);
+      if (why) { showEdgeAlert(`⛔ ${why}`); return; }
+      const h = hist.current; h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
+      setScaleOp({ t, before: cur, f: 1, fh: 1, typed: "" });
+    }
+  };
+  // a scale in progress: the mouse sets the factor, a click fixes it, typing + Enter gives an exact one, Esc puts it back
+  useEffect(() => {
+    if (!scaleOp) return;
+    let x0: number | null = null;
+    // kept in the ref at once, so quick typing (1 . 5) never reads an old value
+    const setOp = (n: typeof scaleOp | null) => { scaleRef.current = n; setScaleOp(n); };
+    const apply = (f: number, fh: number) => {
+      const o = scaleRef.current;
+      if (!o) return;
+      const x = structuredClone(o.before);
+      if (scaleTarget(x, o.t, f, fh)) return;
+      setD(x);
+      setOp({ ...o, f, fh });
+    };
+    const stop = (keep: boolean) => {
+      const o = scaleRef.current;
+      setOp(null);
+      if (!o) return;
+      if (!keep || (o.f === 1 && o.fh === 1)) { hist.current.past.pop(); setD(o.before); }
+    };
+    const move = (e: PointerEvent) => {
+      const o = scaleRef.current;
+      if (!o || o.typed) return;
+      if (x0 == null) { x0 = e.clientX; return; }
+      let f = Math.exp((e.clientX - x0) / 180);
+      const nice = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].find((v) => Math.abs(v - f) < 0.03);
+      f = nice ?? Math.round(f * 100) / 100;
+      apply(f, f);
+    };
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement).closest?.("button,input,select,a")) return;
+      e.stopPropagation(); e.preventDefault();
+      stop(true);
+    };
+    const key = (e: KeyboardEvent) => {
+      const o = scaleRef.current;
+      if (!o) return;
+      if ((e.target as HTMLElement).closest?.("input,textarea")) return;
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") { e.preventDefault(); stop(false); return; }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const v = o.typed ? parseScale(o.typed) : [o.f, o.fh] as [number, number];
+        if (!v) { showEdgeAlert("⛔ Type a factor like 1.5, 80% or 2,1 (width, height)."); return; }
+        apply(v[0], v[1]);
+        queueMicrotask(() => stop(true));
+        return;
+      }
+      if (e.key === "Backspace") { e.preventDefault(); setOp({ ...o, typed: o.typed.slice(0, -1) }); return; }
+      if (/^[0-9.,%]$/.test(e.key)) { e.preventDefault(); const typed = (o.typed + e.key).slice(0, 12); setOp({ ...o, typed }); const v = parseScale(typed); if (v) apply(v[0], v[1]); }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("keydown", key, { capture: true });
+    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerdown", down, { capture: true }); window.removeEventListener("keydown", key, { capture: true }); };
+  }, [!!scaleOp]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tool !== "scale" && scaleRef.current) { const o = scaleRef.current; setScaleOp(null); setD(o.f === 1 && o.fh === 1 ? o.before : (cur) => cur); } }, [tool]);
+  const picking = !lock3d && (tool === "paint" || tool === "scale" || tool === "followme");
+
+  // The tools this designer chose to show (saved to their account)
+  const [shownTools, setShownTools] = useState<Tool[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/team/me/studio-tools").then((r) => (r.ok ? r.json() : null)).then((j) => { if (live && j && Array.isArray(j.tools)) setShownTools(j.tools); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const toolPrefs = useMemo(() => ({
+    shown: shownTools,
+    save: (tools: Tool[]) => {
+      setShownTools(tools);
+      fetch("/api/team/me/studio-tools", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ tools: tools.filter((t) => !t.startsWith("place:") && t !== "outline") }) })
+        .then((r) => { if (!r.ok) setError("Couldn't save your toolbar — try again."); }).catch(() => setError("Couldn't save your toolbar — check the connection."));
+    },
+  }), [shownTools]);
   const pickTool = (t: Tool) => {
     setTool(t);
     if (t === "pushpull") return; // works in both views
     // (Move in the 3D: drag a structure or an object; drawn lines move in the plan)
-    const planNeeded = t !== "select" && t !== "measure" && t !== "move" && !t.startsWith("place:") && !isDraw3d(t);
+    const planNeeded = t !== "select" && t !== "measure" && t !== "protractor" && t !== "move" && t !== "paint" && t !== "scale" && t !== "followme" && !t.startsWith("place:") && !isDraw3d(t);
     if (planNeeded && view === "3d") setView0("split");
     if (planNeeded && surveyAt === "2d") setSurveySide("3d"); // the plan is needed: the survey goes to the other side
   };
 
   return (
+    <ToolbarPrefs.Provider value={toolPrefs}>
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
       {autoAt && (
         <AutoDialog d={d} at={autoAt} modules={p.modules ?? []} onClose={() => setAutoAt(null)}
@@ -594,7 +710,8 @@ export function DesignStudio(p: {
               onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
               onPlace={draw3.onPlace ?? (!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined)}
               onHover={draw3.onHover} ghost={draw3.ghost} placeHint={draw3.hint}
-              measure={tool === "measure" && surveyAt !== "3d"}
+              measure={tool === "measure" && surveyAt !== "3d"} angle={tool === "protractor" && surveyAt !== "3d"}
+              onPick={picking && surveyAt !== "3d" ? (t) => onPick(t) : undefined}
               onSelect={lock3d ? undefined : (t) => {
                 if (tool === "place:block:auto" && (t?.kind === "roof" || t?.kind === "solid")) {
                   // the auto layout picked in the 3D: the roof, or the block clicked
@@ -622,7 +739,7 @@ export function DesignStudio(p: {
           </div>
         )}
         {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyAt === "2d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="2d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("3d") : undefined} onLocation={() => setImgOpen(true)} />}{lock2d && surveyAt !== "2d" && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
-        <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : "left-3 right-3 w-fit"}`}>
+        <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : view === "3d" ? "left-3 w-fit max-w-[calc(100%-340px)]" : "left-3 right-3 w-fit"}`}>
           {(["split", "2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}
@@ -681,6 +798,31 @@ export function DesignStudio(p: {
                 <b className="text-brand-700">Step {stepIdx + 1} · {STEPS[stepIdx]?.label}:</b> {STEPS[stepIdx]?.hint}
               </div>
             )}
+          </div>
+        )}
+        {(tool === "paint" || tool === "followme" || scaleOp) && (
+          <div className="absolute left-1/2 top-40 z-30 flex max-w-[95%] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5 text-xs shadow ring-1 ring-black/10">
+            {tool === "paint" && <>
+              <b className="text-slate-700">🪣 Paint</b>
+              {[...BLOCK_COLORS, { name: "White", hex: "#f8fafc" }, { name: "Cream", hex: "#efe3c8" }, { name: "Terracotta", hex: "#c2410c" }, { name: "Sky blue", hex: "#38bdf8" }, { name: "Dark grey", hex: "#374151" }].map((c) => (
+                <button key={c.hex} type="button" title={c.name} aria-label={c.name} onClick={() => setPaintHex(c.hex)}
+                  className={`h-6 w-6 rounded-md ring-1 ring-black/15 ${paintHex === c.hex ? "outline outline-2 outline-offset-1 outline-brand-600" : ""}`} style={{ background: c.hex }} />
+              ))}
+              <label className="flex items-center gap-1 text-slate-600" title="Any colour">
+                <input type="color" value={paintHex} onChange={(e) => setPaintHex(e.target.value)} className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0" /> other
+              </label>
+              <span className="text-slate-500">then click the roof, walls, parapet, a block or an object</span>
+            </>}
+            {tool === "followme" && <>
+              <b className="text-slate-700">Follow Me wall</b>
+              <input value={followSpec} onChange={(e) => setFollowSpec(e.target.value.slice(0, 24))} aria-label="Wall width,height" className="w-28 rounded-md border border-slate-300 px-1.5 py-0.5" />
+              <span className="text-slate-500">width,height — then click the roof, a block or a drawn face</span>
+            </>}
+            {scaleOp && <>
+              <b className="text-slate-700">⤡ Scale {targetName(d, scaleOp.t)}</b>
+              <span className="rounded bg-slate-100 px-1.5 font-mono">{scaleOp.typed ? `typed ${scaleOp.typed}` : `× ${scaleOp.f.toFixed(2)}`}{scaleOp.fh !== scaleOp.f ? ` · height × ${scaleOp.fh.toFixed(2)}` : ""}</span>
+              <span className="text-slate-500">move right / left, click to fix · type 1.5 or 2,1 + Enter · Esc puts it back</span>
+            </>}
           </div>
         )}
         {edgeAlert && (
@@ -801,6 +943,7 @@ export function DesignStudio(p: {
         </div>
       </aside>
     </div>
+    </ToolbarPrefs.Provider>
   );
 }
 

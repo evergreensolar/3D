@@ -16,7 +16,11 @@ export interface Solid {
 }
 /** A dimension kept on the drawing (SketchUp's Dimension tool): the distance between two points. */
 export interface SketchDim { id: string; a: Pt; b: Pt }
-export interface Sketch { lines: SketchLine[]; solids: Solid[]; dims?: SketchDim[] }
+/** A guide line (Protractor / Tape measure): dashed, endless, not part of the model; points snap to it. Through a, towards b. */
+export interface SketchGuide { id: string; a: Pt; b: Pt }
+/** A text label on the drawing (SketchUp's Text tool): a note pinned to a point. */
+export interface SketchLabel { id: string; at: Pt; text: string }
+export interface Sketch { lines: SketchLine[]; solids: Solid[]; dims?: SketchDim[]; guides?: SketchGuide[]; labels?: SketchLabel[] }
 export interface Face { key: string; outline: Pt[]; holes: Pt[][]; area: number }
 
 const EPS = 1e-4; // 0.1 mm
@@ -24,7 +28,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 export const rp = (p: Pt): Pt => [r3(p[0]), r3(p[1])];
 const key = (p: Pt) => `${r3(p[0])},${r3(p[1])}`;
 const same = (a: Pt, b: Pt) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3;
-const newId = () => Math.random().toString(36).slice(2, 10);
+export const newId = () => Math.random().toString(36).slice(2, 10);
 
 export function signedArea(poly: Pt[]) {
   let a = 0;
@@ -267,6 +271,85 @@ export const BLOCK_COLORS: { name: string; hex: string }[] = [
 export function circleLoop(c: Pt, r: number, sides = 24): Pt[] {
   return Array.from({ length: sides }, (_, i) => rp([c[0] + r * Math.cos((2 * Math.PI * i) / sides), c[1] + r * Math.sin((2 * Math.PI * i) / sides)]));
 }
+
+/** A regular polygon (SketchUp's Polygon tool): centre, one corner towards `towards`, `sides` sides (3 to 64). */
+export function polygonLoop(c: Pt, towards: Pt, r: number, sides: number): Pt[] {
+  const n = Math.max(3, Math.min(64, Math.round(sides)));
+  const a0 = Math.atan2(towards[1] - c[1], towards[0] - c[0]);
+  return Array.from({ length: n }, (_, i) => rp([c[0] + r * Math.cos(a0 + (2 * Math.PI * i) / n), c[1] + r * Math.sin(a0 + (2 * Math.PI * i) / n)]));
+}
+
+/**
+ * 2-point arc (SketchUp's Arc): from a to b, bulging `bulge` m away from the chord (+ = to the left going a → b).
+ * Returned as the points along it (a and b included), about one side every 7.5°.
+ */
+export function arcPoints(a: Pt, b: Pt, bulge: number): Pt[] {
+  const cx = b[0] - a[0], cz = b[1] - a[1], c = Math.hypot(cx, cz);
+  if (c < 1e-6 || Math.abs(bulge) < 1e-4) return [rp(a), rp(b)];
+  const s = Math.abs(bulge), r = (c * c / 4 + s * s) / (2 * s);
+  const nx = -cz / c, nz = cx / c, sg = Math.sign(bulge); // left normal of a → b
+  const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+  const off = r - s; // centre is on the other side of the chord from the bulge
+  const ox = mx - sg * nx * off, oz = mz - sg * nz * off;
+  const ta = Math.atan2(a[1] - oz, a[0] - ox), tb = Math.atan2(b[1] - oz, b[0] - ox);
+  const mid = Math.atan2(mz + sg * nz * s - oz, mx + sg * nx * s - ox);
+  // sweep from a to b through the bulge point
+  let sweep = tb - ta;
+  const norm = (v: number) => ((v % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const through = (sw: number) => { const t = norm(mid - ta); return sw > 0 ? t <= sw + 1e-9 : t >= norm(2 * Math.PI + sw) - 1e-9 || t === 0; };
+  sweep = norm(sweep);
+  if (!through(sweep)) sweep -= 2 * Math.PI;
+  const n = Math.max(4, Math.ceil(Math.abs(sweep) / (Math.PI / 24)));
+  const pts: Pt[] = [];
+  for (let i = 0; i <= n; i++) { const t = ta + (sweep * i) / n; pts.push(rp([ox + r * Math.cos(t), oz + r * Math.sin(t)])); }
+  pts[0] = rp(a); pts[n] = rp(b);
+  return pts;
+}
+
+/** Signed distance of p from the line a → b (+ = to the left). */
+export function sideOf(a: Pt, b: Pt, p: Pt) {
+  const cx = b[0] - a[0], cz = b[1] - a[1], c = Math.hypot(cx, cz) || 1;
+  return (cx * (p[1] - a[1]) - cz * (p[0] - a[0])) / c;
+}
+
+/** Rotated rectangle (SketchUp's Rotated Rectangle): base edge a → b, then `width` m to one side (+ = left). */
+export function rotRectLoop(a: Pt, b: Pt, width: number): Pt[] {
+  const cx = b[0] - a[0], cz = b[1] - a[1], c = Math.hypot(cx, cz) || 1;
+  const nx = (-cz / c) * width, nz = (cx / c) * width;
+  return [rp(a), rp(b), rp([b[0] + nx, b[1] + nz]), rp([a[0] + nx, a[1] + nz])];
+}
+
+/** Lines along a list of points (an arc, an open shape). */
+export function addPolyline(lines: SketchLine[], pts: Pt[]): SketchLine[] {
+  let out = lines;
+  for (let i = 1; i < pts.length; i++) if (!same(pts[i - 1], pts[i])) out = addLine(out, pts[i - 1], pts[i]);
+  return out;
+}
+
+/** The angle at `v` from the arm towards `a` to the arm towards `b`, in degrees, 0–180. */
+export function angleAt(v: Pt, a: Pt, b: Pt) {
+  const t1 = Math.atan2(a[1] - v[1], a[0] - v[0]), t2 = Math.atan2(b[1] - v[1], b[0] - v[0]);
+  let d = Math.abs(t2 - t1) * 180 / Math.PI;
+  if (d > 180) d = 360 - d;
+  return Math.round(d * 10) / 10;
+}
+
+/** Protractor: the direction at `v`, `deg` degrees from the base arm (towards `base`), on the side of `side`. */
+export function protractorPoint(v: Pt, base: Pt, side: Pt, deg: number): Pt {
+  const t0 = Math.atan2(base[1] - v[1], base[0] - v[0]);
+  const sg = sideOf(v, base, side) >= 0 ? 1 : -1; // + = to the left of v → base
+  const t = t0 + sg * (deg * Math.PI) / 180;
+  return rp([v[0] + Math.cos(t), v[1] + Math.sin(t)]);
+}
+
+/** Where p falls on an endless guide line (and how far from it). */
+export function onGuide(p: Pt, g: { a: Pt; b: Pt }) {
+  const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l2 = dx * dx + dz * dz || 1;
+  const t = ((p[0] - g.a[0]) * dx + (p[1] - g.a[1]) * dz) / l2;
+  const q: Pt = [g.a[0] + t * dx, g.a[1] + t * dz];
+  return { q, dist: Math.hypot(p[0] - q[0], p[1] - q[1]) };
+}
+export const guideId = () => newId();
 
 /**
  * Moves the given corners to new places, with every line and block corner on them (SketchUp's Move / Rotate:

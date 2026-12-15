@@ -26,6 +26,11 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     glass: mat("Solar_Panel_Glass", "#1e3a8a", { roughness: 0.25, metalness: 0.2 }),
     frame: mat("Panel_Frame_Aluminium", "#d1d5db", { metalness: 0.7, roughness: 0.35 }),
   };
+  // painted with the Paint bucket
+  const pc = d.building.colors;
+  if (pc?.wall) M.wall = mat("Wall", pc.wall);
+  if (pc?.roof) M.roof = mat("Roof", pc.roof);
+  if (pc?.parapet) M.parapet = mat("Parapet", pc.parapet);
   const scene = new THREE.Group();
   scene.name = "Evergreen Studio Design";
   const top = roofHeight(d);
@@ -38,6 +43,7 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     body.rotation.x = -Math.PI / 2;
     body.name = "Building";
     body.userData.pull = "roof"; // Push/Pull in the 3D view changes the roof height
+    body.userData.part = "wall";
     scene.add(body);
     if (!sloped) {
       const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.15, bevelEnabled: false }), M.roof);
@@ -45,10 +51,12 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
       slab.position.y = top - 0.15 + 0.001;
       slab.name = "Roof_Slab";
       slab.userData.pull = "roof";
+      slab.userData.part = "roof";
       scene.add(slab);
       if (d.building.parapet > 0) {
         const par = new THREE.Group();
         par.name = "Parapet";
+        par.userData.part = "parapet";
         for (let i = 0; i < poly.length; i++) {
           const [x1, z1] = poly[i], [x2, z2] = poly[(i + 1) % poly.length];
           const len = Math.hypot(x2 - x1, z2 - z1);
@@ -66,6 +74,8 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
       const [roof, walls] = slopedTop(poly, top, poly.map((p) => roofTopAt(d, p)), M.roof, M.wall);
       roof.name = "Sloped_Roof";
       walls.name = "Gable_Walls";
+      roof.userData.part = "roof";
+      walls.userData.part = "wall";
       scene.add(roof, walls);
     }
   }
@@ -226,7 +236,10 @@ function addLibraryBlock(parent: THREE.Group, d: Design, b: LibraryBlock, lib: L
   return n;
 }
 
-function buildObstacle(o: Obstacle, base: number, M: Record<string, THREE.Material>) {
+function buildObstacle(o: Obstacle, base: number, M0: Record<string, THREE.Material>) {
+  // painted: the whole object in its colour (a tree keeps its own leaves and bark)
+  const paint = o.color && o.kind !== "tree" ? mat(`${o.name.replace(/\s+/g, "_")}_Paint`, o.color) : null;
+  const M = paint ? Object.fromEntries(Object.keys(M0).map((k) => [k, paint])) : M0;
   const g = new THREE.Group();
   g.name = o.name.replace(/\s+/g, "_");
   g.userData.obstacleId = o.id; // so it can be grabbed and moved in the 3D view

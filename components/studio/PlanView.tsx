@@ -1,15 +1,17 @@
 "use client";
 // Top-down plan on satellite imagery: roof outline with side lengths, obstructions, structure blocks
 // (Move tool to move, drop from the palette, Eraser on a panel to take it out), roof tracing and a measure tool.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
 import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, paramLegs, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
 import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
 import type { SkSel } from "./Scene3D";
+import type { EditTarget } from "@/lib/design/tools3";
 import { heatColor, type HeatMap } from "@/lib/scene/heatmap";
 import { speciesOf } from "@/lib/design/trees";
+import { addPolyline, angleAt, arcPoints, guideId, onGuide, polygonLoop, protractorPoint, rotRectLoop, sideOf } from "@/lib/design/sketch";
 import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { maxImageryZoom } from "@/lib/design/imagery";
@@ -18,24 +20,32 @@ const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" 
 
 export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle:${ObstacleKind}` | `place:obstacle:tree:${string}` | `place:block:${string}`;
 /** SketchUp-style drawing tools (they take typed lengths, so single keys do not trigger shortcuts while active). */
-export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase" | "move" | "rotate" | "dim";
-export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "move", "rotate", "dim", "outline"];
+export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase" | "move" | "rotate" | "dim" | "arc" | "polygon" | "rrect" | "protractor" | "text" | "scale" | "followme" | "paint";
+export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "move", "rotate", "dim", "arc", "polygon", "rrect", "protractor", "text", "scale", "followme", "paint", "outline"];
 const isDraw = (t: Tool): t is DrawTool => t !== "outline" && DRAW_TOOLS.includes(t);
 /** Toolbar: tool, name, shortcut, and what it does (shown at once when the mouse is over it). */
 export const SKETCH_TOOLBAR: { tool: Tool; name: string; key: string; tip: string }[] = [
   { tool: "select", name: "Mouse (select)", key: "Space", tip: "Only selects: click a line, face, structure, object or the roof to pick it; then the tool you choose works on it. Drag pans the view. Click empty space to let go." },
   { tool: "line", name: "Line", key: "L", tip: "Click point to point; type a length + Enter." },
   { tool: "rect", name: "Rectangle / square", key: "R", tip: "Two corners, or type 5,3 + Enter. Tap Ctrl to draw from the centre." },
+  { tool: "rrect", name: "Rotated rectangle", key: "K", tip: "Click two points for one side (any direction), then the width — or type it + Enter. For roofs that are not square to north." },
   { tool: "circle", name: "Circle", key: "C", tip: "Click the centre, then type the radius." },
+  { tool: "polygon", name: "Polygon", key: "G", tip: "Click the centre, then a corner (or type the radius). Type 8s + Enter for 8 sides (default 6)." },
+  { tool: "arc", name: "Arc (2-point)", key: "A", tip: "Click both ends, then how far it bulges — or type the bulge + Enter." },
   { tool: "move", name: "Move", key: "M", tip: "Pick a line or face, then where it goes. Tap Ctrl to copy." },
   { tool: "rotate", name: "Rotate", key: "Q", tip: "Turn a line or face; type the degrees + Enter." },
+  { tool: "scale", name: "Scale", key: "S", tip: "Click a structure, object, block or drawn face, then move out / in or type a factor (1.5) + Enter. Bigger or smaller trees, tanks, ladders …" },
   { tool: "offset", name: "Offset", key: "F", tip: "A face or the roof, in or out (parapet: 230mm)." },
+  { tool: "followme", name: "Follow Me", key: "J", tip: "Click the roof or a drawn face: a wall of the size you type (e.g. 230mm,1m) follows its whole edge — parapet, boundary wall, kerb." },
+  { tool: "paint", name: "Paint bucket", key: "B", tip: "Pick a colour, then click a block, the building or the roof to paint it." },
   { tool: "pushpull", name: "Push/Pull", key: "P", tip: "Raise or lower a face or block; type how far." },
   { tool: "erase", name: "Eraser", key: "E", tip: "Click a line, block or dimension to remove it." },
   { tool: "measure", name: "Tape measure", key: "T", tip: "Click two points to measure." },
   { tool: "dim", name: "Dimension", key: "D", tip: "Click two points; the length stays on the drawing." },
+  { tool: "protractor", name: "Protractor", key: "U", tip: "Click the corner, then along one side: it shows the angle to the mouse. Click (or type degrees + Enter) to leave a guide line at that angle. Snaps every 15°." },
+  { tool: "text", name: "Text", key: "W", tip: "Click where the note goes and type it (e.g. \"water tank 500 L\"). The Eraser removes it." },
 ];
-const TOOL_KEYS: Record<string, Tool> = { l: "line", r: "rect", c: "circle", m: "move", q: "rotate", f: "offset", p: "pushpull", e: "erase", t: "measure", d: "dim", " ": "select" };
+const TOOL_KEYS: Record<string, Tool> = { s: "scale", j: "followme", b: "paint", l: "line", r: "rect", c: "circle", m: "move", q: "rotate", f: "offset", p: "pushpull", e: "erase", t: "measure", d: "dim", a: "arc", g: "polygon", k: "rrect", u: "protractor", w: "text", " ": "select" };
 /** The character typed into a length, whatever the keyboard layout (a Bengali layout gives ১ for 1). */
 export function typedChar(e: KeyboardEvent): string | null {
   const c = e.code ?? "";
@@ -80,7 +90,9 @@ export function placeWithTool(tool: string, p: Pt, update: (f: (d: Design) => De
   } else onPlace(which, p);
 }
 
-export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false }: {
+export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false, onPick }: {
+  /** Paint bucket / Scale / Follow Me chosen: a click picks what it works on (the 3D view does the same). */
+  onPick?: (t: EditTarget | null, at: Pt) => void;
   d: Design; metas: Record<string, TemplateMeta>; tool: Tool; setTool: (t: Tool) => void;
   sel: Selection; setSel: (s: Selection) => void; update: (fn: (x: Design) => Design) => void;
   tileUrl: string; snap: boolean; satellite: number; onPlace: (what: string, at: Pt) => void;
@@ -149,6 +161,9 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const [copyMode, setCopyMode] = useState(false); // Move / Rotate + Ctrl: leave the original, place a copy
   const [rectCentre, setRectCentre] = useState(false); // Rectangle + Ctrl: draw from the centre
   const [dimA, setDimA] = useState<Pt | null>(null); // Dimension: first point
+  const [pt2, setPt2] = useState<Pt | null>(null); // Arc: the other end · Rotated rectangle: end of the first side · Protractor: the base arm
+  const [polySides, setPolySides] = useState(6); // Polygon: sides (type 8s + Enter)
+  useEffect(() => { setPt2(null); }, [tool]);
   const lastCopy = useRef<{ corners: Pt[]; step: (p: Pt, k: number) => Pt; n: number } | null>(null); // for "3x"
   useEffect(() => {
     // a tool chosen with something selected works on it straight away
@@ -275,6 +290,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         setSnapInfo(null);
       }
       if (e) return { p: rp(e.q), kind: "edge", label: "On edge" };
+      for (const g of sk.guides ?? []) { const o = onGuide(raw, g); if (o.dist < tol) return { p: rp(o.q), kind: "edge", label: "On guide" }; }
     }
     return { p: rp(raw), kind: "free" };
   };
@@ -313,7 +329,43 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (!chain || !pick) return null;
     const t = typed ? parseLen(typed, d.units) : null;
     return t && t > 0 ? t : Math.hypot(pick.p[0] - chain[0], pick.p[1] - chain[1]);
+  };  /** Polygon: radius typed (not "8s") or to the mouse. */
+  const polyR = (): number | null => {
+    if (!chain || !pick) return null;
+    const len = typed && !/s$/i.test(typed.trim()) ? parseLen(typed, d.units) : null;
+    return len ?? Math.hypot(pick.p[0] - chain[0], pick.p[1] - chain[1]);
   };
+  /** Arc bulge / rotated-rectangle width: typed (on the mouse's side) or to the mouse. */
+  const third = (): number | null => {
+    if (!chain || !pt2 || !pick) return null;
+    const side = sideOf(chain, pt2, pick.p);
+    const len = typed ? parseLen(typed.replace(/^-/, ""), d.units) : null;
+    return len ? (side < 0 ? -len : len) : side;
+  };
+  /** Protractor: degrees typed, or to the mouse (snapping every 15° when close). */
+  const protDeg = (): number | null => {
+    if (!chain || !pt2 || !pick) return null;
+    const t = typed ? Number(typed.replace(",", ".")) : NaN;
+    if (Number.isFinite(t) && typed) return Math.max(0, Math.min(180, t));
+    const a = angleAt(chain, pt2, pick.p), r = Math.round(a / 15) * 15;
+    return snap && Math.abs(a - r) < 1.5 ? r : a;
+  };
+  /** Second point of arc / rotated rectangle / protractor: snapped, or a typed length along the mouse. */
+  const secondAt = (p0: Pt): Pt => {
+    const len = typed && tool !== "protractor" ? parseLen(typed, d.units) : null;
+    return chain && len ? rp(lineTo(chain, p0, len)) : p0;
+  };
+  const commit3 = () => {
+    if (!chain || !pt2 || !pick) return;
+    if (tool === "arc") { const b = third(); if (b != null) setSketch((q) => { q.lines = addPolyline(q.lines, arcPoints(chain, pt2, b)); }); }
+    else if (tool === "rrect") { const w = third(); if (w != null && Math.abs(w) > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, rotRectLoop(chain, pt2, w)); }); }
+    else if (tool === "protractor") {
+      const deg = protDeg();
+      if (deg != null) { const b = protractorPoint(chain, pt2, pick.p, deg); setSketch((q) => { q.guides = [...(q.guides ?? []), { id: guideId(), a: chain, b }]; }); }
+    }
+    setChain(null); setPt2(null); setTyped("");
+  };
+
   /** Offset distance: positive = inward, negative = outward (the side the mouse is on, like SketchUp; "-" typed = outward). */
   const offsetDist = (): number | null => {
     if (!op) return null;
@@ -395,11 +447,15 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         if (ch && (/^[0-9.,;'"\-]$/.test(ch) || (typed && /^[a-z ]$/i.test(ch)) || (!typed && ch === "x" && lastCopy.current && !xf))) { e.preventDefault(); setTyped((t) => (t + ch).slice(0, 20)); return; }
         if (k === "Backspace") { e.preventDefault(); setTyped((t) => t.slice(0, -1)); return; }
         if (k === "Escape" && itemMv) { e.preventDefault(); putItem(itemMv, itemMv.base); setItemMv(null); setTyped(""); setLock(null); return; }
-        if (k === "Escape") { e.preventDefault(); if (chain || op || xf || dimA || typed) { setChain(null); setOp(null); setXf(null); setDimA(null); setTyped(""); setLock(null); } else setTool("select"); return; }
+        if (k === "Escape") { e.preventDefault(); if (chain || op || xf || dimA || pt2 || typed) { setChain(null); setOp(null); setXf(null); setDimA(null); setPt2(null); setTyped(""); setLock(null); } else setTool("select"); return; }
         if (k === "Enter") {
           e.preventDefault();
           if (tool === "line" && chain) { const end = lineEnd(); if (end && typed) { setSketch((q) => { q.lines = addLine(q.lines, chain, end); }); setChain(end); setTyped(""); } else { setChain(null); setTyped(""); } }
           else if (tool === "rect" && chain) { const ab = rectAB(); if (ab && Math.abs(ab[1][0] - ab[0][0]) > 1e-3 && Math.abs(ab[1][1] - ab[0][1]) > 1e-3) setSketch((q) => { q.lines = addLoop(q.lines, rectLoop(ab[0], ab[1])); }); setChain(null); setTyped(""); }
+          else if (tool === "polygon" && /^\s*\d+\s*s\s*$/i.test(typed)) { setPolySides(Math.max(3, Math.min(64, parseInt(typed, 10)))); setTyped(""); }
+          else if (tool === "polygon" && chain) { const r = polyR(); if (r && r > 0.01 && pick) setSketch((q) => { q.lines = addLoop(q.lines, polygonLoop(chain, pick.p, r, polySides)); }); setChain(null); setTyped(""); }
+          else if ((tool === "arc" || tool === "rrect" || tool === "protractor") && chain && !pt2 && pick && typed) { setPt2(secondAt(pick.p)); setTyped(""); }
+          else if ((tool === "arc" || tool === "rrect" || tool === "protractor") && chain && pt2) commit3();
           else if (tool === "circle" && chain) { const r = circleR(); if (r && r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, circleLoop(chain, r)); }); setChain(null); setTyped(""); }
           else if (tool === "offset" && op) commitOffset();
           else if (tool === "pushpull" && op) commitPull();
@@ -518,6 +574,30 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       setChain(null); setTyped("");
       return;
     }
+    if (tool === "polygon") {
+      if (e.button === 2) return;
+      const k = snapPoint(p, chain);
+      if (!chain) { setChain(k.p); setTyped(""); return; }
+      const r = polyR();
+      if (r && r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, polygonLoop(chain, k.p, r, polySides)); });
+      setChain(null); setTyped("");
+      return;
+    }
+    if (tool === "arc" || tool === "rrect" || tool === "protractor") {
+      if (e.button === 2) return;
+      const k = snapPoint(p, pt2 ?? chain);
+      if (!chain) { setChain(k.p); setTyped(""); return; }
+      if (!pt2) { const q = secondAt(k.p); if (Math.hypot(q[0] - chain[0], q[1] - chain[1]) > 0.01) { setPt2(q); setTyped(""); } return; }
+      commit3();
+      return;
+    }
+    if (tool === "text") {
+      if (e.button === 2) return;
+      const at = snapPoint(p, null).p;
+      const txt = window.prompt("Text for the note on the drawing:");
+      if (txt && txt.trim()) setSketch((q) => { q.labels = [...(q.labels ?? []), { id: dimId(), at, text: txt.trim().slice(0, 120) }]; });
+      return;
+    }
     if (tool === "line" || tool === "rect") {
       if (e.button === 2) return;
       const k = snapPoint(p, chain);
@@ -618,6 +698,22 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       setTyped("");
       return;
     }
+    if ((tool === "paint" || tool === "scale" || tool === "followme") && onPick) {
+      if (e.button !== 0) return;
+      // what is under the mouse: an object, a structure, a drawn block, a drawn face, the roof
+      const kind = t?.dataset.h;
+      if (kind === "obstacle" && t!.dataset.id) { onPick({ kind: "obstacle", id: t!.dataset.id }, p); return; }
+      if ((kind === "block" || kind === "panel") && t!.dataset.id) { onPick({ kind: "struct", id: t!.dataset.id }, p); return; }
+      if (kind === "object" && t!.dataset.id) { onPick({ kind: "object", id: t!.dataset.id }, p); return; }
+      const solid = [...sk.solids].reverse().find((x) => x.h > 0.005 && inFace(p, x));
+      if (solid) { onPick({ kind: "solid", id: solid.id }, p); return; }
+      const f = faceAt(fs, p);
+      if (f) { const st = faceStand(d, f); onPick({ kind: "face", outline: f.outline, holes: f.holes, onRoof: st.onRoof, base: st.base }, p); return; }
+      if (d.building.outline.length >= 3 && pointInPolygon(p, d.building.outline)) { onPick({ kind: "roof" }, p); return; }
+      onPick(null, p);
+      drag.current = { kind: "pan", sx: e.clientX, sz: e.clientY, ox: cam.cx, oz: cam.cz, moved: false };
+      return;
+    }
     if (tool === "erase") {
       // a panel of a structure: the Eraser takes it out (or puts a taken-out one back)
       if (t?.dataset.h === "panel" && t.dataset.id && t.dataset.key) {
@@ -636,8 +732,12 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       const tol = 8 / cam.scale;
       const dim = (sk.dims ?? []).find((x) => onSegment(p, x.a, x.b).dist < tol);
       if (dim) { setSketch((q) => { q.dims = (q.dims ?? []).filter((x) => x.id !== dim.id); }); return; }
+      const lab = (sk.labels ?? []).find((x) => Math.hypot(p[0] - x.at[0], p[1] - x.at[1]) < 14 / cam.scale);
+      if (lab) { setSketch((q) => { q.labels = (q.labels ?? []).filter((x) => x.id !== lab.id); }); return; }
       const hit = sk.lines.map((l) => ({ l, d: onSegment(p, l.a, l.b).dist })).filter((x) => x.d < tol).sort((a, b) => a.d - b.d)[0];
       if (hit) { setSketch((q) => { q.lines = eraseLine(q.lines, hit.l.id); }); return; }
+      const gd = (sk.guides ?? []).find((g) => onGuide(p, g).dist < tol);
+      if (gd) { setSketch((q) => { q.guides = (q.guides ?? []).filter((x) => x.id !== gd.id); }); return; }
       const solid = [...sk.solids].reverse().find((x) => inFace(p, x));
       if (solid) setSketch((q) => { q.solids = q.solids.filter((x) => x.id !== solid.id); });
       return;
@@ -664,7 +764,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (locked && drag.current?.kind !== "pan") return;
     if (tool === "outline") { const s = inferPoint(d.building.outline, p, cam.scale, snap, others()); setSnapInfo(s); setHover(s.p); }
     else if (tool === "measure") setHover(p);
-    else if (tool === "line" || tool === "rect" || tool === "circle" || tool === "dim") { setSnapInfo(null); const k = snapPoint(p, tool === "dim" ? dimA : chain); setPick(k); setHover(k.p); }
+    else if (tool === "line" || tool === "rect" || tool === "circle" || tool === "dim" || tool === "polygon" || tool === "text") { setSnapInfo(null); const k = snapPoint(p, tool === "dim" ? dimA : chain); setPick(k); setHover(k.p); }
+    else if (tool === "arc" || tool === "rrect" || tool === "protractor") { setSnapInfo(null); const k = snapPoint(p, pt2 ?? chain); setPick(k); setHover(k.p); }
     else if (tool === "move" && itemMv) { setSnapInfo(null); setPick(null); setHover(p); putItem(itemMv, itemTo(p)); }
     else if ((tool === "move" || tool === "rotate") && xf) { setSnapInfo(null); const k = snapPoint(p, xf.base); setPick(k); setHover(k.p); }
     else { setHover(p); setClientY(e.clientY); }
@@ -828,6 +929,31 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             return r ? <><circle cx={chain[0]} cy={chain[1]} r={r} fill="rgba(59,130,246,0.15)" stroke="#0f172a" strokeWidth={1.6} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
               <line x1={chain[0]} y1={chain[1]} x2={chain[0] + r} y2={chain[1]} stroke="#64748b" strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" pointerEvents="none" /></> : null;
           })()}
+          {/* guide lines (Protractor): dashed, endless */}
+          {(sk.guides ?? []).map((g) => {
+            const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l = Math.hypot(dx, dz) || 1, L = 400;
+            const hot = tool === "erase" && hover && onGuide(hover, g).dist < 8 / cam.scale;
+            return <line key={`g${g.id}`} x1={g.a[0] - (dx / l) * L} y1={g.a[1] - (dz / l) * L} x2={g.a[0] + (dx / l) * L} y2={g.a[1] + (dz / l) * L} stroke={hot ? "#dc2626" : "#0ea5e9"} strokeWidth={hot ? 2.5 : 1.2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+          })}
+          {tool === "polygon" && chain && pick && (() => {
+            const r = polyR();
+            return r && r > 0.01 ? <polygon points={poly(polygonLoop(chain, pick.p, r, polySides))} fill="rgba(59,130,246,0.15)" stroke="#0f172a" strokeWidth={1.6} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" pointerEvents="none" /> : null;
+          })()}
+          {(tool === "arc" || tool === "rrect" || tool === "protractor") && chain && (() => {
+            const st = { stroke: "#0f172a", strokeWidth: 1.6, strokeDasharray: "5 3", vectorEffect: "non-scaling-stroke" as const, pointerEvents: "none" as const };
+            if (!pt2) return pick ? <line x1={chain[0]} y1={chain[1]} x2={secondAt(pick.p)[0]} y2={secondAt(pick.p)[1]} {...st} /> : null;
+            if (tool === "arc") { const b = third(); return <polyline points={poly(b != null ? arcPoints(chain, pt2, b) : [chain, pt2])} fill="none" {...st} />; }
+            if (tool === "rrect") { const w = third(); return w != null ? <polygon points={poly(rotRectLoop(chain, pt2, w))} fill="rgba(59,130,246,0.15)" {...st} /> : null; }
+            const deg = protDeg(), b = pick && deg != null ? protractorPoint(chain, pt2, pick.p, deg) : null, R = 40 / cam.scale;
+            const t0 = Math.atan2(pt2[1] - chain[1], pt2[0] - chain[0]), t1 = b ? Math.atan2(b[1] - chain[1], b[0] - chain[0]) : t0;
+            return (
+              <g pointerEvents="none">
+                <circle cx={chain[0]} cy={chain[1]} r={R} fill="rgba(14,165,233,0.08)" stroke="#0ea5e9" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                <line x1={chain[0]} y1={chain[1]} x2={chain[0] + Math.cos(t0) * R * 3} y2={chain[1] + Math.sin(t0) * R * 3} stroke="#0ea5e9" strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
+                {b && <line x1={chain[0]} y1={chain[1]} x2={chain[0] + Math.cos(t1) * R * 3} y2={chain[1] + Math.sin(t1) * R * 3} stroke="#0ea5e9" strokeWidth={1.6} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
+              </g>
+            );
+          })()}
           {/* inference guides while drawing: dotted line to the point it lines up with (red = east–west, green = north–south) */}
           {(tool === "line" || tool === "rect" || tool === "circle" || tool === "dim" || ((tool === "move" || tool === "rotate") && xf)) && pick?.kind === "axis" && snapInfo?.guides.filter((g) => g.kind === "align").map((g, k) => {
             const level = Math.abs(g.from[1] - g.to[1]) < 1e-6;
@@ -838,7 +964,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
               </g>
             );
           })}
-          {(tool === "line" || tool === "rect" || tool === "circle" || tool === "dim" || ((tool === "move" || tool === "rotate") && xf)) && pick && (
+          {(tool === "line" || tool === "rect" || tool === "circle" || tool === "dim" || tool === "polygon" || tool === "arc" || tool === "rrect" || tool === "protractor" || tool === "text" || ((tool === "move" || tool === "rotate") && xf)) && pick && (
             pick.kind === "edge"
               ? <rect x={pick.p[0] - 4 / cam.scale} y={pick.p[1] - 4 / cam.scale} width={8 / cam.scale} height={8 / cam.scale} fill={PICK_COLOR.edge} stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
               : <circle cx={pick.p[0]} cy={pick.p[1]} r={(pick.kind === "free" ? 3 : 5.5) / cam.scale} fill={PICK_COLOR[pick.kind]} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
@@ -911,6 +1037,16 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           const l = Math.hypot(end[0] - a[0], end[1] - a[1]);
           return label([(a[0] + end[0]) / 2, (a[1] + end[1]) / 2], `${fmtLen(l, d.units)}${snapInfo?.angleTo != null ? `  ∠${snapInfo.angleTo}°` : ""}`, "rb", "#854d0e");
         })()}
+        {(sk.labels ?? []).map((x) => { const [sx, sy] = toS(x.at); const hot = tool === "erase" && hover && Math.hypot(hover[0] - x.at[0], hover[1] - x.at[1]) < 14 / cam.scale; return (
+          <g key={`lb${x.id}`} pointerEvents="none">
+            <circle cx={sx} cy={sy} r={3} fill={hot ? "#dc2626" : "#7c3aed"} />
+            <text x={sx + 6} y={sy - 6} fontSize={12} fontWeight={700} fill={hot ? "#dc2626" : "#4c1d95"} stroke="#ffffff" strokeWidth={3.5} paintOrder="stroke">{x.text}</text>
+          </g>
+        ); })}
+        {tool === "polygon" && chain && (() => { const r = polyR(); return r ? label([chain[0], chain[1] - r - 12 / cam.scale], `${polySides} sides · radius ${fmtLen(r, d.units)} (type 8s + Enter for 8 sides)`, "pg", "#1e3a8a") : null; })()}
+        {(tool === "arc" || tool === "rrect") && chain && pt2 && pick && (() => { const v = third(); return v != null ? label(pick.p, `${tool === "arc" ? "Bulge" : "Width"} ${fmtLen(Math.abs(v), d.units)}`, "a3", "#1e3a8a") : null; })()}
+        {(tool === "arc" || tool === "rrect" || tool === "protractor") && chain && !pt2 && pick && label(pick.p, tool === "protractor" ? "Click along one side (the 0° arm)" : `${tool === "arc" ? "Chord" : "Side"} ${fmtLen(Math.hypot(secondAt(pick.p)[0] - chain[0], secondAt(pick.p)[1] - chain[1]), d.units)}`, "a2", "#1e3a8a")}
+        {tool === "protractor" && chain && pt2 && pick && (() => { const a = protDeg(); return a != null ? label(pick.p, `${a}°${typed ? " (typed)" : ""} · click for a guide line`, "pr", "#0369a1") : null; })()}
         {[...(sk.dims ?? []), ...(tool === "dim" && dimA && pick ? [{ id: "new", a: dimA, b: pick.p }] : [])].map((x) => label([(x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2], fmtLen(Math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]), d.units), `dl${x.id}`, "#be185d"))}
         {measure && (measure.b || hover) && (() => {
           const b = measure.b ?? hover!;
@@ -1064,23 +1200,57 @@ function HeatLayer({ h }: { h: HeatMap }) {
 }
 
 /** The drawing toolbar (left of the plan; over the 3D when only the 3D is shown). */
+/** The tools each designer chose to show (saved to their account); null = all. */
+export const ToolbarPrefs = createContext<{ shown: Tool[] | null; save: (tools: Tool[]) => void }>({ shown: null, save: () => {} });
+
 export function SketchToolbar({ tool, setTool, units, setUnits }: { tool: Tool; setTool: (t: Tool) => void; units: Units; setUnits: (u: Units) => void }) {
+  const prefs = useContext(ToolbarPrefs);
+  const [edit, setEdit] = useState(false);
+  const [pick, setPick] = useState<Set<Tool>>(new Set());
+  const list = SKETCH_TOOLBAR.filter((t) => t.tool === "select" || !prefs.shown || prefs.shown.includes(t.tool) || t.tool === tool);
+  const two = list.length > 10;
   return (
-    <div className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-0.5 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-      {SKETCH_TOOLBAR.map((t) => (
-        <div key={t.tool} className="group relative">
-          <button onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} aria-label={t.name}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}><ToolIcon tool={t.tool} /></button>
-          {/* the name comes up at once on hover (a browser tooltip waits a second) */}
-          <span role="tooltip" className="pointer-events-none invisible absolute left-full top-1/2 z-50 ml-2 w-max max-w-[220px] -translate-y-1/2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:visible group-hover:opacity-100">
-            <b>{t.name}</b> <kbd className="ml-1 rounded bg-white/20 px-1 font-sans text-[10px]">{t.key}</kbd>
-            <span className="mt-0.5 block text-white/75">{t.tip}</span>
-          </span>
+    <div className="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+      <div className={two ? "grid grid-cols-2 gap-0.5" : "flex flex-col gap-0.5"}>
+        {list.map((t) => (
+          <div key={t.tool} className="group relative">
+            <button onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} aria-label={t.name}
+              className={`flex h-9 w-9 items-center justify-center rounded-lg ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}><ToolIcon tool={t.tool} /></button>
+            {/* the name comes up at once on hover (a browser tooltip waits a second) */}
+            <span role="tooltip" className="pointer-events-none invisible absolute left-full top-1/2 z-50 ml-2 w-max max-w-[220px] -translate-y-1/2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:visible group-hover:opacity-100">
+              <b>{t.name}</b> <kbd className="ml-1 rounded bg-white/20 px-1 font-sans text-[10px]">{t.key}</kbd>
+              <span className="mt-0.5 block text-white/75">{t.tip}</span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className={`mt-1 flex ${two ? "flex-row" : "flex-col"} items-center gap-0.5`}>
+        <select value={units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); setUnits(u); }} title="Units for typed lengths" className="w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
+          <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
+        </select>
+        <button type="button" onClick={() => { setPick(new Set(prefs.shown ?? SKETCH_TOOLBAR.map((t) => t.tool))); setEdit(true); }} title="Choose which tools show here (saved to your account)" aria-label="Choose tools"
+          className="flex h-7 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100">⚙</button>
+      </div>
+      {edit && (
+        <div role="dialog" aria-label="Choose your tools" className="absolute left-full top-0 z-50 ml-2 w-64 rounded-xl bg-white p-3 text-xs shadow-xl ring-1 ring-slate-200">
+          <div className="mb-1 flex items-center justify-between"><b className="text-sm">Your toolbar</b><button onClick={() => setEdit(false)} aria-label="Close" className="rounded px-1.5 text-slate-500 hover:bg-slate-100">✕</button></div>
+          <p className="mb-2 text-[11px] text-slate-500">Tick the tools you use. Only those show (in the plan and the 3D); the keys still work for all. Saved to your account.</p>
+          <div className="grid max-h-72 grid-cols-1 gap-0.5 overflow-y-auto">
+            {SKETCH_TOOLBAR.map((t) => (
+              <label key={t.tool} className={`flex items-center gap-2 rounded-md px-1.5 py-1 ${t.tool === "select" ? "opacity-60" : "hover:bg-slate-50"}`}>
+                <input type="checkbox" disabled={t.tool === "select"} checked={t.tool === "select" || pick.has(t.tool)}
+                  onChange={(e) => setPick((s0) => { const n = new Set(s0); if (e.target.checked) n.add(t.tool); else n.delete(t.tool); return n; })} />
+                <span className="text-slate-600"><ToolIcon tool={t.tool} /></span>{t.name} <kbd className="ml-auto rounded bg-slate-100 px-1 text-[10px]">{t.key}</kbd>
+              </label>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-1.5">
+            <button className="rounded-lg bg-brand-600 px-2.5 py-1 font-semibold text-white" onClick={() => { prefs.save([...pick]); setEdit(false); }}>Save</button>
+            <button className="rounded-lg px-2 py-1 text-slate-600 hover:bg-slate-100" onClick={() => setPick(new Set(SKETCH_TOOLBAR.map((t) => t.tool)))}>All</button>
+            <button className="rounded-lg px-2 py-1 text-slate-600 hover:bg-slate-100" onClick={() => setPick(new Set(["select", "line", "rect", "move", "pushpull", "erase", "measure"] as Tool[]))}>Basic</button>
+          </div>
         </div>
-      ))}
-      <select value={units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); setUnits(u); }} title="Units for typed lengths" className="mt-1 w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
-        <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
-      </select>
+      )}
     </div>
   );
 }
@@ -1101,6 +1271,14 @@ function ToolIcon({ tool }: { tool: Tool }) {
     erase: <><path {...p} d="M8.5 20H20M4.6 14.6l8.8-8.8a2 2 0 0 1 2.8 0l2.9 2.9a2 2 0 0 1 0 2.8L11.3 20H8.6l-4-4a1 1 0 0 1 0-1.4z" /><path {...p} d="M9 10l5 5" /></>,
     measure: <><rect {...p} x="2.5" y="8" width="19" height="8" rx="1.5" /><path {...p} d="M6.5 8v3M10 8v4M13.5 8v3M17 8v4" /></>,
     dim: <path {...p} d="M3 8v8M21 8v8M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" />,
+    arc: <><path {...p} d="M4 18a9 9 0 0 1 16 0" /><circle cx="4" cy="18" r="1.8" fill="currentColor" /><circle cx="20" cy="18" r="1.8" fill="currentColor" /></>,
+    polygon: <path {...p} d="M12 3l8 4.6v8.8L12 21l-8-4.6V7.6z" />,
+    rrect: <path {...p} d="M8 3l13 7-5 9-13-7z" />,
+    protractor: <><path {...p} d="M3 18a9 9 0 0 1 18 0z" /><path {...p} d="M12 18L17 10M7.5 13.5l1 1M12 9v1.5M16.5 13.5l-1 1" /></>,
+    text: <path {...p} d="M5 5h14M12 5v14M9 19h6" />,
+    scale: <><rect {...p} x="3" y="11" width="10" height="10" rx="0.5" /><path {...p} d="M13 11l8-8M15 3h6v6" /><rect {...p} x="3" y="3" width="18" height="18" rx="1" strokeDasharray="2.5 2" /></>,
+    followme: <><path {...p} d="M4 20V8a4 4 0 0 1 4-4h12" /><rect {...p} x="2" y="17" width="4" height="4" fill="currentColor" fillOpacity={0.3} /><path {...p} d="M17 1.5L20 4l-3 2.5" /></>,
+    paint: <><path {...p} d="M5 11l6-6 8 8-6 6z" /><path {...p} d="M19 13c1.5 2 2 3 2 4a2 2 0 0 1-4 0c0-1 .5-2 2-4z" fill="currentColor" fillOpacity={0.3} /><path {...p} d="M8 8L3 3" /></>,
   };
   return <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>{g[tool] ?? null}</svg>;
 }

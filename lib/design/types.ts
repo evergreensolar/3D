@@ -22,7 +22,31 @@ export interface Obstacle {
   /** A tree: its kind (coconut, tal, mango … see lib/design/trees.ts), which sets its shape in 3D and on the plan. */
   species?: string;
   /** Panels may go over it (pillars, a tank under a raised structure). It still casts shade. */
-  ignore?: boolean;
+  ignore?: boolean;  /** Painted colour (Paint bucket). */
+  color?: string;
+}
+
+/** A model from the studio's object library (tree, ladder, stair, walkway …) put in the design. */
+export interface PlacedObject {
+  id: string;
+  /** The library item (StudioObject id) and its model file. */
+  assetId: string;
+  url: string;
+  name: string;
+  x: number;
+  z: number;
+  /** degrees, clockwise seen from above */
+  rot: number;
+  /** east–west (x), up (y), north–south (z) */
+  scale: [number, number, number];
+  /** Its size at scale 1, m (width x, height y, depth z), read from the model when it was put down. */
+  size: [number, number, number];
+  /** Raised above the surface it stands on, m. */
+  lift?: number;
+  /** Paints the whole model one colour (Paint bucket). */
+  color?: string;
+  /** Casts shade on the panels (a tree, a tank) — on by default. */
+  shade?: boolean;
 }
 
 /** Defaults for new adjustable structure blocks (and the auto-fill). */
@@ -103,7 +127,11 @@ export interface Design {
   base?: BaseModel | null;
   /** `ghost`: the outline only marks the roof area (the building itself comes from the uploaded model).
    *  `joined`: the building is finished and joined into one piece (SketchUp's group): it can't be changed until unjoined. */
-  building: { outline: Pt[]; floors: number; floorHeight: number; parapet: number; roof: RoofShape; ghost?: boolean; joined?: boolean };
+  building: { outline: Pt[]; floors: number; floorHeight: number; parapet: number; roof: RoofShape; ghost?: boolean; joined?: boolean;
+    /** Painted colours (Paint bucket). */
+    colors?: { wall?: string; roof?: string; parapet?: string } };
+  /** Models from the object library (trees, ladders, stairs, walkways …). */
+  objects?: PlacedObject[];
   obstacles: Obstacle[];
   blocks: Block[];
   array: ArraySpec;

@@ -4,13 +4,15 @@
 // the lines go into the same sketch the plan draws, so both views stay the same drawing.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Design, Pt } from "@/lib/design/types";
+import { addPolyline, arcPoints, polygonLoop, rotRectLoop, sideOf } from "@/lib/design/sketch";
 import { addLine, addLoop, circleLoop, depthInside, dimId, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, lineAt, lineTo, offsetPolygon, onSegment, rectLoop, rp, type Face } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { fmtLen, parseLen } from "@/lib/design/units";
 import type { Tool } from "./PlanView";
 
 // (Measure has its own tool in the 3D: true distances with height, see MeasureTool in Scene3D.)
-export const DRAW3D_TOOLS = ["line", "rect", "circle", "dim", "erase", "offset", "outline"] as const;
+// (Protractor in the 3D measures the true angle between three points: see MeasureTool.)
+export const DRAW3D_TOOLS = ["line", "rect", "circle", "dim", "erase", "offset", "outline", "polygon", "arc", "rrect", "text"] as const;
 export type Draw3dTool = (typeof DRAW3D_TOOLS)[number];
 export const isDraw3d = (t: Tool): t is Draw3dTool => (DRAW3D_TOOLS as readonly string[]).includes(t);
 
@@ -21,10 +23,12 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
   const [face, setFace] = useState<(Face & { fromOutline?: boolean }) | null>(null); // offset: the face picked
   const [hover, setHover] = useState<Pt | null>(null);
   const [typed, setTyped] = useState("");
+  const [pt2, setPt2] = useState<Pt | null>(null); // arc: other end · rotated rectangle: end of the first side
+  const [polySides, setPolySides] = useState(6);
   const sk = d.sketch ?? emptySketch();
   const fs = useMemo(() => sketchFaces(sk.lines), [sk.lines]);
   const active = on && isDraw3d(tool);
-  useEffect(() => { setChain(null); setFace(null); setTyped(""); }, [tool, on]);
+  useEffect(() => { setChain(null); setFace(null); setTyped(""); setPt2(null); }, [tool, on]);
   const setSketch = (fn: (s: NonNullable<Design["sketch"]>) => void) => update((q) => { q.sketch = q.sketch ?? emptySketch(); fn(q.sketch); return q; });
 
   /** SketchUp-like inference: ends and corners, mid-points, then the red / green axis from the start point. */
@@ -50,14 +54,14 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
   const roofFace: Face | null = d.building.outline.length >= 3 ? { key: "roof", outline: d.building.outline, holes: [], area: 0 } : null;
   const faceUnder = (p: Pt) => faceAt(fs, p) ?? (roofFace && pointInPolygon(p, roofFace.outline) ? { ...roofFace, fromOutline: true } : null);
 
-  const from = tool === "outline" ? d.building.outline[d.building.outline.length - 1] ?? null : chain;
+  const from = tool === "outline" ? d.building.outline[d.building.outline.length - 1] ?? null : (tool === "arc" || tool === "rrect") && pt2 ? pt2 : chain;
   const cur = hover ? snapPt(hover, from) : null;
   /** Where the next click lands: a typed length wins over the mouse. */
   const target = (): Pt | null => {
     if (!cur) return null;
     const len = typedLen();
     if (!from || !len) return cur.p;
-    if (tool === "line" || tool === "dim" || tool === "outline") return lineTo(from, cur.p, len);
+    if (tool === "line" || tool === "dim" || tool === "outline" || ((tool === "arc" || tool === "rrect") && !pt2)) return lineTo(from, cur.p, len);
     return cur.p;
   };
   const rectAB = (): [Pt, Pt] | null => {
@@ -69,7 +73,14 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
     }
     return [chain, cur.p];
   };
-  const radius = () => (chain ? typedLen() ?? (cur ? Math.hypot(cur.p[0] - chain[0], cur.p[1] - chain[1]) : null) : null);
+  const radius = () => (chain ? (/s$/i.test(typed.trim()) ? null : typedLen()) ?? (cur ? Math.hypot(cur.p[0] - chain[0], cur.p[1] - chain[1]) : null) : null);
+  /** Arc bulge / rotated-rectangle width: typed (on the mouse's side) or to the mouse. */
+  const third = (): number | null => {
+    if (!chain || !pt2 || !cur) return null;
+    const side = sideOf(chain, pt2, cur.p);
+    const len = typed ? parseLen(typed.replace(/^-/, ""), d.units) : null;
+    return len ? (side < 0 ? -len : len) : side;
+  };
   const offsetDist = (): number | null => {
     if (!face) return null;
     const side = cur ? depthInside(cur.p, face.outline) : 1;
@@ -101,7 +112,13 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
       setTyped("");
       return;
     }
+    if (tool === "text") {
+      const txt = window.prompt("Text for the note on the drawing:");
+      if (txt && txt.trim()) setSketch((q) => { q.labels = [...(q.labels ?? []), { id: dimId(), at: k.p, text: txt.trim().slice(0, 120) }]; });
+      return;
+    }
     if (!chain) { setChain(k.p); setTyped(""); return; }
+    if ((tool === "arc" || tool === "rrect") && !pt2) { const q = target() ?? k.p; if (Math.hypot(q[0] - chain[0], q[1] - chain[1]) > 0.01) { setPt2(q); setTyped(""); } return; }
     commitAt(k.p);
   };
   const commitAt = (p0: Pt) => {
@@ -121,6 +138,18 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
       const r = len ?? Math.hypot(p0[0] - chain[0], p0[1] - chain[1]);
       if (r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, circleLoop(chain, r)); });
       setChain(null);
+    } else if (tool === "polygon") {
+      const r = radius();
+      if (r && r > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, polygonLoop(chain, p0, r, polySides)); });
+      setChain(null);
+    } else if (tool === "arc" && pt2) {
+      const b = third();
+      if (b != null) setSketch((q) => { q.lines = addPolyline(q.lines, arcPoints(chain, pt2, b)); });
+      setChain(null); setPt2(null);
+    } else if (tool === "rrect" && pt2) {
+      const w = third();
+      if (w != null && Math.abs(w) > 0.01) setSketch((q) => { q.lines = addLoop(q.lines, rotRectLoop(chain, pt2, w)); });
+      setChain(null); setPt2(null);
     } else if (tool === "dim") {
       const b = len ? lineTo(chain, p0, len) : p0;
       if (Math.hypot(b[0] - chain[0], b[1] - chain[1]) > 0.005) setSketch((q) => { q.dims = [...(q.dims ?? []), { id: dimId(), a: chain, b }]; });
@@ -142,11 +171,13 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
     if (!active || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === "Escape") {
       if (!chain && !face && !typed) return false;
-      setChain(null); setFace(null); setTyped(""); return true;
+      setChain(null); setFace(null); setTyped(""); setPt2(null); return true;
     }
     if (tool === "outline" && e.key === "Enter" && !typed) { setTool("select"); return true; }
     if (!chain && !face && !(tool === "outline" && from)) return false;
     if (e.key === "Enter") {
+      if (tool === "polygon" && /^\s*\d+\s*s\s*$/i.test(typed)) { setPolySides(Math.max(3, Math.min(64, parseInt(typed, 10)))); setTyped(""); return true; }
+      if ((tool === "arc" || tool === "rrect") && !pt2) { const t = target(); if (t) { setPt2(t); setTyped(""); } return true; }
       if (tool === "offset") commitOffset();
       else if (tool === "outline") { const t = target(); if (t) click(t); }
       else { const t = target(); if (t) commitAt(t); }
@@ -173,6 +204,8 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
     } else if (!chain) ghost = t ? { pts: [], dot: t } : null;
     else if (tool === "rect") { const ab = rectAB(); ghost = ab ? { pts: rectLoop(ab[0], ab[1]), closed: true } : { pts: [chain] }; }
     else if (tool === "circle") { const r = radius(); ghost = r && r > 0.01 ? { pts: circleLoop(chain, r), closed: true, dot: chain } : { pts: [chain] }; }
+    else if (tool === "polygon") { const r = radius(); ghost = r && r > 0.01 && cur ? { pts: polygonLoop(chain, cur.p, r, polySides), closed: true, dot: chain } : { pts: [chain] }; }
+    else if ((tool === "arc" || tool === "rrect") && pt2) { const v = third(); ghost = v == null ? { pts: [chain, pt2] } : tool === "arc" ? { pts: arcPoints(chain, pt2, v) } : { pts: rotRectLoop(chain, pt2, v), closed: true }; }
     else ghost = { pts: t ? [chain, t] : [chain], dot: t };
   }
   const u = d.units;
@@ -180,12 +213,18 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
     : tool === "outline" ? (() => { const t = target(); return t ? fmtLen(Math.hypot(t[0] - from[0], t[1] - from[1]), u) : null; })()
     : tool === "rect" ? (() => { const ab = rectAB(); return ab ? `${fmtLen(Math.abs(ab[1][0] - ab[0][0]), u)} × ${fmtLen(Math.abs(ab[1][1] - ab[0][1]), u)}` : null; })()
     : tool === "circle" ? `radius ${fmtLen(radius() ?? 0, u)}`
+    : tool === "polygon" ? `${polySides} sides · radius ${fmtLen(radius() ?? 0, u)}`
+    : (tool === "arc" || tool === "rrect") && pt2 ? `${tool === "arc" ? "bulge" : "width"} ${fmtLen(Math.abs(third() ?? 0), u)}`
     : (() => { const t = target(); return t ? fmtLen(Math.hypot(t[0] - from[0], t[1] - from[1]), u) : null; })();
-  const name = tool === "outline" ? "Roof outline" : tool === "rect" ? "Rectangle" : tool === "circle" ? "Circle" : tool === "dim" ? "Tape measure" : tool === "erase" ? "Eraser" : tool === "offset" ? "Offset" : "Line";
+  const name = tool === "polygon" ? "Polygon" : tool === "arc" ? "Arc" : tool === "rrect" ? "Rotated rectangle" : tool === "outline" ? "Roof outline" : tool === "rect" ? "Rectangle" : tool === "circle" ? "Circle" : tool === "dim" ? "Tape measure" : tool === "erase" ? "Eraser" : tool === "offset" ? "Offset" : "Line";
   const hint = !active ? undefined
     : tool === "erase" ? "⌫ Eraser — click a line (it turns orange) to delete it · drag to turn the view"
     : tool === "offset" ? (face ? `Offset ${fmtLen(Math.abs(offsetDist() ?? 0), u)} ${(offsetDist() ?? 0) < 0 ? "outside" : "inside"}${typed ? ` (typed ${typed})` : ""} — mouse inside / outside, or type a distance + Enter · click to finish · Esc cancels` : "Offset — click a face or the roof first (then move in / out, or type 230mm + Enter)")
     : tool === "outline" ? `✎ Roof outline: click each corner of the roof${measure ? ` · ${measure}` : ""}${typed ? `  (typed ${typed})` : ""} — type a length + Enter for an exact side · click the first corner (or Enter) to close · drag to turn the view${cur?.label ? ` · ${cur.label}` : ""}`
+    : tool === "text" ? "✎ Text — click where the note goes, then type it"
+    : (tool === "arc" || tool === "rrect") && chain && !pt2 ? `✎ ${name}: ${measure ?? ""}${typed ? `  (typed ${typed})` : ""} — click the other end of the ${tool === "arc" ? "arc" : "first side"} (or type a length + Enter) · Esc cancels`
+    : (tool === "arc" || tool === "rrect") && pt2 ? `✎ ${name}: ${measure ?? ""}${typed ? `  (typed ${typed})` : ""} — move to the side and click, or type the ${tool === "arc" ? "bulge" : "width"} + Enter · Esc cancels`
+    : tool === "polygon" && chain ? `✎ Polygon: ${measure ?? ""}${typed ? `  (typed ${typed})` : ""} — click a corner or type the radius + Enter · type 8s + Enter for 8 sides · Esc cancels`
     : !chain ? `✎ ${name} — click on the roof, a block or the ground to start · drag to turn the view${cur?.label ? ` · ${cur.label}` : ""}`
     : `✎ ${name}: ${measure ?? ""}${typed ? `  (typed ${typed})` : ""} — click to ${tool === "line" ? "add the next point" : "finish"}, or type a ${tool === "rect" ? "size (4,3)" : tool === "circle" ? "radius" : "length"} + Enter · Esc = ${tool === "line" ? "stop" : "cancel"}${cur?.label ? ` · ${cur.label}` : ""}`;
   const busy = useRef(false); busy.current = !!(chain || face);

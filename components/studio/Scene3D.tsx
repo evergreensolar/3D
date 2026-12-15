@@ -18,6 +18,7 @@ import { istDate } from "@/lib/time";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
 import { faces as sketchFaces, solidOf } from "@/lib/design/sketch";
 import { fmtLen, parseLen, type Units } from "@/lib/design/units";
+import type { EditTarget } from "@/lib/design/tools3";
 import type { Pt } from "@/lib/design/types";
 import { typedChar } from "./PlanView";
 import { detectPanels, type Panel } from "@/lib/scene/panels";
@@ -33,13 +34,16 @@ const SHADE_OVER = new THREE.MeshBasicMaterial({ color: "#ef4444", transparent: 
  * parapet, then its top edge). Corners and edges of what is under the mouse pull the point to them; straight up from
  * the first point locks to the blue (upright) axis. The last measurement stays until the next one; Esc clears it.
  */
-function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | null) => void }) {
+function MeasureTool({ units, onInfo, angle = false }: { units: Units; onInfo: (t: string | null) => void; angle?: boolean }) {
   const { camera, gl, scene: world } = useThree();
   const [a, setA] = useState<THREE.Vector3 | null>(null);
   const [b, setB] = useState<THREE.Vector3 | null>(null);
+  const [c, setC] = useState<THREE.Vector3 | null>(null); // Protractor: the second arm
+  const [armB, setArmB] = useState(false); // Protractor: the first arm is fixed
   const [done, setDone] = useState(false);
   const [snapName, setSnapName] = useState<string | null>(null);
-  const st = useRef({ a, done }); st.current = { a, done };
+  const st = useRef({ a, done, armB, angle }); st.current = { a, done, armB, angle };
+  useEffect(() => { setA(null); setB(null); setC(null); setArmB(false); setDone(false); }, [angle]);
   useEffect(() => {
     const el = gl.domElement;
     const rc = new THREE.Raycaster();
@@ -81,7 +85,7 @@ function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | nul
         p = q; name = "On ground";
       }
       // straight up / down from the first point: lock to the upright (blue) axis
-      const a0 = st.current.done ? null : st.current.a;
+      const a0 = st.current.done || st.current.angle ? null : st.current.a;
       if (a0) {
         const flat = Math.hypot(p.x - a0.x, p.z - a0.z), up = Math.abs(p.y - a0.y);
         const sa = toScreen(a0), sp = toScreen(new THREE.Vector3(a0.x, p.y, a0.z)), sm = toScreen(p);
@@ -96,8 +100,10 @@ function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | nul
       if (!pr || ev.button !== 0 || Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) > 5) return; // a drag turns the view
       const k = pick(ev);
       if (!k) return;
-      const { a: a0, done: d0 } = st.current;
-      if (!a0 || d0) { setA(k.p); setB(k.p); setDone(false); }
+      const { a: a0, done: d0, armB: ab, angle: an } = st.current;
+      if (!a0 || d0) { setA(k.p); setB(k.p); setC(null); setArmB(false); setDone(false); }
+      else if (an && !ab) { setB(k.p); setArmB(true); setC(k.p); }
+      else if (an) { setC(k.p); setDone(true); }
       else { setB(k.p); setDone(true); }
     };
     const move = (ev: PointerEvent) => {
@@ -105,9 +111,9 @@ function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | nul
       const k = pick(ev);
       el.style.cursor = "crosshair";
       setSnapName(k?.name ?? null);
-      if (k && st.current.a && !st.current.done) setB(k.p);
+      if (k && st.current.a && !st.current.done) { if (st.current.angle && st.current.armB) setC(k.p); else setB(k.p); }
     };
-    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape" && st.current.a) { ev.stopImmediatePropagation(); setA(null); setB(null); setDone(false); } };
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape" && st.current.a) { ev.stopImmediatePropagation(); setA(null); setB(null); setC(null); setArmB(false); setDone(false); } };
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointermove", move);
@@ -120,7 +126,18 @@ function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | nul
   }, [camera, gl, world]);
   const parts = a && b ? { all: a.distanceTo(b), up: b.y - a.y, flat: Math.hypot(b.x - a.x, b.z - a.z) } : null;
   const f = (v: number) => fmtLen(Math.abs(v), units);
+  // Protractor: the true angle at a between a→b and a→c, and how steep the second arm is (its tilt from level)
+  const ang = angle && a && b && c && armB && b.distanceTo(a) > 1e-3 && c.distanceTo(a) > 1e-3
+    ? { deg: Math.round(THREE.MathUtils.radToDeg(b.clone().sub(a).angleTo(c.clone().sub(a))) * 10) / 10,
+        tilt: Math.round(THREE.MathUtils.radToDeg(Math.atan2(Math.abs(c.y - a.y), Math.hypot(c.x - a.x, c.z - a.z))) * 10) / 10 }
+    : null;
   useEffect(() => {
+    if (angle) {
+      if (!a) { onInfo(`📐 Protractor — click the corner of the angle (e.g. where the panel meets the roof)${snapName ? ` · ${snapName}` : ""} · drag turns the view`); return; }
+      if (!armB) { onInfo(`📐 Click along the first side (e.g. along the roof)${snapName ? ` · ${snapName}` : ""}`); return; }
+      onInfo(ang ? `📐 ${ang.deg}°  ·  second side is ${ang.tilt}° from level${done ? " — click to measure again · Esc clears" : ` — click along the second side (e.g. up the panel)${snapName ? ` · ${snapName}` : ""}`}` : "📐 Click along the second side");
+      return;
+    }
     if (!a) { onInfo(`📏 Measure — click the first point (roof, parapet, block, structure, ground)${snapName ? ` · ${snapName}` : ""} · drag turns the view`); return; }
     if (!parts) return;
     onInfo(`📏 ${f(parts.all)}  ·  ↕ upright ${parts.up >= 0 ? "+" : "−"}${f(parts.up)}  ·  ↔ level ${f(parts.flat)}${done ? " — click to measure again · Esc clears" : ` — click the second point${snapName ? ` · ${snapName}` : ""}`}`);
@@ -129,6 +146,15 @@ function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | nul
   const lineObj = useMemo(() => {
     if (!a || !b) return null;
     const g = new THREE.Group();
+    if (angle) {
+      const mkA = (pts: THREE.Vector3[]) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#0ea5e9", depthTest: false })); l.renderOrder = 20; return l; };
+      g.add(mkA([a, b]));
+      if (c && armB) g.add(mkA([a, c]));
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: "#0284c7", depthTest: false }));
+      m.position.copy(a); m.renderOrder = 21; g.add(m);
+      g.traverse((o) => { o.userData.measure = true; o.raycast = () => {}; });
+      return g;
+    }
     const mk = (pts: THREE.Vector3[], color: string, dashed = false) => {
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const m = dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.15, gapSize: 0.1, depthTest: false }) : new THREE.LineBasicMaterial({ color, depthTest: false });
@@ -146,7 +172,13 @@ function MeasureTool({ units, onInfo }: { units: Units; onInfo: (t: string | nul
     }
     g.traverse((o) => { o.userData.measure = true; o.raycast = () => {}; });
     return g;
-  }, [a, b]);
+  }, [a, b, c, armB, angle]);
+  if (angle) return lineObj ? (
+    <>
+      <primitive object={lineObj} />
+      {ang && <Html position={a!} center style={{ pointerEvents: "none" }} zIndexRange={[20, 0]}><div className="-translate-y-5 whitespace-nowrap rounded-md bg-sky-900/90 px-2 py-1 text-[11px] font-semibold text-white shadow">{ang.deg}°</div></Html>}
+    </>
+  ) : null;
   if (!lineObj || !parts || parts.all < 0.005) return lineObj ? <primitive object={lineObj} /> : null;
   const mid = a!.clone().add(b!).multiplyScalar(0.5);
   return (
@@ -202,6 +234,78 @@ function refIdOf(o: THREE.Object3D | null): string | null {
     if (n.name.startsWith("Parapet")) return "parapet";
     if (n.userData?.pull === "roof") return "roof";
   }
+  return null;
+}
+
+/** A Text-tool note in the 3D: a sprite that always faces the camera and keeps its size on screen (no page elements, so
+ *  switching views never trips over them). */
+function LabelSprite({ text, at }: { text: string; at: [number, number, number] }) {
+  const { tex, w, h } = useMemo(() => {
+    const c = document.createElement("canvas"), g = c.getContext("2d")!;
+    const font = "600 26px system-ui, sans-serif";
+    g.font = font;
+    const tw = Math.ceil(g.measureText(text).width) + 20;
+    c.width = tw; c.height = 40;
+    g.font = font;
+    g.fillStyle = "rgba(76,29,149,0.88)";
+    g.beginPath(); g.roundRect(0, 0, tw, 40, 8); g.fill();
+    g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(text, 10, 21);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return { tex: t, w: tw, h: 40 };
+  }, [text]);
+  useEffect(() => () => tex.dispose(), [tex]);
+  const k = 0.00055; // screen size (sizeAttenuation off)
+  return (
+    <sprite position={at} scale={[w * k, h * k, 1]} renderOrder={20}>
+      <spriteMaterial map={tex} sizeAttenuation={false} depthTest={false} transparent />
+    </sprite>
+  );
+}
+
+/** What Paint / Scale / Follow Me clicked on in the 3D. */
+function editTargetOf(o: THREE.Object3D | null): EditTarget | null {
+  for (let n = o; n; n = n.parent) {
+    if (typeof n.userData?.obstacleId === "string") return { kind: "obstacle", id: n.userData.obstacleId };
+    if (typeof n.userData?.objectId === "string") return { kind: "object", id: n.userData.objectId };
+    if (typeof n.userData?.blockId === "string") return { kind: "struct", id: n.userData.blockId };
+    if (typeof n.userData?.solidId === "string") return { kind: "solid", id: n.userData.solidId };
+    if (n.userData?.pullFace) return { kind: "face", ...(n.userData.pullFace as { outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number }) };
+    const part = n.userData?.part;
+    if (part === "roof" || part === "wall" || part === "parapet") return { kind: part };
+  }
+  return null;
+}
+
+/** Paint bucket, Scale, Follow Me in the 3D: a click (not a drag — that still orbits) picks what is under the mouse. */
+function PickTool({ root, onPick }: { root: () => THREE.Object3D | null; onPick: (t: EditTarget | null, at: Pt | null) => void }) {
+  const { camera, gl } = useThree();
+  const pickRef = useRef(onPick); pickRef.current = onPick;
+  useEffect(() => {
+    const el = gl.domElement;
+    const rc = new THREE.Raycaster();
+    let press: { x: number; y: number } | null = null;
+    const down = (ev: PointerEvent) => { press = ev.button === 0 ? { x: ev.clientX, y: ev.clientY } : null; };
+    const up = (ev: PointerEvent) => {
+      const pr = press; press = null;
+      if (!pr || ev.target !== el || Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) > 5) return;
+      const r = el.getBoundingClientRect();
+      rc.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+      const ro = root();
+      const hits = ro ? rc.intersectObject(ro, true).filter((x) => !(x.object as unknown as THREE.Line).isLine) : [];
+      for (const h of hits) {
+        let vis = true;
+        for (let n: THREE.Object3D | null = h.object; n; n = n.parent) if (!n.visible) vis = false;
+        const t = vis ? editTargetOf(h.object) : null;
+        if (t) { pickRef.current(t, [Math.round(h.point.x * 100) / 100, Math.round(h.point.z * 100) / 100]); return; }
+      }
+      pickRef.current(null, null);
+    };
+    el.addEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("pointerup", up);
+    el.style.cursor = "crosshair";
+    return () => { el.removeEventListener("pointerdown", down, { capture: true }); window.removeEventListener("pointerup", up); el.style.cursor = ""; };
+  }, [camera, gl, root]);
   return null;
 }
 
@@ -516,7 +620,11 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick }: {
+  /** Paint bucket / Scale / Follow Me chosen: a click picks what it works on. */
+  onPick?: (t: EditTarget | null, at: Pt | null) => void;
+  /** Protractor (U) chosen: click three points for the true angle between two sides (panel tilt …). */
+  angle?: boolean;
   /** Tape measure (T) chosen: click two points in the 3D for the true distance (upright and level parts too). */
   measure?: boolean;
   /** Placing / drawing: the point under the mouse (plan metres). */
@@ -558,6 +666,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
 }) {
   const [pullInfo, setPullInfo] = useState<string | null>(null);
   const [measureInfo, setMeasureInfo] = useState<string | null>(null);
+  const sketchLabels = live.sketch?.labels ?? [];
   const boxRef = useRef<HTMLDivElement>(null);
   const [viewCmd, setViewCmd] = useState<{ v: "top" | "front" | "iso"; n: number } | null>(null);
   const [shadeOn, setShadeOn] = useState(false);
@@ -627,6 +736,23 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       const edges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#0f172a" }));
       edges.name = "Sketch_Lines";
       s.add(edges);
+    }
+    // guide lines (Protractor), dashed, on the roof / ground
+    const gl0 = d.sketch?.guides ?? [];
+    if (gl0.length) {
+      const pos: number[] = [];
+      for (const g of gl0) {
+        const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l = Math.hypot(dx, dz) || 1, L = 60;
+        const y = surfaceAt(d, g.a) + 0.04;
+        pos.push(g.a[0] - (dx / l) * L, y, g.a[1] - (dz / l) * L, g.a[0] + (dx / l) * L, y, g.a[1] + (dz / l) * L);
+      }
+      const gg = new THREE.BufferGeometry();
+      gg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const gls = new THREE.LineSegments(gg, new THREE.LineDashedMaterial({ color: "#0ea5e9", dashSize: 0.3, gapSize: 0.2 }));
+      gls.computeLineDistances();
+      gls.name = "Guides";
+      gls.raycast = () => {};
+      s.add(gls);
     }
     s.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -792,8 +918,10 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           {ghostObj && <primitive object={ghostObj} />}
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
-        {measure && <MeasureTool units={d.units} onInfo={setMeasureInfo} />}
-        {pull && !measure && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {(measure || angle) && <MeasureTool units={d.units} onInfo={setMeasureInfo} angle={angle} />}
+        {sketchLabels.map((x) => <LabelSprite key={x.id} text={x.text} at={[x.at[0], surfaceAt(d, x.at) + 0.4, x.at[1]]} />)}
+        {pull && !measure && !angle && !onPick && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {onPick && !measure && !angle && <PickTool root={rootOf} onPick={onPick} />}
         <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -809,12 +937,12 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           </div>
         </div>
       )}
-      {measure && measureInfo && (
+      {(measure || angle) && measureInfo && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className="max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-white shadow">{measureInfo}</div>
         </div>
       )}
-      {!measure && (pulling || onPlace || moving) && (
+      {!measure && !angle && (pulling || onPlace || moving) && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
             {pullInfo ?? (onPlace && placeHint ? placeHint : onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : moving
