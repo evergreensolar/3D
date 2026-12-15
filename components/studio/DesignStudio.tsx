@@ -32,7 +32,7 @@ type Tab = "roof" | "structures" | "obstacles" | "inverter";
 const STEPS: { tab: Tab; label: string; icon: string; hint: string }[] = [
   { tab: "roof", label: "Roof", icon: "⌂", hint: "Draw the roof: a rectangle, walk the edges, or trace it on the satellite photo. Set floors and parapet." },
   { tab: "obstacles", label: "Objects", icon: "◍", hint: "Add everything that casts shade: water tanks, stair room (mumty), trees, neighbouring buildings. Drag to place, resize in the panel." },
-  { tab: "structures", label: "Panel layout", icon: "▦", hint: "Fill the roof automatically or drop structures. Drag to move. To take a panel out: Eraser (E) on the panel, or Alt + click it." },
+  { tab: "structures", label: "Panel layout", icon: "▦", hint: "Fill the roof automatically or drop structures. Move them with the Move tool (M); take a panel out with the Eraser (E) on it." },
   { tab: "inverter", label: "Inverter", icon: "⚡", hint: "Choose the inverter and check the DC/AC ratio, then save the design." },
 ];
 const DIRS = [["N", 0], ["NE", 45], ["E", 90], ["SE", 135], ["S", 180], ["SW", 225], ["W", 270], ["NW", 315]] as const;
@@ -106,7 +106,6 @@ export function DesignStudio(p: {
   }, [placed, outlineDone]);
   const [tool, setTool] = useState<Tool>("select");
   // 3D push/pull stays on while drawing in the plan, so both views can be worked in together
-  const [pull3d, setPull3d] = useState(true);
   // Select tool: the thing picked (plan or 3D); the next tool chosen works on it, then it is let go
   const [skSel, setSkSel] = useState<SkSel>(null);
   const [arm, setArm] = useState<{ target: PullTarget; n: number } | null>(null);
@@ -355,6 +354,9 @@ export function DesignStudio(p: {
 
   // Shade heat map (Panel layout step): where on the roof the year's sun is lost, before panels go there
   const [heatOn, setHeatOn] = useState(true);
+  /** The heat map button in the top bar: the shade map on every step, in the plan and the 3D. */
+  const [heatAll, setHeatAll] = useState(false);
+  const heatWanted = heatAll || (heatOn && tab === "structures");
   const [heat, setHeat] = useState<HeatMap | null>(null);
   const [heatBusy, setHeatBusy] = useState(false);
   const heatKey = JSON.stringify([d.building, d.obstacles, d.sketch?.solids, d.array.structureHeight, d.base?.hidden, d.site]);
@@ -375,7 +377,7 @@ export function DesignStudio(p: {
     });
   };
   useEffect(() => {
-    if (!heatOn || tab !== "structures") return;
+    if (!heatWanted) return;
     let stop = false;
     const t = setTimeout(async () => {
       const ol = d.building.outline;
@@ -390,8 +392,8 @@ export function DesignStudio(p: {
     }, 600);
     return () => { stop = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heatKey, heatOn, tab, placed]);
-  const showHeat = heatOn && tab === "structures" ? heat : null;
+  }, [heatKey, heatWanted, placed]);
+  const showHeat = heatWanted ? heat : null;
   /** Each structure's panels in shade (more than 15% of the year's sun lost) and what shades them. */
   const shadeOf = (b: Block) => {
     if (!showHeat) return null;
@@ -547,7 +549,7 @@ export function DesignStudio(p: {
   /** Choose a tool. The view stays as it is: drawing, measuring and moving work in the 3D too; only Rotate needs the plan. */
   const pickTool = (t: Tool) => {
     setTool(t);
-    if (t === "pushpull") { setPull3d(true); return; }
+    if (t === "pushpull") return; // works in both views
     // (Move in the 3D: drag a structure or an object; drawn lines move in the plan)
     const planNeeded = t !== "select" && t !== "measure" && t !== "move" && !t.startsWith("place:") && !isDraw3d(t);
     if (planNeeded && view === "3d") setView0("split");
@@ -587,7 +589,7 @@ export function DesignStudio(p: {
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyAt === "3d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="3d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("2d") : undefined} onLocation={() => setImgOpen(true)} />}
             <Preview3D d={d} metas={metas} tileUrl={tileUrl} satellite={satellite} bad={badIds} compact={show2d}
-              pulling={!lock3d && (pull3d || tool === "pushpull")} raise={tool === "pushpull"} setPulling={lock3d ? undefined : (on) => { setPull3d(on); if (!on && tool === "pushpull") setTool("select"); }} pull={lock3d ? undefined : pull}
+              pulling={!lock3d && tool === "pushpull"} raise={tool === "pushpull"} moving={!lock3d && tool === "move"} setPulling={lock3d ? undefined : (on) => setTool(on ? "pushpull" : "select")} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
               onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
               onPlace={draw3.onPlace ?? (!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined)}
@@ -649,6 +651,9 @@ export function DesignStudio(p: {
           <button onClick={redo} title="Redo (Ctrl+Shift+Z)" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">↷</button>
           <button onClick={() => setImgOpen(!imgOpen)} title="Site location (sun path) and the satellite photo under the design"
             className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${imgOpen ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🛰 Location &amp; photo{d.site.imagery ? " ✓" : ""}{metresBetween(d.site, p) >= 0.5 ? " ⚠" : ""}</button>
+          <button onClick={() => setHeatAll(!heatAll)} aria-pressed={heatAll}
+            title={heatAll ? "Heat map on (every step, plan and 3D): green = full sun, yellow / orange / red = more of the year's sun lost to shade. Click to hide." : "Show the shade heat map of the roof (plan and 3D, on every step): see which side gets sun and where the parapet, tanks and trees shade it."}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${heatAll ? "bg-orange-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🌡 Heat map{heatAll && heatBusy ? " …" : ""}</button>
           {imgOpen && <ImageryPicker d={d} project={{ lat: p.lat, lng: p.lng }} update={update} onClose={() => setImgOpen(false)} projectId={p.projectId} onMoved={() => router.refresh()} />}
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
           <span role="status" title={auto.state === "error" ? `Not saved: ${auto.msg}. Trying again…` : "Every change is saved automatically. Save design makes the version with the 3D model."}
@@ -704,6 +709,15 @@ export function DesignStudio(p: {
               )}
               {shadedBlocks.some((x) => x.b.kind === "library" && !(metas[x.b.templateId] && canRemoveModules(metas[x.b.templateId]))) && <span className="ml-2 font-normal">Move the library structure(s) to green.</span>}
             </div>
+          </div>
+        )}
+        {heatAll && (
+          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
+            <div className="flex items-center gap-x-3 gap-y-1">
+              <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
+              {([["#22c55e", "full sun"], ["#facc15", "5–15%"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
+            </div>
+            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? "Draw the roof (or pull up the building) first." : `At panel height (${fmtLen(heat.at, d.units)} above the roof)`}</div>
           </div>
         )}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
@@ -1125,7 +1139,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               {d.building.roof.type === "mono" && (
                 <button className="btn-secondary w-full text-xs" onClick={() => d.building.roof.type === "mono" && setBlock(selBlock.id, { tilt: d.building.roof.slopeDeg, facing: d.building.roof.downBearing, height: 0.12, rowGap: 0.02 })}>Flush on the sloped roof</button>
               )}
-              <p className="text-xs text-slate-500">To take a panel out: Eraser (E) on it, or Alt + click it when the structure is selected; do it again to put it back.</p>
+              <p className="text-xs text-slate-500">To take a panel out: Eraser (E) on it; do it again to put it back.</p>
               {selBlock.removed.length > 0 && <button className="text-xs font-semibold text-brand-700" onClick={() => setBlock(selBlock.id, { removed: [] })}>Restore {selBlock.removed.length} removed panel(s)</button>}
             </>
           ) : (
@@ -1133,7 +1147,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
               <Stepper label="Copies side by side" value={selBlock.repeat} min={1} max={20} onChange={(v) => setBlock(selBlock.id, { repeat: v })} />
               <Len label="Raise the structure by" zero value={selBlock.lift ?? 0} units={u} onChange={(m) => setBlock(selBlock.id, { lift: Math.max(0, m) })} />
               {metas[selBlock.templateId] && (canRemoveModules(metas[selBlock.templateId])
-                ? <p className="text-xs text-slate-500">To take a panel out: Eraser (E) on it, or Alt + click it when the structure is selected; do it again to put it back. The panel count and kWp follow.</p>
+                ? <p className="text-xs text-slate-500">To take a panel out: Eraser (E) on it; do it again to put it back. The panel count and kWp follow.</p>
                 : <p className="text-xs text-slate-500">Single panels of this model can&apos;t be taken out: its modules aren&apos;t named in the file (name each one “Solar Panel …” in SketchUp and upload it again).</p>)}
               {(selBlock.removed?.length ?? 0) > 0 && <button className="text-xs font-semibold text-brand-700" onClick={() => setBlock(selBlock.id, { removed: [] })}>Restore {selBlock.removed!.length} removed panel(s)</button>}
               <div>
@@ -1145,7 +1159,7 @@ function StructuresTab({ d, metas, templates, update, selBlock, setSel, setBlock
             </>
           )}
           {tools}
-          <p className="text-[11px] text-slate-500">Drag to move · arrows nudge (Shift = bigger) · Ctrl+C / Ctrl+V copy · R repeat · M mirror · Ctrl+Z undo · Delete removes.</p>
+          <p className="text-[11px] text-slate-500">Move tool (M) to move · arrows nudge (Shift = bigger) · Ctrl+C / Ctrl+V copy · R repeat · M mirror · Ctrl+Z undo · Delete removes.</p>
           <div className="flex gap-2">
             <button className="btn-secondary flex-1" onClick={() => dup(selBlock)}>⧉ Duplicate</button>
             <button className="btn-ghost flex-1 text-red-700" onClick={() => del(selBlock)}>Delete</button>
@@ -1256,7 +1270,7 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
   const u = d.units;
   return (
     <>
-      <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the plan or the 3D view where it goes — or drag the button onto either. To move one, drag it in the plan or in the 3D (it stands on whatever roof it is on).</p>
+      <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the plan or the 3D view where it goes — or drag the button onto either. To move one, choose the Move tool (M) and drag it in the 3D, or click it, move and click again in the plan (it stands on whatever roof it is on).</p>
       <div className="grid grid-cols-2 gap-2">
         {(Object.keys(OBSTACLE_PRESETS) as ObstacleKind[]).filter((k) => k !== "tree").map((k) => (
           <button key={k} className={`btn-secondary px-2 py-2 text-xs ${tool === `place:obstacle:${k}` ? "ring-2 ring-brand-500" : ""}`} onClick={() => setTool(`place:obstacle:${k}`)} {...dragPlace(`place:obstacle:${k}`)}>+ {OBSTACLE_PRESETS[k].name}</button>

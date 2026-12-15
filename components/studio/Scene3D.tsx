@@ -221,7 +221,7 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace, onHover, pickRef }: {
+function PullTool({ active, raise = false, moving = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace, onHover, pickRef }: {
   /** Placing / drawing: where the mouse is over the model, the blocks or the ground (null when it leaves). */
   onHover?: (p: Pt | null) => void;
   /** Set here: where on the model / blocks / ground a screen point falls (for a tank dropped from the list). */
@@ -230,7 +230,9 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
   onPlace?: (p: Pt) => void;
   active: boolean;
   /** The Push/Pull tool is chosen: a structure grabbed goes up / down (otherwise it slides; Shift + drag raises it). */
-  raise?: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number };
+  raise?: boolean;
+  /** The Move tool is chosen: structures and objects slide with the mouse. (Select only selects.) */
+  moving?: boolean; root: () => THREE.Object3D | null; units: Units; h: PullHandlers; onInfo: (t: string | null) => void; grabbedAt: { current: number };
   /** A click (no drag) selects what is under the mouse, or clears the selection on empty space. */
   onSelect?: (t: PullTarget | null) => void;
   /** Start pulling this (selected) thing now, without grabbing it: move the mouse or type a distance. */
@@ -242,6 +244,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
   const hr = useRef(h); hr.current = h;
   const activeRef = useRef(active); activeRef.current = active;
   const raiseRef = useRef(raise); raiseRef.current = raise;
+  const movingRef = useRef(moving); movingRef.current = moving;
   const selRef = useRef(onSelect); selRef.current = onSelect;
   const armFn = useRef<((t: PullTarget) => void) | null>(null);
   useEffect(() => {
@@ -253,7 +256,7 @@ function PullTool({ active, raise = false, root, units, h, onInfo, grabbedAt, on
     // a structure being slid by hand: on a level plane through where it was grabbed
     let slide: { plane: THREE.Plane; from: THREE.Vector3; sx: number; sy: number; moved: boolean; id: string; kind: "struct" | "obstacle" } | null = null;
     const slides = (t: PullTarget | null, ev: { shiftKey: boolean }): t is { kind: "struct" | "obstacle"; id: string } =>
-      !!hr.current.slide && ((t?.kind === "struct" && !raiseRef.current && !ev.shiftKey) || t?.kind === "obstacle");
+      !!hr.current.slide && movingRef.current && ((t?.kind === "struct" && !ev.shiftKey) || t?.kind === "obstacle");
     const cast = (ev: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect();
       rc.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
@@ -513,7 +516,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false }: {
   /** Tape measure (T) chosen: click two points in the 3D for the true distance (upright and level parts too). */
   measure?: boolean;
   /** Placing / drawing: the point under the mouse (plan metres). */
@@ -540,6 +543,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   /** The Push/Pull tool (P) is chosen: a structure grabbed goes up / down instead of sliding. */
   raise?: boolean;
   setPulling?: (on: boolean) => void;
+  /** The Move tool: structures and objects are dragged to a new place. */
+  moving?: boolean;
   pull?: PullHandlers;
   /** Take out the panels found in shade (shade check). */
   onRemoveShaded?: (p: ShadedPanels) => void;
@@ -788,7 +793,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
         {measure && <MeasureTool units={d.units} onInfo={setMeasureInfo} />}
-        {pull && !measure && <PullTool active={pulling} raise={raise} onPlace={onPlace} onHover={onHover} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {pull && !measure && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
 
@@ -809,10 +814,12 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           <div className="max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-white shadow">{measureInfo}</div>
         </div>
       )}
-      {!measure && (pulling || onPlace) && (
+      {!measure && (pulling || onPlace || moving) && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
-            {pullInfo ?? (onPlace && placeHint ? placeHint : onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : pull?.slide && !raise
+            {pullInfo ?? (onPlace && placeHint ? placeHint : onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : moving
+              ? "✥ Move: drag a solar structure or an object (tank, tree …) to its new place · drag elsewhere to turn the view"
+              : pull?.slide && !raise
               ? "✥ Drag a solar structure to move it (onto the roof too) · ⇕ pull the building, a block or a blue face up / down, let go, click to fix (or type a height + Enter) · Shift + drag a structure raises it · middle button / Alt + drag orbits"
               : "⇕ Pull the building, a block or a blue face up / down — it keeps following the mouse after you let go; click to fix it, or type 5m + Enter · middle button, Alt + drag or drag elsewhere orbits")}
           </div>

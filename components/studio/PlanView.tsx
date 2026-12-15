@@ -1,6 +1,6 @@
 "use client";
 // Top-down plan on satellite imagery: roof outline with side lengths, obstructions, structure blocks
-// (drag to move, drop from the palette, click panels to remove), roof tracing and a measure tool.
+// (Move tool to move, drop from the palette, Eraser on a panel to take it out), roof tracing and a measure tool.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
 import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, paramLegs, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
@@ -23,7 +23,7 @@ export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull
 const isDraw = (t: Tool): t is DrawTool => t !== "outline" && DRAW_TOOLS.includes(t);
 /** Toolbar: tool, name, shortcut, and what it does (shown at once when the mouse is over it). */
 export const SKETCH_TOOLBAR: { tool: Tool; name: string; key: string; tip: string }[] = [
-  { tool: "select", name: "Mouse (select)", key: "Space", tip: "Click a line, face, block or the roof to pick it; then the tool you choose works on it. Click empty space to let go." },
+  { tool: "select", name: "Mouse (select)", key: "Space", tip: "Only selects: click a line, face, structure, object or the roof to pick it; then the tool you choose works on it. Drag pans the view. Click empty space to let go." },
   { tool: "line", name: "Line", key: "L", tip: "Click point to point; type a length + Enter." },
   { tool: "rect", name: "Rectangle / square", key: "R", tip: "Two corners, or type 5,3 + Enter. Tap Ctrl to draw from the centre." },
   { tool: "circle", name: "Circle", key: "C", tip: "Click the centre, then type the radius." },
@@ -98,6 +98,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const [cam, setCam] = useState({ cx: 0, cz: 0, scale: 12 });
   const [measure, setMeasure] = useState<{ a: Pt; b: Pt | null } | null>(null);
   const [hover, setHover] = useState<Pt | null>(null);
+  const selectedOnDown = useRef(false); // Select: this press picked a corner / object / structure (the click keeps it)
   const drag = useRef<{ kind: "pan" | "vertex" | "block" | "obstacle"; id?: string | number; sx: number; sz: number; ox: number; oz: number; moved: boolean; panel?: string } | null>(null);
   const [snapInfo, setSnapInfo] = useState<SnapResult | null>(null);
   const [typed, setTyped] = useState(""); // length typed while drawing (like SketchUp's measurements box)
@@ -489,6 +490,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   }
 
   function onDown(e: React.PointerEvent) {
+    selectedOnDown.current = false;
     let p = toM(e.clientX, e.clientY);
     const t = (e.target as Element).closest("[data-h]") as HTMLElement | null;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -541,6 +543,16 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       const a = dimA;
       if (Math.hypot(k.p[0] - a[0], k.p[1] - a[1]) > 0.005) setSketch((q) => { q.dims = [...(q.dims ?? []), { id: dimId(), a, b: k.p }]; });
       setDimA(null);
+      return;
+    }
+    if (tool === "move" && !itemMv && !xf && (t?.dataset.h === "vertex" || t?.dataset.h === "mid")) {
+      if (e.button === 2) return;
+      if (t.dataset.h === "vertex") { const i = Number(t.dataset.i); setSelV(i); setSel(null); drag.current = { kind: "vertex", id: i, sx: p[0], sz: p[1], ox: 0, oz: 0, moved: false }; return; }
+      // a side's middle: a new corner there, dragged
+      const i = Number(t.dataset.i), o = d.building.outline, a = o[i], b = o[(i + 1) % o.length];
+      update((q) => { q.building.outline.splice(i + 1, 0, [r2((a[0] + b[0]) / 2), r2((a[1] + b[1]) / 2)]); return q; });
+      setSelV(i + 1); setSel(null);
+      drag.current = { kind: "vertex", id: i + 1, sx: p[0], sz: p[1], ox: 0, oz: 0, moved: true };
       return;
     }
     if (tool === "move" && itemMv) {
@@ -636,26 +648,15 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       setTool("select");
       return;
     }
+    // Select only selects (a roof corner, an object, a structure); a drag pans the view. Moving, adding corners,
+    // taking panels out … are done with their own tools (Move, Eraser …).
     const kind = t?.dataset.h;
-    if (kind !== "vertex" && kind !== "mid") setSelV(null);
-    if (kind === "vertex") { const i = Number(t!.dataset.i); setSelV(i); setSel(null); drag.current = { kind: "vertex", id: i, sx: p[0], sz: p[1], ox: 0, oz: 0, moved: false }; }
-    else if (kind === "mid") {
-      // insert a corner in the middle of a side and drag it
-      const i = Number(t!.dataset.i), o = d.building.outline, a = o[i], b = o[(i + 1) % o.length];
-      update((q) => { q.building.outline.splice(i + 1, 0, [r2((a[0] + b[0]) / 2), r2((a[1] + b[1]) / 2)]); return q; });
-      setSelV(i + 1); setSel(null);
-      drag.current = { kind: "vertex", id: i + 1, sx: p[0], sz: p[1], ox: 0, oz: 0, moved: true };
-    }
-    else if (kind === "obstacle") {
-      const o = d.obstacles.find((q) => q.id === t!.dataset.id)!;
-      setSel({ kind: "obstacle", id: o.id });
-      drag.current = { kind: "obstacle", id: o.id, sx: p[0], sz: p[1], ox: o.x, oz: o.z, moved: false };
-    } else if (kind === "block" || kind === "panel") {
-      const b = d.blocks.find((q) => q.id === t!.dataset.id)!;
-      const wasSelected = sel?.kind === "block" && sel.id === b.id;
-      setSel({ kind: "block", id: b.id });
-      drag.current = { kind: "block", id: b.id, sx: p[0], sz: p[1], ox: b.x, oz: b.z, moved: false, panel: kind === "panel" && wasSelected && e.altKey ? t!.dataset.key : undefined }; // Select only selects; Alt + click (or the Eraser) takes a panel out
-    } else drag.current = { kind: "pan", sx: e.clientX, sz: e.clientY, ox: cam.cx, oz: cam.cz, moved: false };
+    if (kind !== "vertex") setSelV(null);
+    if (kind === "vertex") { setSelV(Number(t!.dataset.i)); setSel(null); }
+    else if (kind === "obstacle") setSel({ kind: "obstacle", id: t!.dataset.id! });
+    else if (kind === "block" || kind === "panel") setSel({ kind: "block", id: t!.dataset.id! });
+    selectedOnDown.current = kind === "vertex" || kind === "obstacle" || kind === "block" || kind === "panel";
+    drag.current = { kind: "pan", sx: e.clientX, sz: e.clientY, ox: cam.cx, oz: cam.cz, moved: false };
   }
 
   function onMove(e: React.PointerEvent) {
@@ -697,7 +698,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     drag.current = null;
     if (!g || g.moved) return;
     if (g.kind === "pan" && locked) return;
-    if (g.kind === "pan") { setSel(null); if (tool === "select") setSkSel(hover ? selectAt(hover) : null); }
+    if (g.kind === "pan" && selectedOnDown.current) { selectedOnDown.current = false; if (tool === "select") setSkSel(null); }
+    else if (g.kind === "pan") { setSel(null); if (tool === "select") setSkSel(hover ? selectAt(hover) : null); }
     else if (g.kind === "block" && g.panel) {
       const key = g.panel;
       update((q) => {
@@ -873,7 +875,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             </g>
           ))}
           {d.blocks.map((b) => <BlockShape key={b.id} b={b} d={d} metas={metas} selected={sel?.kind === "block" && sel.id === b.id} />)}
-          {tool === "select" && ol.length >= 3 && edges.map((e) => (
+          {tool === "move" && ol.length >= 3 && edges.map((e) => (
             <rect key={`m${e.i}`} data-h="mid" data-i={e.i} x={(e.a[0] + e.b[0]) / 2 - 4 / cam.scale} y={(e.a[1] + e.b[1]) / 2 - 4 / cam.scale} width={8 / cam.scale} height={8 / cam.scale}
               fill="#fde68a" stroke="#111827" strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ cursor: "copy" }}><title>Drag to add a corner here</title></rect>
           ))}
@@ -959,7 +961,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           {lock && <span className="ml-2 rounded bg-white/15 px-1.5">{lock === "ew" ? "Locked east–west (→)" : "Locked north–south (←)"}</span>}
           {(tool === "move" || tool === "rotate") && copyMode && <span className="ml-2 rounded bg-emerald-500/90 px-1.5 font-semibold">＋ Copy</span>}
           {tool === "rect" && rectCentre && <span className="ml-2 rounded bg-violet-500/90 px-1.5 font-semibold">From centre</span>}
-          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "rect" ? "Tap Ctrl to draw from the centre · Esc = cancel" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · point at another block to take its height · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face · Shift + click to pick several" : !xf.base ? "Click the point to turn about (Shift + click adds more)" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15° · tap Ctrl to copy") : tool === "move" ? (itemMv ? "Moving it — click where it goes, or type a distance + Enter · → / ← lock an axis · Esc puts it back" : !xf ? (lastCopy.current ? "Copied — type 3x + Enter for 3 in a row, or pick the next thing" : "Click a structure, an object, a line or inside a face to pick it up · Shift + click to pick several · tap Ctrl to copy") : !xf.base ? "Shift + click more, then click the point to move from" : "Move and click, or type a distance + Enter · → / ← lock an axis · tap Ctrl to copy") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
+          <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "rect" ? "Tap Ctrl to draw from the centre · Esc = cancel" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · point at another block to take its height · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face · Shift + click to pick several" : !xf.base ? "Click the point to turn about (Shift + click adds more)" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15° · tap Ctrl to copy") : tool === "move" ? (itemMv ? "Moving it — click where it goes, or type a distance + Enter · → / ← lock an axis · Esc puts it back" : !xf ? (lastCopy.current ? "Copied — type 3x + Enter for 3 in a row, or pick the next thing" : "Click a structure, an object, a line or inside a face to pick it up · drag a roof corner (or a yellow side-middle for a new corner) · Shift + click to pick several · tap Ctrl to copy") : !xf.base ? "Shift + click more, then click the point to move from" : "Move and click, or type a distance + Enter · → / ← lock an axis · tap Ctrl to copy") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
         </div>
       )}
       {skSel && (selFace || selLine || skSel.t?.kind === "roof") && (
@@ -983,7 +985,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       )}
       {tool === "select" && selV !== null && (
         <div className="absolute bottom-14 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()}>
-          Corner {selV + 1} selected · drag to move ·{" "}
+          Corner {selV + 1} selected · Move tool (M) drags it ·{" "}
           <button className="font-semibold text-red-600" disabled={ol.length <= 3} onClick={() => { update((q) => { q.building.outline.splice(selV, 1); return q; }); setSelV(null); }}>Delete corner</button>
           <span className="ml-2 text-slate-500">(or press Delete)</span>
         </div>
@@ -1123,7 +1125,7 @@ function BlockShape({ b, d, metas, selected }: { b: Block; d: Design; metas: Rec
         <circle key={`leg${i}`} cx={p[0]} cy={p[1]} r={0.07} fill="#111827" stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
       ))}
       {b.kind === "library" && (metas[b.templateId] && (canRemoveModules(metas[b.templateId])
-          // each module can be taken out (Eraser, or Alt + click when the structure is selected), like the panels of an adjustable one
+          // each module can be taken out (Eraser), like the panels of an adjustable one
           ? libraryModuleList(b, metas[b.templateId]).map((m) => (
             <polygon key={m.key} data-h="panel" data-id={b.id} data-key={m.key} points={poly(m.corners)}
               fill={m.removed ? "rgba(255,255,255,0.15)" : "rgba(30,58,138,0.88)"} stroke={m.removed ? "#fff" : "#bfdbfe"} strokeWidth={1}
