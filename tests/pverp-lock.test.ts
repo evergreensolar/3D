@@ -90,6 +90,13 @@ test("calls to PVERP carry PVERP's token (kept encrypted) and the ngrok flag", a
   assert.match(plain["X-Signature"], /^sha256=/);
   assert.equal(plain.Authorization, undefined);
   assert.equal(plain["ngrok-skip-browser-warning"], undefined);
+  // a token pasted across a line break ("…54e6 7ec4…") is joined: PVERP refuses one with a space (HTTP 401)
+  const spaced = sealToken(" pverp_evg_abc123 def456\n789 ");
+  assert.equal(spaced.erpTokenLast4, "6789");
+  assert.equal(pverpHeaders({ signingSecret: "secret", erpTokenEnc: spaced.erpTokenEnc }, "https://p.example/x").Authorization, "Bearer pverp_evg_abc123def456789");
+  // and one saved with the space before this fix is sent without it
+  const { encryptKey } = await import("@/lib/ai/settings");
+  assert.equal(pverpHeaders({ signingSecret: "secret", erpTokenEnc: encryptKey("pverp_evg_old 1234") }, "https://p.example/x").Authorization, "Bearer pverp_evg_old1234");
 });
 
 test("test mode: any address may call, any host may be called, until it ends", async () => {

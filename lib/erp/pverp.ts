@@ -38,10 +38,13 @@ export function pverpHeaders(c: Pick<ErpClient, "signingSecret" | "erpTokenEnc">
   // PVERP's token is how PVERP knows the portal; our signature goes along only when asked (or with no token).
   const h: Record<string, string> = !c.erpTokenEnc || c.signToPverp ? { ...signatureHeaders(c.signingSecret, body) } : {};
   if (c.erpTokenEnc) {
-    try { h.Authorization = `Bearer ${decryptKey(c.erpTokenEnc)}`; } catch { /* SESSION_SECRET changed: token must be entered again */ }
+    // an API key never holds spaces: one pasted across a line break ("…54e6 7ec4…") is joined again, also for tokens saved before
+    try { h.Authorization = `Bearer ${cleanToken(decryptKey(c.erpTokenEnc))}`; } catch { /* SESSION_SECRET changed: token must be entered again */ }
   }
   try { if (/(^|\.)ngrok(-free)?\.(app|io|dev)$/i.test(new URL(url).hostname)) h["ngrok-skip-browser-warning"] = "1"; } catch { /* bad URL fails later */ }
   return h;
 }
 
-export const sealToken = (t: string) => ({ erpTokenEnc: encryptKey(t), erpTokenLast4: t.slice(-4) });
+/** PVERP's token without the spaces and line breaks copying it from a message or PDF can add. */
+export const cleanToken = (t: string) => t.replace(/[\s\u200b-\u200d\ufeff]+/g, "");
+export const sealToken = (raw: string) => { const t = cleanToken(raw); return { erpTokenEnc: encryptKey(t), erpTokenLast4: t.slice(-4) }; };
