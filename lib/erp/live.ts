@@ -3,6 +3,7 @@
 // status); the survey itself (measurements, obstacles, photos, videos, everything in the ERP's JSON) stays in the ERP
 // and is read from ErpClient.surveyUrl whenever someone opens the request. Nothing from it is written to the database
 // or to storage: a short in-memory cache only saves repeat calls while a designer is looking at it.
+import { assignWaitingQuietly } from "@/lib/erp/assign";
 import { createHash } from "node:crypto";
 import type { ErpClient, SurveyRequest, SurveyStatus } from "@prisma/client";
 import { z } from "zod";
@@ -105,6 +106,7 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
         events: { create: { status, by: "erp", note: reopen ? "Requested again" : "Request details updated" } },
       },
     });
+    if (reopen) await assignWaitingQuietly(); // its designer may have left meanwhile
     if (reopen || status !== existing.status) await onChange(s.id);
     return { status: 200, body: designBody(s) };
   }
@@ -119,6 +121,7 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
           events: { create: [{ status: "RECEIVED", by: "erp", note: "Design request" }, { status, by: "system", note: route.note }] },
         },
       });
+      await assignWaitingQuietly(); // to the next designer in turn
       await onChange(s.id);
       return { status: 202, body: designBody(s) };
     } catch (e) {

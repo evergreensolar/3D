@@ -14,6 +14,8 @@ import { PverpSurvey } from "./PverpSurvey";
 import { pverpView } from "@/lib/erp/pverp-view";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
+import { AssignSelect } from "../AssignControls";
+import { DESIGN_ROLES } from "@/lib/erp/assign";
 import { AiDraftPanel } from "./AiDraftPanel";
 import type { AiDraft } from "@/lib/ai/run";
 
@@ -29,15 +31,20 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const user = await requireTeamUser();
   const s = await db.surveyRequest.findUnique({
     where: { id: (await params).id },
-    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designer: { select: { name: true } } } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, signToPverp: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designerId: true, designer: { select: { name: true } } } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, signToPverp: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
   });
   if (!s) notFound();
+  // a designer sees only the requests assigned to them
+  if (user.role === "DESIGNER" && s.assigneeId !== user.id && s.project?.designerId !== user.id) notFound();
+  const head = user.role === "ADMIN" || user.role === "DESIGN_HEAD";
+  const team = head ? await db.user.findMany({ where: { active: true, role: { in: [...DESIGN_ROLES] } }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
   // A design request: the survey is read from the ERP now (never stored). An older full survey: stored here.
   const live = s.liveDetails ? await liveSurvey(s, (await searchParams).fresh === "1") : null;
   const p = live ? (live.ok ? live.parsed : null) : (s.payload as unknown as SurveyPayload | null);
   const [slots, designers] = await Promise.all([
     live ? (live.ok ? liveSlotViews(live) : []) : p ? slotViews(p, s.files) : Promise.resolve([]),
-    user.role === "SALES" ? Promise.resolve([]) : assignableDesigners(user),
+    // the design head / an admin can start it for anyone in the design team (default: the assigned designer)
+    user.role === "SALES" ? Promise.resolve([]) : user.role === "DESIGNER" ? assignableDesigners(user) : db.user.findMany({ where: { active: true, role: { in: [...DESIGN_ROLES, "ADMIN"] } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
   const pv = live?.ok && !live.parsed ? pverpView(live.raw) : null;
   // the final package (made by job erp_final once the customer approves): its page link, gaps and errors
@@ -58,8 +65,16 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
           <h1 className="mt-1 flex flex-wrap items-center gap-2 text-3xl font-bold tracking-tight text-ink">{s.customerName} <Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip></h1>
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <b>Assigned to:</b>
+            {head && !closed
+              ? <AssignSelect id={s.id} current={s.assignee?.id ?? null} designers={team} compact />
+              : <span className="font-semibold text-ink">{s.assignee?.name ?? "Not assigned yet"}</span>}
+            {s.assignedAt && <span className="text-xs text-muted">{s.assignedHow === "ROUND_ROBIN" ? "in turn (round robin)" : "by hand"} · {fmt(s.assignedAt)}</span>}
+            {s.workedBy && <Chip tone="meet">worked by {s.workedBy.name}</Chip>}
+          </div>
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} assigneeId={s.assigneeId} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} />
       </div>
 
       {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}

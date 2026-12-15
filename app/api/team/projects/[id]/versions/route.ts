@@ -1,3 +1,4 @@
+import { tagWorker } from "@/lib/erp/assign";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -56,6 +57,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       await db.project.update({ where: { id }, data: { northOffsetDeg: 0, designDraft: Prisma.DbNull, designDraftAt: null, ...(wp >= 50 && wp <= 1000 ? { panelWattage: Math.round(wp) } : {}) } });
     }
     if (number > 1 && project.status !== "UPLOADED") await db.project.update({ where: { id }, data: { status: "REVISED" } });
+    await tagWorker(project.id, user.id); // "worked by" on its design request when not the assigned designer
     await enqueue("process_version", { versionId: v.id });
     await logEvent(project.id, "version.uploaded", `user:${user.id}`, { version: number, source: v.source, filename: d.filename });
     return NextResponse.json({ id: v.id, number });

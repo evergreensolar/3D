@@ -6,13 +6,18 @@
 //   notify  → SMS the site engineer about missing photos
 //   ai_draft → run the AI draft now (admins / design heads; uses the AI settings' provider order)
 //   push_design → send the approved design and its final files to PVERP again (admins / design heads)
+//   assign  → move it to another designer (admins / design heads); the project, if any, moves with it
+//   assign_waiting → give every unassigned request to the designers in turn now (admins / design heads)
+// A designer may act only on the requests assigned to them (or whose project is theirs).
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { canAccessProject, teamIds } from "@/lib/scope";
 import { logEvent, newShareToken, nextProjectCode } from "@/lib/projects";
 import { kick, notifyEngineer, setSurveyStatus } from "@/lib/erp/service";
+import { assignWaiting, moveRequest } from "@/lib/erp/assign";
 
 const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("start"), designerId: z.string().max(40).optional() }),
@@ -22,6 +27,8 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("notify") }),
   z.object({ action: z.literal("ai_draft") }),
   z.object({ action: z.literal("push_design") }),
+  z.object({ action: z.literal("assign"), designerId: z.string().min(1).max(40) }),
+  z.object({ action: z.literal("assign_waiting") }),
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -30,8 +37,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const parsed = body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
   const b = parsed.data;
-  const s = await db.surveyRequest.findUnique({ where: { id: (await params).id } });
+  const head = user.role === "ADMIN" || user.role === "DESIGN_HEAD";
+  if (b.action === "assign_waiting") {
+    if (!head) return NextResponse.json({ error: "Only admins and design heads can assign design requests" }, { status: 403 });
+    return NextResponse.json({ ok: true, assigned: await assignWaiting() });
+  }
+  const s = await db.surveyRequest.findUnique({ where: { id: (await params).id }, include: { project: { select: { designerId: true } } } });
   if (!s) return NextResponse.json({ error: "Survey not found" }, { status: 404 });
+  // a designer sees and works only on their own requests
+  if (user.role === "DESIGNER" && s.assigneeId !== user.id && s.project?.designerId !== user.id) return NextResponse.json({ error: "Survey not found" }, { status: 404 });
+  if (b.action === "assign") {
+    if (!head) return NextResponse.json({ error: "Only admins and design heads can move a design request" }, { status: 403 });
+    const r = await moveRequest(s.id, b.designerId, { id: user.id, name: user.name });
+    return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: r.status });
+  }
   const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
   const by = `user:${user.id}`;
 
@@ -47,8 +66,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       projectId = p.id;
     } else {
       const team = await teamIds(user);
-      const designerId = b.designerId || (user.role === "DESIGNER" ? user.id : null);
-      if (designerId && team && !team.includes(designerId)) return NextResponse.json({ error: "You can only assign designers in your team" }, { status: 403 });
+      // the project belongs to the assigned designer, even when the design head starts it for them
+      const designerId = user.role === "DESIGNER" ? user.id : (b.designerId || s.assigneeId || null);
+      if (designerId && designerId !== s.assigneeId && designerId !== user.id && team && !(await db.user.count({ where: { id: designerId, active: true, role: { in: ["DESIGNER", "DESIGN_HEAD"] } } }))) return NextResponse.json({ error: "Choose an active designer" }, { status: 403 });
       let email = (s.payload as { customer?: { email?: string | null } } | null)?.customer?.email ?? null;
       if (!email && s.liveDetails) {
         // a design request's survey is in the ERP: read the customer's email from there (never stored with the survey)
@@ -76,7 +96,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     const p = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { status: true, code: true } });
     const { statusFromProject } = await import("@/lib/erp/status");
-    await setSurveyStatus(s.id, statusFromProject(p.status), by, `Project ${p.code}`, { project: { connect: { id: projectId } } });
+    const proj = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { designerId: true } });
+    const owner = proj.designerId ?? s.assigneeId ?? user.id;
+    // assigned to the project's designer; "worked by" keeps who did it when that was someone else (e.g. the head)
+    const extra: Prisma.SurveyRequestUpdateInput = {
+      project: { connect: { id: projectId } },
+      ...(owner !== s.assigneeId ? { assignee: { connect: { id: owner } }, assignedAt: new Date(), assignedHow: "MANUAL" } : {}),
+      ...(user.id !== owner ? { workedBy: { connect: { id: user.id } } } : {}),
+    };
+    const note = `Project ${p.code}${user.id !== owner ? ` · started by ${user.name} for the assigned designer` : ""}`;
+    await setSurveyStatus(s.id, statusFromProject(p.status), by, note, extra);
     return NextResponse.json({ ok: true, projectId });
   }
 

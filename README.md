@@ -328,6 +328,15 @@ robin*, *PVERP*). A customer who starts from a salesperson's link becomes that s
 Admins see every sales ID under **Sales team** (active / inactive, round robin, last sign-in, leads; CSV download), and
 PVERP can read the same list with `GET /api/erp/v1/users` (docs/erp-api.md §9).
 
+**Design requests go round robin.** Each new design request from PVERP is assigned by name to the next designer in
+turn (active users with the Designer role; someone on leave today in the Calendar is skipped; the design head is not in
+the turn). A designer sees only the requests assigned to them — on Design requests, Home and the bell; another
+designer's request is "not found" for them, also through the API. It still shows *Waiting for a designer* until they
+press **Start design**. The design head and admins see **Who has what** (per designer: waiting, in design, with the
+customer, who is next), can **move** a request to someone else (its project moves too), **pause** a designer's turn,
+and can start or design one themselves: it stays the assigned designer's and is tagged *worked by* them. Requests of a
+designer who is made inactive, and older unassigned ones, are handed out in turn automatically (`lib/erp/assign.ts`).
+
 **Design team.** Designers and the design head (CTO) see only design work: Home (with **New design requests** from
 PVERP waiting for a designer, oldest first), Design requests, Projects, Calendar, Hours (the head also AI, Library,
 Team). Quotations are not in their menu, and their bell also rings for new design requests. Admins see everything.

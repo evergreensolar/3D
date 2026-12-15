@@ -1,3 +1,4 @@
+import { designRequestScopeFor } from "@/lib/erp/assign";
 import Link from "next/link";
 import { Prisma, type ProjectStatus } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -55,8 +56,8 @@ export default async function HomePage() {
   // Design requests from PVERP waiting for a designer (oldest first) — the first thing the design team sees.
   const QUEUE = ["RECEIVED", "ROUTED_TO_HUMAN", "AI_DRAFT_READY"] as const;
   const [queue, queueCount] = await Promise.all([
-    db.surveyRequest.findMany({ where: { status: { in: [...QUEUE] } }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, roofType: true, status: true, createdAt: true } }),
-    db.surveyRequest.count({ where: { status: { in: [...QUEUE] } } }),
+    db.surveyRequest.findMany({ where: { status: { in: [...QUEUE] }, ...designRequestScopeFor(user) }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, roofType: true, status: true, createdAt: true } }),
+    db.surveyRequest.count({ where: { status: { in: [...QUEUE] }, ...designRequestScopeFor(user) } }),
   ]);
   const withEng = new Set((await db.designVersion.findMany({ where: { status: "READY", project: scope, engineering: { not: Prisma.DbNull } }, select: { projectId: true, number: true } })).map((v) => `${v.projectId}|${v.number}`));
 

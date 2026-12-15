@@ -1,5 +1,6 @@
 // Server side of the ERP link: authenticating calls, storing surveys, downloading their files, following
 // the linked project's status, building the final files and delivering webhooks (API 3).
+import { assignWaitingQuietly } from "@/lib/erp/assign";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ErpClient, Prisma, SurveyRequest, SurveyStatus } from "@prisma/client";
 import { NextResponse } from "next/server";
@@ -118,6 +119,7 @@ export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise
         },
       });
       if (p.files.some((f) => f.url)) await db.job.create({ data: { type: "survey_files", payload: { surveyId: s.id }, maxAttempts: 6 } });
+      await assignWaitingQuietly(); // to the next designer in turn
       await statusChanged(s.id);
       kick();
       return { status: 202, body: acceptBody(s) };

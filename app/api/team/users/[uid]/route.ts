@@ -53,5 +53,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ uid: s
       ...(newPassword ? { passwordHash: await hashPassword(newPassword), passwordChangedAt: new Date(), mustChangePassword: !self } : {}),
     },
   });
+  // a designer who left or changed role: their requests not started yet go to the next designer in turn
+  if (p.data.active === false || p.data.role) await (await import("@/lib/erp/assign")).assignWaitingQuietly();
   return NextResponse.json({ ok: true, ...(p.data.resetPassword ? { password: newPassword } : {}) }, { headers: { "cache-control": "no-store" } });
 }

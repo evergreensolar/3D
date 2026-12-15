@@ -3,11 +3,11 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 export function SurveyActions(p: {
-  id: string; role: string; closed: boolean; projectId: string | null; projectCode: string | null; designers: { id: string; name: string }[]; meId: string;
+  id: string; role: string; closed: boolean; projectId: string | null; projectCode: string | null; designers: { id: string; name: string }[]; meId: string; assigneeId?: string | null;
   missing: number; hasFailed: boolean; hasEngineer: boolean; aiEligible: boolean; hasDraft: boolean; canPushDesign?: boolean;
 }) {
   const router = useRouter();
-  const [designer, setDesigner] = useState(p.designers.some((d) => d.id === p.meId) ? p.meId : (p.designers[0]?.id ?? ""));
+  const [designer, setDesigner] = useState(p.assigneeId && p.designers.some((d) => d.id === p.assigneeId) ? p.assigneeId : p.designers.some((d) => d.id === p.meId) ? p.meId : (p.designers[0]?.id ?? ""));
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -29,14 +29,14 @@ export function SurveyActions(p: {
       ) : canDesign ? (
         <>
           <div className="flex gap-2">
-            {p.designers.length > 1 && (
+            {p.designers.length > 1 && p.role !== "DESIGNER" && (
               <select className="input" value={designer} onChange={(e) => setDesigner(e.target.value)} aria-label="Designer">
                 {p.designers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
             )}
             <button className="btn-primary shrink-0" disabled={busy} onClick={() => act({ action: "start", designerId: designer || undefined }, (j) => router.push(`/team/projects/${j.projectId}`))}>Start design</button>
           </div>
-          <p className="text-[11px] text-muted">Creates the project with the customer&apos;s name, mobile, address and location. Then upload the model or design it in the Studio.</p>
+          <p className="text-[11px] text-muted">Creates the project with the customer&apos;s name, mobile, address and location. Then upload the model or design it in the Studio.{p.role !== "DESIGNER" && p.assigneeId && designer === p.assigneeId && p.assigneeId !== p.meId ? " The project stays with the assigned designer; the request is tagged with your name." : ""}</p>
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act({ action: "link", projectCode: code }); }}>
             <input className="input" placeholder="or link project EGS-2026-…" value={code} onChange={(e) => setCode(e.target.value)} />
             <button className="btn-secondary shrink-0" disabled={busy || code.length < 3}>Link</button>

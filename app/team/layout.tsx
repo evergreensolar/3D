@@ -1,3 +1,4 @@
+import { designRequestScopeFor } from "@/lib/erp/assign";
 import { headers } from "next/headers";
 import { requireTeamUser } from "@/lib/auth/session";
 import { projectScope } from "@/lib/scope";
@@ -48,8 +49,8 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     where: { type: { in: Object.keys(SALES_EVENT) }, quote: { createdById: user.id } }, orderBy: { createdAt: "desc" }, take: 8,
     include: { quote: { select: { id: true, customerName: true } } },
   }) : [];
-  // The design team's bell also rings for new design requests from PVERP.
-  const newRequests = design ? await db.surveyRequest.findMany({ where: { createdAt: { gt: new Date(Date.now() - 14 * 86400000) }, status: { not: "CANCELLED" } }, orderBy: { createdAt: "desc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, createdAt: true } }) : [];
+  // The design team's bell also rings for new design requests from PVERP (a designer: only those assigned to them).
+  const newRequests = design ? await db.surveyRequest.findMany({ where: { createdAt: { gt: new Date(Date.now() - 14 * 86400000) }, status: { not: "CANCELLED" }, ...designRequestScopeFor(user) }, orderBy: { createdAt: "desc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, createdAt: true } }) : [];
   return (
     <div className="min-h-full">
       <TopNav
@@ -66,7 +67,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
           text: SALES_EVENT[e.type] ?? e.type, sub: `${e.quote.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
         })) : [...newRequests.map((r) => ({
           id: `sv-${r.id}`, at: r.createdAt.toISOString(), href: `/team/surveys/${r.id}`,
-          text: "New design request", sub: `${r.customerName} · ${r.capacityKw} kW · ${formatIST(r.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
+          text: user.role === "DESIGNER" ? "New design request for you" : "New design request", sub: `${r.customerName} · ${r.capacityKw} kW · ${formatIST(r.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
         })), ...events.map((e) => ({
           id: e.id, at: e.createdAt.toISOString(), href: `/team/projects/${e.project.id}`,
           text: eventText(e.type).text, sub: `${e.project.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
