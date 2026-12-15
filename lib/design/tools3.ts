@@ -134,3 +134,26 @@ export function parseScale(s: string): [number, number] | null {
   return [parts[0], parts[1] ?? parts[0]];
 }
 
+
+/** A short key for a target (the same thing picked in the plan and the 3D gives the same key). */
+export function editKey(t: EditTarget): string {
+  if (t.kind === "face") return `face:${t.outline.map((p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)}`).sort().join(";")}:${t.holes.length}`;
+  if (t.kind === "roof" || t.kind === "wall" || t.kind === "parapet") return "building";
+  return `${t.kind === "object" ? "obstacle" : t.kind}:${(t as { id: string }).id}`;
+}
+
+/** Deletes the targets (Delete key / Eraser with a selection). The roof is never deleted this way. */
+export function deleteTargets(d: Design, ts: EditTarget[]): number {
+  let n = 0;
+  for (const t0 of ts) {
+    const t = asObject(d, t0);
+    if (t.kind === "obstacle") { const b = d.obstacles.length; d.obstacles = d.obstacles.filter((o) => o.id !== t.id); n += b - d.obstacles.length; }
+    else if (t.kind === "object") { const b = d.objects?.length ?? 0; d.objects = (d.objects ?? []).filter((o) => o.id !== t.id); n += b - d.objects.length; }
+    else if (t.kind === "struct") { const b = d.blocks.length; d.blocks = d.blocks.filter((o) => o.id !== t.id); n += b - d.blocks.length; }
+    else if ((t.kind === "solid" || t.kind === "face") && d.sketch) {
+      const s = solidFor(d, t);
+      if (s) { d.sketch.solids = d.sketch.solids.filter((x) => x.id !== s.id); n++; }
+    }
+  }
+  return n;
+}

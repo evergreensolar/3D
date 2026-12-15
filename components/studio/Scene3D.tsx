@@ -18,7 +18,7 @@ import { istDate } from "@/lib/time";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
 import { faces as sketchFaces, solidOf } from "@/lib/design/sketch";
 import { fmtLen, parseLen, type Units } from "@/lib/design/units";
-import type { EditTarget } from "@/lib/design/tools3";
+import { editKey, type EditTarget } from "@/lib/design/tools3";
 import { objectsFor, type ObjectModels } from "@/lib/design/objects3d";
 import type { Pt } from "@/lib/design/types";
 import { typedChar } from "./PlanView";
@@ -623,7 +623,9 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [] }: {
+  /** Everything picked (Ctrl + click for more): tinted orange so it is plain what the next tool works on. */
+  highlight?: EditTarget[];
   /** Paint bucket / Scale / Follow Me chosen: a click picks what it works on. */
   onPick?: (t: EditTarget | null, at: Pt | null) => void;
   /** Protractor (U) chosen: click three points for the true angle between two sides (panel tilt …). */
@@ -871,6 +873,39 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     m.name = "Shade map";
     return m;
   }, [heat, d]);
+
+  // the picked things, tinted orange (their own colours come back when they are let go)
+  const hlKey = highlight.map(editKey).sort().join("|");
+  useEffect(() => {
+    if (!scene || !highlight.length) return;
+    const keys = new Set(highlight.map(editKey));
+    const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+    const tint = (m: THREE.Material) => {
+      const c = m.clone() as THREE.MeshStandardMaterial;
+      if ("emissive" in c && c.emissive) { c.emissive = new THREE.Color("#f97316"); c.emissiveIntensity = 0.55; }
+      else if ("color" in c && c.color) (c.color as THREE.Color).lerp(new THREE.Color("#f97316"), 0.5);
+      return c;
+    };
+    scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData?.evgHelper) return;
+      const t = editTargetOf(mesh) ?? pullTargetOf(mesh);
+      if (!t) return;
+      let k = editKey(t as EditTarget);
+      // a library object answers to its id like a tank or a stair room
+      if (k.startsWith("object:")) k = `obstacle:${k.slice(7)}`;
+      if (!keys.has(k)) return;
+      swapped.push([mesh, mesh.material]);
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(tint) : tint(mesh.material);
+    });
+    return () => {
+      for (const [mesh, mat] of swapped) {
+        const now = mesh.material;
+        (Array.isArray(now) ? now : [now]).forEach((m) => m.dispose());
+        mesh.material = mat;
+      }
+    };
+  }, [scene, hlKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the selected block / roof / face, outlined in orange
   const selBox = useMemo(() => {

@@ -91,7 +91,9 @@ export function placeWithTool(tool: string, p: Pt, update: (f: (d: Design) => De
   else onPlace(which, p);
 }
 
-export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false, onPick }: {
+export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false, onPick, picks = [] }: {
+  /** Everything picked with the pointer (Ctrl + click for more): drawn orange. */
+  picks?: EditTarget[];
   /** Paint bucket / Scale / Follow Me chosen: a click picks what it works on (the 3D view does the same). */
   onPick?: (t: EditTarget | null, at: Pt) => void;
   d: Design; metas: Record<string, TemplateMeta>; tool: Tool; setTool: (t: Tool) => void;
@@ -1004,6 +1006,21 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
               )}
             </g>
           ))}
+          {/* the picked things (Ctrl + click for more), orange */}
+          {picks.map((t, i) => {
+            const hl = { fill: "rgba(249,115,22,0.28)", stroke: "#f97316", strokeWidth: 3.5, vectorEffect: "non-scaling-stroke" as const, pointerEvents: "none" as const };
+            if (t.kind === "solid") { const x = sk.solids.find((q) => q.id === t.id); return x ? <path key={i} d={facePath(x)} fillRule="evenodd" {...hl} /> : null; }
+            if (t.kind === "face") return <path key={i} d={facePath(t)} fillRule="evenodd" {...hl} />;
+            if (t.kind === "roof" || t.kind === "wall" || t.kind === "parapet") return d.building.outline.length >= 3 ? <polygon key={i} points={poly(d.building.outline)} {...hl} fill="rgba(249,115,22,0.12)" /> : null;
+            if (t.kind === "struct") { const b = d.blocks.find((q) => q.id === t.id); return b ? <polygon key={i} points={poly(blockCorners(b, metas))} {...hl} /> : null; }
+            const id = (t as { id: string }).id;
+            const o = d.obstacles.find((q) => q.id === id);
+            if (o) return ROUND_KINDS.includes(o.kind) ? <circle key={i} cx={o.x} cy={o.z} r={o.w / 2} {...hl} /> : <polygon key={i} points={poly(obstacleCorners(o))} {...hl} />;
+            const ob = d.objects?.find((q) => q.id === id);
+            if (!ob) return null;
+            const w = (ob.size[0] * ob.scale[0]) / 2, dd = (ob.size[2] * ob.scale[2]) / 2, a = (ob.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+            return <polygon key={i} points={poly(([[-w, -dd], [w, -dd], [w, dd], [-w, dd]] as Pt[]).map(([x, z]) => [ob.x + x * c - z * sn, ob.z + x * sn + z * c] as Pt))} {...hl} />;
+          })}
           {/* objects from the library: their footprint, turned as placed */}
           {(d.objects ?? []).map((o) => {
             const w = (o.size[0] * o.scale[0]) / 2, dd = (o.size[2] * o.scale[2]) / 2, a = (o.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);

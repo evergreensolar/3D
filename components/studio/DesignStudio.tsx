@@ -10,13 +10,13 @@ import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type PlacedObject, type Pt, type TemplateMeta } from "@/lib/design/types";
 import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, levelKey, roofTopAt, shedOf, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
-import { followMe, paintTarget, parseScale, scaleTarget, targetName, type EditTarget } from "@/lib/design/tools3";
+import { deleteTargets, editKey, followMe, paintTarget, parseScale, scaleTarget, targetName, type EditTarget } from "@/lib/design/tools3";
 import { CATEGORY_LABEL, OBJECT_CATEGORIES, type LibraryObject, type ObjectCategory } from "@/lib/design/objects";
 import { fitModel, loadedObjects, objectsFor } from "@/lib/design/objects3d";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
-import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
+import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SKETCH_TOOLBAR, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
 import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { addLoop, BLOCK_COLORS, deleteShape, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
@@ -112,10 +112,41 @@ export function DesignStudio(p: {
   // Select tool: the thing picked (plan or 3D); the next tool chosen works on it, then it is let go
   const [skSel, setSkSel] = useState<SkSel>(null);
   const [arm, setArm] = useState<{ target: PullTarget; n: number } | null>(null);
+  // Everything picked with the pointer (Ctrl / ⌘ + click adds more): shown in orange in the plan and the 3D; Paint,
+  // Scale, Follow Me, the Eraser and Delete then work on these only. Esc lets them go.
+  const [picks, setPicks] = useState<EditTarget[]>([]);
+  const ctrlRef = useRef(false);
+  useEffect(() => {
+    const at = (e: PointerEvent) => { ctrlRef.current = e.ctrlKey || e.metaKey; };
+    window.addEventListener("pointerdown", at, { capture: true });
+    return () => window.removeEventListener("pointerdown", at, { capture: true });
+  }, []);
+  // Esc lets the picked things go whatever has the keyboard (the plan's own Esc still runs too)
+  useEffect(() => {
+    if (!picks.length) return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target as HTMLElement).closest?.("input,textarea,select")) return;
+      setPicks([]); setSel(null); setSkSel(null);
+    };
+    window.addEventListener("keydown", k, { capture: true });
+    return () => window.removeEventListener("keydown", k, { capture: true });
+  }, [picks.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keepPicks = useRef(false); // a selection let go by the program (a tool chosen), not by a click on empty space
+  const pickNow = (t: EditTarget | null) => {
+    if (keepPicks.current) { keepPicks.current = false; return; }
+    const add = ctrlRef.current;
+    if (!t) { if (!add) setPicks([]); return; }
+    setPicks((cur) => {
+      if (!add) return [t];
+      const k = editKey(t);
+      return cur.some((x) => editKey(x) === k) ? cur.filter((x) => editKey(x) !== k) : [...cur, t];
+    });
+  };
   useEffect(() => {
     if (tool === "select" || !skSel) return;
     // Push/Pull on a thing picked in the 3D: the 3D pull starts on it (the plan takes the ones picked in the plan)
     if (tool === "pushpull" && skSel.t && !lock3d && (skSel.from === "3d" || view === "3d")) setArm((a) => ({ target: skSel.t!, n: (a?.n ?? 0) + 1 }));
+    keepPicks.current = true; // the picked things stay picked (and orange) for the tool
     setSkSel(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
@@ -408,6 +439,9 @@ export function DesignStudio(p: {
   const shadedBlocks = showHeat ? d.blocks.map((b) => ({ b, s: shadeOf(b)! })).filter((x) => x.s.bad.length > 0) : [];
   const selObstacle = sel?.kind === "obstacle" ? d.obstacles.find((o) => o.id === sel.id) ?? null : null;
   const selObject = sel?.kind === "obstacle" ? d.objects?.find((o) => o.id === sel.id) ?? null : null;
+  // one pick per click, wherever it was made (the plan sets one of the two, the 3D the other)
+  useEffect(() => { pickNow(sel ? (sel.kind === "block" ? { kind: "struct", id: sel.id } : { kind: "obstacle", id: sel.id }) : skSel?.t ?? null); }, [sel, skSel]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // the object library (trees, ladders, stairs, walkways … uploaded by the design team)
   const [objLib, setObjLib] = useState<{ objects: LibraryObject[]; canUpload: boolean } | null>(null);
   const loadObjLib = () => fetch("/api/team/objects").then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setObjLib(j); }).catch(() => {});
@@ -461,6 +495,15 @@ export function DesignStudio(p: {
       // drawing in the 3D (plan hidden or locked): typed lengths, Enter and Esc go to the 3D drawing
       if (draw3.onKey(e)) { e.preventDefault(); return; }
       if (draw3.active && e.key === "Escape") { setTool("select"); return; }
+      // picked things (orange): Delete removes them all, Esc lets them go — whichever tool is on
+      if (picks.length > 1 && !mod && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        const x = structuredClone(d);
+        if (deleteTargets(x, picks)) update(() => x);
+        setPicks([]); setSel(null); setSkSel(null);
+        return;
+      }
+      if (picks.length && e.key === "Escape" && !scaleOp && (tool === "select" || tool === "paint" || tool === "scale" || tool === "followme" || tool === "erase")) { setPicks([]); setSel(null); setSkSel(null); return; }
       if (DRAW_TOOLS.includes(tool) && !mod && !planHidden) return; // the plan handles typed lengths while drawing (when it can be drawn in)
       if (!mod && (k === "2" || k === "3")) { setView((v) => (v === (k === "2" ? "2d" : "3d") ? "split" : k === "2" ? "2d" : "3d")); return; }
       if (!mod && (k === "?" || (k === "/" && e.shiftKey))) { setHelp((h) => !h); return; }
@@ -570,7 +613,7 @@ export function DesignStudio(p: {
     erase: "Eraser (E): click a line to delete it, inside a pulled block to remove the block, or on a panel of a structure to take it out (again to put it back).",
   };
   const hint = tool === "place:block:auto" ? "⚡ Auto layout: click on the roof (or on the block that is the building) to fill it with panels." : tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} onPick={!lock2d && (tool === "paint" || tool === "scale" || tool === "followme") ? (t) => onPick(t) : undefined} />;
+  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} picks={picks} onPick={!lock2d && (tool === "paint" || tool === "scale" || tool === "followme") ? (t) => onPick(t) : undefined} />;
   const show2d = view !== "3d", show3d = view !== "2d";
   // drawing in the 3D: when only the 3D is shown (or the plan is locked), Line / Rectangle … work right in the 3D
   const surveyAt: "2d" | "3d" | null = !surveyOn || !p.survey ? null : view === "split" ? surveySide : view;
@@ -580,7 +623,7 @@ export function DesignStudio(p: {
   // ---- Paint bucket, Scale, Follow Me (the plan and the 3D both pick; the change is the same) ----
   const [paintHex, setPaintHex] = useState("#b4613f");
   const [followSpec, setFollowSpec] = useState("230mm,1m");
-  const [scaleOp, setScaleOp] = useState<{ t: EditTarget; before: Design; f: number; fh: number; typed: string } | null>(null);
+  const [scaleOp, setScaleOp] = useState<{ t: EditTarget[]; before: Design; f: number; fh: number; typed: string } | null>(null);
   const scaleRef = useRef(scaleOp); scaleRef.current = scaleOp;
   /** Runs an edit on a copy of the design: kept as one undo step, or the reason shown when it can't be done. */
   const tryEdit = (fn: (x: Design) => string | null) => {
@@ -590,23 +633,26 @@ export function DesignStudio(p: {
     update(() => x);
     return true;
   };
-  const onPick = (t: EditTarget | null) => {
+  const onPick = (t0: EditTarget | null) => {
+    // something picked first (pointer, Ctrl + click for more): the tool works on that only, wherever the click is
+    const many = picks.length ? picks : null;
+    const t = t0 ?? many?.[0] ?? null;
     if (!t) return;
-    if (tool === "paint") { tryEdit((x) => paintTarget(x, t, paintHex)); return; }
+    if (tool === "paint") { tryEdit((x) => { for (const q of many ?? [t]) { const why = paintTarget(x, q, paintHex); if (why && !many) return why; } return null; }); return; }
     if (tool === "followme") {
       const [w, h] = followSpec.split(/[,;]/).map((q) => parseLen(q.trim(), d.units));
       if (w == null || h == null) { showEdgeAlert("⛔ Type the wall as width,height in the bar at the top (e.g. 230mm,1m)."); return; }
-      tryEdit((x) => followMe(x, t, w, h));
+      tryEdit((x) => { for (const q of many ?? [t]) { const why = followMe(x, q, w, h); if (why) return why; } return null; });
       return;
     }
-    if (tool === "scale") {
-      const cur = dRef.current;
-      if (cur.building.joined && (t.kind === "solid" || t.kind === "face" || t.kind === "roof" || t.kind === "wall" || t.kind === "parapet")) { showEdgeAlert("⛔ The building is joined — unjoin it first (🔗 Joined at the top)."); return; }
-      const why = scaleTarget(structuredClone(cur), t, 1, 1);
-      if (why) { showEdgeAlert(`⛔ ${why}`); return; }
-      const h = hist.current; h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
-      setScaleOp({ t, before: cur, f: 1, fh: 1, typed: "" });
-    }
+    if (tool === "scale") startScale(many ?? [t]);
+  };
+  const startScale = (ts: EditTarget[]) => {
+    const cur = dRef.current;
+    if (cur.building.joined && ts.some((t) => t.kind === "solid" || t.kind === "face" || t.kind === "roof" || t.kind === "wall" || t.kind === "parapet")) { showEdgeAlert("⛔ The building is joined — unjoin it first (🔗 Joined at the top)."); return; }
+    for (const t of ts) { const why = scaleTarget(structuredClone(cur), t, 1, 1); if (why) { showEdgeAlert(`⛔ ${ts.length > 1 ? `${targetName(cur, t)}: ` : ""}${why}`); return; } }
+    const h = hist.current; h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
+    setScaleOp({ t: ts, before: cur, f: 1, fh: 1, typed: "" });
   };
   // a scale in progress: the mouse sets the factor, a click fixes it, typing + Enter gives an exact one, Esc puts it back
   useEffect(() => {
@@ -618,7 +664,7 @@ export function DesignStudio(p: {
       const o = scaleRef.current;
       if (!o) return;
       const x = structuredClone(o.before);
-      if (scaleTarget(x, o.t, f, fh)) return;
+      for (const t of o.t) if (scaleTarget(x, t, f, fh)) return;
       setD(x);
       setOp({ ...o, f, fh });
     };
@@ -685,6 +731,15 @@ export function DesignStudio(p: {
   }), [shownTools]);
   const pickTool = (t: Tool) => {
     setTool(t);
+    if (picks.length && !lock3d) {
+      // a tool chosen with things picked: Scale starts on them, the Eraser takes them out
+      if (t === "scale") queueMicrotask(() => startScale(picks));
+      if (t === "erase") {
+        const x = structuredClone(dRef.current);
+        const n = deleteTargets(x, picks);
+        if (n) { update(() => x); setPicks([]); setSel(null); setSkSel(null); }
+      }
+    }
     if (t === "pushpull") return; // works in both views
     // (Move in the 3D: drag a structure or an object; drawn lines move in the plan)
     const planNeeded = t !== "select" && t !== "measure" && t !== "protractor" && t !== "move" && t !== "paint" && t !== "scale" && t !== "followme" && !t.startsWith("place:") && !isDraw3d(t);
@@ -732,8 +787,9 @@ export function DesignStudio(p: {
               onPlace={draw3.onPlace ?? (!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined)}
               onHover={draw3.onHover} ghost={draw3.ghost} placeHint={draw3.hint}
               measure={tool === "measure" && surveyAt !== "3d"} angle={tool === "protractor" && surveyAt !== "3d"}
-              onPick={picking && surveyAt !== "3d" ? (t) => onPick(t) : undefined}
+              onPick={picking && surveyAt !== "3d" ? (t) => onPick(t) : undefined} highlight={picks}
               onSelect={lock3d ? undefined : (t) => {
+                if (!t && sel) { setSel(null); return; } // a click on empty space lets everything go (Ctrl + click keeps it)
                 if (tool === "place:block:auto" && (t?.kind === "roof" || t?.kind === "solid")) {
                   // the auto layout picked in the 3D: the roof, or the block clicked
                   const s = t.kind === "solid" ? d.sketch?.solids.find((q) => q.id === t.id) : null;
@@ -826,21 +882,21 @@ export function DesignStudio(p: {
             {tool === "paint" && <>
               <b className="text-slate-700">🪣 Paint</b>
               {[...BLOCK_COLORS, { name: "White", hex: "#f8fafc" }, { name: "Cream", hex: "#efe3c8" }, { name: "Terracotta", hex: "#c2410c" }, { name: "Sky blue", hex: "#38bdf8" }, { name: "Dark grey", hex: "#374151" }].map((c) => (
-                <button key={c.hex} type="button" title={c.name} aria-label={c.name} onClick={() => setPaintHex(c.hex)}
+                <button key={c.hex} type="button" title={c.name} aria-label={c.name} onClick={() => { setPaintHex(c.hex); if (picks.length) tryEdit((x) => { for (const q of picks) paintTarget(x, q, c.hex); return null; }); }}
                   className={`h-6 w-6 rounded-md ring-1 ring-black/15 ${paintHex === c.hex ? "outline outline-2 outline-offset-1 outline-brand-600" : ""}`} style={{ background: c.hex }} />
               ))}
               <label className="flex items-center gap-1 text-slate-600" title="Any colour">
                 <input type="color" value={paintHex} onChange={(e) => setPaintHex(e.target.value)} className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0" /> other
               </label>
-              <span className="text-slate-500">then click the roof, walls, parapet, a block or an object</span>
+              <span className="text-slate-500">{picks.length ? `colours the ${picks.length} picked (orange) · Esc lets them go` : "then click the roof, walls, parapet, a block or an object"}</span>
             </>}
             {tool === "followme" && <>
               <b className="text-slate-700">Follow Me wall</b>
               <input value={followSpec} onChange={(e) => setFollowSpec(e.target.value.slice(0, 24))} aria-label="Wall width,height" className="w-28 rounded-md border border-slate-300 px-1.5 py-0.5" />
-              <span className="text-slate-500">width,height — then click the roof, a block or a drawn face</span>
+              <span className="text-slate-500">width,height — {picks.length ? `then click anywhere: it goes round the ${picks.length} picked` : "then click the roof, a block or a drawn face"}</span>
             </>}
             {scaleOp && <>
-              <b className="text-slate-700">⤡ Scale {targetName(d, scaleOp.t)}</b>
+              <b className="text-slate-700">⤡ Scale {scaleOp.t.length > 1 ? `${scaleOp.t.length} things` : targetName(d, scaleOp.t[0])}</b>
               <span className="rounded bg-slate-100 px-1.5 font-mono">{scaleOp.typed ? `typed ${scaleOp.typed}` : `× ${scaleOp.f.toFixed(2)}`}{scaleOp.fh !== scaleOp.f ? ` · height × ${scaleOp.fh.toFixed(2)}` : ""}</span>
               <span className="text-slate-500">move right / left, click to fix · type 1.5 or 2,1 + Enter · Esc puts it back</span>
             </>}
@@ -1722,15 +1778,43 @@ function FillCompare({ d, onFill }: { d: Design; onFill: (o: "portrait" | "lands
 }
 
 function ShortcutHelp({ onClose }: { onClose: () => void }) {
-  const rows = [
-    ["Ctrl + Z / Ctrl + Shift + Z", "Undo / redo"], ["Ctrl + C, Ctrl + V", "Copy and paste the selected item"], ["Ctrl + D", "Duplicate"],
-    ["R", "Repeat: several copies at equal spacing"], ["M / Shift + M", "Mirror copy to the east / west (other slope of a shed)"],
-    ["Arrows (Shift = bigger)", "Nudge the selected item"], ["Delete", "Remove the selected item"], ["2 / 3", "Plan / 3D view"], ["Esc", "Deselect"], ["?", "Show / hide this list"],
+  // every tool on the toolbar with its key, then the keys that work on what is picked
+  const tools = SKETCH_TOOLBAR.map((t) => [t.key, t.name] as [string, string]);
+  const groups: [string, [string, string][]][] = [
+    ["Tools", tools],
+    ["Picking", [
+      ["Click", "Pick a thing with the pointer (it turns orange)"], ["Ctrl / ⌘ + click", "Pick more (click again to drop one)"],
+      ["Esc", "Let everything go / stop the tool"], ["Delete", "Remove what is picked"],
+      ["B, S, J, E", "With things picked: Paint, Scale, Follow Me and the Eraser work on those only"],
+      ["Space", "Back to the pointer"],
+    ]],
+    ["While drawing", [
+      ["Type + Enter", "Exact length, distance, height, angle or factor (5, 2.5m, 230mm, 12', 45, 1.5)"],
+      ["→ / ←", "Lock to an axis (Line, Move)"], ["Ctrl (tap)", "Copy (Move / Rotate) · from the centre (Rectangle)"],
+      ["8s + Enter", "Polygon with 8 sides"], ["Middle mouse drag", "Turn the 3D view (also while pulling)"], ["Right mouse drag", "Pan the 3D view"],
+    ]],
+    ["Edit", [
+      ["Ctrl + Z / Ctrl + Shift + Z", "Undo / redo"], ["Ctrl + S", "Save design"], ["Ctrl + C, Ctrl + V", "Copy and paste the selected item"], ["Ctrl + D", "Duplicate"],
+      ["R", "Repeat: several copies at equal spacing"], ["M / Shift + M", "Mirror copy to the east / west (other slope of a shed)"],
+      ["Arrows (Shift = bigger)", "Nudge the selected item"],
+    ]],
+    ["View", [["2 / 3", "Plan / 3D view (again = both)"], ["?", "Show / hide this list"]]],
   ];
   return (
-    <div className="absolute right-3 top-3 z-20 w-80 rounded-2xl bg-white/97 p-4 text-xs shadow-lg ring-1 ring-black/10">
-      <div className="mb-2 flex items-center justify-between"><b className="text-sm">Keyboard shortcuts</b><button onClick={onClose} className="text-slate-500">✕</button></div>
-      <dl className="space-y-1.5">{rows.map(([k, v]) => <div key={k} className="grid grid-cols-[120px_1fr] gap-2"><dt className="font-mono text-[11px] text-slate-800">{k}</dt><dd className="text-slate-600">{v}</dd></div>)}</dl>
+    <div className="absolute right-3 top-3 z-50 max-h-[calc(100%-24px)] w-96 overflow-y-auto rounded-2xl bg-white/97 p-4 text-xs shadow-lg ring-1 ring-black/10">
+      <div className="mb-2 flex items-center justify-between"><b className="text-sm">Keyboard shortcuts</b><button onClick={onClose} aria-label="Close" className="text-slate-500">✕</button></div>
+      {groups.map(([g, rows]) => (
+        <section key={g} className="mb-2.5">
+          <h4 className="mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">{g}</h4>
+          <dl className={g === "Tools" ? "grid grid-cols-2 gap-x-3 gap-y-1" : "space-y-1"}>
+            {rows.map(([k, v]) => (
+              <div key={k + v} className={g === "Tools" ? "flex items-center gap-2" : "grid grid-cols-[130px_1fr] gap-2"}>
+                <dt><kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-800">{k}</kbd></dt><dd className="text-slate-600">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
     </div>
   );
 }
