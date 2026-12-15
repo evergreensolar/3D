@@ -45,6 +45,12 @@ export class S3Storage implements StorageProvider {
       Key: key,
       ResponseContentDisposition: opts.downloadName ? `attachment; filename="${opts.downloadName.replace(/"/g, "")}"` : undefined,
     });
-    return getSignedUrl(this.client, cmd, { expiresIn: opts.expiresInSec ?? 3600 });
+    // signed at the start of a time step, so the same file keeps the same address for a while and the browser reuses
+    // its copy (a fresh signature on every page made every visit download the model again)
+    const ttl = opts.expiresInSec ?? 3600;
+    const step = Math.max(60, Math.min(3600, Math.floor(ttl)));
+    const now = Math.floor(Date.now() / 1000);
+    const signedAt = Math.floor(now / step) * step;
+    return getSignedUrl(this.client, cmd, { signingDate: new Date(signedAt * 1000), expiresIn: Math.min(7 * 24 * 3600, ttl + step) });
   }
 }

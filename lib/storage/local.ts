@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import type { StorageProvider, PutOptions, UrlOptions } from "./types";
 import { signedQuery } from "./sign";
@@ -23,6 +23,24 @@ export class LocalStorage implements StorageProvider {
 
   async get(key: string) {
     return fs.readFile(this.file(key));
+  }
+
+  /** Size and last change, or null when missing. */
+  async stat(key: string): Promise<{ size: number; mtimeMs: number } | null> {
+    return fs.stat(this.file(key)).then((st) => (st.isFile() ? { size: st.size, mtimeMs: st.mtimeMs } : null), () => null);
+  }
+
+  /** The file (or a byte range of it) as a stream: big models are sent without loading them into memory. */
+  stream(key: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
+    const node = createReadStream(this.file(key), range ? { start: range.start, end: range.end } : undefined);
+    return new ReadableStream({
+      start(ctrl) {
+        node.on("data", (c) => ctrl.enqueue(typeof c === "string" ? new TextEncoder().encode(c) : new Uint8Array(c)));
+        node.on("end", () => ctrl.close());
+        node.on("error", (e) => ctrl.error(e));
+      },
+      cancel() { node.destroy(); },
+    });
   }
 
   async contentType(key: string): Promise<string> {

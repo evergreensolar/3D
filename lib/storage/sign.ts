@@ -18,7 +18,17 @@ export function verify(value: string, exp: number, sig: string): boolean {
   return expected.length === got.length && timingSafeEqual(expected, got);
 }
 
+/**
+ * The expiry, rounded up to a step (at most an hour, at most the lifetime itself): the same file gets the same address
+ * for a while, so the browser reuses the copy it already has instead of downloading the model again on every page.
+ * A link then lives between ttl and 2 × ttl.
+ */
+export function stableExpiry(ttlSec: number, nowSec = Math.floor(Date.now() / 1000)) {
+  const step = Math.max(60, Math.min(3600, Math.floor(ttlSec)));
+  return Math.ceil((nowSec + ttlSec) / step) * step;
+}
+
 export function signedQuery(value: string, ttlSec: number, extra: Record<string, string> = {}) {
-  const exp = Math.floor(Date.now() / 1000) + ttlSec;
+  const exp = stableExpiry(ttlSec);
   return new URLSearchParams({ ...extra, exp: String(exp), sig: sign(value + (extra.dl ?? ""), exp) }).toString();
 }

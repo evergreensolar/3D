@@ -374,7 +374,8 @@ address ("Mr. Amit Roy" / "Sir/Ma'am").
 1. hPanel → Databases → create a MySQL database and note the database name, username and password.
 2. Deploy from GitHub: framework Next.js, Node 22.x, build `npm run build`, output `.next`. **Leave environment variables empty.**
 3. Open the site. The setup page appears: enter the database details (host as shown in hPanel, usually `localhost`) and your admin login, then click **Install**.
-4. Uploaded files are kept in `~/.evergreen-portal/storage`. For many projects, switch to S3-compatible storage (e.g. Cloudflare R2) via `STORAGE_DRIVER=s3`.
+4. Uploaded files are kept in `~/.evergreen-portal/storage`. They are streamed, and a browser that already has a model
+   gets "not modified" instead of downloading it again (file links stay the same for up to an hour; `lib/storage`). For many projects, switch to S3-compatible storage (e.g. Cloudflare R2) via `STORAGE_DRIVER=s3`.
 5. To test the customer link before an SMS provider is set up, add `DEV_SHOW_OTP=true` (it shows the code on screen). Remove it before sending links to real customers.
 
 ### VPS
