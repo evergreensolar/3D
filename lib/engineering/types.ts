@@ -112,6 +112,8 @@ export interface InverterSpec {
   dcNote?: string;
   /** Why the max PV power is not the file's PMaxDC (when that is only the DC input rating). */
   pvNote?: string;
+  /** Which values came from the manufacturer's datasheet (lib/engineering/datasheets.ts). */
+  datasheetNote?: string;
 }
 
 /** Panels that face the same way (one roof face / one side of an east–west structure). */

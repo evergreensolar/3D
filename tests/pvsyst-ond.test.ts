@@ -6,6 +6,7 @@ import { parsePvsyst } from "@/lib/engineering/pvsyst";
 import { dcIssue, derateText, pvIssue, euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
 import { evaluate, orientationGroups, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
+import { datasheetChanges, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 
 const ond = (o: { model: string; vMin: number; vMax: number; vAbs: number; iNom: number; iMax: number; iDc: number; pts: string }) => `PVObject_=pvGInverter
@@ -261,8 +262,8 @@ const PVB = `PVObject_=pvGInverter
 End of PVObject pvGInverter
 `;
 
-test("PVBLINK 3.3K: PMaxDC equal to the AC rating is not taken as the PV limit; single MPPT current kept", () => {
-  const p = parsePvsyst(PVB, "PVBSM3.3K-M1_New.OND");
+test("PMaxDC equal to the AC rating is not taken as the PV limit (an inverter with no datasheet values kept)", () => {
+  const p = parsePvsyst(PVB.replace("PVBLINK", "OtherMake"), "x.OND");
   const s = p.spec as InverterSpec;
   assert.equal(s.phase, 1);
   assert.equal(s.acV, 230);
@@ -272,9 +273,36 @@ test("PVBLINK 3.3K: PMaxDC equal to the AC rating is not taken as the PV limit; 
   assert.equal(s.dcPerMppt, undefined);
   assert.equal(p.warnings.length, 1);
   assert.equal(derateText(s), "3.3 kW up to 50 °C", "no repeat of the same power at 25 °C, no limit without its power");
-  // saved the old way (3.3 kWp): flagged with a fix
   assert.equal(pvIssue({ ...s, maxDcKw: 3.3, pvNote: undefined })?.maxDcKw, 4.62);
   assert.equal(pvIssue(s), null);
   // Deye writes the real max PV power there (6.5 kWp on 5 kW): kept
   assert.equal((parsePvsyst(G04, "a.OND").spec as InverterSpec).maxDcKw, 6.5);
+});
+
+test("PVBLINK PVBSM3.3K-M1: the datasheet's values replace the file's gaps", () => {
+  const p = parsePvsyst(PVB, "PVBSM3.3K-M1_New.OND");
+  const s = p.spec as InverterSpec;
+  assert.equal(s.maxDcKw, 4.95, "datasheet: recommended max PV power 4.95 kW");
+  assert.equal(s.maxIscA, 22);
+  assert.equal(s.maxInputA, 18);
+  assert.equal(s.startV, 40);
+  assert.equal(s.pfMin, 0.8);
+  assert.equal(s.effPct, 98.5);
+  assert.equal(s.pvNote, undefined);
+  assert.equal(p.warnings.length, 0);
+  assert.ok(!p.guessed.some((g) => /Isc|Start voltage/.test(g)), "no guesses left that the datasheet settles");
+  assert.match(s.datasheetNote!, /Max PV power: 4\.62 → 4\.95 kWp/);
+  assert.ok(inverterSpecSchema.parse(s).datasheetNote);
+  // an entry saved before (file values, 3.3 kWp) is offered the datasheet values
+  const ds = datasheetFor("PVBLINK", "PVBSM3.3K-M1")!;
+  const saved = { ...s, maxDcKw: 3.3, maxIscA: 22.5, startV: 96, pfMin: undefined, datasheetNote: undefined };
+  assert.deepEqual(datasheetChanges(saved, ds).slice(0, 2), ["Max PV power: 3.3 → 4.95 kWp", "Isc per MPPT: 22.5 → 22 A"]);
+  assert.equal(datasheetChanges(withDatasheet(saved, ds), ds).length, 0);
+  assert.equal(datasheetFor("pvblink", "PVBSM4K-M1")?.values.maxDcKw, 6);
+  assert.equal(datasheetFor("Deye", "SUN-5K-G04"), null);
+  // 6 × 620 W = 3.72 kWp on it passes; 9 × 620 W = 5.58 kWp is too much
+  const mod = { ...(parsePvsyst(PAN, "m.PAN").spec as ModuleSpec), weightKg: 34, dcr: true };
+  const run = (n: number) => evaluate(suggestDesign(orientationGroups([...Array(n)].map(() => facing(180, 15)), 0).groups, mod, s), { lat: 22.57, lng: 88.36, northOffsetDeg: 0, energy: null, panelsAvailable: n });
+  assert.ok(!run(6).checks.some((c) => c.level === "fail"), JSON.stringify(run(6).checks.filter((c) => c.level === "fail")));
+  assert.ok(run(9).checks.some((c) => c.level === "fail" && /Too much PV/.test(c.title)));
 });

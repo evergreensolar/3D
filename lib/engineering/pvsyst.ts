@@ -3,7 +3,11 @@
 // documented and varies between PVsyst versions, so keys are matched case-insensitively and every value
 // that is missing or guessed is reported back for the admin to check before saving.
 import type { InverterSpec, ModuleSpec } from "./types";
+import { datasheetFor, withDatasheet } from "./datasheets";
 import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent, pmaxDcIsOnlyRating, PV_PER_AC, pvNoteText } from "./inverter-data";
+
+/** Which "guessed" notes a datasheet value settles. */
+const GUESS_KEYS: Record<string, RegExp> = { maxIscA: /^Max Isc/, startV: /^Start voltage/, mpptCount: /^Number of MPPTs/, phase: /^Phase \(/, maxDcKw: /^Max PV power/, maxAcA: /^Max AC current/, euroEffPct: /^European efficiency/, maxInputA: /^Max input current per MPPT/ };
 
 /** missing: not in the file · guessed: a typical value was used · warnings: the file contradicts itself and was corrected. */
 export interface Parsed<T> { kind: "module" | "inverter"; spec: Partial<T>; missing: string[]; guessed: string[]; warnings: string[] }
@@ -264,6 +268,15 @@ function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
   if (spec.euroEffPct === undefined && spec.effCurve) { spec.euroEffPct = euroFromCurve(spec.effCurve); guessed.push(`European efficiency (${spec.euroEffPct} %, worked out from the efficiency curve)`); }
   for (const [k, label] of [["make", "Manufacturer"], ["model", "Model"], ["acKw", "AC power (PNomConv)"], ["maxDcV", "Max DC voltage (VAbsMax)"], ["mpptMinV", "MPPT min (VMppMin)"], ["mpptMaxV", "MPPT max (VMPPMax)"], ["maxInputA", "Max DC current (IMaxDC)"], ["effPct", "Efficiency"]] as const) {
     if (spec[k] === undefined) missing.push(label);
+  }
+  // values the manufacturer's datasheet gives that the file leaves out or gets wrong
+  const ds = datasheetFor(spec.make, spec.model);
+  if (ds) {
+    const pvNote = spec.pvNote;
+    Object.assign(spec, withDatasheet(spec, ds));
+    delete spec.pvNote;
+    const settled = (g: string) => Object.keys(ds.values).some((k) => GUESS_KEYS[k]?.test(g));
+    return { kind: "inverter", spec, missing, guessed: guessed.filter((g) => !settled(g)), warnings: warnings.filter((w) => w !== pvNote) };
   }
   return { kind: "inverter", spec, missing, guessed, warnings };
 }
