@@ -12,7 +12,7 @@ export function ClockChip() {
 }
 
 /** Re-fetch server data every few seconds so the activity feed and counts stay current. */
-export function AutoRefresh({ ms = 20000 }: { ms?: number }) {
+export function AutoRefresh({ ms = 45000 }: { ms?: number }) {
   const router = useRouter();
   useEffect(() => {
     const t = setInterval(() => { if (document.visibilityState === "visible") router.refresh(); }, ms);

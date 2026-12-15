@@ -35,7 +35,12 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const [projects, counts, designers, upcoming] = await Promise.all([
     db.project.findMany({
       where, orderBy: { updatedAt: "desc" }, take: 300,
-      include: { designer: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1 }, _count: { select: { comments: { where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" } } } } },
+      // only what the cards show — not each project's design draft and model data (hundreds of kB apiece)
+      select: {
+        id: true, code: true, customerName: true, status: true, systemSizeKw: true, panelCount: true, address: true, updatedAt: true,
+        designer: { select: { name: true } }, versions: { orderBy: { number: "desc" }, take: 1, select: { number: true, status: true } },
+        _count: { select: { comments: { where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER" } } } },
+      },
     }),
     db.project.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
     assignableDesigners(user),

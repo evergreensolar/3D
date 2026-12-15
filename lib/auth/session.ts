@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Role } from "@prisma/client";
@@ -43,7 +44,9 @@ type TeamOpts = { channelPartnerOk?: boolean };
  * (the password no longer works; "Forgot password" sets a new one) — unless no WhatsApp/email can reach the
  * person, in which case they are sent to change it instead, so nobody is locked out for good.
  */
-export async function teamSession() {
+/** The signed-in team member, looked up once per request (the layout, the page and its parts all ask). */
+export const teamSession = cache(teamSessionNow);
+async function teamSessionNow() {
   if (!isConfigured()) return null;
   const claims = await verifyJwt<TeamClaims>((await cookies()).get(TEAM_COOKIE)?.value);
   if (!claims || claims.typ !== "team") return null;

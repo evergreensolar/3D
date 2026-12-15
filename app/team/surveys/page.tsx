@@ -33,6 +33,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const [rows, counts, load, designers] = await Promise.all([
     db.surveyRequest.findMany({
       where: { ...search, status: { in: group.statuses } }, orderBy: { createdAt: group.key === "queue" ? "asc" : "desc" }, take: 200,
+      omit: { aiDraft: true, deliverables: true }, // not shown in the list (large)
       include: { engineer: { select: { name: true } }, erpClient: { select: { name: true } }, project: { select: { code: true, designer: { select: { name: true } } } }, files: { select: { slot: true, status: true } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } } },
     }),
     db.surveyRequest.groupBy({ by: ["status"], where: search, _count: { _all: true } }),

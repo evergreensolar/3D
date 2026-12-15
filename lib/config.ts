@@ -34,17 +34,27 @@ export function dataDir(): string {
 
 export const configFile = () => path.join(dataDir(), "config.json");
 
+// Read from disk at most every few seconds: this runs on every request and every database call, and a
+// synchronous file read each time holds up every other user's request.
+let cfgCache: { at: number; v: Partial<RuntimeConfig> } | null = null;
+const CFG_TTL_MS = 10_000;
+
 export function readConfig(): Partial<RuntimeConfig> {
+  if (cfgCache && Date.now() - cfgCache.at < CFG_TTL_MS) return cfgCache.v;
+  let v: Partial<RuntimeConfig> = {};
   try {
-    return existsSync(configFile()) ? JSON.parse(readFileSync(configFile(), "utf8")) : {};
+    v = existsSync(configFile()) ? JSON.parse(readFileSync(configFile(), "utf8")) : {};
   } catch {
-    return {};
+    v = {};
   }
+  cfgCache = { at: Date.now(), v };
+  return v;
 }
 
 export function saveConfig(cfg: Partial<RuntimeConfig>) {
   const merged = { ...readConfig(), ...cfg };
   writeFileSync(configFile(), JSON.stringify(merged, null, 2), { mode: 0o600 });
+  cfgCache = null; // the new settings take effect at once
   applyConfig(true);
 }
 
