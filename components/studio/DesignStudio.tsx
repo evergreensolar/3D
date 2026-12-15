@@ -810,13 +810,13 @@ export function DesignStudio(p: {
             {/* the plan hidden (3D only, locked, or the survey on its side): the drawing tools work right in the 3D */}
             {lock3d && <LockBadge what="3D" onUnlock={() => setLock3d(false)} />}
             {planHidden && !lock3d && surveyAt !== "3d" && (
-              <SketchToolbar tool={tool} units={d.units} setUnits={(u) => update((x) => { x.units = u; return x; })}
+              <SketchToolbar where="3d" tool={tool} units={d.units} setUnits={(u) => update((x) => { x.units = u; return x; })}
                 setTool={pickTool} />
             )}
           </div>
         )}
         {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyAt === "2d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="2d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("3d") : undefined} onLocation={() => setImgOpen(true)} />}{lock2d && surveyAt !== "2d" && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
-        <div className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : view === "3d" ? "left-3 w-fit max-w-[calc(100%-340px)]" : "left-3 right-3 w-fit"}`}>
+        <div data-topbar className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : view === "3d" ? "left-3 w-fit max-w-[calc(100%-340px)]" : "left-3 right-3 w-fit"}`}>
           {(["split", "2d", "3d"] as const).map((v) => (
             <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
           ))}

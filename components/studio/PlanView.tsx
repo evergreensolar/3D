@@ -1235,28 +1235,98 @@ function HeatLayer({ h }: { h: HeatMap }) {
 /** The tools each designer chose to show (saved to their account); null = all. */
 export const ToolbarPrefs = createContext<{ shown: Tool[] | null; save: (tools: Tool[]) => void }>({ shown: null, save: () => {} });
 
-export function SketchToolbar({ tool, setTool, units, setUnits }: { tool: Tool; setTool: (t: Tool) => void; units: Units; setUnits: (u: Units) => void }) {
+type BarPlace = { x: number; y: number } | null;
+const BAR_KEY = (where: string) => `studio-toolbar:${where}`;
+
+export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }: { tool: Tool; setTool: (t: Tool) => void; units: Units; setUnits: (u: Units) => void; where?: "plan" | "3d" }) {
   const prefs = useContext(ToolbarPrefs);
   const [edit, setEdit] = useState(false);
   const [pick, setPick] = useState<Set<Tool>>(new Set());
+  // where the bar sits and which way it runs: moved by its grip, kept in this browser for each view
+  const [at, setAt] = useState<BarPlace>(null);
+  const [row, setRow] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(BAR_KEY(where)) ?? "null") as { x?: unknown; y?: unknown; row?: unknown } | null;
+      if (v && typeof v.x === "number" && typeof v.y === "number") setAt({ x: v.x, y: v.y });
+      if (v?.row === true) setRow(true);
+    } catch { /* nothing kept */ }
+  }, [where]);
+  const keep = (p: BarPlace, r: boolean) => { try { localStorage.setItem(BAR_KEY(where), JSON.stringify({ ...(p ?? {}), row: r })); } catch { /* private mode */ } };
+  // keep the bar inside its pane (also when the pane gets smaller)
+  const inside = useCallback((p: { x: number; y: number }) => {
+    const el = box.current, host = el?.offsetParent as HTMLElement | null;
+    if (!el || !host) return p;
+    // stay below the view buttons along the top (they can run to two lines)
+    const h = host.getBoundingClientRect();
+    let top = 4;
+    document.querySelectorAll<HTMLElement>("[data-topbar]").forEach((t) => {
+      const r = t.getBoundingClientRect();
+      if (r.width && r.right > h.left && r.left < h.right) top = Math.max(top, r.bottom - h.top + 6);
+    });
+    return { x: Math.round(Math.max(4, Math.min(host.clientWidth - el.offsetWidth - 4, p.x))), y: Math.round(Math.max(top, Math.min(host.clientHeight - el.offsetHeight - 4, p.y))) };
+  }, []);
+  const placed = at !== null;
+  useEffect(() => {
+    if (!placed) return;
+    const fit = () => setAt((p) => { if (!p) return p; const q = inside(p); return q.x === p.x && q.y === p.y ? p : q; });
+    const t = setTimeout(fit, 0);
+    window.addEventListener("resize", fit);
+    return () => { clearTimeout(t); window.removeEventListener("resize", fit); };
+  }, [placed, row, inside, prefs.shown]);
+  const grab = (e: React.PointerEvent) => {
+    const el = box.current, host = el?.offsetParent as HTMLElement | null;
+    if (!el || !host || e.button !== 0) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const slide = (e: React.PointerEvent) => {
+    const g = drag.current, host = box.current?.offsetParent as HTMLElement | null;
+    if (!g || !host) return;
+    const h = host.getBoundingClientRect();
+    setAt(inside({ x: e.clientX - h.left - g.dx, y: e.clientY - h.top - g.dy }));
+  };
+  const drop = () => { if (!drag.current) return; drag.current = null; keep(at, row); redraw((n) => n + 1); };
+  const reset = () => { setAt(null); setRow(false); try { localStorage.removeItem(BAR_KEY(where)); } catch { /* */ } };
+  const turn = () => { const r = !row; setRow(r); keep(at, r); };
+  const host = box.current?.offsetParent as HTMLElement | null;
+  const onRight = !!at && !!host && at.x > host.clientWidth / 2;
   const list = SKETCH_TOOLBAR.filter((t) => t.tool === "select" || !prefs.shown || prefs.shown.includes(t.tool) || t.tool === tool);
   const two = list.length > 10;
+  const tipAt = row ? "left-1/2 top-full mt-2 -translate-x-1/2" : onRight ? "right-full top-1/2 mr-2 -translate-y-1/2" : "left-full top-1/2 ml-2 -translate-y-1/2";
   return (
-    <div className="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-      <div className={two ? "grid grid-cols-2 gap-0.5" : "flex flex-col gap-0.5"}>
+    <div ref={box} style={at ? { left: at.x, top: at.y } : undefined} data-toolbar={where}
+      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : "left-3 top-1/2 -translate-y-1/2"} ${row ? "flex items-center gap-1" : ""}`}
+      onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+      {/* the grip: drag it to move the bar anywhere; ↔ lays the bar flat; double-click puts it back */}
+      <div className={`flex items-center justify-center gap-0.5 ${row ? "flex-col" : "mb-1"}`}>
+        <div role="button" tabIndex={-1} aria-label="Move the toolbar" title="Drag to move the toolbar · double-click to put it back"
+          onPointerDown={grab} onPointerMove={slide} onPointerUp={drop} onPointerCancel={drop} onDoubleClick={reset}
+          className={`flex cursor-grab touch-none select-none items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing ${row ? "h-9 w-4" : "h-4 flex-1"}`}>
+          <svg viewBox="0 0 16 6" className={row ? "h-1.5 w-4 rotate-90" : "h-1.5 w-4"} aria-hidden>{[2, 6, 10, 14].flatMap((x) => [1.5, 4.5].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.1" fill="currentColor" />))}</svg>
+        </div>
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={turn} title={row ? "Stand the toolbar up" : "Lay the toolbar flat"} aria-label="Turn the toolbar"
+          className={`flex items-center justify-center rounded-md text-[11px] leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-600 ${row ? "h-5 w-4" : "h-4 w-5"}`}>{row ? "↕" : "↔"}</button>
+      </div>
+      <div className={row ? (two ? "grid grid-flow-col grid-rows-2 gap-0.5" : "flex flex-row gap-0.5") : two ? "grid grid-cols-2 gap-0.5" : "flex flex-col gap-0.5"}>
         {list.map((t) => (
           <div key={t.tool} className="group relative">
             <button onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} aria-label={t.name}
               className={`flex h-9 w-9 items-center justify-center rounded-lg ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}><ToolIcon tool={t.tool} /></button>
             {/* the name comes up at once on hover (a browser tooltip waits a second) */}
-            <span role="tooltip" className="pointer-events-none invisible absolute left-full top-1/2 z-50 ml-2 w-max max-w-[220px] -translate-y-1/2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:visible group-hover:opacity-100">
+            <span role="tooltip" className={`pointer-events-none invisible absolute ${tipAt} z-50 w-max max-w-[220px] rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:visible group-hover:opacity-100`}>
               <b>{t.name}</b> <kbd className="ml-1 rounded bg-white/20 px-1 font-sans text-[10px]">{t.key}</kbd>
               <span className="mt-0.5 block text-white/75">{t.tip}</span>
             </span>
           </div>
         ))}
       </div>
-      <div className={`mt-1 flex ${two ? "flex-row" : "flex-col"} items-center gap-0.5`}>
+      <div className={`flex ${row ? "flex-col" : two ? "mt-1 flex-row" : "mt-1 flex-col"} items-center gap-0.5`}>
         <select value={units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); setUnits(u); }} title="Units for typed lengths" className="w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
           <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
         </select>
@@ -1264,7 +1334,7 @@ export function SketchToolbar({ tool, setTool, units, setUnits }: { tool: Tool; 
           className="flex h-7 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100">⚙</button>
       </div>
       {edit && (
-        <div role="dialog" aria-label="Choose your tools" className="absolute left-full top-0 z-50 ml-2 w-64 rounded-xl bg-white p-3 text-xs shadow-xl ring-1 ring-slate-200">
+        <div role="dialog" aria-label="Choose your tools" className={`absolute z-50 w-64 rounded-xl bg-white p-3 text-xs shadow-xl ring-1 ring-slate-200 ${row ? "left-0 top-full mt-2" : onRight ? "right-full top-0 mr-2" : "left-full top-0 ml-2"}`}>
           <div className="mb-1 flex items-center justify-between"><b className="text-sm">Your toolbar</b><button onClick={() => setEdit(false)} aria-label="Close" className="rounded px-1.5 text-slate-500 hover:bg-slate-100">✕</button></div>
           <p className="mb-2 text-[11px] text-slate-500">Tick the tools you use. Only those show (in the plan and the 3D); the keys still work for all. Saved to your account.</p>
           <div className="grid max-h-72 grid-cols-1 gap-0.5 overflow-y-auto">
