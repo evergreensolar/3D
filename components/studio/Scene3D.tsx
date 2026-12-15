@@ -19,6 +19,7 @@ import { SatelliteGround } from "@/components/scene/SatelliteGround";
 import { faces as sketchFaces, solidOf } from "@/lib/design/sketch";
 import { fmtLen, parseLen, type Units } from "@/lib/design/units";
 import type { EditTarget } from "@/lib/design/tools3";
+import { objectsFor, type ObjectModels } from "@/lib/design/objects3d";
 import type { Pt } from "@/lib/design/types";
 import { typedChar } from "./PlanView";
 import { detectPanels, type Panel } from "@/lib/scene/panels";
@@ -312,6 +313,8 @@ function PickTool({ root, onPick }: { root: () => THREE.Object3D | null; onPick:
 function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
   for (let n = o; n; n = n.parent) {
     if (typeof n.userData?.obstacleId === "string") return { kind: "obstacle", id: n.userData.obstacleId };
+    // a library object moves (and is picked) like a tank or a stair room
+    if (typeof n.userData?.objectId === "string") return { kind: "obstacle", id: n.userData.objectId };
     if (typeof n.userData?.blockId === "string") return { kind: "struct", id: n.userData.blockId };
     if (typeof n.userData?.solidId === "string") return { kind: "solid", id: n.userData.solidId };
     if (n.userData?.pullFace) return { kind: "face", ...(n.userData.pullFace as { outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number }) };
@@ -371,7 +374,7 @@ function PullTool({ active, raise = false, moving = false, root, units, h, onInf
       const hits = cast(ev).intersectObjects(world.children, true).filter((x) => {
         const m = x.object as THREE.Mesh;
         if (!m.isMesh || (m as unknown as THREE.Line).isLine || x.distance > 5000) return false;
-        for (let n: THREE.Object3D | null = m; n; n = n.parent) if (!n.visible || (skip && n.userData?.obstacleId === skip)) return false;
+        for (let n: THREE.Object3D | null = m; n; n = n.parent) if (!n.visible || (skip && (n.userData?.obstacleId === skip || n.userData?.objectId === skip))) return false;
         return true;
       });
       const p = new THREE.Vector3();
@@ -691,6 +694,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
     libraryFor(d, metas, failed).then((l) => { if (on) { setLib(l); setLibFailed(failed); } }).catch(() => on && setLib({}));
     return () => { on = false; };
   }, [d, metas]);
+  // models from the object library (trees, ladders, stairs …) the design uses
+  const [objs, setObjs] = useState<ObjectModels>({});
+  const objKey = [...new Set((d.objects ?? []).map((o) => o.url))].sort().join("|");
+  useEffect(() => {
+    let on = true;
+    objectsFor(d).then((o) => { if (on) setObjs(o); }).catch(() => {});
+    return () => { on = false; };
+  }, [objKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!playing) return;
     const id = setInterval(() => setHour((h) => (h >= 18.5 ? 6 : Math.round((h + 0.1) * 10) / 10)), 120);
@@ -724,7 +735,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const badKey = [...bad].sort().join(",");
   const scene = useMemo(() => {
     if (!lib) return null;
-    const s = buildDesignScene(d, lib);
+    const s = buildDesignScene(d, lib, objs);
     // the lines drawn in the plan, as edges (preview only; not part of the saved model)
     const ln = d.sketch?.lines ?? [];
     if (ln.length) {
@@ -781,7 +792,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       s.add(m);
     }
     return s;
-  }, [d, lib, badKey, base]); // (the model loaded: things on it stand on its roof)
+  }, [d, lib, objs, badKey, base]); // (the model loaded: things on it stand on its roof)
   sceneRef.current = scene;
   useEffect(() => {
     scene?.traverse((o) => { if (/^Solar Panel /.test(o.name)) o.visible = !structureOnly; });
@@ -792,7 +803,9 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const frame = useRef<{ c: THREE.Vector3; r: number; empty: boolean; n: number } | null>(null);
   const [fitN, setFitN] = useState(0);
   if (scene && (!frame.current || (frame.current.empty && d.building.outline.length >= 3) || frame.current.n !== fitN)) {
-    const box = new THREE.Box3().setFromObject(scene);
+    // the building and what is on it — not the endless guide lines (Protractor), which would push the camera far away
+    const box = new THREE.Box3();
+    for (const ch of scene.children) if (ch.name !== "Guides") box.expandByObject(ch);
     if (base) box.union(new THREE.Box3().setFromObject(base));
     frame.current = box.isEmpty() ? { c: new THREE.Vector3(), r: 20, empty: true, n: fitN } : { c: box.getCenter(new THREE.Vector3()), r: Math.max(10, box.getSize(new THREE.Vector3()).length() / 2), empty: d.building.outline.length < 3, n: fitN };
   }

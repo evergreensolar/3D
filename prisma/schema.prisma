@@ -442,6 +442,23 @@ model StructureTemplate {
   createdAt   DateTime @default(now())
 }
 
+// 3D objects the design team uploads for the Design Studio (trees, ladders, stairs, walkways …): placed in a
+// design, they sit on the surface under them and can be scaled, turned and painted.
+model StudioObject {
+  id          String   @id @default(cuid())
+  name        String
+  category    String   @db.VarChar(24)
+  // size at scale 1, metres: [width x, height y, depth z]
+  size        Json
+  modelKey    String
+  bytes       Int
+  active      Boolean  @default(true)
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([active, category])
+}
+
 // Equipment catalogue (modules and inverters) used by the electrical design. Seeded with typical
 // models on first use; admins add/edit exact datasheet values.
 model Equipment {

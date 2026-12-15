@@ -7,10 +7,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
-import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type Pt, type TemplateMeta } from "@/lib/design/types";
+import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type PlacedObject, type Pt, type TemplateMeta } from "@/lib/design/types";
 import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModules, libraryModuleList, blockStats, designStats, layoutPanels, libraryModules, migrateDesign, paramPanels, pointInPolygon, polygonArea, faceStand, levelKey, roofTopAt, shedOf, solidBottom, standAt } from "@/lib/design/layout";
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { followMe, paintTarget, parseScale, scaleTarget, targetName, type EditTarget } from "@/lib/design/tools3";
+import { CATEGORY_LABEL, OBJECT_CATEGORIES, type LibraryObject, type ObjectCategory } from "@/lib/design/objects";
+import { fitModel, loadedObjects, objectsFor } from "@/lib/design/objects3d";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
@@ -247,7 +249,7 @@ export function DesignStudio(p: {
     slide: {
       start: (id, kind) => {
         // a structure, or an object (tank, stair room, tree …) grabbed in the 3D
-        const cur = dRef.current, b = kind === "obstacle" ? cur.obstacles.find((x) => x.id === id) : cur.blocks.find((x) => x.id === id);
+        const cur = dRef.current, b = kind === "obstacle" ? cur.obstacles.find((x) => x.id === id) ?? cur.objects?.find((x) => x.id === id) : cur.blocks.find((x) => x.id === id);
         if (!b) return false;
         const h = hist.current;
         h.past.push(cur); if (h.past.length > 80) h.past.shift(); h.future = []; h.at = 0;
@@ -258,7 +260,7 @@ export function DesignStudio(p: {
         const o = slideOp.current;
         if (!o) return;
         const x = Math.round((o.x + dx) * 100) / 100, z = Math.round((o.z + dz) * 100) / 100;
-        if (o.obstacle) { setD((cur) => ({ ...cur, obstacles: cur.obstacles.map((q) => (q.id === o.id ? { ...q, x, z } : q)) })); return; }
+        if (o.obstacle) { setD((cur) => ({ ...cur, obstacles: cur.obstacles.map((q) => (q.id === o.id ? { ...q, x, z } : q)), ...(cur.objects ? { objects: cur.objects.map((q) => (q.id === o.id ? { ...q, x, z } : q)) } : {}) })); return; }
         setD((cur) => guardRef.current(cur, { ...cur, blocks: cur.blocks.map((b) => (b.id === o.id ? { ...b, x, z } : b)) }));
       },
       end: (commit) => {
@@ -266,7 +268,7 @@ export function DesignStudio(p: {
         slideOp.current = null;
         if (!o) return;
         if (!commit) { hist.current.past.pop(); setD(o.before); return; }
-        const b = o.obstacle ? dRef.current.obstacles.find((q) => q.id === o.id) : dRef.current.blocks.find((q) => q.id === o.id);
+        const b = o.obstacle ? dRef.current.obstacles.find((q) => q.id === o.id) ?? dRef.current.objects?.find((q) => q.id === o.id) : dRef.current.blocks.find((q) => q.id === o.id);
         if (b && b.x === o.x && b.z === o.z) hist.current.past.pop(); // it never moved: no undo step
       },
     },
@@ -368,7 +370,7 @@ export function DesignStudio(p: {
     const areas = ol.length >= 3 ? [ol] : tops.map((s) => s.outline);
     if (!areas.length) return null;
     const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
-    const scene = buildDesignScene({ ...dd, blocks: [] }, {});
+    const scene = buildDesignScene({ ...dd, blocks: [], objects: (dd.objects ?? []).filter((o) => o.shade !== false) }, {}, loadedObjects());
     const roots: THREE.Object3D[] = [scene];
     if (placed?.group) roots.push(placed.group);
     return buildHeatMap({
@@ -405,6 +407,12 @@ export function DesignStudio(p: {
   };
   const shadedBlocks = showHeat ? d.blocks.map((b) => ({ b, s: shadeOf(b)! })).filter((x) => x.s.bad.length > 0) : [];
   const selObstacle = sel?.kind === "obstacle" ? d.obstacles.find((o) => o.id === sel.id) ?? null : null;
+  const selObject = sel?.kind === "obstacle" ? d.objects?.find((o) => o.id === sel.id) ?? null : null;
+  // the object library (trees, ladders, stairs, walkways … uploaded by the design team)
+  const [objLib, setObjLib] = useState<{ objects: LibraryObject[]; canUpload: boolean } | null>(null);
+  const loadObjLib = () => fetch("/api/team/objects").then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setObjLib(j); }).catch(() => {});
+  useEffect(() => { void loadObjLib(); }, []);
+  const objLibRef = useRef(objLib); objLibRef.current = objLib;
   const setBlock = (id: string, patch: Partial<ParamBlock> & Record<string, unknown>) => update((x) => { x.blocks = x.blocks.map((b) => (b.id === id ? ({ ...b, ...patch } as Block) : b)); return x; });
   const setObstacle = (id: string, patch: Partial<Obstacle>) => update((x) => { x.obstacles = x.obstacles.map((o) => (o.id === id ? { ...o, ...patch } : o)); return x; });
   // the roof area: the outline, or (no outline: a block pulled up from the ground used as the building) the block tops
@@ -415,6 +423,17 @@ export function DesignStudio(p: {
   const [autoAt, setAutoAt] = useState<Pt | null>(null);
   function place(what: string, at: Pt) {
     if (what === "auto") { setAutoAt(at); setTab("structures"); return; }
+    if (what.startsWith("asset:")) {
+      // an object from the library: it stands on whatever is under it, at its own size
+      const a = objLibRef.current?.objects.find((o) => o.id === what.slice(6));
+      if (!a) return;
+      const id = uid();
+      const o: PlacedObject = { id, assetId: a.id, url: a.url, name: a.name, x: Math.round(at[0] * 100) / 100, z: Math.round(at[1] * 100) / 100, rot: 0, scale: [1, 1, 1], size: a.size };
+      update((x) => { x.objects = [...(x.objects ?? []), o]; return x; });
+      setSel({ kind: "obstacle", id });
+      setTab("obstacles");
+      return;
+    }
     const id = uid();
     update((x) => {
       if (what === "param") x.blocks.push({ ...newParamBlock(x.array, at[0], at[1]), id });
@@ -474,7 +493,7 @@ export function DesignStudio(p: {
       const step = e.shiftKey ? 0.5 : 0.1;
       const mv: Record<string, Pt> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       if (e.key === "Delete" || e.key === "Backspace") {
-        update((x) => { x.blocks = x.blocks.filter((b) => b.id !== sel.id); x.obstacles = x.obstacles.filter((o) => o.id !== sel.id); return x; });
+        update((x) => { x.blocks = x.blocks.filter((b) => b.id !== sel.id); x.obstacles = x.obstacles.filter((o) => o.id !== sel.id); if (x.objects) x.objects = x.objects.filter((o) => o.id !== sel.id); return x; });
         setSel(null);
       } else if (mv[e.key]) {
         e.preventDefault();
@@ -482,6 +501,7 @@ export function DesignStudio(p: {
         update((x) => {
           x.blocks = x.blocks.map((b) => (b.id === sel.id ? { ...b, x: b.x + dx, z: b.z + dz } : b));
           x.obstacles = x.obstacles.map((o) => (o.id === sel.id ? { ...o, x: o.x + dx, z: o.z + dz } : o));
+          if (x.objects) x.objects = x.objects.map((o) => (o.id === sel.id ? { ...o, x: Math.round((o.x + dx) * 100) / 100, z: Math.round((o.z + dz) * 100) / 100 } : o));
           return x;
         });
       } else if (e.key === "Escape") { setSel(null); setTool("select"); }
@@ -499,8 +519,9 @@ export function DesignStudio(p: {
       setSaving("Building the 3D model…");
       const failed: string[] = [];
       const lib = await libraryFor(d, metas, failed);
+      const objs = await objectsFor(d, failed);
       if (failed.length) throw new Error(`The 3D model of ${failed.join(", ")} could not be loaded — reload the page and save again.`);
-      const scene = buildDesignScene(d, lib);
+      const scene = buildDesignScene(d, lib, objs);
       // the uploaded model goes into the saved model as it is shown (north-up, removed parts left out)
       if (placed && d.base) scene.add(placeBase(baseRaw!, d.base, p.base?.tags ?? null, d.array.wp).group);
       const glb = (await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer;
@@ -926,6 +947,7 @@ export function DesignStudio(p: {
               tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
           {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={pickTool}
+            selObject={selObject} objLib={objLib} reloadObjLib={loadObjLib}
             tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
@@ -944,6 +966,128 @@ export function DesignStudio(p: {
       </aside>
     </div>
     </ToolbarPrefs.Provider>
+  );
+}
+
+/** The object library: 3D models the design team uploaded (trees, ladders, stairs, walkways …), put in with a click. */
+function ObjectLibrary({ d, update, tool, setTool, lib, reload, sel, setSel }: {
+  d: Design; update: (fn: (x: Design) => Design) => void; tool: Tool; setTool: (t: Tool) => void;
+  lib: { objects: LibraryObject[]; canUpload: boolean } | null; reload: () => void; sel: PlacedObject | null; setSel: (s: Selection) => void;
+}) {
+  const u = d.units;
+  const [cat, setCat] = useState<ObjectCategory | "all">("all");
+  const [up, setUp] = useState<{ file: File; name: string; category: ObjectCategory; size: [number, number, number] } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const objs = lib?.objects ?? [];
+  const shown = objs.filter((o) => cat === "all" || o.category === cat);
+  const setObj = (patch: Partial<PlacedObject>) => sel && update((x) => { x.objects = (x.objects ?? []).map((o) => (o.id === sel.id ? { ...o, ...patch } : o)); return x; });
+
+  async function choose(f: File | null) {
+    setMsg(null); setUp(null);
+    if (!f) return;
+    if (!/\.glb$/i.test(f.name)) { setMsg({ ok: false, text: "Choose a .glb file (SketchUp / Blender: export as glTF binary)." }); return; }
+    if (f.size > 60 * 1024 * 1024) { setMsg({ ok: false, text: "That model is over 60 MB — simplify it first." }); return; }
+    setBusy("Reading the model…");
+    try {
+      const { loadModel } = await import("@/lib/scene/load");
+      const blobUrl = URL.createObjectURL(f);
+      const o = await loadModel(blobUrl, "GLB").finally(() => URL.revokeObjectURL(blobUrl));
+      const { size } = fitModel(o);
+      const n = f.name.replace(/\.glb$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 80);
+      const guess = OBJECT_CATEGORIES.find((c) => n.toLowerCase().includes(c)) ?? "other";
+      setUp({ file: f, name: n.length >= 2 ? n : "Object", category: guess, size });
+    } catch (e) { setMsg({ ok: false, text: `Could not read it: ${e instanceof Error ? e.message : String(e)}` }); }
+    setBusy(null);
+  }
+  async function send() {
+    if (!up) return;
+    setBusy("Uploading…"); setMsg(null);
+    try {
+      const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
+      if (!start.id) throw new Error(start.error ?? "Upload failed");
+      const n = Math.ceil(up.file.size / start.chunkBytes);
+      for (let i = 0; i < n; i++) {
+        const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: up.file.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) });
+        if (!r.ok) throw new Error("Upload interrupted — try again");
+      }
+      const r = await fetch("/api/team/objects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uploadId: start.id, chunks: n, name: up.name, category: up.category, size: up.size }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? "Could not save");
+      setMsg({ ok: true, text: `Added “${up.name}” — click it below, then click where it goes.` });
+      setUp(null); setCat(up.category); reload();
+    } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
+    setBusy(null);
+  }
+  async function remove(o: LibraryObject) {
+    if (!confirm(`Take “${o.name}” out of the library? Designs that already use it keep it.`)) return;
+    const r = await fetch(`/api/team/objects/${o.id}`, { method: "DELETE" });
+    setMsg(r.ok ? { ok: true, text: `“${o.name}” taken out of the library.` } : { ok: false, text: "Could not remove it" });
+    reload();
+  }
+
+  return (
+    <details className="rounded-xl p-3 ring-1 ring-slate-200" open>
+      <summary className="cursor-pointer font-semibold">📦 Object library (3D models)</summary>
+      <p className="mt-1 text-[11px] text-slate-500">Trees, ladders, stairs, walkways … uploaded by the design team. Click one, then click the plan or the 3D where it goes (or drag it there) — it stands on the roof, a block or the ground under it. Scale (S) makes it bigger or smaller; Move (M) moves it; Paint (B) colours it.</p>
+      <div className="mt-2 flex flex-wrap gap-1">
+        {(["all", ...OBJECT_CATEGORIES] as const).filter((c) => c === "all" || objs.some((o) => o.category === c)).map((c) => (
+          <button key={c} onClick={() => setCat(c)} className={`rounded-full px-2 py-0.5 text-[11px] ring-1 ${cat === c ? "bg-brand-600 text-white ring-brand-600" : "ring-slate-200 text-slate-600 hover:bg-slate-50"}`}>{c === "all" ? "All" : CATEGORY_LABEL[c]}</button>
+        ))}
+      </div>
+      {!lib ? <p className="mt-2 text-xs text-slate-500">Loading…</p> : !objs.length ? <p className="mt-2 text-xs text-slate-500">No objects yet.{lib.canUpload ? " Add the first one below." : ""}</p> : (
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {shown.map((o) => (
+            <div key={o.id} className="group relative">
+              <button onClick={() => setTool(`place:asset:${o.id}`)} {...dragPlace(`place:asset:${o.id}`)}
+                className={`w-full rounded-lg px-2 py-1.5 text-left text-xs ring-1 ${tool === `place:asset:${o.id}` ? "bg-brand-50 ring-2 ring-brand-600" : "ring-slate-200 hover:bg-slate-50"}`}>
+                <span className="font-semibold text-slate-800">{o.name}</span>
+                <span className="block text-[10px] text-slate-500">{fmtLen(o.size[1], u)} high · {fmtLen(o.size[0], u)} × {fmtLen(o.size[2], u)}</span>
+              </button>
+              {o.canEdit && <button onClick={() => remove(o)} title="Take it out of the library" aria-label={`Remove ${o.name}`} className="absolute right-1 top-1 hidden rounded px-1 text-[11px] text-red-600 hover:bg-red-50 group-hover:block">✕</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {lib?.canUpload && (
+        <div className="mt-3 rounded-lg bg-slate-50 p-2">
+          <label className="text-[11px] font-semibold text-slate-700">Add a model (.glb)
+            <input type="file" accept=".glb" className="mt-1 block w-full text-[11px] file:mr-2 file:rounded-md file:border-0 file:bg-brand-50 file:px-2 file:py-1 file:font-semibold file:text-brand-700" onChange={(e) => { void choose(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+          </label>
+          {up && (
+            <div className="mt-2 space-y-1.5 text-xs">
+              <input className="input py-1 text-xs" value={up.name} maxLength={80} onChange={(e) => setUp({ ...up, name: e.target.value })} aria-label="Name" />
+              <select className="input py-1 text-xs" value={up.category} onChange={(e) => setUp({ ...up, category: e.target.value as ObjectCategory })} aria-label="Kind">
+                {OBJECT_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+              </select>
+              <p className="text-[11px] text-slate-600">Size read from the model: {fmtLen(up.size[0], u)} wide · {fmtLen(up.size[2], u)} deep · {fmtLen(up.size[1], u)} high. If that is wrong (modelled in cm or inches), it can be scaled after placing.</p>
+              <button className="btn-primary w-full py-1.5 text-xs" disabled={!!busy || up.name.trim().length < 2} onClick={send}>Add to the library</button>
+            </div>
+          )}
+        </div>
+      )}
+      {busy && <p className="mt-2 text-xs text-slate-500">{busy}</p>}
+      {msg && <p className={`mt-2 rounded-lg p-2 text-xs ${msg.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>{msg.text}</p>}
+      {sel && (
+        <div className="mt-3 space-y-2 rounded-xl p-3 ring-2 ring-orange-300">
+          <input className="input" value={sel.name} maxLength={80} onChange={(e) => setObj({ name: e.target.value })} aria-label="Name" />
+          <div className="grid grid-cols-2 gap-2">
+            <Num label="Size (%)" value={Math.round(sel.scale[1] * 100)} step={5} min={1} max={5000} onChange={(v) => { const k = v / 100 / (sel.scale[1] || 1); setObj({ scale: [Math.round(sel.scale[0] * k * 1000) / 1000, Math.round(v * 10) / 1000, Math.round(sel.scale[2] * k * 1000) / 1000] }); }} />
+            <Num label="Rotate (°)" value={sel.rot} step={5} min={-180} max={180} onChange={(v) => setObj({ rot: v })} />
+            <Len label="Height" value={sel.size[1] * sel.scale[1]} units={u} onChange={(m) => setObj({ scale: [sel.scale[0], Math.round((m / sel.size[1]) * 1000) / 1000, sel.scale[2]] })} />
+            <Len label="Width" value={sel.size[0] * sel.scale[0]} units={u} onChange={(m) => setObj({ scale: [Math.round((m / sel.size[0]) * 1000) / 1000, sel.scale[1], sel.scale[2]] })} />
+            <Len label="Depth" value={sel.size[2] * sel.scale[2]} units={u} onChange={(m) => setObj({ scale: [sel.scale[0], sel.scale[1], Math.round((m / sel.size[2]) * 1000) / 1000] })} />
+            <Len label="Raised by" value={Math.max(0.001, sel.lift ?? 0)} units={u} onChange={(m) => setObj({ lift: m <= 0.001 ? undefined : m })} />
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={sel.shade !== false} onChange={(e) => setObj({ shade: e.target.checked ? undefined : false })} />
+            Casts shade on the panels (shade map)
+          </label>
+          {sel.color && <button className="btn-secondary w-full text-xs" onClick={() => setObj({ color: undefined })}>Back to its own colours</button>}
+          <button className="btn-ghost w-full text-red-700" onClick={() => { update((x) => { x.objects = (x.objects ?? []).filter((o) => o.id !== sel.id); return x; }); setSel(null); }}>Delete</button>
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -1406,13 +1550,15 @@ function SketchBlocks({ d, update, setTool }: { d: Design; update: (fn: (x: Desi
   );
 }
 
-function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tools }: {
+function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tools, selObject, objLib, reloadObjLib }: {
   d: Design; update: (fn: (x: Design) => Design) => void; sel: Obstacle | null; setSel: (s: Selection) => void;
   setObstacle: (id: string, patch: Partial<Obstacle>) => void; tool: Tool; setTool: (t: Tool) => void; tools: React.ReactNode;
+  selObject: PlacedObject | null; objLib: { objects: LibraryObject[]; canUpload: boolean } | null; reloadObjLib: () => void;
 }) {
   const u = d.units;
   return (
     <>
+      <ObjectLibrary d={d} update={update} tool={tool} setTool={setTool} lib={objLib} reload={reloadObjLib} sel={selObject} setSel={setSel} />
       <p className="text-xs text-slate-500">Add everything that can cast shade. Click a button, then click the plan or the 3D view where it goes — or drag the button onto either. To move one, choose the Move tool (M) and drag it in the 3D, or click it, move and click again in the plan (it stands on whatever roof it is on).</p>
       <div className="grid grid-cols-2 gap-2">
         {(Object.keys(OBSTACLE_PRESETS) as ObstacleKind[]).filter((k) => k !== "tree").map((k) => (

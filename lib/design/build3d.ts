@@ -17,7 +17,7 @@ const mat = (name: string, color: string, extra: Partial<THREE.MeshStandardMater
 /** Loaded library models by template id (already normalised: footprint centre at 0, base at y = 0). */
 export type LibraryModels = Record<string, { meta: TemplateMeta; object: THREE.Object3D }>;
 
-export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Group {
+export function buildDesignScene(d: Design, lib: LibraryModels = {}, objs: Record<string, THREE.Object3D> = {}): THREE.Group {
   const M = {
     wall: mat("Wall", "#efe3c8"), roof: mat("Roof", "#b9b4aa"), parapet: mat("Parapet", "#f4f1ea"),
     stair: mat("Stair_Room", "#e7dcc4"), tank: mat("Water_Tank", "#1f2937"), neighbour: mat("Neighbour_Building", "#d9c7a5"),
@@ -111,6 +111,25 @@ export function buildDesignScene(d: Design, lib: LibraryModels = {}): THREE.Grou
     mesh.name = (s.name || "Block").replace(/\s+/g, "_");
     mesh.userData.solidId = s.id;
     scene.add(mesh);
+  }
+
+  // objects from the library (trees, ladders, stairs, walkways …): each stands on the surface under it
+  for (const o of d.objects ?? []) {
+    const model = objs[o.url];
+    if (!model) continue;
+    const g = new THREE.Group();
+    g.name = o.name.replace(/[^\w-]+/g, "_").slice(0, 60) || "Object";
+    g.userData.objectId = o.id;
+    const m = model.clone(true);
+    if (o.color) {
+      const paint = mat(`${g.name}_Paint`, o.color);
+      m.traverse((q) => { const mesh = q as THREE.Mesh; if (mesh.isMesh) mesh.material = paint; });
+    }
+    m.scale.set(o.scale[0], o.scale[1], o.scale[2]);
+    g.add(m);
+    g.position.set(o.x, standAt(d, [o.x, o.z]) + (o.lift ?? 0), o.z);
+    g.rotation.y = -o.rot * D2R;
+    scene.add(g);
   }
 
   const array = new THREE.Group();

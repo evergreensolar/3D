@@ -18,7 +18,7 @@ import { maxImageryZoom } from "@/lib/design/imagery";
 
 const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" } as const;
 
-export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle:${ObstacleKind}` | `place:obstacle:tree:${string}` | `place:block:${string}`;
+export type Tool = "select" | "outline" | "measure" | DrawTool | `place:obstacle:${ObstacleKind}` | `place:obstacle:tree:${string}` | `place:block:${string}` | `place:asset:${string}`;
 /** SketchUp-style drawing tools (they take typed lengths, so single keys do not trigger shortcuts while active). */
 export type DrawTool = "line" | "rect" | "circle" | "offset" | "pushpull" | "erase" | "move" | "rotate" | "dim" | "arc" | "polygon" | "rrect" | "protractor" | "text" | "scale" | "followme" | "paint";
 export const DRAW_TOOLS: Tool[] = ["line", "rect", "circle", "offset", "pushpull", "erase", "move", "rotate", "dim", "arc", "polygon", "rrect", "protractor", "text", "scale", "followme", "paint", "outline"];
@@ -87,7 +87,8 @@ export function placeWithTool(tool: string, p: Pt, update: (f: (d: Design) => De
     const extra = sp ? { species: sp.key, name: `${sp.name} (${sp.bn})`, h: sp.h, w: sp.w, d: sp.w, onRoof: !!sp.onRoof, ...(sp.onRoof ? { clearance: 0.2 } : {}) } : {};
     update((q) => { q.obstacles.push({ ...OBSTACLE_PRESETS[which as ObstacleKind], ...extra, id, x: r2(p[0]), z: r2(p[1]) }); return q; });
     setSel({ kind: "obstacle", id });
-  } else onPlace(which, p);
+  } else if (what === "asset") onPlace(`asset:${which}`, p);
+  else onPlace(which, p);
 }
 
 export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false, onPick }: {
@@ -154,7 +155,10 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const dx = at[0] - mv.base[0], dz = at[1] - mv.base[1];
     update((q) => {
       if (mv.kind === "block") q.blocks = q.blocks.map((b) => (b.id === mv.id ? { ...b, x: r2(mv.ox + dx), z: r2(mv.oz + dz) } : b));
-      else q.obstacles = q.obstacles.map((o) => (o.id === mv.id ? { ...o, x: r2(mv.ox + dx), z: r2(mv.oz + dz) } : o));
+      else {
+        q.obstacles = q.obstacles.map((o) => (o.id === mv.id ? { ...o, x: r2(mv.ox + dx), z: r2(mv.oz + dz) } : o));
+        if (q.objects) q.objects = q.objects.map((o) => (o.id === mv.id ? { ...o, x: r2(mv.ox + dx), z: r2(mv.oz + dz) } : o));
+      }
       return q;
     });
   };
@@ -644,7 +648,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       // a structure or an object: pick it up
       if (e.button === 2) return;
       const id = t.dataset.id;
-      const b = d.blocks.find((q) => q.id === id), o = d.obstacles.find((q) => q.id === id);
+      const b = d.blocks.find((q) => q.id === id), o = d.obstacles.find((q) => q.id === id) ?? d.objects?.find((q) => q.id === id);
       if (b) { setItemMv({ kind: "block", id, base: p, ox: b.x, oz: b.z }); setSel({ kind: "block", id }); }
       else if (o) { setItemMv({ kind: "obstacle", id, base: p, ox: o.x, oz: o.z }); setSel({ kind: "obstacle", id }); }
       setTyped("");
@@ -1000,6 +1004,17 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
               )}
             </g>
           ))}
+          {/* objects from the library: their footprint, turned as placed */}
+          {(d.objects ?? []).map((o) => {
+            const w = (o.size[0] * o.scale[0]) / 2, dd = (o.size[2] * o.scale[2]) / 2, a = (o.rot * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+            const pts: Pt[] = [[-w, -dd], [w, -dd], [w, dd], [-w, dd]].map(([x, z]) => [o.x + x * c - z * sn, o.z + x * sn + z * c]);
+            return (
+              <g key={o.id}>
+                <polygon data-h="obstacle" data-id={o.id} points={poly(pts)} fill={o.color ? `${o.color}99` : "rgba(20,184,166,0.35)"}
+                  stroke={sel?.id === o.id ? "#f97316" : "#0f766e"} strokeWidth={2} vectorEffect="non-scaling-stroke" style={{ cursor: "move" }}><title>{o.name}</title></polygon>
+              </g>
+            );
+          })}
           {d.blocks.map((b) => <BlockShape key={b.id} b={b} d={d} metas={metas} selected={sel?.kind === "block" && sel.id === b.id} />)}
           {tool === "move" && ol.length >= 3 && edges.map((e) => (
             <rect key={`m${e.i}`} data-h="mid" data-i={e.i} x={(e.a[0] + e.b[0]) / 2 - 4 / cam.scale} y={(e.a[1] + e.b[1]) / 2 - 4 / cam.scale} width={8 / cam.scale} height={8 / cam.scale}

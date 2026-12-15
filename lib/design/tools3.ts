@@ -11,7 +11,7 @@ export type EditTarget =
   | { kind: "face"; outline: Pt[]; holes: Pt[][]; onRoof: boolean; base?: number };
 
 export const targetName = (d: Design, t: EditTarget): string => {
-  if (t.kind === "obstacle") return d.obstacles.find((o) => o.id === t.id)?.name ?? "the object";
+  if (t.kind === "obstacle") return d.obstacles.find((o) => o.id === t.id)?.name ?? d.objects?.find((o) => o.id === t.id)?.name ?? "the object";
   if (t.kind === "solid") return d.sketch?.solids.find((s) => s.id === t.id)?.name ?? "the block";
   if (t.kind === "object") return d.objects?.find((o) => o.id === t.id)?.name ?? "the object";
   if (t.kind === "struct") return "the structure";
@@ -21,8 +21,13 @@ export const targetName = (d: Design, t: EditTarget): string => {
 
 const isHex = (s: string) => /^#[0-9a-f]{6}$/i.test(s);
 
+/** A library object picked where the plan only knows "an object": treated as the library object it is. */
+const asObject = (d: Design, t: EditTarget): EditTarget =>
+  t.kind === "obstacle" && !d.obstacles.some((o) => o.id === t.id) && d.objects?.some((o) => o.id === t.id) ? { kind: "object", id: t.id } : t;
+
 /** Paints the target. Returns why it could not be painted, or null. */
-export function paintTarget(d: Design, t: EditTarget, hex: string): string | null {
+export function paintTarget(d: Design, t0: EditTarget, hex: string): string | null {
+  const t = asObject(d, t0);
   if (!isHex(hex)) return "Pick a colour first.";
   if (t.kind === "struct") return "Structures and panels keep their real colours (GI steel, blue glass).";
   if (t.kind === "obstacle") { const o = d.obstacles.find((x) => x.id === t.id); if (!o) return "Not found."; o.color = hex; return null; }
@@ -58,7 +63,8 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
  * Works on a design copy made when the scale started (so moving the mouse back and forth never drifts).
  * Returns why it can't be scaled, or null.
  */
-export function scaleTarget(d: Design, t: EditTarget, f: number, fh = f): string | null {
+export function scaleTarget(d: Design, t0: EditTarget, f: number, fh = f): string | null {
+  const t = asObject(d, t0);
   if (!(f > 0.01 && f < 100 && fh > 0.01 && fh < 100)) return "Scale between 0.01 and 100.";
   if (t.kind === "struct") return "A structure's panels have a real size — change its rows / columns (or the library model) instead.";
   if (t.kind === "obstacle") {
