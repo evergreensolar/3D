@@ -3,7 +3,7 @@
 // documented and varies between PVsyst versions, so keys are matched case-insensitively and every value
 // that is missing or guessed is reported back for the admin to check before saving.
 import type { InverterSpec, ModuleSpec } from "./types";
-import { datasheetFor, withDatasheet } from "./datasheets";
+import { datasheetFor, genericTech, withDatasheet } from "./datasheets";
 import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent, pmaxDcIsOnlyRating, PV_PER_AC, pvNoteText } from "./inverter-data";
 
 /** Which module "guessed" notes a datasheet value settles. */
@@ -173,6 +173,9 @@ function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   spec.maxSeriesFuseA = isc ? (isc > 14 ? 30 : 25) : 25; guessed.push(`Max series fuse (${spec.maxSeriesFuseA} A)`);
   guessed.push("NOCT (45 °C)", "DCR — tick it if this module is domestic content");
   // the manufacturer's datasheet (nameplate) wins over the file's STC figures; the file's are kept alongside
+  // values read from the file itself (kept over any datasheet values); guessed ones are not
+  spec.fromFile = Object.keys(spec).filter((k) => (spec as Record<string, unknown>)[k] !== undefined && !["make", "model", "dcr", "source"].includes(k)
+    && !(k === "tech" && genericTech(spec.tech)) && !guessed.some((g) => MOD_GUESS_KEYS[k]?.test(g)));
   const ds = datasheetFor("module", spec.make, spec.model);
   let settledGuesses = guessed;
   if (ds) {
@@ -279,6 +282,8 @@ function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
     if (spec[k] === undefined) missing.push(label);
   }
   // values the manufacturer's datasheet gives that the file leaves out or gets wrong
+  spec.fromFile = Object.keys(spec).filter((k) => (spec as Record<string, unknown>)[k] !== undefined && !["make", "model", "source"].includes(k)
+    && !(k === "maxDcKw" && spec.pvNote) && !guessed.some((g) => GUESS_KEYS[k]?.test(g)));
   const ds = datasheetFor("inverter", spec.make, spec.model);
   if (ds) {
     const pvNote = spec.pvNote;

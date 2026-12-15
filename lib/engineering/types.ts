@@ -59,8 +59,8 @@ export interface ModuleSpec {
   /** Certified mechanical load (Pa): wind (rear), snow (front). */
   windPa?: number;
   snowPa?: number;
-  /** The PVsyst file's own STC figures, when the datasheet's (used) differ. */
-  panStc?: { voc: number; isc: number; vmp: number; imp: number };
+  /** Fields whose values came from the PVsyst file (kept over datasheet values). */
+  fromFile?: string[];
   /** Which values came from the datasheet. */
   datasheetNote?: string;
 }
@@ -124,8 +124,10 @@ export interface InverterSpec {
   dcNote?: string;
   /** Why the max PV power is not the file's PMaxDC (when that is only the DC input rating). */
   pvNote?: string;
-  /** Which values came from the manufacturer's datasheet (lib/engineering/datasheets.ts). */
+  /** How the file compares with the manufacturer's datasheet, and what was filled from it (lib/engineering/datasheets.ts). */
   datasheetNote?: string;
+  /** Fields whose values came from the PVsyst file (kept over datasheet values). */
+  fromFile?: string[];
 }
 
 /** Panels that face the same way (one roof face / one side of an east–west structure). */

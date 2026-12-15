@@ -17,7 +17,7 @@ export const moduleSpecSchema = z.object({
   measured: z.array(z.object({ g: n(10, 1500), t: n(-40, 100), voc: n(0, 150), isc: n(0, 40), vmp: n(0, 150), imp: n(0, 40), pmp: n(0, 2000) })).max(20).optional(),
   diodeMaxA: n(1, 100).optional(),
   degr1Pct: n(0, 10).optional(), degrYrPct: n(0, 5).optional(), productWarrantyYears: n(1, 40).optional(), windPa: n(100, 20000).optional(), snowPa: n(100, 20000).optional(),
-  panStc: z.object({ voc: n(0, 150), isc: n(0, 40), vmp: n(0, 150), imp: n(0, 40) }).optional(), datasheetNote: z.string().max(800).optional(),
+  datasheetNote: z.string().max(1200).optional(), fromFile: z.array(z.string().max(40)).max(80).optional(),
   diode: z.object({ rs: n(0, 20), rsh: n(1, 1e6), rsh0: n(1, 1e7).optional(), rshExp: n(0, 50).optional(), gamma: n(0.5, 3), muGamma: n(-0.05, 0.05).optional(), ncs: z.number().int().min(1).max(300), ncp: z.number().int().min(1).max(10).optional(), muIscMa: n(-50, 50).optional() }).optional(),
 }).refine((m) => m.vmp < m.voc && m.imp < m.isc, { message: "Vmp must be below Voc and Imp below Isc" });
 
@@ -33,7 +33,7 @@ export const inverterSpecSchema = z.object({
   widthMm: n(50, 3000).optional(), heightMm: n(50, 3000).optional(), depthMm: n(20, 2000).optional(), weightKg: n(1, 2000).optional(),
   transformer: z.string().max(40).optional(), nInputs: z.number().int().min(1).max(60).optional(), dcTotalA: n(1, 1000).optional(), nomDcKw: n(0.5, 400).optional(),
   dataSource: z.string().max(120).optional(), phaseNote: z.string().max(400).optional(),
-  dcPerMppt: z.boolean().optional(), dcNote: z.string().max(400).optional(), pvNote: z.string().max(400).optional(), datasheetNote: z.string().max(800).optional(),
+  dcPerMppt: z.boolean().optional(), dcNote: z.string().max(400).optional(), pvNote: z.string().max(400).optional(), datasheetNote: z.string().max(1200).optional(), fromFile: z.array(z.string().max(40)).max(80).optional(),
 }).refine((i) => i.mpptMinV < i.mpptMaxV && i.mpptMaxV <= i.maxDcV, { message: "MPPT range must be inside the max DC voltage" });
 
 const vec = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);

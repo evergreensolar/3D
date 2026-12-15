@@ -6,7 +6,7 @@ import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { Chip } from "@/components/ui/kit";
 import { BulkImport, type KindItem } from "./BulkImport";
 import { dcIssue, derateText, effAt, phaseIssue, pvIssue } from "@/lib/engineering/inverter-data";
-import { datasheetChanges, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
+import { datasheetChanges, datasheetCheck, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
 
 type Kind = "module" | "inverter";
 type Spec = ModuleSpec | InverterSpec;
@@ -37,8 +37,8 @@ const FIELDS: Record<Kind, F[]> = {
 
 /** Data only a PVsyst file gives (curves, models, measurements): kept as it is when the form is saved. */
 const FILE_ONLY: Record<Kind, readonly string[]> = {
-  module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA", "productWarrantyYears", "windPa", "snowPa", "panStc", "datasheetNote"],
-  inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote", "dcPerMppt", "dcNote", "pvNote", "datasheetNote"],
+  module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA", "productWarrantyYears", "windPa", "snowPa", "datasheetNote", "fromFile"],
+  inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote", "dcPerMppt", "dcNote", "pvNote", "datasheetNote", "fromFile"],
 };
 
 /** What the OND file added beyond the form fields (read-only). */
@@ -77,7 +77,6 @@ function PanExtras({ v }: { v: Partial<ModuleSpec> }) {
   if (v.dataSource) rows.push(["Tested by", v.dataSource]);
   if (v.productWarrantyYears) rows.push(["Product warranty", `${v.productWarrantyYears} years`]);
   if (v.windPa || v.snowPa) rows.push(["Mechanical load", [v.windPa && `wind ${v.windPa} Pa`, v.snowPa && `snow ${v.snowPa} Pa`].filter(Boolean).join(" · ")]);
-  if (v.panStc) rows.push(["PVsyst file STC", `Voc ${v.panStc.voc} · Isc ${v.panStc.isc} · Vmp ${v.panStc.vmp} · Imp ${v.panStc.imp} (the datasheet values above are used)`]);
   if (v.datasheetNote) rows.push(["Datasheet", v.datasheetNote]);
   if (!rows.length) return null;
   return (
@@ -194,11 +193,13 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
   }
 
   /** Values the team's datasheet gives for a saved inverter (lib/engineering/datasheets.ts). */
+  /** The saved file values against the datasheet, when one is kept for this item. */
+  const dsCheck = (i: EqItem) => { const ds = datasheetFor(kind, i.make, i.model); return ds ? datasheetCheck(kind, i.spec, ds) : null; };
   const dsPending = (i: EqItem) => { const ds = datasheetFor(kind, i.make, i.model); const ch = ds ? datasheetChanges(kind, i.spec, ds) : []; return ds && ch.length ? { ds, ch } : null; };
   async function useDatasheet(i: EqItem) {
     const d = dsPending(i);
     if (!d) return;
-    if (!confirm(`Use the ${d.ds.title} values for ${i.make} ${i.model}?\n\n${d.ch.join("\n")}\n\nNew designs and the 3D quote use them. Saved designs keep their copy until re-saved.`)) return;
+    if (!confirm(`Fill in what the file doesn't give from the ${d.ds.title} for ${i.make} ${i.model}? The file's own values stay.\n\n${d.ch.join("\n")}\n\nNew designs and the 3D quote use them. Saved designs keep their copy until re-saved.`)) return;
     const spec = withDatasheet(kind, { ...(i.spec as object), make: i.make, model: i.model }, d.ds);
     const res = await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) });
     const j = await res.json().catch(() => ({}));
@@ -244,8 +245,8 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                   {kind === "inverter" && (i.spec as InverterSpec).phaseNote && !phaseIssue(i.spec as InverterSpec) && <Chip tone="energy">Phase corrected from current</Chip>}
                   {kind === "inverter" && dcIssue(i.spec as InverterSpec) && <Chip tone="alert">MPPT current looks low</Chip>}
                   {kind === "inverter" && !dsPending(i) && pvIssue(i.spec as InverterSpec) && <Chip tone="alert">Max PV power looks low</Chip>}
-                  {dsPending(i) && <Chip tone="money">Datasheet values available</Chip>}
-                  {!dsPending(i) && (i.spec as { datasheetNote?: string }).datasheetNote && <Chip tone="energy">Datasheet</Chip>}
+                  {dsPending(i) && <Chip tone="money">Datasheet can fill gaps</Chip>}
+                  {(() => { const c = dsCheck(i); if (!c?.length) return null; const off = c.filter((r) => !r.ok); return <span title={c.map((r) => `${r.ok ? "✓" : "✗"} ${r.label}: file ${r.file} · datasheet ${r.sheet}${r.unit ? ` ${r.unit}` : ""} (${r.diff})`).join("\n")}><Chip tone={off.length ? "alert" : "energy"}>{off.length ? `${off.length} differ from datasheet` : `Matches datasheet (${c.length})`}</Chip></span>; })()}
                 </div>
                 <div className="truncate text-xs text-muted">{sub(i)}</div>
                 {kind === "inverter" && (() => { const pi = phaseIssue(i.spec as InverterSpec); return pi ? (
@@ -260,8 +261,8 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                   </div>) : null; })()}
                 {(() => { const d = dsPending(i); return d ? (
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink">
-                    <span className="min-w-0 flex-1">{d.ds.title}: {d.ch.join(" · ")}</span>
-                    <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => useDatasheet(i)}>Use datasheet values</button>
+                    <span className="min-w-0 flex-1">Not in the file — {d.ds.title}: {d.ch.join(" · ")}</span>
+                    <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => useDatasheet(i)}>Fill from datasheet</button>
                   </div>) : null; })()}
                 {kind === "inverter" && !dsPending(i) && (() => { const d = pvIssue(i.spec as InverterSpec); return d ? (
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-alert-600">

@@ -63,43 +63,89 @@ export function datasheetFor<K extends DsKind>(kind: K, make: string | undefined
   return (kind === "module" ? moduleSheet(make, model) : inverterSheet(make, model)) as Datasheet<K> | null;
 }
 
-/** Fields shown when datasheet values replace saved ones: the ones the design uses. */
-const LABELS: Record<DsKind, [string, string, string][]> = {
+/** How close a file value must be to the datasheet's to count as matching. */
+type Tol = { rel?: number; abs?: number };
+const STC: Tol = { rel: 0.03 }; // datasheets state ±3 % measuring tolerance
+const COEF: Tol = { abs: 0.01 }, EXACT: Tol = { abs: 0 };
+
+/** Fields compared with (or filled from) the datasheet: the ones the design uses. */
+const FIELDS: Record<DsKind, [string, string, string, Tol][]> = {
   inverter: [
-    ["maxDcKw", "Max PV power", "kWp"], ["maxIscA", "Isc per MPPT", "A"], ["maxInputA", "Input current per MPPT", "A"],
-    ["startV", "Start voltage", "V"], ["mpptMinV", "MPPT min", "V"], ["mpptMaxV", "MPPT max", "V"], ["maxDcV", "Max DC voltage", "V"],
-    ["mpptCount", "MPPTs", ""], ["stringsPerMppt", "Strings per MPPT", ""], ["phase", "Phase", ""], ["acKw", "AC power", "kW"],
-    ["maxAcA", "Max AC current", "A"], ["effPct", "Max efficiency", "%"], ["euroEffPct", "European efficiency", "%"], ["pfMin", "Power factor", ""],
+    ["acKw", "AC power", "kW", EXACT], ["phase", "Phase", "", EXACT], ["maxAcA", "Max AC current", "A", STC], ["nomAcA", "Rated AC current", "A", STC],
+    ["maxDcV", "Max DC voltage", "V", EXACT], ["mpptMinV", "MPPT min", "V", EXACT], ["mpptMaxV", "MPPT max", "V", EXACT], ["startV", "Start voltage", "V", EXACT],
+    ["mpptCount", "MPPTs", "", EXACT], ["stringsPerMppt", "Strings per MPPT", "", EXACT], ["maxInputA", "Input current per MPPT", "A", STC],
+    ["maxIscA", "Isc per MPPT", "A", STC], ["maxDcKw", "Max PV power", "kWp", STC], ["effPct", "Max efficiency", "%", { abs: 0.2 }],
+    ["euroEffPct", "European efficiency", "%", { abs: 0.2 }], ["pfMin", "Power factor", "", { abs: 0.01 }],
   ],
   module: [
-    ["voc", "Voc", "V"], ["isc", "Isc", "A"], ["vmp", "Vmp", "V"], ["imp", "Imp", "A"], ["tkVoc", "Voc coeff.", "%/°C"], ["tkPmax", "Pmax coeff.", "%/°C"],
-    ["tkIsc", "Isc coeff.", "%/°C"], ["noct", "NOCT", "°C"], ["maxSeriesFuseA", "Series fuse", "A"], ["maxSystemV", "System voltage", "V"],
-    ["tech", "Cell", ""], ["bifaciality", "Bifaciality", ""], ["tolUpPct", "Tolerance +", "%"], ["weightKg", "Weight", "kg"], ["depthMm", "Frame depth", "mm"],
-    ["degr1Pct", "1st-year degradation", "%"], ["degrYrPct", "Yearly degradation", "%"], ["warrantyYears", "Power warranty", "years"],
+    ["wp", "Power", "Wp", EXACT], ["voc", "Voc", "V", STC], ["isc", "Isc", "A", STC], ["vmp", "Vmp", "V", STC], ["imp", "Imp", "A", STC],
+    ["tkVoc", "Voc coeff.", "%/°C", COEF], ["tkPmax", "Pmax coeff.", "%/°C", COEF], ["tkIsc", "Isc coeff.", "%/°C", COEF],
+    ["noct", "NOCT", "°C", { abs: 2 }], ["maxSeriesFuseA", "Series fuse", "A", EXACT], ["maxSystemV", "System voltage", "V", EXACT],
+    ["tech", "Cell", "", EXACT], ["bifaciality", "Bifaciality", "", { abs: 0.05 }], ["tolUpPct", "Tolerance +", "%", EXACT],
+    ["lengthMm", "Length", "mm", { abs: 2 }], ["widthMm", "Width", "mm", { abs: 2 }], ["depthMm", "Frame depth", "mm", { abs: 1 }], ["weightKg", "Weight", "kg", STC],
+    ["degr1Pct", "1st-year degradation", "%", EXACT], ["degrYrPct", "Yearly degradation", "%", EXACT], ["warrantyYears", "Power warranty", "years", EXACT],
+    ["productWarrantyYears", "Product warranty", "years", EXACT], ["windPa", "Wind load", "Pa", EXACT], ["snowPa", "Snow load", "Pa", EXACT],
   ],
 };
 
-/** What the datasheet would change on a saved item, in words; empty when it already matches. */
-export function datasheetChanges(kind: DsKind, spec: object, ds: Datasheet): string[] {
-  const out: string[] = [];
-  const s = spec as Record<string, unknown>, v = ds.values as Record<string, unknown>;
-  for (const [k, label, unit] of LABELS[kind]) {
-    const to = v[k], from = s[k];
-    if (to === undefined || to === from) continue;
-    out.push(`${label}: ${from ?? "—"} → ${to}${unit ? ` ${unit}` : ""}`);
-  }
+/** Values a PVsyst file never holds, or that the portal only guesses: the datasheet fills these. */
+const GAPS: Record<DsKind, string[]> = {
+  inverter: ["startV", "maxIscA", "pfMin"],
+  module: ["maxSeriesFuseA", "noct", "degr1Pct", "degrYrPct", "warrantyYears", "productWarrantyYears", "windPa", "snowPa"],
+};
+/** PVsyst says only "mono" for most cells; a datasheet's TOPCon / HJT / PERC is more exact, not a contradiction. */
+export const genericTech = (t: unknown) => typeof t === "string" && !/topcon|hjt|heterojunction|perc|ibc|thin film|poly/i.test(t);
+
+/**
+ * The fields whose values came from the PVsyst file (they are kept): the list the import stored, or for
+ * entries saved before that, every value present except the ones a file never holds.
+ */
+export function fileKeys(kind: DsKind, spec: object): Set<string> {
+  const s = spec as Record<string, unknown>;
+  if (Array.isArray(s.fromFile)) return new Set(s.fromFile as string[]);
+  const out = new Set(Object.keys(s).filter((k) => s[k] !== undefined && s[k] !== null && s[k] !== ""));
+  for (const k of GAPS[kind]) out.delete(k);
+  if (kind === "module" && genericTech(s.tech)) out.delete("tech");
+  if (kind === "inverter" && (s.pvNote || (typeof s.maxDcKw === "number" && typeof s.acKw === "number" && s.maxDcKw <= s.acKw * 1.05))) out.delete("maxDcKw");
   return out;
 }
 
-/** Saved values plus the datasheet's, with a note of what came from it. Notes about guesses the datasheet settles are dropped. */
+const fmt = (v: unknown) => (v === undefined || v === null ? "—" : String(v));
+
+/** What the datasheet would fill in (values the file doesn't give), in words; empty when nothing is missing. */
+export function datasheetChanges(kind: DsKind, spec: object, ds: Datasheet): string[] {
+  const s = spec as Record<string, unknown>, v = ds.values as Record<string, unknown>, keep = fileKeys(kind, spec);
+  return FIELDS[kind].filter(([k]) => v[k] !== undefined && !keep.has(k) && v[k] !== s[k]).map(([k, label, unit]) => `${label}: ${fmt(s[k])} → ${fmt(v[k])}${unit ? ` ${unit}` : ""}`);
+}
+
+export interface CheckRow { label: string; unit: string; file: string; sheet: string; diff: string; ok: boolean }
+/** The file's own values set against the datasheet's: matching within the datasheet's tolerance, or not. */
+export function datasheetCheck(kind: DsKind, spec: object, ds: Datasheet): CheckRow[] {
+  const s = spec as Record<string, unknown>, v = ds.values as Record<string, unknown>, keep = fileKeys(kind, spec);
+  const rows: CheckRow[] = [];
+  for (const [k, label, unit, tol] of FIELDS[kind]) {
+    const a = s[k], b = v[k];
+    if (!keep.has(k) || a === undefined || b === undefined) continue;
+    if (typeof a === "number" && typeof b === "number") {
+      const d = a - b, ok = tol.rel !== undefined ? Math.abs(d) <= Math.abs(b) * tol.rel + 1e-9 : Math.abs(d) <= (tol.abs ?? 0) + 1e-9;
+      const diff = d === 0 ? "same" : tol.rel !== undefined ? `${d > 0 ? "+" : ""}${((d / b) * 100).toFixed(1)} %` : `${d > 0 ? "+" : ""}${+d.toFixed(3)}`;
+      rows.push({ label, unit, file: String(a), sheet: String(b), diff, ok });
+    } else rows.push({ label, unit, file: fmt(a), sheet: fmt(b), diff: a === b ? "same" : "differs", ok: a === b });
+  }
+  return rows;
+}
+
+/** The file's values, with the gaps filled from the datasheet and a note of what was filled and how the rest compares. */
 export function withDatasheet<T extends object>(kind: DsKind, spec: T, ds: Datasheet): T {
-  const changes = datasheetChanges(kind, spec, ds);
-  const s = spec as Record<string, unknown>;
-  const next = { ...spec, ...ds.values } as Record<string, unknown>;
-  if (kind === "inverter") delete next.pvNote;
-  // keep the PVsyst file's own STC figures when the datasheet's differ (shown next to the measured points)
-  if (kind === "module" && s.source === "pan" && !s.panStc && ["voc", "isc", "vmp", "imp"].some((k) => s[k] !== next[k]))
-    next.panStc = { voc: s.voc, isc: s.isc, vmp: s.vmp, imp: s.imp };
-  next.datasheetNote = `From the ${ds.title}${changes.length ? `: ${changes.join(" · ")}` : " (matches the file)"}.`;
+  const keep = fileKeys(kind, spec);
+  const filled = datasheetChanges(kind, spec, ds);
+  const v = ds.values as Record<string, unknown>;
+  const next = { ...spec } as Record<string, unknown>;
+  for (const [k] of FIELDS[kind]) if (v[k] !== undefined && !keep.has(k)) next[k] = v[k];
+  if (kind === "inverter" && !keep.has("maxDcKw") && v.maxDcKw !== undefined) delete next.pvNote;
+  delete next.panStc;
+  const check = datasheetCheck(kind, next, ds);
+  const off = check.filter((r) => !r.ok);
+  next.datasheetNote = `Checked against the ${ds.title}: ${check.length - off.length} of ${check.length} file values match${off.length ? ` (differ: ${off.map((r) => `${r.label} ${r.file} vs ${r.sheet}`).join(", ")})` : ""}.${filled.length ? ` Filled from it: ${filled.join(" · ")}.` : ""}`;
   return next as T;
 }

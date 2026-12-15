@@ -6,6 +6,7 @@ import { buildSld, SLD_COLORS, type Sld, type SldItem } from "@/lib/engineering/
 import { buildConnection, type Diagram } from "@/lib/engineering/connection";
 import { adjustedYield, stringLimits, RHO_AL, RHO_CU } from "@/lib/engineering/calc";
 import { acAmps, acVolts, derateText, effAt, phaseIssue, yearEff } from "@/lib/engineering/inverter-data";
+import { datasheetCheck, datasheetFor, type DsKind } from "@/lib/engineering/datasheets";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
 
@@ -73,6 +74,20 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     doc.font("Helvetica-Bold").fontSize(11.5).fill(C.INK).text(T(t), 40, doc.y);
     doc.moveDown(0.35);
   };
+  /** The file's values set against the manufacturer's datasheet (when the portal keeps one for this model). */
+  const dsCheckTable = (kind: DsKind, spec: { make: string; model: string; datasheetNote?: string }, what: string) => {
+    const ds = datasheetFor(kind, spec.make, spec.model);
+    const rows = ds ? datasheetCheck(kind, spec, ds) : [];
+    if (!ds || !rows.length) return;
+    const off = rows.filter((r) => !r.ok).length;
+    h2(`${what}: PVsyst file checked against the datasheet`, tA);
+    table([{ h: "", w: 120 }, { h: "File (used)", w: 100, align: "right" }, { h: "Datasheet", w: 100, align: "right" }, { h: "Difference", w: 90, align: "right" }, { h: "", w: 110 }],
+      rows.map((r) => [r.label, `${r.file}${r.unit ? ` ${r.unit}` : ""}`, `${r.sheet}${r.unit ? ` ${r.unit}` : ""}`, r.diff, r.ok ? "matches" : "differs"]),
+      { title: tA, tint: (i) => (rows[i].ok ? null : "#fef3c7") });
+    const filled = spec.datasheetNote?.split(" Filled from it: ")[1];
+    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`${ds.title}. ${rows.length - off} of ${rows.length} values match within the datasheet's tolerance (±3 % for electrical values). The design uses the file's values.${filled ? ` Not in the file, taken from the datasheet: ${filled}` : ""}`), 40, doc.y - 4, { width: W() });
+    doc.moveDown(0.6);
+  };
 
   const inv = d.inverter, m = d.module, nInv = Math.max(1, d.inverterCount);
   const L = stringLimits(m, inv, d.site);
@@ -130,8 +145,6 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       rows.push(["Degradation", `${m.degr1Pct ?? "—"} % first year · ${m.degrYrPct ?? "—"} % a year after`, `At least ${(left * 100).toFixed(1)} % of ${m.wp} Wp (${(m.wp * left).toFixed(0)} W) after ${yrs} years (linear warranty)`]);
     }
     if (m.windPa || m.snowPa) rows.push(["Mechanical load", `${m.windPa ? `Wind ${m.windPa} Pa` : ""}${m.windPa && m.snowPa ? " · " : ""}${m.snowPa ? `snow ${m.snowPa} Pa` : ""}`, "Certified test load (rear / front)"]);
-    if (m.panStc) rows.push(["PVsyst file STC", `Voc ${m.panStc.voc} · Isc ${m.panStc.isc} · Vmp ${m.panStc.vmp} · Imp ${m.panStc.imp}`, `The design uses the datasheet: Voc ${m.voc} · Isc ${m.isc} · Vmp ${m.vmp} · Imp ${m.imp}`]);
-    if (m.datasheetNote) rows.push(["Datasheet", m.datasheetNote, ""]);
     if (m.bifacial) rows.push(["Bifacial", `Bifaciality ${Math.round((m.bifaciality ?? 0.7) * 100)} %`, "Rear side adds power when raised above a bright roof"]);
     if (m.iam?.length) rows.push(["Incidence angle (IAM)", m.iam.filter(([a]) => a >= 50 && a < 90).map(([a, f]) => `${a}° ${f}`).join(" · "), "Share of light through the glass when the sun is low on the panel"]);
     const ll = m.lowLight?.length ? m.lowLight : null;
@@ -141,7 +154,8 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     if (m.dataSource) rows.push(["Tested by", m.dataSource, m.source === "pan" ? "Data from the manufacturer's PVsyst .PAN file" : ""]);
     if (m.diodeMaxA) rows.push(["Bypass diode", `${m.diodeMaxA} A max`, ""]);
     h2("Module datasheet", tA);
-    table([{ h: "", w: 120 }, { h: "Value", w: 190 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "PVsyst file STC" ? "#fef3c7" : null) });
+    table([{ h: "", w: 120 }, { h: "Value", w: 190 }, { h: "Note", w: 210 }], rows, { title: tA });
+    dsCheckTable("module", m, "Module");
     if (m.measured?.length) {
       const stc = m.measured.find((x) => x.g === 1000 && x.t === 25);
       h2(`Module measured by the test house${m.dataSource ? ` (${m.dataSource})` : ""}`, tA);
@@ -174,9 +188,9 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     if (inv.phaseNote) rows.push(["Phase corrected", inv.phaseNote, ""]);
     if (inv.dcNote) rows.push(["DC current read as", inv.dcNote, ""]);
     if (inv.pvNote) rows.push(["Max PV power", inv.pvNote, ""]);
-    if (inv.datasheetNote) rows.push(["Datasheet", inv.datasheetNote, ""]);
     h2("Inverter datasheet", tA);
     table([{ h: "", w: 110 }, { h: "Value", w: 200 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "Phase corrected" || rows[i][0] === "DC current read as" || rows[i][0] === "Max PV power" || (rows[i][0] === "AC current" && pi) ? "#fef3c7" : null) });
+    dsCheckTable("inverter", inv, "Inverter");
   }
 
   h2("Strings on each MPPT", tA);

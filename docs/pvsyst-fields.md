@@ -74,18 +74,30 @@ connector, cable length, warranty. The fuse rating is used for string fuses. It 
 
 ### Gaps in the two PAN files received
 - Waaree BiN-21-620 (TÜV): `muVocSpec` and `Weight` are missing. Its datasheet has not been added yet.
-- Premier PE-132-620THGB-G12R (URS) compared with the "PE-132 TOPCon G12R 600–630 W" datasheet. The
-  datasheet values are kept in `lib/engineering/datasheets.ts` for all seven sizes (600–630 W):
+- Premier PE-132-620THGB-G12R (URS) compared with the "PE-132 TOPCon G12R 600–630 W" datasheet.
 
-| | PAN file | Datasheet (used) |
-|---|---|---|
-| Voc / Isc | 49.50 V / 15.62 A | **48.98 V / 16.10 A** |
-| Vmp / Imp | 40.60 V / 15.20 A | 40.60 V / **15.28 A** |
-| Coefficients Pmax / Voc / Isc | −0.282 / −0.252 / 0.039 %/°C | −0.29 / −0.25 / 0.045 %/°C |
-| Cell | "mtSiMono" | N-type TOPCon, 16BB, bifacial dual glass |
-| Tolerance | 0 / +2 % | 0 / +3 % |
-| Size, weight | 2382 × 1134 × 30 mm, 34 kg | 2382 × 1134 × 35 mm, 33.5 kg |
-| Not in PAN | — | NOCT 45 °C, fuse 30 A, degradation 1 % then 0.4 %/yr, 30-year power / 12-year product warranty, 2400 / 5400 Pa |
+## Rule: the file's values are used; the datasheet checks them and fills gaps
 
-The PAN file's diode model, low-light figures, IAM and measured points (617.6 W at STC) are still
-used. Its STC figures are shown next to the datasheet ones in the Library and the PDF.
+The PAN / OND file is the source. For models whose datasheet the team supplied
+(`lib/engineering/datasheets.ts`: Premier PE-132 G12R 600–630 W, PVBLINK 2–4 kW Mini):
+- Every value read from the file stays. The import records these in `fromFile`.
+- The file is checked against the datasheet. A value matches when it is within the datasheet's tolerance:
+  ±3 % for STC values, currents, weight and PV power; ±0.01 %/°C for coefficients; exact for voltages and counts.
+  The Library shows "Matches datasheet" or "N differ from datasheet" (hover for the list), and the PDF
+  prints the comparison table.
+- Only what the file does not hold, or only guesses, comes from the datasheet: NOCT, fuse rating,
+  degradation, warranties, mechanical load, start voltage, inverter Isc limit, power factor, and the cell
+  type when the file only says "mono".
+
+| Premier 620 W | PAN file (used) | Datasheet | |
+|---|---|---|---|
+| Voc / Isc | 49.50 V / 15.62 A | 48.98 V / 16.10 A | +1.1 % / −3.0 %: match (±3 %) |
+| Vmp / Imp | 40.60 V / 15.20 A | 40.60 V / 15.28 A | match |
+| Coefficients Pmax / Voc / Isc | −0.282 / −0.252 / 0.039 %/°C | −0.29 / −0.25 / 0.045 | match |
+| Weight | 34 kg | 33.5 kg ±3 % | match |
+| Tolerance + | 2 % | 3 % | **differs** |
+| Frame depth | 30 mm | 35 mm | **differs** |
+| Filled from the datasheet | — | NOCT 45 °C, fuse 30 A, TOPCon, degradation 1 % then 0.4 %/yr, 30/12-year warranty, 2400/5400 Pa | |
+
+PVBLINK PVBSM3.3K-M1: all 12 values in the OND match. Filled from the datasheet: start 40 V, Isc 22 A,
+max PV power 4.95 kWp (the file's PMaxDC 3.3 kW is only the DC rating), power factor 0.8.

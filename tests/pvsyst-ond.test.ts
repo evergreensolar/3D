@@ -6,7 +6,7 @@ import { parsePvsyst } from "@/lib/engineering/pvsyst";
 import { dcIssue, derateText, pvIssue, euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
 import { evaluate, orientationGroups, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
-import { datasheetChanges, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
+import { datasheetChanges, datasheetCheck, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 
 const ond = (o: { model: string; vMin: number; vMax: number; vAbs: number; iNom: number; iMax: number; iDc: number; pts: string }) => `PVObject_=pvGInverter
@@ -279,7 +279,7 @@ test("PMaxDC equal to the AC rating is not taken as the PV limit (an inverter wi
   assert.equal((parsePvsyst(G04, "a.OND").spec as InverterSpec).maxDcKw, 6.5);
 });
 
-test("PVBLINK PVBSM3.3K-M1: the datasheet's values replace the file's gaps", () => {
+test("PVBLINK PVBSM3.3K-M1: the file's values are kept, the datasheet fills its gaps", () => {
   const p = parsePvsyst(PVB, "PVBSM3.3K-M1_New.OND");
   const s = p.spec as InverterSpec;
   assert.equal(s.maxDcKw, 4.95, "datasheet: recommended max PV power 4.95 kW");
@@ -287,7 +287,7 @@ test("PVBLINK PVBSM3.3K-M1: the datasheet's values replace the file's gaps", () 
   assert.equal(s.maxInputA, 18);
   assert.equal(s.startV, 40);
   assert.equal(s.pfMin, 0.8);
-  assert.equal(s.effPct, 98.5);
+  assert.equal(s.effPct, 98.6, "the file's 98.6 % is kept (datasheet 98.5 %, within tolerance)");
   assert.equal(s.pvNote, undefined);
   assert.equal(p.warnings.length, 0);
   assert.ok(!p.guessed.some((g) => /Isc|Start voltage/.test(g)), "no guesses left that the datasheet settles");
@@ -296,7 +296,10 @@ test("PVBLINK PVBSM3.3K-M1: the datasheet's values replace the file's gaps", () 
   // an entry saved before (file values, 3.3 kWp) is offered the datasheet values
   const ds = datasheetFor("inverter", "PVBLINK", "PVBSM3.3K-M1")!;
   const saved = { ...s, maxDcKw: 3.3, maxIscA: 22.5, startV: 96, pfMin: undefined, datasheetNote: undefined };
-  assert.deepEqual(datasheetChanges("inverter", saved, ds).slice(0, 2), ["Max PV power: 3.3 → 4.95 kWp", "Isc per MPPT: 22.5 → 22 A"]);
+  const ch = datasheetChanges("inverter", saved, ds);
+  for (const x of ["Start voltage: 96 → 40 V", "Isc per MPPT: 22.5 → 22 A", "Max PV power: 3.3 → 4.95 kWp", "Power factor: — → 0.8"]) assert.ok(ch.includes(x), ch.join(" | "));
+  assert.ok(!ch.some((x) => /efficiency/.test(x)), "the file's efficiency is not replaced");
+  assert.ok(datasheetCheck("inverter", s, ds).every((r) => r.ok), JSON.stringify(datasheetCheck("inverter", s, ds).filter((r) => !r.ok)));
   assert.equal(datasheetChanges("inverter", withDatasheet("inverter", saved, ds), ds).length, 0);
   assert.equal(datasheetFor("inverter", "pvblink", "PVBSM4K-M1")?.values.maxDcKw, 6);
   assert.equal(datasheetFor("inverter", "Deye", "SUN-5K-G04"), null);
@@ -339,26 +342,34 @@ const PREMIER_PAN = `PVObject_=pvModule
 End of PVObject pvModule
 `;
 
-test("Premier PE-132-620 G12R: the datasheet is the nameplate; the PAN's own STC is kept alongside", () => {
+test("Premier PE-132-620 G12R: the PAN's values are kept, checked against the datasheet, gaps filled from it", () => {
   const p = parsePvsyst(PREMIER_PAN, "PE-132-620THGB-G12R.PAN");
   const m = p.spec as ModuleSpec;
-  assert.deepEqual([m.voc, m.isc, m.vmp, m.imp], [48.98, 16.1, 40.6, 15.28]);
-  assert.deepEqual(m.panStc, { voc: 49.5, isc: 15.62, vmp: 40.6, imp: 15.2 });
-  assert.deepEqual([m.tkVoc, m.tkPmax, m.tkIsc, m.noct], [-0.25, -0.29, 0.045, 45]);
-  assert.equal(m.tech, "N-type TOPCon bifacial");
-  assert.deepEqual([m.maxSeriesFuseA, m.weightKg, m.depthMm, m.tolUpPct], [30, 33.5, 35, 3]);
-  assert.deepEqual([m.degr1Pct, m.degrYrPct, m.warrantyYears, m.windPa, m.snowPa], [1, 0.4, 30, 2400, 5400]);
-  assert.ok(m.diode, "the PAN's diode model is still used for hot Vmp and low light");
-  assert.ok(!p.guessed.some((g) => /fuse|NOCT|temperature coefficient/i.test(g)), p.guessed.join(" | "));
-  assert.match(m.datasheetNote!, /Voc: 49\.5 → 48\.98 V/);
+  assert.deepEqual([m.voc, m.isc, m.vmp, m.imp], [49.5, 15.62, 40.6, 15.2], "the file's STC values");
+  assert.deepEqual([m.tkVoc, m.tkPmax, m.tkIsc], [-0.252, -0.282, 0.039], "the file's coefficients");
+  assert.deepEqual([m.weightKg, m.depthMm, m.tolUpPct], [34, 30, 2], "the file's size and tolerance");
+  // only what a PAN never holds (or only says vaguely) comes from the datasheet
+  assert.deepEqual([m.noct, m.maxSeriesFuseA, m.tech], [45, 30, "N-type TOPCon bifacial"]);
+  assert.deepEqual([m.degr1Pct, m.degrYrPct, m.warrantyYears, m.productWarrantyYears, m.windPa, m.snowPa], [1, 0.4, 30, 12, 2400, 5400]);
+  assert.ok(!p.guessed.some((g) => /fuse|NOCT/i.test(g)), p.guessed.join(" | "));
+  // the check: Voc +1.1 %, Isc −3.0 % are within the datasheet's ±3 %; tolerance and frame depth differ
+  const ds = datasheetFor("module", m.make, m.model)!;
+  const c = datasheetCheck("module", m, ds);
+  assert.deepEqual(c.filter((r) => !r.ok).map((r) => r.label), ["Tolerance +", "Frame depth"]);
+  assert.equal(c.find((r) => r.label === "Voc")?.diff, "+1.1 %");
+  assert.equal(c.find((r) => r.label === "Isc")?.diff, "-3.0 %");
+  assert.ok(c.find((r) => r.label === "Isc")?.ok);
+  assert.match(m.datasheetNote!, /match \(differ: Tolerance \+ 2 vs 3, Frame depth 30 vs 35\)/);
   assert.ok(moduleSpecSchema.safeParse(m).success, JSON.stringify(moduleSpecSchema.safeParse(m).error?.issues));
-  // every size in the range, and a saved entry is offered the datasheet values
+  // a saved entry (before this) gets only the gaps filled, never its file values replaced
+  const saved = { ...m, noct: undefined, degr1Pct: undefined, tech: "Mono bifacial", fromFile: undefined, datasheetNote: undefined };
+  const ch = datasheetChanges("module", saved, ds);
+  assert.ok(ch.includes("NOCT: — → 45 °C") && ch.includes("Cell: Mono bifacial → N-type TOPCon bifacial"), ch.join(" | "));
+  assert.ok(!ch.some((x) => /^(Voc|Isc|Weight|Frame depth|Tolerance)/.test(x)), ch.join(" | "));
+  const after = withDatasheet("module", saved, ds);
+  assert.deepEqual([after.voc, after.isc, after.weightKg], [49.5, 15.62, 34]);
+  assert.equal(datasheetChanges("module", after, ds).length, 0);
   assert.equal(datasheetFor("module", "Premier Energies", "PE-132-600THGB-G12R")?.values.voc, 48.18);
   assert.equal(datasheetFor("module", "Premier Energies", "TOPCon 620 Wp (DCR)"), null, "typical catalogue entries are not touched");
-  const saved = { ...m, voc: 49.5, isc: 15.62, panStc: undefined, datasheetNote: undefined };
-  const ds = datasheetFor("module", m.make, m.model)!;
-  assert.deepEqual(datasheetChanges("module", saved, ds).slice(0, 2), ["Voc: 49.5 → 48.98 V", "Isc: 15.62 → 16.1 A"]);
-  assert.equal(datasheetChanges("module", withDatasheet("module", saved, ds), ds).length, 0);
-  // the Waaree PAN has no datasheet kept yet
   assert.equal(datasheetFor("module", "WAAREE ENERGIES LIMITED", "BiN-21-620"), null);
 });
