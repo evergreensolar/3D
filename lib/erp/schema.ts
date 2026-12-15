@@ -43,6 +43,8 @@ export function slotLabel(slot: string): string {
     COMPASS: "Compass", DB_METER: "DB / meter", ELECTRICITY_BILL: "Electricity bill", SKETCH: "Hand sketch", WALKAROUND: "Walk-around video",
   };
   if (fixed[slot]) return fixed[slot];
+  const named = slotRules().labels[slot];
+  if (named) return named;
   const o = slot.match(/^OBSTACLE_(\d+)(?:_(\w+))?$/);
   if (o) return `Obstacle ${o[1]}${o[2] ? ` (${o[2]})` : ""}`;
   return slot.replace(/^EXTRA_/, "Extra: ").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
@@ -154,13 +156,26 @@ export const surveySchema = z.object({
 export type SurveyPayload = z.infer<typeof surveySchema>;
 export interface FieldError { field: string; message: string }
 
-/** Rules across fields: required slots, one photo per obstacle, file sizes. */
-export function crossCheck(p: SurveyPayload): { errors: FieldError[]; tooLarge?: { slot: string; maxBytes: number } } {
+/**
+ * The admin's survey form (lib/survey/slot-config.ts) loosens the fixed rules for everyone: a built-in slot made
+ * optional or switched off is no longer required, and obstacle photos can be optional. Custom required slots
+ * (alsoRequired) are checked only for the phone app (crossCheck's `phone` option). Kept on globalThis, loaded at
+ * start-up and whenever the admin saves (lib/survey/slot-config-server.ts).
+ */
+export interface SlotRules { notRequired: string[]; alsoRequired: string[]; obstaclePhoto: "required" | "optional" | "off"; labels: Record<string, string> }
+const rulesHolder = globalThis as unknown as { __evgSlotRules?: SlotRules };
+export const slotRules = (): SlotRules => rulesHolder.__evgSlotRules ?? { notRequired: [], alsoRequired: [], obstaclePhoto: "required", labels: {} };
+export function setSlotRules(r: SlotRules) { rulesHolder.__evgSlotRules = r; }
+export const requiredSlots = (): string[] => { const r = slotRules(); return REQUIRED_SLOTS.filter((s) => !r.notRequired.includes(s)); };
+
+/** Rules across fields: required slots, one photo per obstacle, file sizes. `phone`: also the admin's own required slots. */
+export function crossCheck(p: SurveyPayload, opts: { phone?: boolean } = {}): { errors: FieldError[]; tooLarge?: { slot: string; maxBytes: number } } {
   const errors: FieldError[] = [];
   const slots = new Set(p.files.map((f) => f.slot));
-  for (const s of REQUIRED_SLOTS) if (!slots.has(s)) errors.push({ field: "files", message: `Missing required file slot ${s}` });
+  const rules = slotRules();
+  for (const s of [...requiredSlots(), ...(opts.phone ? rules.alsoRequired : [])]) if (!slots.has(s)) errors.push({ field: "files", message: `Missing required file slot ${s}` });
   if (!slots.has("SKETCH") && p.roof.edges.length < 3) errors.push({ field: "files", message: "Missing slot SKETCH (required unless at least 3 roof edges are given in roof.edges)" });
-  p.obstacles.forEach((_, i) => {
+  if (rules.obstaclePhoto === "required") p.obstacles.forEach((_, i) => {
     if (![...slots].some((s) => s === `OBSTACLE_${i + 1}` || s.startsWith(`OBSTACLE_${i + 1}_`))) errors.push({ field: `obstacles[${i}]`, message: `Missing photo slot OBSTACLE_${i + 1} for this obstacle` });
   });
   const dup = p.files.map((f) => f.slot).filter((s, i, a) => a.indexOf(s) !== i);
@@ -199,9 +214,10 @@ export function canonical(v: unknown): string {
 
 /** Every slot a survey should have, in screen order: required ones, then recommended / extra ones already sent. */
 export function expectedSlots(p: Pick<SurveyPayload, "roof" | "obstacles">, present: string[] = []): { slot: string; required: boolean }[] {
-  const out: { slot: string; required: boolean }[] = REQUIRED_SLOTS.map((slot) => ({ slot, required: true }));
+  const rules = slotRules();
+  const out: { slot: string; required: boolean }[] = requiredSlots().map((slot) => ({ slot, required: true }));
   out.push({ slot: "SKETCH", required: (p.roof.edges?.length ?? 0) < 3 });
-  p.obstacles.forEach((_, i) => out.push({ slot: `OBSTACLE_${i + 1}`, required: true }));
+  if (rules.obstaclePhoto !== "off") p.obstacles.forEach((_, i) => out.push({ slot: `OBSTACLE_${i + 1}`, required: rules.obstaclePhoto === "required" }));
   out.push({ slot: "WALKAROUND", required: false });
   for (const s of present) if (!out.some((o) => o.slot === s)) out.push({ slot: s, required: false });
   return out;

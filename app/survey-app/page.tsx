@@ -7,6 +7,8 @@ import { getFieldUser } from "@/lib/auth/field";
 import { getTeamUser } from "@/lib/auth/session";
 import { isConfigured } from "@/lib/config";
 import SurveyApp, { type Assigned } from "@/components/survey/SurveyApp";
+import { getSurveyFormConfig } from "@/lib/survey/slot-config-server";
+import { activeSlots } from "@/lib/survey/slot-config";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Site survey (prototype)", robots: { index: false, follow: false } };
@@ -26,5 +28,6 @@ export default async function SurveyAppPage() {
     });
     assigned = rows.map((r) => ({ id: r.id, code: r.code, erpSurveyId: r.erpSurveyId, customerName: r.customerName, customerMobile: r.customerMobile, address: r.address, lat: r.latitude, lng: r.longitude, roofType: r.roofType, capacityKw: r.capacityKw }));
   }
-  return <SurveyApp engineer={{ id: user.erpUserId ?? user.id, name: user.name, mobile: user.phone ?? "", email: user.email?.endsWith(".invalid") ? "" : user.email ?? "" }} assigned={assigned} />;
+  const form = await getSurveyFormConfig();
+  return <SurveyApp slots={activeSlots(form)} obstaclePhoto={form.obstaclePhoto} engineer={{ id: user.erpUserId ?? user.id, name: user.name, mobile: user.phone ?? "", email: user.email?.endsWith(".invalid") ? "" : user.email ?? "" }} assigned={assigned} />;
 }

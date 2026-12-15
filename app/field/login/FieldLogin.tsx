@@ -14,7 +14,8 @@ export function FieldLogin() {
     const r = await fetch("/api/field/otp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, mobile, code }) }).catch(() => null);
     const j = r ? await r.json().catch(() => ({})) : { error: "No network. Try again." };
     setBusy(false);
-    if (!r?.ok) { setMsg(j.error ?? "Something went wrong"); return; }
+    // asked again too soon: a code was sent a moment ago, so the box to type it stays open
+    if (!r?.ok) { if (action === "send" && r?.status === 429) setSent(true); setMsg(j.error ?? "Something went wrong"); return; }
     if (action === "send") { setSent(true); setDev(j.devCode ?? null); setMsg("If this number belongs to a site engineer, a code is on its way."); }
     else {
       // back to where the engineer was going (only the survey app or a field page: never another site)

@@ -18,6 +18,8 @@ export async function startup() {
   }
   // the admin's site address (ERP connection page) overrides APP_URL for every link
   await import("@/lib/site-url").then((m) => m.loadSiteUrl()).catch(() => {});
+  // the admin's survey form (which photos are required): the server checks follow it from the start
+  await import("@/lib/survey/slot-config-server").then((m) => m.getSurveyFormConfig(true)).catch(() => {});
   startScheduler(); // meeting reminders
   // design requests waiting without a designer (from before assignments, or a designer who left): assign them now
   void import("@/lib/erp/assign").then((m) => m.assignWaitingQuietly()).catch(() => {});

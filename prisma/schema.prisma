@@ -62,6 +62,7 @@ model User {
   resolvedComments Comment[]            @relation("CommentResolvedBy")
   surveys          SurveyRequest[]      @relation("SurveyEngineer")
   fieldSubmissions FieldSubmission[]
+  fieldDrafts      FieldDraft[]
   surveysAssigned  SurveyRequest[]      @relation("SurveyAssignee")
   surveysWorked    SurveyRequest[]      @relation("SurveyWorker")
   quotes3d         Quote3D[]            @relation("Quote3DCreatedBy")
@@ -1236,4 +1237,23 @@ model FieldSubmissionFile {
   updatedAt    DateTime        @updatedAt
 
   @@unique([submissionId, slot])
+}
+
+/// A survey still being filled in on the phone app, saved on the portal as a draft ("Save draft", and on every
+/// step change), so a crash, a lost phone or a new phone does not lose the answers. Photos stay on the phone.
+model FieldDraft {
+  id           String   @id @default(cuid())
+  engineerId   String
+  engineer     User     @relation(fields: [engineerId], references: [id], onDelete: Cascade)
+  formId       String   @db.VarChar(40)
+  enquiryNo    String   @db.VarChar(80)
+  customerName String   @db.VarChar(200)
+  step         String   @db.VarChar(20)
+  data         Json
+  photos       Int      @default(0)
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
+
+  @@unique([engineerId, formId])
+  @@index([engineerId, updatedAt])
 }

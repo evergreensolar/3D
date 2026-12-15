@@ -4,17 +4,22 @@
 import { isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as F from "@/lib/survey/form";
 import * as R from "@/lib/survey/roof-sketch";
-import { fileKey, getFile, putFile, delFile, delForm, shrinkPhoto } from "@/lib/survey/filestore";
+import { BrokenPhoto, fileKey, getFile, putFile, delFile, delForm, shrinkPhoto } from "@/lib/survey/filestore";
 import { M_PER_FT, fmtLen, parseLen } from "@/lib/design/units";
 import RoofSketch from "./RoofSketch";
 import { LangProvider, LangSwitch, useLang, useT } from "./lang";
 import { SenderProvider, useSender } from "./sender";
+import { dropDraft, fetchDraft, lastOpen, portalDrafts, rememberOpen, useDraft, type PortalDraft } from "./drafts";
 
 type U = "m" | "ft";
 export interface Assigned { id: string; code: string; erpSurveyId: string; customerName: string; customerMobile: string; address: string; lat: number; lng: number; roofType: string; capacityKw: number }
 export interface Engineer { id: string; name: string; mobile: string; email: string }
 
 const KEY = "evg.surveyForms.v1";
+
+/** The Android app's bridge (mobile/android MainActivity.Bridge), when the survey runs inside it. */
+type AppBridge = { picking?: (key: string) => void; takePending?: () => string; setUploading?: (busy: boolean, text: string) => void };
+const appBridge = (): AppBridge | undefined => (typeof window === "undefined" ? undefined : (window as Window & { EvergreenApp?: AppBridge }).EvergreenApp);
 function loadForms(): F.SurveyForm[] {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || "[]");
@@ -22,7 +27,9 @@ function loadForms(): F.SurveyForm[] {
   } catch { return []; }
 }
 
-export default function SurveyApp(props: { engineer: Engineer; assigned: Assigned[] }) {
+export default function SurveyApp({ slots, obstaclePhoto, ...props }: { engineer: Engineer; assigned: Assigned[]; slots: F.SlotDef[]; obstaclePhoto: "required" | "optional" | "off" }) {
+  // the admin's photo / video list from the portal (Survey form page): in force before anything renders
+  F.setActiveSlots(slots, obstaclePhoto);
   return <LangProvider><App {...props} /></LangProvider>;
 }
 
@@ -32,12 +39,64 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
   const [ready, setReady] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [units, setUnits] = useState<U>("m");
+  const [openStep, setOpenStep] = useState<F.StepKey>("request");
+  const [onPortal, setOnPortal] = useState<PortalDraft[]>([]);
+  const [restoring, setRestoring] = useState<string | null>(null);
   useEffect(() => {
-    setForms(loadForms());
+    const local = loadForms();
+    setForms(local);
     try { const u = localStorage.getItem("evg.roofSketch.v1.units"); if (u === "ft" || u === "m") setUnits(u); } catch { /* ignore */ }
-    const h = new URLSearchParams(location.search).get("s"); if (h) setOpenId(h);
+    const h = new URLSearchParams(location.search).get("s");
+    // after a crash or a restart, back to the survey and step that were open
+    const last = lastOpen();
+    if (h) setOpenId(h);
+    else if (last && local.some((x) => x.id === last.id)) { setOpenId(last.id); setOpenStep(last.step); }
     setReady(true);
   }, []);
+  // the Android app: a photo taken while the phone closed the app (the camera needed the memory) is handed over now
+  const latestForms = useRef(forms);
+  latestForms.current = forms;
+  useEffect(() => {
+    if (!ready) return;
+    const take = async () => {
+      const raw = appBridge()?.takePending?.();
+      if (!raw) return;
+      try {
+        const p = JSON.parse(raw) as { key: string; name?: string; type?: string; data?: string; video?: boolean };
+        const [formId, slot] = p.key.split(":");
+        if (!formId || !slot || !latestForms.current.some((x) => x.id === formId)) return;
+        if (p.video || !p.data) { alert(t("অ্যাপ বন্ধ হওয়ার আগে তোলা ভিডিওটা গ্যালারির \"Evergreen Survey\" অ্যালবামে আছে: সেখান থেকে আবার বেছে নিন।", "The video taken before the app closed is in the gallery's \"Evergreen Survey\" album: pick it from there again.")); return; }
+        const bin = atob(p.data), bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], { type: p.type || "image/jpeg" });
+        await putFile(fileKey(formId, slot), blob);
+        update(formId, (x) => ({ ...x, files: { ...x.files, [slot]: { name: p.name || "photo.jpg", type: blob.type, size: blob.size, at: new Date().toISOString() } } }));
+        setOpenId(formId); setOpenStep("files");
+      } catch { /* nothing usable */ }
+    };
+    void take();
+    const on = () => void take();
+    window.addEventListener("evergreen-pending", on);
+    return () => window.removeEventListener("evergreen-pending", on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+  // drafts saved on the portal that are not on this phone
+  useEffect(() => { if (ready && !openId) void portalDrafts().then(setOnPortal); }, [ready, openId]);
+  const restore = async (d: PortalDraft) => {
+    setRestoring(d.formId);
+    const r = await fetchDraft(d.formId);
+    setRestoring(null);
+    if (!r) { alert(t("ড্রাফট আনা গেল না। নেট আছে কি না দেখে আবার চেষ্টা করুন।", "Could not fetch the draft. Check the network and try again.")); return; }
+    // photos and videos stay on the phone that took them: keep only those this phone has
+    const files: F.SurveyForm["files"] = {};
+    for (const [slot, m] of Object.entries(r.form.files ?? {})) { try { if (await getFile(fileKey(r.form.id, slot))) files[slot] = m; } catch { /* not here */ } }
+    const form: F.SurveyForm = { ...r.form, files, send: undefined };
+    setForms((all) => [form, ...all.filter((x) => x.id !== form.id)]);
+    setOpenStep(F.STEPS.some(([k]) => k === r.step) ? r.step : "request");
+    setOpenId(form.id);
+    const lost = Object.keys(r.form.files ?? {}).length - Object.keys(files).length;
+    if (lost > 0) alert(t(`ড্রাফট ফিরে এসেছে। ${lost}টা ছবি / ভিডিও অন্য ফোনে ছিল: সেগুলো আবার তুলুন (বা গ্যালারির "Evergreen Survey" অ্যালবাম থেকে বেছে নিন)।`, `Draft restored. ${lost} photo(s) / video(s) were on another phone: take them again (or pick them from the gallery's "Evergreen Survey" album).`));
+  };
   useEffect(() => { if (ready) try { localStorage.setItem(KEY, JSON.stringify(forms)); } catch { /* storage full */ } }, [forms, ready]);
   useEffect(() => { if (ready) try { localStorage.setItem("evg.roofSketch.v1.units", units); } catch { /* ignore */ } }, [units, ready]);
 
@@ -51,6 +110,8 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
     if (!confirm(t("এই সার্ভে আর তার সব ছবি / ভিডিও এই ফোন থেকে মুছে যাবে। মুছবেন?", "This survey and all its photos / videos will be deleted from this phone. Delete?"))) return;
     setForms((all) => all.filter((x) => x.id !== id));
     try { await delForm(id); } catch { /* nothing stored */ }
+    void dropDraft(id);
+    rememberOpen(null);
     setOpenId(null);
   };
 
@@ -58,7 +119,7 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
   const form = forms.find((x) => x.id === openId);
   // one sender for the whole app, so uploads go on while the engineer moves between screens
   const wrap = (n: React.ReactNode) => <SenderProvider forms={forms} update={update}>{n}</SenderProvider>;
-  if (form) return wrap(<FormScreen form={form} engineer={engineer} units={units} setUnits={setUnits} onBack={() => setOpenId(null)} onRemove={() => remove(form.id)} set={(f) => update(form.id, f)} />);
+  if (form) return wrap(<FormScreen key={form.id} form={form} initialStep={openStep} engineer={engineer} units={units} setUnits={setUnits} onBack={() => { rememberOpen(null); setOpenStep("request"); setOpenId(null); }} onRemove={() => remove(form.id)} set={(f) => update(form.id, f)} />);
 
   const me: F.Person = { name: engineer.name, email: engineer.email, mobile: engineer.mobile };
   const started = new Set(forms.map((x) => x.request.enquiryNo));
@@ -95,6 +156,25 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
             })}
           </ul>
         </section>
+
+        {onPortal.filter((d) => !forms.some((x) => x.id === d.formId)).length > 0 && (
+          <section>
+            <h2 className="text-sm font-bold text-muted">{t("পোর্টালে রাখা ড্রাফট (এই ফোনে নেই)", "Drafts saved on the portal (not on this phone)")}</h2>
+            <ul className="mt-2 space-y-2">
+              {onPortal.filter((d) => !forms.some((x) => x.id === d.formId)).map((d) => (
+                <li key={d.formId}>
+                  <button disabled={!!restoring} onClick={() => restore(d)} className="flex w-full items-center gap-3 rounded-xl bg-white p-3.5 text-left ring-1 ring-brand-200 active:bg-slate-50 disabled:opacity-60">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold">{d.customerName || t("নাম নেই", "No name")}</div>
+                      <div className="truncate text-xs text-muted">{d.enquiryNo} · {t("রাখা", "saved")} {new Date(d.savedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-700">{restoring === d.formId ? t("আনছি…", "Fetching…") : t("ফিরিয়ে আনুন", "Restore")}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <section>
           <h2 className="text-sm font-bold text-muted">{t("নতুন সার্ভে শুরু করুন", "Start a new survey")}</h2>
@@ -137,16 +217,18 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
 
 // ================================================================== one survey
 
-function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: {
-  form: F.SurveyForm; engineer: Engineer; units: U; setUnits: (u: U) => void; set: (f: (x: F.SurveyForm) => F.SurveyForm) => void; onBack: () => void; onRemove: () => void;
+function FormScreen({ form, initialStep, engineer, units, setUnits, set, onBack, onRemove }: {
+  form: F.SurveyForm; initialStep: F.StepKey; engineer: Engineer; units: U; setUnits: (u: U) => void; set: (f: (x: F.SurveyForm) => F.SurveyForm) => void; onBack: () => void; onRemove: () => void;
 }) {
   const t = useT(), lang = useLang();
-  const [step, setStep] = useState<F.StepKey>("request");
+  const [step, setStep] = useState<F.StepKey>(initialStep);
   const [sketching, setSketching] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const issues = useMemo(() => F.check(form), [form]);
   const idx = F.STEPS.findIndex(([k]) => k === step);
-  const go = (k: F.StepKey) => { setStep(k); top.current?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); };
+  const draft = useDraft(form, step);
+  // moving to another step saves a draft (on the phone at once, on the portal when there is network)
+  const go = (k: F.StepKey) => { if (k !== step) void draft.save("auto"); setStep(k); top.current?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); };
   const redIn = (k: F.StepKey) => issues.red.filter((i) => i.step === k).length;
   const stepLabel = (i: number) => (lang === "en" ? F.STEPS[i][2] : F.STEPS[i][1]);
 
@@ -178,7 +260,7 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
           <button onClick={onBack} aria-label={t("তালিকায় ফিরে যান", "Back to the list")} className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold">‹</button>
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-bold">{form.customer.name || t("নতুন সার্ভে", "New survey")}</div>
-            <div className="truncate text-[11px] text-muted">{form.request.enquiryNo} · {issues.red.length ? t(`${issues.red.length}টা বাকি`, `${issues.red.length} to do`) : t("সব ভরা ✓", "All filled ✓")}</div>
+            <div className="truncate text-[11px] text-muted">{form.request.enquiryNo} · {issues.red.length ? t(`${issues.red.length}টা বাকি`, `${issues.red.length} to do`) : t("সব ভরা ✓", "All filled ✓")} · <DraftLine s={draft.state} /></div>
           </div>
           <div role="group" aria-label={t("মাপের একক", "Units")} className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
             {(["m", "ft"] as const).map((u) => <button key={u} onClick={() => setUnits(u)} aria-pressed={units === u} className={`px-2 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u}</button>)}
@@ -217,13 +299,31 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
       </main>
 
       <footer className="fixed inset-x-0 bottom-0 z-10 flex gap-2 border-t border-slate-200 bg-white px-3 py-2.5" style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}>
-        <button disabled={idx === 0} onClick={() => go(F.STEPS[idx - 1][0])} className="rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold disabled:opacity-40">‹ {t("আগের", "Back")}</button>
+        <button disabled={idx === 0} onClick={() => go(F.STEPS[idx - 1][0])} className="rounded-xl bg-slate-100 px-3 py-3 text-sm font-semibold disabled:opacity-40">‹ {t("আগের", "Back")}</button>
+        {!locked && (
+          <button onClick={() => void draft.save("button")} disabled={draft.state.busy} data-save-draft
+            className={`shrink-0 rounded-xl px-3 py-3 text-sm font-semibold ring-1 ${draft.state.onPortal ? "bg-money-50 text-money-600 ring-money-500/30" : "bg-white text-ink ring-slate-300"}`}>
+            {draft.state.busy ? t("রাখছি…", "Saving…") : draft.state.onPortal ? t("ড্রাফট ✓", "Draft ✓") : t("ড্রাফট সেভ", "Save draft")}
+          </button>
+        )}
         {idx < F.STEPS.length - 1
           ? <button onClick={() => go(F.STEPS[idx + 1][0])} className="flex-1 truncate rounded-xl bg-brand-600 px-2 py-3 text-sm font-bold text-white">{t("পরের", "Next")}: {stepLabel(idx + 1)} ›</button>
           : <button onClick={onBack} className="flex-1 rounded-xl bg-slate-100 py-3 text-sm font-semibold">{t("তালিকায় ফিরে যান", "Back to the list")}</button>}
       </footer>
     </div>
   );
+}
+
+/** Where the draft is: "saved 10:42 ✓" (phone and portal), or kept on the phone only and why. */
+function DraftLine({ s }: { s: { at: string | null; onPortal: boolean; error: string | null } }) {
+  const t = useT();
+  const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+  if (s.onPortal && s.at) return <span className="text-money-600">{t(`ড্রাফট রাখা ${hm(s.at)} ✓`, `draft saved ${hm(s.at)} ✓`)}</span>;
+  if (s.error === "offline") return <span className="text-sun-600">{t("ফোনে রাখা; নেট এলে পোর্টালে যাবে", "kept on the phone; goes to the portal when online")}</span>;
+  if (s.error === "signin") return <span className="text-red-700">{t("আবার সাইন ইন করুন", "sign in again")}</span>;
+  if (s.error === "phone-full") return <span className="text-red-700">{t("ফোনে জায়গা নেই", "phone storage full")}</span>;
+  if (s.error) return <span className="text-red-700">{t("ড্রাফট পোর্টালে যায়নি", "draft not on the portal")}</span>;
+  return <span>{t("ফোনে রাখা", "kept on the phone")}</span>;
 }
 
 type Patch = <K extends keyof F.SurveyForm>(k: K, v: Partial<F.SurveyForm[K]>) => void;
@@ -629,8 +729,9 @@ function SlotTile({ f, d, set, wide, locked }: { f: F.SurveyForm; d: F.SlotDef; 
       const blob = d.accept === "photo" || (d.accept === "document" && file.type.startsWith("image/")) ? await shrinkPhoto(file) : file;
       await putFile(key, blob);
       set((x) => ({ ...x, files: { ...x.files, [d.slot]: { name: file.name, type: blob.type || file.type, size: blob.size, at: new Date().toISOString() } } }));
-    } catch {
-      alert(t("ফোনে জায়গা নেই বা রাখা গেল না। পুরনো সার্ভে মুছে আবার চেষ্টা করুন।", "No space on the phone, or it could not be saved. Delete an old survey and try again."));
+    } catch (e) {
+      if (e instanceof BrokenPhoto) alert(t("ছবিটা ঠিকমতো আসেনি (ফাইলটা ভাঙা বা খালি)। আবার তুলুন।", "The photo did not come through (the file is broken or empty). Take it again."));
+      else alert(t("ফোনে জায়গা নেই বা রাখা গেল না। পুরনো সার্ভে মুছে আবার চেষ্টা করুন।", "No space on the phone, or it could not be saved. Delete an old survey and try again."));
     } finally { setBusy(false); if (input.current) input.current.value = ""; }
   };
   const drop = async () => {
@@ -644,7 +745,7 @@ function SlotTile({ f, d, set, wide, locked }: { f: F.SurveyForm; d: F.SlotDef; 
   return (
     <div className={`overflow-hidden rounded-xl ring-1 ${meta ? "ring-money-500/40" : d.required ? "ring-red-300" : "ring-slate-200"} bg-white`}>
       <input ref={input} type="file" accept={accept} capture={d.accept === "document" ? undefined : "environment"} className="hidden" onChange={(e) => take(e.target.files?.[0])} />
-      <button type="button" aria-label={label} onClick={() => input.current?.click()} className={`relative flex w-full items-center justify-center bg-slate-50 ${wide ? "h-16 gap-3 px-3 justify-start" : "aspect-[4/3] flex-col"}`}>
+      <button type="button" aria-label={label} onClick={() => { appBridge()?.picking?.(key); input.current?.click(); }} className={`relative flex w-full items-center justify-center bg-slate-50 ${wide ? "h-16 gap-3 px-3 justify-start" : "aspect-[4/3] flex-col"}`}>
         {url ? <img src={url} alt="" className={wide ? "h-12 w-16 rounded object-cover" : "absolute inset-0 h-full w-full object-cover"} />
           : <span className="text-2xl opacity-70">{meta ? (d.accept === "video" ? "🎬✓" : "📄✓") : icon}</span>}
         {wide && <span className="text-left text-[13px] font-semibold">{label}{d.required && !meta && <span className="text-red-600"> *</span>}<span className="block text-[11px] font-normal text-muted">{meta ? `${meta.name} · ${kb(meta.size)}` : tip ?? (lang === "en" ? "" : d.en)}</span></span>}

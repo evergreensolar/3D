@@ -310,3 +310,29 @@ How it works:
 Code: `lib/survey/send.ts` (shared), `lib/survey/submit.ts` (server), `lib/erp/service.ts` `acceptPhoneSurvey`,
 `app/api/survey-app/submissions/**`, `components/survey/sender.tsx` (the phone's queue), `SendLevels` in
 `components/survey/SurveyApp.tsx`; tables `FieldSubmission`, `FieldSubmissionFile`; tests `tests/survey-send.test.ts`.
+
+## 15. Survey form from the portal, drafts, and the photo crash (built)
+
+**Survey form (admin / CTO).** Team → *Survey form* (`/team/survey-form`, ADMIN and DESIGN_HEAD) lists every photo,
+video and document slot: shown or not, required or optional, Bengali and English name, hint, section, order, and
+"Add a slot" for new ones (code `EXTRA_<NAME>`, any kind). Obstacle photos can be required, optional or not asked.
+Stored in AppSetting `surveyForm` (`lib/survey/slot-config.ts`, `slot-config-server.ts`). The phone app reads it
+each time `/survey-app` opens, so nothing is rebuilt. On the server, a built-in slot made optional or switched off is
+no longer required for anyone (PVERP's surveys too: `crossCheck`, `expectedSlots`, AI readiness); a new required
+slot is required on the phone app only. Built-in slots keep their kind of file.
+
+**Drafts.** Every change is kept on the phone at once (localStorage, photos in IndexedDB). A *Save draft* button
+sits on every step, and a draft also goes to the portal (`FieldDraft`, `/api/survey-app/drafts`) when the engineer
+moves to another step, leaves the app, the network comes back, or every 30 s while typing. The header says where
+the draft is ("draft saved 10:42 ✓" / "kept on the phone"). After a crash or restart the app opens the same survey
+on the same step. A draft not on this phone (new phone, app data cleared) can be restored from the list; photos stay
+on the phone that took them (camera photos are also in the gallery album "Evergreen Survey"). Only the engineer who
+saved a draft can read it; it is removed when the whole survey has arrived, or the survey is deleted on the phone.
+
+**The photo crash (APK 1.1).** Decoding a full-size camera picture (12–108 MP) in the web page ran the page's
+process out of memory, and Android then closed the whole app. Now: the app makes the photo smaller itself before the
+page sees it (decoded already scaled down, turned upright, 2560 px JPEG, served by `ShotProvider`); if the page's
+process dies anyway the app opens the page again instead of closing (`onRenderProcessGone`); a photo taken while the
+phone closed the app (the camera needed the memory) is handed to the right slot when the app is back; a broken or
+empty picture (the 1 KB "photo") is refused with "take it again" instead of being kept; photos are processed one at a
+time. In a browser (no app) the page itself does the one-at-a-time and broken-photo checks.

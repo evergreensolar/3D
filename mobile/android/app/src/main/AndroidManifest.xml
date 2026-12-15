@@ -17,6 +17,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:largeHeap="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
         <activity
@@ -34,5 +35,11 @@
             android:name=".UploadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- the smaller copies of photos handed to the survey page (cache/shots); nothing outside the app reads them -->
+        <provider
+            android:name=".ShotProvider"
+            android:authorities="in.evergreensolar.survey.shots"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -22,7 +22,7 @@
 
 ## Install (testing)
 
-Send `EvergreenSurvey-1.0.apk` to the phone (WhatsApp / Drive / cable), open it, allow "Install unknown apps" for
+Send `EvergreenSurvey-1.1.apk (or a later one)` to the phone (WhatsApp / Drive / cable), open it, allow "Install unknown apps" for
 the app you opened it from, install. First start: allow camera, location and notifications.
 
 ## Build

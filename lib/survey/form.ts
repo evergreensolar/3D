@@ -129,10 +129,19 @@ export const SLOTS: SlotDef[] = [
 export const OB_BN: Record<string, string> = { STAIR: "সিঁড়িঘর", TANK: "জলের ট্যাঙ্ক", PILLAR: "পিলার", VENT: "ভেন্ট", SKYLIGHT: "স্কাইলাইট", NEIGHBOUR: "পাশের দেওয়াল", TREE: "গাছ", BOX: "বাক্স", OTHER: "অন্য" };
 export const OB_NAME: Record<string, string> = { STAIR: "Stair room", TANK: "Water tank", PILLAR: "Pillar", VENT: "Vent", SKYLIGHT: "Skylight", NEIGHBOUR: "Neighbour wall", TREE: "Tree", BOX: "Box", OTHER: "Other" };
 
-/** Every slot for this form: the fixed ones plus one photo per obstacle on the sketch. */
+/**
+ * The slots in force on this phone: the admin's list from the portal (lib/survey/slot-config.ts), set once when the
+ * app loads; the built-in list until then (and in tests).
+ */
+let active: { slots: SlotDef[]; obstaclePhoto: "required" | "optional" | "off" } = { slots: SLOTS, obstaclePhoto: "required" };
+export function setActiveSlots(slots: SlotDef[], obstaclePhoto: "required" | "optional" | "off") { active = { slots, obstaclePhoto }; }
+
+/** Every slot for this form: the admin's ones plus one photo per obstacle on the sketch (unless switched off). */
 export function slotsFor(f: SurveyForm): SlotDef[] {
-  const ob = f.sketch.obstacles.map((o, i): SlotDef => ({ slot: `OBSTACLE_${i + 1}`, label: `বাধা ${i + 1}: ${OB_BN[o.kind] ?? o.kind}`, en: `Obstacle ${i + 1}: ${OB_NAME[o.kind] ?? o.kind}`, accept: "photo", required: true, group: "obstacle" }));
-  return [...SLOTS, ...ob];
+  const ob = active.obstaclePhoto === "off" ? [] : f.sketch.obstacles.map((o, i): SlotDef => ({ slot: `OBSTACLE_${i + 1}`, label: `বাধা ${i + 1}: ${OB_BN[o.kind] ?? o.kind}`, en: `Obstacle ${i + 1}: ${OB_NAME[o.kind] ?? o.kind}`, accept: "photo", required: active.obstaclePhoto === "required", group: "obstacle" }));
+  // a file already taken for a slot the admin has since switched off still goes with the survey
+  const gone = Object.keys(f.files).filter((k) => !active.slots.some((s) => s.slot === k) && !ob.some((s) => s.slot === k)).map((k) => SLOTS.find((s) => s.slot === k)).filter((s): s is SlotDef => !!s).map((s) => ({ ...s, required: false }));
+  return [...active.slots, ...gone, ...ob];
 }
 
 // ------------------------------------------------------------------ checks

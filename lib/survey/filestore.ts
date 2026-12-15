@@ -29,20 +29,38 @@ export const getFile = (key: string) => tx<Blob>("readonly", (s) => s.get(key));
 export const delFile = (key: string) => tx("readwrite", (s) => s.delete(key));
 export const delForm = (formId: string) => tx("readwrite", (s) => s.delete(IDBKeyRange.bound(`${formId}:`, `${formId}:￿`)));
 
-/** Photos: longest side at most 2560 px, JPEG. Anything else (video, PDF) is kept as it is. */
-export async function shrinkPhoto(file: File): Promise<Blob> {
-  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
-  try {
-    const bmp = await createImageBitmap(file);
-    const k = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
-    if (k === 1 && file.size < 2.5e6) { bmp.close(); return file; }
-    const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-    bmp.close();
-    const out = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.85));
-    return out && out.size < file.size ? out : file;
-  } catch {
-    return file;
-  }
+/** One photo at a time: two big camera pictures decoded together can run a cheap phone out of memory. */
+let queue: Promise<unknown> = Promise.resolve();
+const oneAtATime = <T,>(job: () => Promise<T>): Promise<T> => { const p = queue.then(job, job); queue = p.catch(() => {}); return p; };
+
+/** The picture could not be read: a broken or empty file (the camera had not finished writing it, say). */
+export class BrokenPhoto extends Error {}
+
+/**
+ * Photos: longest side at most 2560 px, JPEG. Anything else (video, PDF) is kept as it is. A picture that cannot
+ * be read, or is too small to be one, throws BrokenPhoto instead of being kept. (The Android app already hands
+ * over photos made smaller, so a phone never decodes a 50-megapixel picture here.)
+ */
+export function shrinkPhoto(file: File): Promise<Blob> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return Promise.resolve(file);
+  if (file.size < 2048) return Promise.reject(new BrokenPhoto("too small"));
+  return oneAtATime(async () => {
+    let bmp: ImageBitmap;
+    try { bmp = await createImageBitmap(file); } catch {
+      // HEIC and the like this browser cannot draw: keep the file as it is (the portal reads it)
+      if (/hei[cf]/i.test(file.type)) return file;
+      throw new BrokenPhoto("unreadable");
+    }
+    try {
+      if (!bmp.width || !bmp.height) throw new BrokenPhoto("empty");
+      const k = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
+      if (k === 1 && file.size < 2.5e6) return file;
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+      const out = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.85));
+      c.width = c.height = 0; // let the memory go now
+      return out && out.size > 2048 && out.size < file.size ? out : file;
+    } finally { bmp.close(); }
+  });
 }

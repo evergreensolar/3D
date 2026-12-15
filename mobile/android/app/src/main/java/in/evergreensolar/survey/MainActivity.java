@@ -6,13 +6,16 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
-import android.view.View;
+import android.util.Base64;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.widget.Toast;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -24,6 +27,11 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,12 +48,28 @@ public class MainActivity extends Activity {
     private String geoOrigin;
     private GeolocationPermissions.Callback geoCallback;
     private String portalHost;
+    /** The page now open (kept here because the page's bridge calls cannot ask the web view from their thread). */
+    private volatile String pageUrl;
+    /**
+     * What the open file chooser is for, kept on disk: when the phone closes the app while the camera is open
+     * (it needs the memory), the photo still reaches the right slot once the app is back.
+     */
+    private SharedPreferences picks;
 
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         portalHost = Uri.parse(BuildConfig.PORTAL_URL).getHost();
+        picks = getSharedPreferences("pick", MODE_PRIVATE);
+        new Thread(() -> Shrink.tidy(getApplicationContext())).start();
+        makeWeb();
+        askPermissions();
+        if (state != null) web.restoreState(state);
+        else web.loadUrl(BuildConfig.PORTAL_URL + "/survey-app");
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void makeWeb() {
         web = new WebView(this);
         setContentView(web);
 
@@ -74,15 +98,35 @@ public class MainActivity extends Activity {
                 } catch (ActivityNotFoundException ignored) { }
                 return true;
             }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { pageUrl = url; }
+
+            @Override
+            public void onPageFinished(WebView view, String url) { pageUrl = url; }
+
+            /**
+             * The page's own process ran out of memory (or was stopped by the phone). Without this the whole app
+             * closes; now the page simply opens again, on the survey and step that were open (it remembers them).
+             */
+            @android.annotation.TargetApi(26)
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view != web) { view.destroy(); return true; }
+                pendingFiles = null;
+                web.destroy();
+                web = null;
+                makeWeb();
+                web.loadUrl(BuildConfig.PORTAL_URL + "/survey-app");
+                Toast.makeText(MainActivity.this, "আবার খোলা হলো · Reopened", Toast.LENGTH_SHORT).show();
+                return true;
+            }
         });
         web.setWebChromeClient(new Chrome());
-
-        askPermissions();
-        if (state != null) web.restoreState(state);
-        else web.loadUrl(BuildConfig.PORTAL_URL + "/survey-app");
     }
 
     private boolean ours(String origin) {
+        if (origin == null) return false;
         Uri u = Uri.parse(origin);
         return "https".equals(u.getScheme()) && portalHost != null && portalHost.equalsIgnoreCase(u.getHost());
     }
@@ -141,6 +185,7 @@ public class MainActivity extends Activity {
             pick.setType(types.size() == 1 ? types.get(0) : "*/*");
             if (types.size() > 1) pick.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
             Intent chooser;
+            picks.edit().putString("camera", cameraUri == null ? null : cameraUri.toString()).putBoolean("video", video).commit();
             if (params.isCaptureEnabled() && cams.size() == 1) chooser = cams.get(0); // the page asked for the camera
             else {
                 chooser = Intent.createChooser(pick, video ? "ভিডিও · Video" : "ছবি · Photo");
@@ -186,24 +231,56 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
         if (req != REQ_FILE) { super.onActivityResult(req, result, data); return; }
-        if (pendingFiles == null) return;
-        Uri[] out = null;
-        if (result == RESULT_OK) {
-            if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
-                out = new Uri[]{data.getClipData().getItemAt(0).getUri()};
-            } else if (data != null && data.getData() != null) {
-                out = new Uri[]{data.getData()};
-            } else if (cameraUri != null) {
-                out = new Uri[]{cameraUri};
-            }
-        }
-        if (out == null || (cameraUri != null && !cameraUri.equals(out[0]))) {
-            // the camera's empty gallery entry is not needed
-            if (cameraUri != null) try { getContentResolver().delete(cameraUri, null, null); } catch (Exception ignored) { }
-        }
-        pendingFiles.onReceiveValue(out);
+        // after the phone closed the app while the camera was open, these come back from disk
+        Uri camera = cameraUri;
+        if (camera == null && picks.getString("camera", null) != null) camera = Uri.parse(picks.getString("camera", null));
+        boolean video = picks.getBoolean("video", false);
+        String key = picks.getString("key", null);
+        picks.edit().remove("camera").remove("video").remove("key").commit();
+        final ValueCallback<Uri[]> callback = pendingFiles;
         pendingFiles = null;
         cameraUri = null;
+
+        Uri got = null;
+        if (result == RESULT_OK) {
+            if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) got = data.getClipData().getItemAt(0).getUri();
+            else if (data != null && data.getData() != null) got = data.getData();
+            else if (camera != null) got = camera;
+        }
+        if (got == null || (camera != null && !camera.equals(got))) {
+            // the camera's empty gallery entry is not needed
+            if (camera != null) try { getContentResolver().delete(camera, null, null); } catch (Exception ignored) { }
+        }
+        if (got == null) { if (callback != null) callback.onReceiveValue(null); return; }
+
+        final Uri src = got;
+        final boolean fromCamera = camera != null && camera.equals(got);
+        final boolean isVideo = video || isVideo(src);
+        // decoding and shrinking a photo takes a moment: not on the screen's thread
+        new Thread(() -> {
+            Uri out = src;
+            boolean broken = false;
+            if (!isVideo) {
+                if (fromCamera) Shrink.waitForFile(getContentResolver(), src);
+                File small = Shrink.photo(getApplicationContext(), src);
+                if (small != null) out = ShotProvider.uriFor(small);
+                else if (fromCamera) broken = true; // a camera picture we cannot read: better to say so than keep it
+            } else if (fromCamera) Shrink.waitForFile(getContentResolver(), src);
+            final Uri give = broken ? null : out;
+            final boolean bad = broken;
+            runOnUiThread(() -> {
+                if (bad) Toast.makeText(this, "ছবিটা আসেনি, আবার তুলুন · The photo did not come through, take it again", Toast.LENGTH_LONG).show();
+                if (callback != null) { callback.onReceiveValue(give == null ? null : new Uri[]{give}); return; }
+                // the page that asked has gone (the app was closed and opened again): keep it for the page to take
+                if (give == null || key == null) return;
+                picks.edit().putString("pendingKey", key).putString("pendingUri", give.toString()).putBoolean("pendingVideo", isVideo).commit();
+                if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('evergreen-pending'))", null);
+            });
+        }).start();
+    }
+
+    private boolean isVideo(Uri u) {
+        try { String t = getContentResolver().getType(u); return t != null && t.startsWith("video/"); } catch (Exception e) { return false; }
     }
 
     @Override
@@ -267,5 +344,37 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
+
+        /** The page says which survey slot the next photo / video is for (formId:slot). */
+        @JavascriptInterface
+        public void picking(String key) {
+            if (!ours(pageUrl) || key == null || !key.matches("[A-Za-z0-9_]{1,40}:[A-Z0-9_]{1,40}")) return;
+            picks.edit().putString("key", key).commit();
+        }
+
+        /**
+         * A photo taken while the app was closed by the phone, once: {key, name, type, data (base64)}; for a video
+         * only {key, video: true} (it is in the gallery). "" when there is none.
+         */
+        @JavascriptInterface
+        public String takePending() {
+            if (!ours(pageUrl)) return "";
+            String key = picks.getString("pendingKey", null), uri = picks.getString("pendingUri", null);
+            boolean video = picks.getBoolean("pendingVideo", false);
+            picks.edit().remove("pendingKey").remove("pendingUri").remove("pendingVideo").commit();
+            if (key == null || uri == null) return "";
+            try {
+                JSONObject o = new JSONObject().put("key", key);
+                Uri u = Uri.parse(uri);
+                if (video || !ShotProvider.AUTHORITY.equals(u.getAuthority())) return o.put("video", true).toString();
+                File f = new File(ShotProvider.dir(MainActivity.this), u.getLastPathSegment());
+                if (!f.isFile() || f.length() > 12_000_000) return "";
+                byte[] b = new byte[(int) f.length()];
+                try (FileInputStream in = new FileInputStream(f)) { int n = 0; while (n < b.length) { int r = in.read(b, n, b.length - n); if (r < 0) break; n += r; } }
+                return o.put("name", f.getName()).put("type", "image/jpeg").put("data", Base64.encodeToString(b, Base64.NO_WRAP)).toString();
+            } catch (IOException | org.json.JSONException e) {
+                return "";
+            }
+        }
     }
 }

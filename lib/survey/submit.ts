@@ -13,6 +13,7 @@ import { dropUpload, joinToFile, receivedParts, saveChunk, startUpload, uploadDi
 import { crossCheck, MAX_FILE_BYTES, surveySchema, zodErrors, type SurveyPayload } from "@/lib/erp/schema";
 import { acceptPhoneSurvey } from "@/lib/erp/service";
 import { isMasterCode } from "@/lib/auth/master-otp";
+import { getSurveyFormConfig } from "./slot-config-server";
 import { laterLevel, partSize, partsFor, type SubmissionView } from "./send";
 
 const OTP_TTL_MIN = 10, OTP_COOLDOWN_SEC = 45, OTP_PER_HOUR = 5, OTP_TRIES = 5;
@@ -58,7 +59,8 @@ export async function saveSubmission(user: Pick<User, "id" | "name" | "phone" | 
     : given;
   const p = surveySchema.safeParse(withMe);
   if (!p.success) return { ok: false, status: 422, error: "Some answers are missing or wrong", errors: zodErrors(p.error) };
-  const cc = crossCheck(p.data);
+  await getSurveyFormConfig(); // the admin's current required photos
+  const cc = crossCheck(p.data, { phone: true });
   if (cc.errors.length) return { ok: false, status: 422, error: cc.errors[0].message, errors: cc.errors };
   if (cc.tooLarge) return { ok: false, status: 413, error: `${cc.tooLarge.slot} is larger than ${Math.round(cc.tooLarge.maxBytes / 1048576)} MB` };
   const slots = new Set<string>();
@@ -252,7 +254,9 @@ export async function advance(id: string) {
     await db.surveyEvent.create({ data: { surveyId: s.surveyId, status: (await db.surveyRequest.findUniqueOrThrow({ where: { id: s.surveyId }, select: { status: true } })).status, by: `user:${s.engineerId}`, note: `${f.type === "VIDEO" ? "Video" : "File"} ${f.slot} arrived from the phone` } });
   }
   if (s.files.every((f) => f.status === "STORED")) {
-    await db.fieldSubmission.updateMany({ where: { id, status: "SUBMITTED" }, data: { status: "COMPLETE", completedAt: new Date() } });
+    const done = await db.fieldSubmission.updateMany({ where: { id, status: "SUBMITTED" }, data: { status: "COMPLETE", completedAt: new Date() } });
+    // everything has arrived: the draft copy is no longer needed
+    if (done.count) await db.fieldDraft.deleteMany({ where: { engineerId: s.engineerId, formId: s.formId } }).catch(() => {});
     await db.surveyRequest.update({ where: { id: s.surveyId }, data: { updatedAt: new Date() } }).catch(() => {});
   }
 }
