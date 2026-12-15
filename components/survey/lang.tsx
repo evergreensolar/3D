@@ -1,14 +1,14 @@
 "use client";
 // বাংলা / English for the survey phone app. The choice is kept on the phone; every text in the app is written in
-// both languages next to each other: t("বাংলা", "English").
+// both languages next to each other: t("বাংলা", "English"). English until the engineer picks বাংলা.
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 export type Lang = "bn" | "en";
 const KEY = "evg.survey.lang";
-const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void }>({ lang: "bn", setLang: () => {} });
+const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void }>({ lang: "en", setLang: () => {} });
 
 export function LangProvider({ children }: { children: React.ReactNode }) {
-  const [lang, set] = useState<Lang>("bn");
+  const [lang, set] = useState<Lang>("en");
   useEffect(() => { try { const v = localStorage.getItem(KEY); if (v === "en" || v === "bn") set(v); } catch { /* default */ } }, []);
   useEffect(() => { document.documentElement.lang = lang === "en" ? "en" : "bn"; }, [lang]);
   const setLang = useCallback((l: Lang) => { set(l); try { localStorage.setItem(KEY, l); } catch { /* ignore */ } }, []);

@@ -232,7 +232,7 @@ localStorage, photos / videos in IndexedDB) until "সার্ভে মুছ�
 on the phone (longest side 2560 px). The page alone may use the GPS (`Permissions-Policy: geolocation=(self)`).
 
 **Language:** a বাংলা | English switch sits at the top of every screen (home, form and roof sketch). The choice is
-kept on the phone (`evg.survey.lang`); every text is written in both languages side by side (`t("বাংলা", "English")`,
+kept on the phone (`evg.survey.lang`); the app opens in English until the engineer picks বাংলা. Every text is written in both languages side by side (`t("বাংলা", "English")`,
 `components/survey/lang.tsx`). Whatever the screen language, what goes to PVERP is the same: choice keys and
 English labels. Free text (notes, shadow details) is sent as typed. Picture: `language-switch.png`.
 
