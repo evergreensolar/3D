@@ -67,7 +67,7 @@ export function derateText(inv: Pick<InverterSpec, "acKw" | "maxAcKw" | "derate"
   const d = inv.derate;
   if (!d) return null;
   const parts: string[] = [];
-  if (inv.maxAcKw && d.fullC !== undefined) parts.push(`${inv.maxAcKw} kW up to ${d.fullC} °C`);
+  if (inv.maxAcKw && inv.maxAcKw > inv.acKw && d.fullC !== undefined) parts.push(`${inv.maxAcKw} kW up to ${d.fullC} °C`);
   if (d.nomC !== undefined) parts.push(`${inv.acKw} kW up to ${d.nomC} °C`);
   if (d.limC !== undefined && d.limKw !== undefined) parts.push(`${d.limKw} kW at ${d.limC} °C`);
   if (d.offC !== undefined) parts.push(`stops above ${d.offC} °C`);
@@ -103,4 +103,23 @@ export function dcIssue(inv: Pick<InverterSpec, "dcTotalA" | "dcPerMppt" | "mppt
   if (Math.abs(inv.maxInputA - f / inv.mpptCount) > 0.15 || inv.maxIscA >= MIN_MPPT_A * 1.25) return null; // edited by hand since
   const fix = perMpptFromIsc(f);
   return { ...fix, text: `Saved with ${inv.maxInputA} A per MPPT (Isc ${inv.maxIscA} A) — the file's ${f} A split over ${inv.mpptCount} MPPTs. That is less than one string of a modern panel; the datasheet most likely gives ${f} A per MPPT (Isc), with about ${fix.maxInputA} A usable input.` };
+}
+
+/** Most PV to put on an inverter when the datasheet's "max PV input power" is not known. */
+export const PV_PER_AC = 1.4;
+/**
+ * PVsyst's PMaxDC is the inverter's DC input power; some makers write the datasheet's "max PV input power"
+ * there (Deye: 6.5 kWp on 5 kW), others just the DC rating (PVBLINK 3.3K: 3.3 on 3.3 kW). The latter is
+ * not a limit on the PV array, so it isn't used as one.
+ */
+export const pmaxDcIsOnlyRating = (pMaxDcKw: number | undefined, acKw: number | undefined) => !!(pMaxDcKw && acKw && pMaxDcKw <= acKw * 1.05);
+
+export const pvNoteText = (pMaxDcKw: number, acKw: number) =>
+  `The file's max DC power ${pMaxDcKw} kW is only the inverter's DC input rating (its AC is ${acKw} kW), not the most PV it takes, so the design allows ${+(acKw * PV_PER_AC).toFixed(2)} kWp (${PV_PER_AC} × AC). Enter the datasheet's "Max PV input power" if it says otherwise.`;
+
+/** A saved OND inverter whose max PV power is just its DC rating (imported before this was read right). */
+export function pvIssue(inv: Pick<InverterSpec, "source" | "acKw" | "maxDcKw" | "pvNote">): { maxDcKw: number; text: string } | null {
+  if (inv.source !== "ond" || inv.pvNote || !pmaxDcIsOnlyRating(inv.maxDcKw, inv.acKw)) return null;
+  const to = +(inv.acKw * PV_PER_AC).toFixed(2);
+  return { maxDcKw: to, text: `Max PV power saved as ${inv.maxDcKw} kWp — the file's DC input rating, the same as its ${inv.acKw} kW AC — so any design above DC/AC 1.0 fails. Datasheets usually allow 1.3–1.5 × AC; ${to} kWp is used if you don't enter the datasheet figure.` };
 }

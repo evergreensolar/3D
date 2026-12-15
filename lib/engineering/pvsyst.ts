@@ -3,7 +3,7 @@
 // documented and varies between PVsyst versions, so keys are matched case-insensitively and every value
 // that is missing or guessed is reported back for the admin to check before saving.
 import type { InverterSpec, ModuleSpec } from "./types";
-import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent } from "./inverter-data";
+import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent, pmaxDcIsOnlyRating, PV_PER_AC, pvNoteText } from "./inverter-data";
 
 /** missing: not in the file · guessed: a typical value was used · warnings: the file contradicts itself and was corrected. */
 export interface Parsed<T> { kind: "module" | "inverter"; spec: Partial<T>; missing: string[]; guessed: string[]; warnings: string[] }
@@ -254,6 +254,11 @@ function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
   if (vStart === undefined) guessed.push("Start voltage (1.2 × MPPT minimum) — check the datasheet");
   if (nMppt === undefined) guessed.push("Number of MPPTs (1) — check the datasheet");
   if (spec.phase === undefined) { spec.phase = (spec.acKw ?? 0) > 7 ? 3 : 1; spec.acV = spec.phase === 1 ? 230 : 415; guessed.push(`Phase (${spec.phase === 3 ? "three" : "single"})`); }
+  if (pmaxDcIsOnlyRating(spec.maxDcKw, spec.acKw)) {
+    spec.pvNote = pvNoteText(spec.maxDcKw!, spec.acKw!);
+    spec.maxDcKw = r2(spec.acKw! * PV_PER_AC);
+    warnings.push(spec.pvNote);
+  }
   if (spec.maxDcKw === undefined && spec.acKw) { spec.maxDcKw = r2(spec.acKw * 1.4); guessed.push("Max PV power (1.4 × AC)"); }
   if (spec.maxAcA === undefined && spec.acKw) { spec.maxAcA = r2((spec.acKw * 1000) / (spec.phase === 3 ? Math.sqrt(3) * 415 : 230) * 1.05, 1); guessed.push("Max AC current"); }
   if (spec.euroEffPct === undefined && spec.effCurve) { spec.euroEffPct = euroFromCurve(spec.effCurve); guessed.push(`European efficiency (${spec.euroEffPct} %, worked out from the efficiency curve)`); }

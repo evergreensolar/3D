@@ -31,7 +31,7 @@ export const inverterSpecSchema = z.object({
   widthMm: n(50, 3000).optional(), heightMm: n(50, 3000).optional(), depthMm: n(20, 2000).optional(), weightKg: n(1, 2000).optional(),
   transformer: z.string().max(40).optional(), nInputs: z.number().int().min(1).max(60).optional(), dcTotalA: n(1, 1000).optional(), nomDcKw: n(0.5, 400).optional(),
   dataSource: z.string().max(120).optional(), phaseNote: z.string().max(400).optional(),
-  dcPerMppt: z.boolean().optional(), dcNote: z.string().max(400).optional(),
+  dcPerMppt: z.boolean().optional(), dcNote: z.string().max(400).optional(), pvNote: z.string().max(400).optional(),
 }).refine((i) => i.mpptMinV < i.mpptMaxV && i.mpptMaxV <= i.maxDcV, { message: "MPPT range must be inside the max DC voltage" });
 
 const vec = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);

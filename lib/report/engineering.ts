@@ -164,8 +164,9 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     if (inv.dataSource || inv.source === "ond") rows.push(["Data from", inv.dataSource ?? "", inv.source === "ond" ? "Manufacturer's PVsyst .OND file" : ""]);
     if (inv.phaseNote) rows.push(["Phase corrected", inv.phaseNote, ""]);
     if (inv.dcNote) rows.push(["DC current read as", inv.dcNote, ""]);
+    if (inv.pvNote) rows.push(["Max PV power", inv.pvNote, ""]);
     h2("Inverter datasheet", tA);
-    table([{ h: "", w: 110 }, { h: "Value", w: 200 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "Phase corrected" || rows[i][0] === "DC current read as" || (rows[i][0] === "AC current" && pi) ? "#fef3c7" : null) });
+    table([{ h: "", w: 110 }, { h: "Value", w: 200 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "Phase corrected" || rows[i][0] === "DC current read as" || rows[i][0] === "Max PV power" || (rows[i][0] === "AC current" && pi) ? "#fef3c7" : null) });
   }
 
   h2("Strings on each MPPT", tA);

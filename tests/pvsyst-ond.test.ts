@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parsePvsyst } from "@/lib/engineering/pvsyst";
-import { dcIssue, euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
+import { dcIssue, derateText, pvIssue, euroFromCurve, phaseFromCurrent, phaseIssue, yearEff, acVolts } from "@/lib/engineering/inverter-data";
 import { evaluate, orientationGroups, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
@@ -225,4 +225,56 @@ test("an inverter saved with the file's per-MPPT current split over the MPPTs is
   const g03 = parsePvsyst(G03, "b.OND").spec as InverterSpec;
   assert.equal(g03.dcPerMppt, undefined);
   assert.equal(dcIssue(g03), null);
+});
+
+// PVBLINK PVBSM3.3K-M1: single MPPT, PMaxDC = PNomDC = PNomConv (only the DC rating), no PLim1, no VStart
+const PVB = `PVObject_=pvGInverter
+  PVObject_Commercial=pvCommercial
+    Manufacturer=PVBLINK
+    Model=PVBSM3.3K-M1
+    Weight=6.500
+  End of PVObject pvCommercial
+  Transfo=Without
+  Converter=TConverter
+    PNomConv=3.300
+    PMaxOUT=3.300
+    VOutConv=230.0
+    VMppMin=80
+    VMPPMax=580
+    VAbsMax=600
+    PSeuil=16.3
+    EfficMax=98.60
+    EfficEuro=98.10
+    MonoTri=Mono
+    PNomDC=3.300
+    PMaxDC=3.300
+    IDCMax=0.0
+    IMaxDC=18.0
+    INomAC=14.3
+    IMaxAC=14.3
+    TPNom=50.0
+    TPMax=25.0
+    TPLim1=60.0
+  End of TConverter
+  NbInputs=1
+  NbMPPT=1
+End of PVObject pvGInverter
+`;
+
+test("PVBLINK 3.3K: PMaxDC equal to the AC rating is not taken as the PV limit; single MPPT current kept", () => {
+  const p = parsePvsyst(PVB, "PVBSM3.3K-M1_New.OND");
+  const s = p.spec as InverterSpec;
+  assert.equal(s.phase, 1);
+  assert.equal(s.acV, 230);
+  assert.equal(s.maxDcKw, 4.62);
+  assert.match(s.pvNote!, /only the inverter's DC input rating/);
+  assert.equal(s.maxInputA, 18, "one MPPT: the file's 18 A is not divided");
+  assert.equal(s.dcPerMppt, undefined);
+  assert.equal(p.warnings.length, 1);
+  assert.equal(derateText(s), "3.3 kW up to 50 °C", "no repeat of the same power at 25 °C, no limit without its power");
+  // saved the old way (3.3 kWp): flagged with a fix
+  assert.equal(pvIssue({ ...s, maxDcKw: 3.3, pvNote: undefined })?.maxDcKw, 4.62);
+  assert.equal(pvIssue(s), null);
+  // Deye writes the real max PV power there (6.5 kWp on 5 kW): kept
+  assert.equal((parsePvsyst(G04, "a.OND").spec as InverterSpec).maxDcKw, 6.5);
 });
