@@ -1,6 +1,7 @@
 // Chunked uploads: large SketchUp exports are sent in 5 MB pieces (each a short request), then
 // assembled on the server. Avoids host limits on request size, time and memory.
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/lib/config";
 
@@ -38,4 +39,40 @@ export async function assembleUpload(id: string, expectedChunks: number): Promis
   for (const p of parts) bufs.push(await readFile(path.join(dir, p)));
   await rm(dir, { recursive: true, force: true });
   return Buffer.concat(bufs);
+}
+
+/** The part numbers already received (to pick up an interrupted upload where it stopped). */
+export async function receivedParts(id: string): Promise<number[]> {
+  const parts = await readdir(uploadDir(id)).catch(() => [] as string[]);
+  return parts.filter((f) => /^\d{4}\.part$/.test(f)).map((f) => parseInt(f, 10)).sort((a, b) => a - b);
+}
+
+/**
+ * Joins the parts into one file in the same folder, piece by piece (a 300 MB video never sits in memory), and gives
+ * its path, size, sha256 and first bytes. Call `rm(dir)` (dropUpload) once the file has been stored.
+ */
+export async function joinToFile(id: string, expectedParts: number): Promise<{ file: string; bytes: number; sha256: string; head: Buffer }> {
+  const dir = uploadDir(id);
+  const parts = (await readdir(dir)).filter((f) => /^\d{4}\.part$/.test(f)).sort();
+  if (parts.length !== expectedParts || parts.some((p, i) => parseInt(p, 10) !== i)) throw new Error(`Upload incomplete: received ${parts.length} of ${expectedParts} parts.`);
+  const file = path.join(dir, "joined.bin");
+  const out = await open(file, "w");
+  const sha = createHash("sha256");
+  let bytes = 0, head = Buffer.alloc(0);
+  try {
+    for (const p of parts) {
+      const b = await readFile(path.join(dir, p));
+      if (!bytes) head = Buffer.from(b.subarray(0, 32));
+      sha.update(b);
+      await out.write(b);
+      bytes += b.length;
+    }
+  } finally {
+    await out.close();
+  }
+  return { file, bytes, sha256: sha.digest("hex"), head };
+}
+
+export async function dropUpload(id: string) {
+  await rm(uploadDir(id), { recursive: true, force: true });
 }

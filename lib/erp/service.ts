@@ -135,6 +135,71 @@ export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise
   }
 }
 
+export interface PhoneFile { slot: string; type: string; mimeType: string; bytes: number; storageKey: string | null; sha256: string | null }
+
+/**
+ * A survey sent from the site-survey phone app (level 1 of "Two-level sending", docs/mobile-survey/PLAN.md): the
+ * customer has confirmed with the code and the photos are in. A survey already assigned to this engineer (same
+ * erpSurveyId) is filled in; anything else becomes a new survey in the designers' queue. Videos not yet in are
+ * AWAITING and are added as they arrive.
+ */
+export async function acceptPhoneSurvey(p: SurveyPayload, engineerId: string, submissionId: string, files: PhoneFile[], note: string): Promise<SurveyRequest> {
+  const hash = surveyHash(p);
+  const fileRows = files.map((f) => ({
+    slot: f.slot, type: f.type, mimeType: f.mimeType, sizeBytes: f.bytes, sourceUrl: null,
+    status: (f.storageKey ? "STORED" : "AWAITING") as "STORED" | "AWAITING",
+    storageKey: f.storageKey, storedSha256: f.sha256, storedBytes: f.storageKey ? f.bytes : null, uploadedBy: `engineer:${engineerId}`,
+  }));
+  const same = await db.surveyRequest.findUnique({ where: { erpSurveyId: p.erpSurveyId } });
+  if (same && same.engineerId === engineerId && !["CANCELLED", "APPROVED", "FINAL_READY"].includes(same.status)) {
+    const slots = files.map((f) => f.slot);
+    await db.$transaction([
+      db.surveyFile.deleteMany({ where: { surveyId: same.id, slot: { in: slots } } }),
+      db.surveyRequest.update({
+        where: { id: same.id },
+        data: {
+          payload: p as unknown as Prisma.InputJsonValue, payloadHash: hash, liveDetails: false,
+          customerName: p.customer.name, customerMobile: p.customer.mobile, address: p.customer.address,
+          latitude: p.customer.lat, longitude: p.customer.lng, roofType: p.roof.type, capacityKw: p.system.capacityKw,
+          completedAt: new Date(p.survey.completedAt),
+          files: { create: fileRows },
+          events: { create: { status: same.status, by: `user:${engineerId}`, note } },
+        },
+      }),
+    ]);
+    await statusChanged(same.id);
+    return db.surveyRequest.findUniqueOrThrow({ where: { id: same.id } });
+  }
+  const ai = await aiAvailable();
+  const r = routeSurvey(p, ai.ok, ai.why);
+  const status: SurveyStatus = r.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN";
+  // a walk-in survey's own number can clash with another survey: then the phone survey's id is used
+  const erpSurveyId = same ? `PH-${submissionId}`.slice(0, 64) : p.erpSurveyId;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const s = await db.surveyRequest.create({
+        data: {
+          code: await nextSurveyCode(), erpClientId: null, erpSurveyId, erpProjectId: p.erpProjectId ?? null,
+          payload: { ...p, erpSurveyId } as unknown as Prisma.InputJsonValue, payloadHash: hash, status, route: r.route, routeReason: r.reason, routeNote: r.note,
+          aiEligible: r.aiEligible, mandatoryReview: r.mandatoryReview,
+          customerName: p.customer.name, customerMobile: p.customer.mobile, address: p.customer.address,
+          latitude: p.customer.lat, longitude: p.customer.lng, roofType: p.roof.type, capacityKw: p.system.capacityKw,
+          engineerId, completedAt: new Date(p.survey.completedAt),
+          files: { create: fileRows },
+          events: { create: [{ status: "RECEIVED", by: `user:${engineerId}`, note }, { status, by: "system", note: r.note }] },
+        },
+      });
+      await assignWaitingQuietly();
+      await statusChanged(s.id);
+      kick();
+      return s;
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002" && attempt < 3) continue; // survey code race
+      throw e;
+    }
+  }
+}
+
 const acceptBody = (s: SurveyRequest) => ({ portalSurveyId: s.code, designId: s.code, erpSurveyId: s.erpSurveyId, status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status, route: s.route, routeReason: s.routeReason, routeNote: s.routeNote });
 
 const withLinks = {

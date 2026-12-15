@@ -8,6 +8,7 @@ import { fileKey, getFile, putFile, delFile, delForm, shrinkPhoto } from "@/lib/
 import { M_PER_FT, fmtLen, parseLen } from "@/lib/design/units";
 import RoofSketch from "./RoofSketch";
 import { LangProvider, LangSwitch, useLang, useT } from "./lang";
+import { SenderProvider, useSender } from "./sender";
 
 type U = "m" | "ft";
 export interface Assigned { id: string; code: string; erpSurveyId: string; customerName: string; customerMobile: string; address: string; lat: number; lng: number; roofType: string; capacityKw: number }
@@ -41,10 +42,12 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
   useEffect(() => { if (ready) try { localStorage.setItem("evg.roofSketch.v1.units", units); } catch { /* ignore */ } }, [units, ready]);
 
   const update = useCallback((id: string, f: (x: F.SurveyForm) => F.SurveyForm) => {
-    setForms((all) => all.map((x) => (x.id === id ? { ...f(x), updatedAt: new Date().toISOString() } : x)));
+    setForms((all) => all.map((x) => { if (x.id !== id) return x; const y = f(x); return y === x ? x : { ...y, updatedAt: new Date().toISOString() }; }));
   }, []);
   const start = (form: F.SurveyForm) => { setForms((all) => [form, ...all]); setOpenId(form.id); };
   const remove = async (id: string) => {
+    const sent = forms.find((x) => x.id === id)?.send;
+    if (sent && sent.status !== "COMPLETE" && !confirm(t("এই সার্ভের কিছু ছবি / ভিডিও এখনও পোর্টালে যায়নি। মুছে দিলে সেগুলো আর যাবে না। তবুও মুছবেন?", "Some photos / videos of this survey have not reached the portal yet. If you delete it they never will. Delete anyway?"))) return;
     if (!confirm(t("এই সার্ভে আর তার সব ছবি / ভিডিও এই ফোন থেকে মুছে যাবে। মুছবেন?", "This survey and all its photos / videos will be deleted from this phone. Delete?"))) return;
     setForms((all) => all.filter((x) => x.id !== id));
     try { await delForm(id); } catch { /* nothing stored */ }
@@ -53,11 +56,13 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
 
   if (!ready) return <div className="grid h-dvh place-items-center text-muted">{t("লোড হচ্ছে…", "Loading…")}</div>;
   const form = forms.find((x) => x.id === openId);
-  if (form) return <FormScreen form={form} engineer={engineer} units={units} setUnits={setUnits} onBack={() => setOpenId(null)} onRemove={() => remove(form.id)} set={(f) => update(form.id, f)} />;
+  // one sender for the whole app, so uploads go on while the engineer moves between screens
+  const wrap = (n: React.ReactNode) => <SenderProvider forms={forms} update={update}>{n}</SenderProvider>;
+  if (form) return wrap(<FormScreen form={form} engineer={engineer} units={units} setUnits={setUnits} onBack={() => setOpenId(null)} onRemove={() => remove(form.id)} set={(f) => update(form.id, f)} />);
 
   const me: F.Person = { name: engineer.name, email: engineer.email, mobile: engineer.mobile };
   const started = new Set(forms.map((x) => x.request.enquiryNo));
-  return (
+  return wrap(
     <div className="min-h-dvh bg-canvas pb-10">
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
         <div className="min-w-0 flex-1">
@@ -81,7 +86,8 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
                       <div className="truncate font-semibold">{x.customer.name || t("নাম নেই", "No name")}</div>
                       <div className="truncate text-xs text-muted">{x.request.enquiryNo} · {x.customer.address || t("ঠিকানা নেই", "No address")}</div>
                     </div>
-                    {c.red.length ? <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">{c.red.length} {t("বাকি", "to do")}</span>
+                    {x.send ? <SentChip form={x} />
+                      : c.red.length ? <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">{c.red.length} {t("বাকি", "to do")}</span>
                       : <span className="shrink-0 rounded-full bg-money-50 px-2 py-0.5 text-xs font-semibold text-money-600">{t("তৈরি ✓", "Ready ✓")}</span>}
                   </button>
                 </li>
@@ -122,8 +128,8 @@ function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] 
           </ul>
         </section>
         <p className="text-[11px] leading-relaxed text-muted">{t(
-          "এটা পরীক্ষার সংস্করণ। সব তথ্য, ছবি আর ভিডিও শুধু এই ফোনের ব্রাউজারে থাকে, কোথাও পাঠানো হয় না। আসল অ্যাপে PVERP থেকে অনুরোধ আসবে আর শেষে পাঠানো যাবে।",
-          "This is a prototype. All details, photos and videos stay in this phone's browser and are not sent anywhere. In the real app requests come from PVERP and the survey is sent at the end.")}</p>
+          "সব তথ্য, ছবি আর ভিডিও প্রথমে এই ফোনেই থাকে (নেট না থাকলেও কাজ চলে)। শেষে দুই ধাপে পাঠানো হয়: ধাপ ১-এ গ্রাহকের বাড়িতে ফর্ম, ছবি আর গ্রাহকের কোড; ধাপ ২-এ ভিডিও, রাস্তায় যেতে যেতে।",
+          "Everything stays on this phone first (it works without network). It is sent in two levels: level 1 at the customer's house (form, photos and the customer's code), level 2 the videos, on the way.")}</p>
       </main>
     </div>
   );
@@ -144,11 +150,25 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
   const redIn = (k: F.StepKey) => issues.red.filter((i) => i.step === k).length;
   const stepLabel = (i: number) => (lang === "en" ? F.STEPS[i][2] : F.STEPS[i][1]);
 
-  const patch = <K extends keyof F.SurveyForm>(k: K, v: Partial<F.SurveyForm[K]>) => set((x) => ({ ...x, [k]: { ...(x[k] as object), ...v } }));
+  // once the customer has confirmed, the survey no longer changes; before that, a change is sent again by itself
+  const locked = !!form.send && form.send.status !== "DRAFT";
+  const sender = useSender();
+  const resend = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef(form);
+  latest.current = form;
+  const edit = useCallback((fn: (x: F.SurveyForm) => F.SurveyForm) => {
+    if (locked) return;
+    set(fn);
+    if (latest.current.send?.status === "DRAFT") {
+      if (resend.current) clearTimeout(resend.current);
+      resend.current = setTimeout(() => { const x = latest.current; void sender.submit(x, F.toPayload(x, { id: engineer.id, name: engineer.name, mobile: engineer.mobile })); }, 1500);
+    }
+  }, [locked, set, sender, engineer]);
+  const patch = <K extends keyof F.SurveyForm>(k: K, v: Partial<F.SurveyForm[K]>) => edit((x) => ({ ...x, [k]: { ...(x[k] as object), ...v } }));
 
   if (sketching) {
     return <RoofSketch who={`${form.customer.name || t("সার্ভে", "Survey")} · ${form.request.enquiryNo}`} initial={form.sketch} onBack={() => setSketching(false)}
-      onChange={(s) => set((x) => (x.sketch === s ? x : { ...x, sketch: s }))} />;
+      onChange={(s) => edit((x) => (x.sketch === s ? x : { ...x, sketch: s }))} />;
   }
 
   return (
@@ -178,6 +198,12 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
       </header>
 
       <main className="mx-auto max-w-lg space-y-3 px-3 pt-3">
+        {locked && step !== "check" && (
+          <button onClick={() => go("check")} className="w-full rounded-xl bg-money-50 px-3 py-2 text-left text-[13px] text-money-600 ring-1 ring-money-500/30">
+            ✓ {t("গ্রাহক নিশ্চিত করেছেন, সার্ভে পাঠানো হয়েছে: আর বদলানো যাবে না।", "The customer has confirmed and the survey was sent: it can no longer be changed.")} <b>{t("পাঠানোর অবস্থা ›", "Sending status ›")}</b>
+          </button>
+        )}
+        <fieldset disabled={locked && step !== "check" && step !== "request"} className="contents">
         {step === "request" && <RequestStep f={form} />}
         {step === "customer" && <CustomerStep f={form} patch={patch} />}
         {step === "building" && <BuildingStep f={form} patch={patch} units={units} />}
@@ -185,7 +211,8 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
         {step === "site" && <SiteStep f={form} patch={patch} units={units} />}
         {step === "electrical" && <ElectricalStep f={form} patch={patch} units={units} />}
         {step === "wants" && <WantsStep f={form} patch={patch} units={units} />}
-        {step === "files" && <FilesStep f={form} set={set} />}
+        {step === "files" && <FilesStep f={form} set={edit} locked={locked} />}
+        </fieldset>
         {step === "check" && <CheckStep f={form} issues={issues} engineer={engineer} go={go} onRemove={onRemove} />}
       </main>
 
@@ -550,7 +577,7 @@ function WantsStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: 
 
 const kb = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
-function FilesStep({ f, set }: { f: F.SurveyForm; set: (fn: (x: F.SurveyForm) => F.SurveyForm) => void }) {
+function FilesStep({ f, set, locked }: { f: F.SurveyForm; set: (fn: (x: F.SurveyForm) => F.SurveyForm) => void; locked: boolean }) {
   const t = useT();
   const defs = F.slotsFor(f);
   const groups: [F.SlotDef["group"], string, string?][] = [
@@ -570,7 +597,7 @@ function FilesStep({ f, set }: { f: F.SurveyForm; set: (fn: (x: F.SurveyForm) =>
         return (
           <Card key={g} title={title} note={note}>
             <div className={`grid gap-2 ${g === "doc" || g === "video" ? "grid-cols-1" : "grid-cols-2"}`}>
-              {list.map((d) => <SlotTile key={d.slot} f={f} d={d} set={set} wide={g === "doc" || g === "video"} />)}
+              {list.map((d) => <SlotTile key={d.slot} f={f} d={d} set={set} wide={g === "doc" || g === "video"} locked={locked} />)}
             </div>
           </Card>
         );
@@ -580,7 +607,7 @@ function FilesStep({ f, set }: { f: F.SurveyForm; set: (fn: (x: F.SurveyForm) =>
   );
 }
 
-function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn: (x: F.SurveyForm) => F.SurveyForm) => void; wide: boolean }) {
+function SlotTile({ f, d, set, wide, locked }: { f: F.SurveyForm; d: F.SlotDef; set: (fn: (x: F.SurveyForm) => F.SurveyForm) => void; wide: boolean; locked: boolean }) {
   const t = useT(), lang = useLang();
   const meta = f.files[d.slot];
   const [url, setUrl] = useState<string | null>(null);
@@ -596,7 +623,7 @@ function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn
     return () => { live = false; if (u) URL.revokeObjectURL(u); };
   }, [key, meta, d.accept]);
   const take = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || locked) return;
     setBusy(true);
     try {
       const blob = d.accept === "photo" || (d.accept === "document" && file.type.startsWith("image/")) ? await shrinkPhoto(file) : file;
@@ -607,6 +634,7 @@ function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn
     } finally { setBusy(false); if (input.current) input.current.value = ""; }
   };
   const drop = async () => {
+    if (locked) return;
     if (!confirm(`${label}: ${t("মুছবেন?", "delete?")}`)) return;
     try { await delFile(key); } catch { /* gone */ }
     set((x) => { const files = { ...x.files }; delete files[d.slot]; return { ...x, files }; });
@@ -667,15 +695,156 @@ function CheckStep({ f, issues, engineer, go, onRemove }: { f: F.SurveyForm; iss
           </div>
         )}
       </Card>
-      <Card title={t("পাঠানো", "Send")}>
-        <button disabled className="w-full rounded-xl bg-brand-600 py-3 text-sm font-bold text-white opacity-40">{t("PVERP / পোর্টালে পাঠান", "Send to PVERP / portal")}</button>
-        <p className="text-[12px] text-muted">{t("পরীক্ষার সংস্করণে পাঠানো বন্ধ। আসল অ্যাপে লাল কিছু না থাকলে তবেই পাঠানো যাবে; নেট না থাকলে পরে নিজে থেকে যাবে।", "Sending is off in the prototype. In the real app it can be sent once nothing is red; without network it goes later by itself.")}</p>
+      <SendLevels f={f} body={body} red={issues.red.length} />
+      <Card title={t("আরও", "More")}>
         <details><summary className="text-[13px] font-semibold">{t("যা পাঠানো হবে (JSON)", "What will be sent (JSON)")}</summary><pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-slate-900 p-2 text-[10px] text-slate-100">{json}</pre></details>
         <div className="flex gap-2">
           <button onClick={download} className="flex-1 rounded-xl bg-slate-100 py-2.5 text-sm font-semibold">{t("JSON ডাউনলোড", "Download JSON")}</button>
           <button onClick={onRemove} className="rounded-xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700">{t("সার্ভে মুছুন", "Delete survey")}</button>
         </div>
       </Card>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ two-level sending (lib/survey/send.ts)
+
+const mb = (b: number) => (!b ? "0 MB" : b >= 1048576 ? `${(b / 1048576).toFixed(b >= 10 * 1048576 ? 0 : 1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+function Bar({ sent, total, tone = "brand" }: { sent: number; total: number; tone?: "brand" | "money" }) {
+  const pct = total ? Math.min(100, Math.round((sent / total) * 100)) : 100;
+  return <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full transition-[width] duration-300 ${tone === "money" ? "bg-money-500" : "bg-brand-600"}`} style={{ width: `${pct}%` }} /></div>;
+}
+
+/** The survey list: how far a sent survey has got. */
+function SentChip({ form }: { form: F.SurveyForm }) {
+  const t = useT();
+  const p = useSender().progress[form.id];
+  const s = form.send!;
+  const vids = p?.files.filter((f) => f.type === "VIDEO") ?? [];
+  const vLeft = vids.filter((f) => !f.done).length;
+  const cls = "shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold";
+  if (s.status === "COMPLETE") return <span className={`${cls} bg-money-50 text-money-600`}>{t("সব পাঠানো ✓", "All sent ✓")}</span>;
+  if (s.status === "DRAFT") return <span className={`${cls} bg-sun-50 text-sun-600`}>{t("গ্রাহকের কোড বাকি", "Customer code due")}</span>;
+  return <span className={`${cls} bg-brand-50 text-brand-700`}>{vLeft ? t(`ভিডিও যাচ্ছে (${vLeft})`, `Videos going (${vLeft})`) : t("ছবি যাচ্ছে", "Photos going")}</span>;
+}
+
+function SendLevels({ f, body, red }: { f: F.SurveyForm; body: ReturnType<typeof F.toPayload>; red: number }) {
+  const t = useT();
+  const sender = useSender();
+  const p = sender.progress[f.id];
+  const s = f.send;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string; list?: string[] } | null>(null);
+  const [code, setCode] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [wait, setWait] = useState(0);
+  useEffect(() => { if (wait <= 0) return; const x = setTimeout(() => setWait((w) => w - 1), 1000); return () => clearTimeout(x); }, [wait]);
+  const offline = (e: string) => (e === "offline" ? t("নেট নেই। নেট এলে আবার চাপুন।", "No network. Press again when the network is back.") : e);
+
+  const sendCode = async () => {
+    const r = await sender.sendCode(f);
+    if (r.ok) { setSentTo(r.sentTo); setWait(45); setMsg(r.devCode ? { tone: "ok", text: t(`পরীক্ষা: কোড ${r.devCode}`, `Test: code ${r.devCode}`) } : null); }
+    else setMsg({ tone: "bad", text: offline(r.error) });
+  };
+  const level1 = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await sender.submit(f, body);
+      if (!r.ok) { setMsg({ tone: "bad", text: offline(r.error), list: r.errors?.slice(0, 8).map((e) => `${e.field}: ${e.message}`) }); return; }
+      await sendCode();
+    } finally { setBusy(false); }
+  };
+  const confirmCode = async () => {
+    if (!/^\d{6}$/.test(code.trim())) { setMsg({ tone: "bad", text: t("৬ অঙ্কের কোড লিখুন", "Type the 6-digit code") }); return; }
+    setBusy(true); setMsg(null);
+    try {
+      // the latest answers first (they may have been changed after sending)
+      const up = await sender.submit(f, body);
+      if (!up.ok) { setMsg({ tone: "bad", text: offline(up.error), list: up.errors?.slice(0, 8).map((e) => `${e.field}: ${e.message}`) }); return; }
+      const r = await sender.verify(f, code.trim());
+      if (!r.ok) setMsg({ tone: "bad", text: offline(r.error) }); else setCode("");
+    } finally { setBusy(false); }
+  };
+
+  const files = p?.files ?? [];
+  const now = files.filter((x) => x.type !== "VIDEO"), later = files.filter((x) => x.type === "VIDEO");
+  const sum = (l: typeof files) => [l.reduce((a, x) => a + x.sent, 0), l.reduce((a, x) => a + x.bytes, 0)] as const;
+  const [nowSent, nowTotal] = sum(now), [vSent, vTotal] = sum(later);
+  const nowDone = now.filter((x) => x.done).length;
+  const confirmed = !!s && s.status !== "DRAFT";
+  const videosTaken = F.slotsFor(f).filter((d) => d.accept === "video" && f.files[d.slot]);
+  const netLine = p?.error ? (p.error === "offline" || !sender.online ? t("নেট নেই: নেট ফিরলে যেখানে থেমেছিল সেখান থেকে নিজে থেকে আবার যাবে।", "No network: it carries on by itself from where it stopped when the network is back.") : p.error) : null;
+
+  return (
+    <>
+      <Card title={t("ধাপ ১ · গ্রাহকের বাড়িতে", "Level 1 · at the customer's house")}
+        note={t("ফর্ম, ছাদের নকশা, ছবি আর বিল যায়, আর গ্রাহক তাঁর মোবাইলে আসা কোড দিয়ে নিশ্চিত করেন। ভিডিও এখন যায় না: তার জন্য গ্রাহকের বাড়িতে অপেক্ষা করতে হবে না।", "The form, the roof sketch, photos and the bill go, and the customer confirms with the code sent to their mobile. Videos don't go now: no waiting at the customer's house for them.")}>
+        {!s && (
+          <>
+            <button disabled={busy || red > 0} onClick={level1} className="w-full rounded-xl bg-brand-600 py-3 text-sm font-bold text-white disabled:opacity-40">
+              {busy ? t("পাঠানো হচ্ছে…", "Sending…") : t("সার্ভে জমা দিন ও গ্রাহককে কোড পাঠান", "Submit the survey and send the customer a code")}
+            </button>
+            {red > 0 && <p className="text-[12px] text-red-700">{t("উপরের লাল জিনিসগুলো আগে ভরুন।", "Fill in the red items above first.")}</p>}
+          </>
+        )}
+        {s && !confirmed && (
+          <div className="space-y-2">
+            <p className="text-[13px]">{sentTo
+              ? t(`গ্রাহকের ${sentTo.replace(" and ", " আর ")}-এ (${f.customer.mobile}) ৬ অঙ্কের কোড গেছে। গ্রাহকের কাছ থেকে কোডটা নিয়ে এখানে লিখুন।`, `A 6-digit code went to the customer's ${sentTo} (${f.customer.mobile}). Ask the customer for it and type it here.`)
+              : t(`গ্রাহকের মোবাইলে (${f.customer.mobile}) কোড পাঠান, তারপর গ্রাহকের কাছ থেকে কোডটা নিয়ে এখানে লিখুন।`, `Send a code to the customer's mobile (${f.customer.mobile}), then type the code the customer reads out.`)}</p>
+            <div className="flex gap-2">
+              <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="000000" aria-label={t("গ্রাহকের কোড", "Customer's code")}
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg font-bold tracking-[0.4em]" />
+              <button disabled={busy || code.length !== 6} onClick={confirmCode} className="rounded-xl bg-brand-600 px-4 text-sm font-bold text-white disabled:opacity-40">{t("নিশ্চিত", "Confirm")}</button>
+            </div>
+            <button disabled={busy || wait > 0} onClick={() => { setBusy(true); void sendCode().finally(() => setBusy(false)); }} className="text-[13px] font-semibold text-brand-700 disabled:text-muted">
+              {wait > 0 ? t(`আবার পাঠানো যাবে ${wait} সেকেন্ড পরে`, `Send again in ${wait} s`) : sentTo ? t("কোড আবার পাঠান", "Send the code again") : t("গ্রাহককে কোড পাঠান", "Send the customer a code")}
+            </button>
+          </div>
+        )}
+        {confirmed && (
+          <p className="rounded-lg bg-money-50 px-3 py-2 text-[13px] font-semibold text-money-600">
+            ✓ {t("গ্রাহক কোড দিয়ে নিশ্চিত করেছেন। আপনি এখন গ্রাহকের বাড়ি থেকে বেরিয়ে যেতে পারেন।", "The customer confirmed with the code. You can leave the customer's house now.")}
+            {s!.surveyCode && <span className="block text-[12px] font-normal">{t(`সার্ভে ডিজাইনারের কাছে পৌঁছেছে (${s!.surveyCode})।`, `The survey has reached the designers (${s!.surveyCode}).`)}</span>}
+          </p>
+        )}
+        {s && now.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex justify-between text-[12px]"><span>{t("ছবি ও কাগজ", "Photos & documents")}: {nowDone}/{now.length}</span><span className="text-muted">{mb(nowSent)} / {mb(nowTotal)}</span></div>
+            <Bar sent={nowSent} total={nowTotal} tone={nowDone === now.length ? "money" : "brand"} />
+            {confirmed && nowDone < now.length && <p className="text-[11px] text-muted">{t("বাকি ছবি যাচ্ছে। অ্যাপটা খোলা রাখুন; সব ছবি পৌঁছলে সার্ভে ডিজাইনারের কাছে যাবে।", "The remaining photos are going. Keep the app open; the survey goes to the designers once they are all in.")}</p>}
+          </div>
+        )}
+        {msg && (
+          <div className={`rounded-lg px-3 py-2 text-[13px] ${msg.tone === "bad" ? "bg-red-50 text-red-800" : "bg-sun-50 text-sun-600"}`}>
+            {msg.text}
+            {msg.list && <ul className="mt-1 list-disc pl-4 text-[11px]">{msg.list.map((x) => <li key={x}>{x}</li>)}</ul>}
+          </div>
+        )}
+        {netLine && s && <p className="text-[12px] text-sun-600">⚠ {netLine}</p>}
+      </Card>
+
+      {(videosTaken.length > 0 || later.length > 0) && (
+        <Card title={t("ধাপ ২ · রাস্তায় যেতে যেতে: ভিডিও", "Level 2 · on the way: videos")}
+          note={t("ছবির পরে ভিডিও ছোট ছোট টুকরোয় যায়, গ্রাহক নিশ্চিত করার আগে বা পরে। নেট চলে গেলে থেমে থাকে, নেট ফিরলে যেখানে থেমেছিল সেখান থেকে নিজে থেকে আবার শুরু হয়। অ্যাপটা খোলা রাখুন।", "After the photos, the videos go in small pieces, before or after the customer confirms. If the network drops they wait, and carry on by themselves from where they stopped when it is back. Keep the app open.")}>
+          {!s && <p className="text-[13px] text-muted">{t(`${videosTaken.length}টা ভিডিও ধাপ ১-এর পরে যাবে।`, `${videosTaken.length} video${videosTaken.length === 1 ? "" : "s"} will go after level 1.`)}</p>}
+          {s && later.map((v) => {
+            const d = F.slotsFor(f).find((x) => x.slot === v.slot);
+            return (
+              <div key={v.slot} className="space-y-1">
+                <div className="flex justify-between text-[12px]"><span>🎬 {d ? t(d.label, d.en) : v.slot}</span><span className="text-muted">{v.done ? t("পৌঁছেছে ✓", "Arrived ✓") : `${mb(v.sent)} / ${mb(v.bytes)}`}</span></div>
+                <Bar sent={v.sent} total={v.bytes} tone={v.done ? "money" : "brand"} />
+              </div>
+            );
+          })}
+          {s && later.length > 0 && (
+            s.status === "COMPLETE"
+              ? <p className="rounded-lg bg-money-50 px-3 py-2 text-[13px] font-semibold text-money-600">✓ {t("সব ভিডিও পৌঁছে গেছে। এই সার্ভের কাজ শেষ।", "All videos have arrived. This survey is done.")}</p>
+              : <p className="text-[12px] text-muted">{t(`মোট ${mb(vSent)} / ${mb(vTotal)}`, `In all ${mb(vSent)} / ${mb(vTotal)}`)}{!confirmed && t(" · ছবি আগে যায়, তারপর ভিডিও", " · photos go first, then the videos")}</p>
+          )}
+        </Card>
+      )}
     </>
   );
 }

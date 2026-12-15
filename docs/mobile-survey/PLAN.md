@@ -10,8 +10,9 @@
 
 ![Screens: questions, sketch by direction + length, free-hand straightened, closure check and obstacles](mockups.png)
 
-Status: **a working prototype is live at `/survey-app`** (section 13): the whole form, the roof sketch and photos /
-videos, kept on the phone only; nothing is sent yet. Decisions marked **[decide]** need an answer before the real app.
+Status: **live at `/survey-app`** (section 13): the whole form, the roof sketch and photos / videos, kept on the phone
+first, then **sent in two levels** (section 14): level 1 at the customer's house (form + photos + the customer's
+code), level 2 the videos, on the way. Decisions still marked **[decide]** are open.
 
 ---
 
@@ -228,7 +229,7 @@ Recommended: **A**, because the sketch and its checks live in the portal, and th
 **Open it:** sign in, then `https://design.evergreensolar.co.in/survey-app` on a phone. Site engineers see a yellow
 "সার্ভে অ্যাপ (পরীক্ষা)" card on `/field`; the design head and admins have a "Survey phone app (prototype)" button
 on Design requests. Everything typed, drawn, photographed or filmed stays in that phone's browser (form in
-localStorage, photos / videos in IndexedDB) until "সার্ভে মুছুন"; the "send" button is off. Photos are made smaller
+localStorage, photos / videos in IndexedDB) until it is sent (section 14). Photos are made smaller
 on the phone (longest side 2560 px). The page alone may use the GPS (`Permissions-Policy: geolocation=(self)`).
 
 **Language:** a বাংলা | English switch sits at the top of every screen (home, form and roof sketch). The choice is
@@ -267,5 +268,45 @@ Code: `lib/survey/roof-sketch.ts` (geometry, `tests/roof-sketch.test.ts`), `lib/
 body, `tests/survey-form.test.ts`: a complete form passes `surveySchema` and `crossCheck`), `lib/survey/filestore.ts`,
 `components/survey/RoofSketch.tsx`, `components/survey/SurveyApp.tsx`, `app/survey-app/page.tsx`.
 
-Not in the prototype yet: sending (needs the decisions in section 12), compass north (5.8), tin-shed slope sides,
+Not in the app yet: forwarding the phone survey to PVERP (needs PVERP's endpoint, section 7), compass north (5.8), tin-shed slope sides,
 levels, live 3D, the Design Studio opening `roof.sketch`.
+
+## 14. Two-level sending (built)
+
+**বাংলায়:** গ্রাহকের বাড়িতে ভিডিও আপলোডের জন্য আর অপেক্ষা করতে হয় না। **ধাপ ১** (গ্রাহকের বাড়িতে): "সার্ভে জমা দিন"
+চাপলে ফর্ম, নকশা, ছবি আর বিল যায়, আর গ্রাহকের WhatsApp / ইমেলে ৬ অঙ্কের কোড যায়। গ্রাহক কোডটা বললে ইঞ্জিনিয়ার লিখে
+"নিশ্চিত" চাপেন: এরপর ইঞ্জিনিয়ার বেরিয়ে যেতে পারেন। **ধাপ ২** (রাস্তায়): ভিডিও ২ MB-র টুকরোয় যায়; নেট চলে গেলে থেমে
+থাকে, নেট ফিরলে যেখানে থেমেছিল সেখান থেকে আবার শুরু হয়। সব ছবি পৌঁছলেই সার্ভে ডিজাইনারের কাছে যায় (পালা করে), ভিডিও
+পৌঁছনোর সঙ্গে সঙ্গে সার্ভের সঙ্গে জুড়ে যায়।
+
+| Level | Where | What goes | Done when |
+|---|---|---|---|
+| 1 | At the customer's house | The form (checked like PVERP's API 1), the roof sketch, every photo and document; a 6-digit code to the customer's WhatsApp (and email when given) | The customer's code is typed in: the engineer may leave. Once the photos are in, the survey enters the designers' queue (round robin) |
+| 2 | On the way | The videos | Every video is in: the survey is complete |
+
+How it works:
+
+- **Order:** photos and documents of every sent survey first, videos after. Videos may start before the customer
+  confirms if the photos are already in; they never hold up level 1.
+- **Parts:** every file goes in 2 MB parts (`PUT /api/survey-app/submissions/:id/files/:slot?part=N`). A dropped
+  network loses at most the part that was on its way; the phone asks which parts arrived
+  (`GET /api/survey-app/submissions/:id`) and goes on from there, also after the app was closed and opened again.
+  The server joins the parts on disk (a 300 MB video is never held in memory), checks the size and the first bytes
+  (a photo slot takes only a picture, a video slot only a video, the bill a picture or a PDF), and stores it.
+- **The customer's code:** HMAC only, 10 minutes, 5 wrong tries, a new code at most every 45 s and 5 an hour. Changing
+  the customer's mobile / email cancels an old code. Until real WhatsApp / email is connected the code is 000000
+  (as everywhere in the portal). WhatsApp template (Meta): `WA_TEMPLATE_SURVEY_OTP`, body params
+  {{1}} customer, {{2}} code, {{3}} engineer, {{4}} minutes.
+- **After the code:** the survey on the phone is locked (it can no longer be changed). Before the code, a change is
+  sent again by itself.
+- **Who:** the engineer named in the survey is always the signed-in person, whatever the phone sends; an engineer sees
+  only their own submissions. A survey already assigned to the engineer (same enquiry number) is filled in;
+  anything else (walk-in, sample) becomes a new survey ("from the survey phone app" on the survey page).
+- **Designers** see videos still on their way as "Video on its way from the engineer's phone"; each one that arrives is
+  added to the survey and noted in its history.
+- **Keep the app open** while videos go: a phone browser pauses a page that is in the background. The app keeps the
+  screen awake while it is sending. If it was closed, opening it again picks up where it stopped.
+
+Code: `lib/survey/send.ts` (shared), `lib/survey/submit.ts` (server), `lib/erp/service.ts` `acceptPhoneSurvey`,
+`app/api/survey-app/submissions/**`, `components/survey/sender.tsx` (the phone's queue), `SendLevels` in
+`components/survey/SurveyApp.tsx`; tables `FieldSubmission`, `FieldSubmissionFile`; tests `tests/survey-send.test.ts`.

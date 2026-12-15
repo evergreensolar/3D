@@ -21,6 +21,13 @@ export class LocalStorage implements StorageProvider {
     await fs.writeFile(p + ".meta.json", JSON.stringify({ contentType: opts.contentType }));
   }
 
+  async putFile(key: string, file: string, _bytes: number, opts: PutOptions) {
+    const p = this.file(key);
+    await fs.mkdir(path.dirname(p), { recursive: true });
+    await fs.copyFile(file, p);
+    await fs.writeFile(p + ".meta.json", JSON.stringify({ contentType: opts.contentType }));
+  }
+
   async get(key: string) {
     return fs.readFile(this.file(key));
   }

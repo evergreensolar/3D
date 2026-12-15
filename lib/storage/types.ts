@@ -14,6 +14,8 @@ export interface UrlOptions {
 export interface StorageProvider {
   readonly name: string;
   put(key: string, body: Buffer | Uint8Array, opts: PutOptions): Promise<void>;
+  /** Stores a file from disk without reading it into memory (big videos). */
+  putFile?(key: string, file: string, bytes: number, opts: PutOptions): Promise<void>;
   get(key: string): Promise<Buffer>;
   exists(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;

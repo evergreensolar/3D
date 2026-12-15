@@ -63,7 +63,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
       <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Design requests</Link>
       <div {...rv(0)} className="reveal mt-2 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="eyebrow">{s.liveDetails ? "Design request" : "Full survey"} {s.code} · ERP survey {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : ""}</p>
+          <p className="eyebrow">{s.liveDetails ? "Design request" : "Full survey"} {s.code} · {s.erpClient ? "ERP survey" : "Enquiry"} {s.erpSurveyId}{s.erpProjectId ? ` · ${s.erpProjectId}` : ""}{s.erpClient ? ` · ${s.erpClient.name}` : " · from the survey phone app"}</p>
           <h1 className="mt-1 flex flex-wrap items-center gap-2 text-3xl font-bold tracking-tight text-ink">{s.customerName} <Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip></h1>
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
@@ -204,7 +204,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
                   {f.url && f.mimeType?.startsWith("image/") ? <a href={f.url} data-media-view="image" data-label={f.label} target="_blank" rel="noreferrer"><img src={f.url} alt={f.label} className="aspect-[4/3] w-full bg-canvas object-cover" /></a>
                     : f.url && f.mimeType?.startsWith("video/") ? <a href={f.url} data-media-view="video" data-label={f.label} target="_blank" rel="noreferrer" className="relative block"><video src={`${f.url}#t=0.5`} muted preload="metadata" className="aspect-[4/3] w-full bg-black object-cover" /><span className="absolute inset-0 grid place-items-center text-3xl text-white drop-shadow">▶</span></a>
                     : f.url ? <a href={f.url} target="_blank" rel="noreferrer" className="grid aspect-[4/3] place-items-center bg-canvas text-xs font-semibold text-brand-600">Open file</a>
-                    : <div className="grid aspect-[4/3] place-items-center bg-canvas text-[11px] text-muted">{f.state === "downloading" ? "Downloading…" : f.state === "awaiting" ? "Waiting for upload" : f.state === "failed" ? "Download failed" : "Not sent"}</div>}
+                    : <div className="grid aspect-[4/3] place-items-center bg-canvas text-[11px] text-muted">{f.state === "downloading" ? "Downloading…" : f.state === "awaiting" ? (f.type === "VIDEO" && !s.erpClient ? "Video on its way from the engineer's phone" : "Waiting for upload") : f.state === "failed" ? "Download failed" : "Not sent"}</div>}
                   <div className="p-2">
                     <div className="text-xs font-semibold text-ink">{f.label}{!f.required && <span className="font-normal text-muted"> · optional</span>}</div>
                     {f.error && <div className="text-[11px] text-alert-600">{f.error}</div>}

@@ -24,6 +24,7 @@
 #
 # WHATSAPP_PROVIDER="console"  # console | meta | webhook
 # META_WA_TOKEN=""  META_WA_PHONE_NUMBER_ID=""  WA_TEMPLATE_<NAME>=""  WA_TEMPLATE_LANG="en"
+#   e.g. WA_TEMPLATE_SURVEY_OTP: the customer's code that confirms a site survey (params: customer, code, engineer, minutes)
 # WHATSAPP_WEBHOOK_URL=""  WHATSAPP_WEBHOOK_TOKEN=""
 #
 # EMAIL_PROVIDER="console"     # console | smtp

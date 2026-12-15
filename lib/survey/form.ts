@@ -71,6 +71,8 @@ export interface SurveyForm {
   wants: { structure: V<typeof STRUCTURES> | null; structureHeightM: number | null; pmSuryaGhar: boolean | null; notes: string };
   /** Files taken on the phone (the bytes stay in the phone's storage): slot → what was taken. */
   files: Record<string, { name: string; type: string; size: number; at: string }>;
+  /** Once sent (lib/survey/send.ts): the portal's id for it and how far it has got. */
+  send?: { id: string; status: "DRAFT" | "VERIFIED" | "SUBMITTED" | "COMPLETE"; surveyCode: string | null; at: string };
 }
 
 export function newForm(request: RequestInfo, prefill: Partial<SurveyForm["customer"]> & { capacityKw?: number | null; roofType?: string | null; systemType?: string | null } = {}): SurveyForm {

@@ -23,47 +23,48 @@ enum Role {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  name         String
-  email        String   @unique
-  phone        String?
-  passwordHash String
-  role         Role     @default(DESIGNER)
+  id                 String    @id @default(cuid())
+  name               String
+  email              String    @unique
+  phone              String?
+  passwordHash       String
+  role               Role      @default(DESIGNER)
   // A channel partner (CP): a SALES user outside the company. Sees only their own quotes and projects, earns per the CP plan, may top up a price. Never in the round robin.
-  channelPartner Boolean @default(false)
-  active       Boolean  @default(true)
+  channelPartner     Boolean   @default(false)
+  active             Boolean   @default(true)
   // [P2] booking settings
-  slotMinutes  Int      @default(30)
+  slotMinutes        Int       @default(30)
   // Designers belong to a design head's team (null = no team / not a designer)
   // Site engineers: the ERP's user id (matched when the ERP pushes a survey)
-  erpUserId    String?  @unique
+  erpUserId          String?   @unique
   // Sales team from PVERP: last time the nightly sync saw this user; false = left out of the round robin
-  erpSyncedAt  DateTime?
-  inRotation   Boolean  @default(true)
+  erpSyncedAt        DateTime?
+  inRotation         Boolean   @default(true)
   // Password sign-in (not PVERP SSO): changed every 7 days, unusable after 10 (then "Forgot password").
   // A salesperson's own customer link (/quote/<salesRef>): enquiries from it go straight to them, not round robin
-  salesRef     String?  @unique @db.VarChar(24)
+  salesRef           String?   @unique @db.VarChar(24)
   passwordChangedAt  DateTime?
   // Set when an admin made or reset the password (an auto-generated one): change it at the next sign-in.
-  mustChangePassword Boolean @default(false)
-  headId       String?
-  head         User?    @relation("TeamHead", fields: [headId], references: [id], onDelete: SetNull)
-  members      User[]   @relation("TeamHead")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  mustChangePassword Boolean   @default(false)
+  headId             String?
+  head               User?     @relation("TeamHead", fields: [headId], references: [id], onDelete: SetNull)
+  members            User[]    @relation("TeamHead")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  designedProjects Project[]        @relation("ProjectDesigner")
-  createdProjects  Project[]        @relation("ProjectCreatedBy")
+  designedProjects Project[]            @relation("ProjectDesigner")
+  createdProjects  Project[]            @relation("ProjectCreatedBy")
   uploads          DesignVersion[]
   availability     WeeklyAvailability[]
   timeOff          TimeOff[]
   meetings         Meeting[]
   comments         Comment[]
-  resolvedComments Comment[]        @relation("CommentResolvedBy")
-  surveys          SurveyRequest[]  @relation("SurveyEngineer")
-  surveysAssigned  SurveyRequest[]  @relation("SurveyAssignee")
-  surveysWorked    SurveyRequest[]  @relation("SurveyWorker")
-  quotes3d         Quote3D[]        @relation("Quote3DCreatedBy")
+  resolvedComments Comment[]            @relation("CommentResolvedBy")
+  surveys          SurveyRequest[]      @relation("SurveyEngineer")
+  fieldSubmissions FieldSubmission[]
+  surveysAssigned  SurveyRequest[]      @relation("SurveyAssignee")
+  surveysWorked    SurveyRequest[]      @relation("SurveyWorker")
+  quotes3d         Quote3D[]            @relation("Quote3DCreatedBy")
 
   @@index([headId])
 }
@@ -88,47 +89,47 @@ enum Salutation {
 }
 
 model Project {
-  id                 String        @id @default(cuid())
-  code               String        @unique // EGS-2026-0001
-  status             ProjectStatus @default(UPLOADED)
+  id     String        @id @default(cuid())
+  code   String        @unique // EGS-2026-0001
+  status ProjectStatus @default(UPLOADED)
 
   customerName       String
-  customerSalutation Salutation    @default(NONE)
-  customerMobile     String        // E.164, e.g. +919830012345
+  customerSalutation Salutation @default(NONE)
+  customerMobile     String // E.164, e.g. +919830012345
   customerEmail      String?
-  address            String        @db.Text
+  address            String     @db.Text
   latitude           Float
   longitude          Float
   // Rotation (degrees, clockwise) from the model's "north" (SketchUp green axis) to true north.
-  northOffsetDeg     Float         @default(0)
+  northOffsetDeg     Float      @default(0)
 
   // Entered by the designer: only the panel rating. Make/model are optional (shown in the PDF).
-  panelWattage       Int?
-  panelMake          String?
-  panelModel         String?
+  panelWattage     Int?
+  panelMake        String?
+  panelModel       String?
   // Derived from the SketchUp model after processing (panel count × Wp, measured structure height).
-  systemSizeKw       Float?
-  panelCount         Int?
-  structureHeightM   Float?
-  structureType      String?
+  systemSizeKw     Float?
+  panelCount       Int?
+  structureHeightM Float?
+  structureType    String?
 
   // Secret for the customer link /p/<shareToken>. Rotatable.
-  shareToken         String        @unique
-  sentToCustomerAt   DateTime?
+  shareToken       String    @unique
+  sentToCustomerAt DateTime?
 
   // Tariff and consumption for the bill-savings figures (no price) (lib/finance/model.ts FinanceInputs).
   // Design Studio autosave: the design being drawn (until it is saved as a version)
-  designDraft        Json?
-  designDraftAt      DateTime?
-  finance            Json?
+  designDraft   Json?
+  designDraftAt DateTime?
+  finance       Json?
 
-  designerId         String?
-  designer           User?         @relation("ProjectDesigner", fields: [designerId], references: [id])
-  createdById        String
-  createdBy          User          @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+  designerId  String?
+  designer    User?   @relation("ProjectDesigner", fields: [designerId], references: [id])
+  createdById String
+  createdBy   User    @relation("ProjectCreatedBy", fields: [createdById], references: [id])
 
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   versions      DesignVersion[]
   events        ProjectEvent[]
@@ -159,59 +160,59 @@ enum ModelFormat {
 }
 
 model DesignVersion {
-  id                 String        @id @default(cuid())
-  projectId          String
-  project            Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  number             Int           // 1, 2, 3 ...
-  status             VersionStatus @default(QUEUED)
-  changeNotes        String?       @db.Text // "what changed" written by the designer
+  id          String        @id @default(cuid())
+  projectId   String
+  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  number      Int // 1, 2, 3 ...
+  status      VersionStatus @default(QUEUED)
+  changeNotes String?       @db.Text // "what changed" written by the designer
 
-  originalKey        String        // storage key of the SketchUp export
-  originalFormat     ModelFormat
-  originalFilename   String        @db.VarChar(255)
-  originalBytes      Int
+  originalKey      String // storage key of the SketchUp export
+  originalFormat   ModelFormat
+  originalFilename String      @db.VarChar(255)
+  originalBytes    Int
 
-  modelKey           String?       // optimised GLB served to viewers
-  modelBytes         Int?
-  reportKey          String?       // PDF report
+  modelKey            String? // optimised GLB served to viewers
+  modelBytes          Int?
+  reportKey           String? // PDF report
   // [{ key, label, kind: "view" | "shading", month?, hour? }]
-  snapshots          Json?
+  snapshots           Json?
   // { months: [{ month: 1..12, shadedPct }], hours: [...], method, samplesPerPanel, computedAt }
-  shadingSummary     Json?
-  detectedPanelCount Int?
+  shadingSummary      Json?
+  detectedPanelCount  Int?
   // { tiltDeg, azimuthDeg, structureHeightM, structureType } measured from the model
-  layout             Json?
+  layout              Json?
   // Generation estimate per kWp (see lib/energy/model.ts)
-  energyEstimate     Json?
+  energyEstimate      Json?
   // Panels tagged by the designer in the panel editor: { panels: [{ path, wp, name }], updatedAt }
   // (path = child indices from the model root, as loaded from the original upload). Null = auto-detect.
-  panelTags          Json?
+  panelTags           Json?
   // Storage key of panels.json: the exact panel geometry used for shading (read by the viewer)
-  panelsKey          String?
+  panelsKey           String?
   // "upload" (SketchUp export) or "studio" (designed in the portal's Design Studio)
-  source             String        @default("upload")
+  source              String    @default("upload")
   // Design Studio drawing (roof, obstructions, array, inverter) — lets the design be edited again
-  designJson         Json?
+  designJson          Json?
   // Dimension lines saved by the team and shown to the customer: [{ a:[x,y,z], b:[x,y,z], label }]
-  annotations        Json?
+  annotations         Json?
   // { min:[x,y,z], max:[x,y,z] } metres, Y-up
-  bbox               Json?
-  processingLog      String?       @db.Text
-  processingError    String?       @db.Text
-  processedAt        DateTime?
+  bbox                Json?
+  processingLog       String?   @db.Text
+  processingError     String?   @db.Text
+  processedAt         DateTime?
   // Version of the processing pipeline that produced the outputs; older ones are refreshed automatically
-  pipelineVersion    Int           @default(0)
-  processingStartedAt DateTime?  // set when a browser or the worker claims the version
+  pipelineVersion     Int       @default(0)
+  processingStartedAt DateTime? // set when a browser or the worker claims the version
 
   // [P3] approval lock
-  lockedAt           DateTime?
+  lockedAt    DateTime?
   // Electrical design saved by the team: module + inverter (snapshots), strings per MPPT, cable runs
   // (see lib/engineering/types.ts). Drives the checks, SLD, earthing plan and BOM in the report.
-  engineering        Json?
+  engineering Json?
 
-  uploadedById       String
-  uploadedBy         User          @relation(fields: [uploadedById], references: [id])
-  createdAt          DateTime      @default(now())
+  uploadedById String
+  uploadedBy   User     @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
 
   comments  Comment[]
   approvals Approval[]
@@ -223,8 +224,8 @@ model ProjectEvent {
   id        String   @id @default(cuid())
   projectId String
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  type      String   // version.uploaded, version.ready, report.sent, customer.verified, ...
-  actor     String   // "user:<id>" | "customer" | "system"
+  type      String // version.uploaded, version.ready, report.sent, customer.verified, ...
+  actor     String // "user:<id>" | "customer" | "system"
   data      Json?
   createdAt DateTime @default(now())
 
@@ -241,17 +242,17 @@ enum JobStatus {
 }
 
 model Job {
-  id        String    @id @default(cuid())
-  type      String    // process_version | send_notification [P2] | meeting_reminder [P2]
-  payload   Json
-  status    JobStatus @default(PENDING)
-  attempts  Int       @default(0)
-  maxAttempts Int     @default(3)
-  runAfter  DateTime  @default(now())
-  lockedAt  DateTime?
-  lastError String?   @db.Text
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id          String    @id @default(cuid())
+  type        String // process_version | send_notification [P2] | meeting_reminder [P2]
+  payload     Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  runAfter    DateTime  @default(now())
+  lockedAt    DateTime?
+  lastError   String?   @db.Text
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([status, runAfter])
 }
@@ -269,7 +270,7 @@ model OtpChallenge {
   project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
   mobile     String
   purpose    OtpPurpose
-  codeHash   String     // HMAC-SHA256(code), never the plain code
+  codeHash   String // HMAC-SHA256(code), never the plain code
   expiresAt  DateTime
   attempts   Int        @default(0)
   consumedAt DateTime?
@@ -295,7 +296,7 @@ model Comment {
   project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   versionId    String
   version      DesignVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
-  parentId     String?       // replies
+  parentId     String? // replies
   parent       Comment?      @relation("Thread", fields: [parentId], references: [id], onDelete: Cascade)
   replies      Comment[]     @relation("Thread")
   authorType   AuthorType
@@ -318,9 +319,9 @@ model WeeklyAvailability {
   id          String @id @default(cuid())
   userId      String
   user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  weekday     Int    // 0=Sun .. 6=Sat (IST)
-  startMinute Int    // minutes after 00:00 IST, e.g. 660 = 11:00
-  endMinute   Int    // e.g. 1140 = 19:00
+  weekday     Int // 0=Sun .. 6=Sat (IST)
+  startMinute Int // minutes after 00:00 IST, e.g. 660 = 11:00
+  endMinute   Int // e.g. 1140 = 19:00
 
   @@index([userId])
 }
@@ -344,22 +345,22 @@ enum MeetingStatus {
 }
 
 model Meeting {
-  id           String        @id @default(cuid())
-  projectId    String
-  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  designerId   String
-  designer     User          @relation(fields: [designerId], references: [id])
-  startsAt     DateTime
-  endsAt       DateTime
-  status       MeetingStatus @default(BOOKED)
-  bookedBy     AuthorType
-  videoProvider String       // "jitsi-public" | "jitsi-self-hosted" ...
-  roomName     String        @unique
-  notes        String?       @db.Text // meeting notes added after the call
-  cancelReason String?        @db.Text
+  id                String        @id @default(cuid())
+  projectId         String
+  project           Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  designerId        String
+  designer          User          @relation(fields: [designerId], references: [id])
+  startsAt          DateTime
+  endsAt            DateTime
+  status            MeetingStatus @default(BOOKED)
+  bookedBy          AuthorType
+  videoProvider     String // "jitsi-public" | "jitsi-self-hosted" ...
+  roomName          String        @unique
+  notes             String?       @db.Text // meeting notes added after the call
+  cancelReason      String?       @db.Text
   rescheduledFromId String?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
   // Double-booking is prevented in P2 by locking the designer row (SELECT … FOR UPDATE) inside the booking transaction.
   @@index([designerId, startsAt])
@@ -386,7 +387,7 @@ model Notification {
   channel           Channel
   provider          String
   to                String
-  template          String             // otp, report_ready, new_version, meeting_reminder ...
+  template          String // otp, report_ready, new_version, meeting_reminder ...
   body              String             @db.Text
   status            NotificationStatus @default(QUEUED)
   providerMessageId String?
@@ -412,8 +413,8 @@ model Approval {
   videoKey       String
   videoMime      String
   videoBytes     Int
-  videoSha256    String        // hex SHA-256 of the exact stored bytes
-  recordHash     String        // SHA-256 over the canonical JSON of this record (tamper evidence)
+  videoSha256    String // hex SHA-256 of the exact stored bytes
+  recordHash     String // SHA-256 over the canonical JSON of this record (tamper evidence)
   otpChallengeId String        @unique
   otpChallenge   OtpChallenge  @relation(fields: [otpChallengeId], references: [id])
   ip             String?
@@ -426,12 +427,14 @@ model Approval {
 
 // ---------------------------------------------------------------- Design Studio structure library
 
-/** Ready-made "structure with modules" models (GLB) that designers drop onto roofs in the Design Studio. */
+/**
+ * Ready-made "structure with modules" models (GLB) that designers drop onto roofs in the Design Studio.
+ */
 model StructureTemplate {
   id          String   @id @default(cuid())
   name        String
   description String?  @db.Text
-  wp          Int      // rating of each module
+  wp          Int // rating of each module
   panelCount  Int
   // footprint / offsets / module rectangles / module node paths (see TemplateMeta in lib/design/types.ts)
   meta        Json
@@ -463,11 +466,11 @@ model StudioObject {
 // models on first use; admins add/edit exact datasheet values.
 model Equipment {
   id        String   @id @default(cuid())
-  kind      String   // "module" | "inverter"
+  kind      String // "module" | "inverter"
   make      String
   model     String
-  rating    Float    // module: Wp · inverter: rated AC W
-  spec      Json     // ModuleSpec | InverterSpec (lib/engineering/types.ts)
+  rating    Float // module: Wp · inverter: rated AC W
+  spec      Json // ModuleSpec | InverterSpec (lib/engineering/types.ts)
   seeded    Boolean  @default(false)
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -478,51 +481,53 @@ model Equipment {
 
 // ---------------------------------------------------------------- site surveys from the ERP (docs/erp-api.md)
 
-/** An ERP system allowed to call /api/erp/v1. One API key + one shared signing secret each. */
+/**
+ * An ERP system allowed to call /api/erp/v1. One API key + one shared signing secret each.
+ */
 model ErpClient {
-  id            String   @id @default(cuid())
-  name          String
+  id                String    @id @default(cuid())
+  name              String
   // SHA-256 of the API key (the key itself is shown once when created / rotated)
-  apiKeyHash    String   @unique
-  apiKeyPrefix  String   // first characters, to recognise the key in the admin list
+  apiKeyHash        String    @unique
+  apiKeyPrefix      String // first characters, to recognise the key in the admin list
   // HMAC secret for X-Signature, both directions. Must be stored readable: the portal signs with it.
-  signingSecret String
+  signingSecret     String
   // The secret before the last "New secret": still accepted on calls in until prevSecretUntil (rotation without downtime)
   prevSigningSecret String?
   prevSecretUntil   DateTime?
   // PVERP's progress webhook ({base}/api/external/evergreen-design/webhook): send each step there (needs PVERP's token)
-  progressEvents Boolean @default(true)
+  progressEvents    Boolean   @default(true)
   // API 3: where design.final_ready (and optionally survey.status_changed) is POSTed
-  webhookUrl    String?  @db.Text
-  statusEvents  Boolean  @default(false)
+  webhookUrl        String?   @db.Text
+  statusEvents      Boolean   @default(false)
   // Where the portal reads PVERP's sales team every night (GET, signed); null = the ERP pushes it
-  usersUrl      String?  @db.Text
+  usersUrl          String?   @db.Text
   // Where the portal reads one site survey (signed GET), with {erpSurveyId} in it, for design requests
-  surveyUrl     String?  @db.Text
+  surveyUrl         String?   @db.Text
   // Lock to PVERP. allowedDomain: every address the portal calls (and every file link it opens) must be on this
   // domain or one of its subdomains; fileHosts adds other hosts PVERP keeps files on. ipLock: calls in are
   // accepted only from allowedIps (addresses / CIDR ranges) or from the addresses PVERP's own host names point to.
   // PVERP's base address; a URL above that starts with "/" is read from here (only this changes when PVERP moves).
-  baseUrl       String?  @db.Text
+  baseUrl           String?   @db.Text
   // PVERP's own API token for the portal's calls to it (Authorization: Bearer …), encrypted; last 4 shown.
-  erpTokenEnc   String?  @db.Text
-  erpTokenLast4 String?
+  erpTokenEnc       String?   @db.Text
+  erpTokenLast4     String?
   // With PVERP's token set, the portal's own X-Signature is sent only when this is on (PVERP must then hold the
   // same signing secret; a different one makes PVERP refuse every call).
-  signToPverp   Boolean  @default(false)
+  signToPverp       Boolean   @default(false)
   // Test mode while PVERP is being built: until this time calls need only the API key (no signature, any
   // address) and the portal may call PVERP on any https host (e.g. an ngrok tunnel). Empty = off.
-  testOpenUntil DateTime?
-  allowedDomain String?
-  fileHosts     String?  @db.Text
-  allowedIps    String?  @db.Text
-  ipLock        Boolean  @default(false)
-  usersSyncedAt DateTime?
-  usersSyncNote String?  @db.Text
-  active        Boolean  @default(true)
-  lastUsedAt    DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  testOpenUntil     DateTime?
+  allowedDomain     String?
+  fileHosts         String?   @db.Text
+  allowedIps        String?   @db.Text
+  ipLock            Boolean   @default(false)
+  usersSyncedAt     DateTime?
+  usersSyncNote     String?   @db.Text
+  active            Boolean   @default(true)
+  lastUsedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   surveys         SurveyRequest[]
   deliveries      ErpDelivery[]
@@ -571,66 +576,67 @@ enum SurveyRoute {
 }
 
 model SurveyRequest {
-  id            String        @id @default(cuid())
-  code          String        @unique // SV-2026-000123 (portalSurveyId)
-  erpClientId   String?
-  erpClient     ErpClient?    @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
-  erpSurveyId   String        @unique
-  erpProjectId  String?
+  id              String       @id @default(cuid())
+  code            String       @unique // SV-2026-000123 (portalSurveyId)
+  erpClientId     String?
+  erpClient       ErpClient?   @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
+  erpSurveyId     String       @unique
+  erpProjectId    String?
   // The API 1 body as received (metres), and its hash for idempotency. null for a design request: its survey
   // details stay in the ERP and are read from there (ErpClient.surveyUrl) whenever someone opens it.
-  payload       Json?
-  payloadHash   String
+  payload         Json?
+  payloadHash     String
   // true = a design request: details, photos and videos are shown live from the ERP, never copied here
-  liveDetails   Boolean       @default(false)
+  liveDetails     Boolean      @default(false)
   // What the ERP asked for with the design request (free text)
-  requestNote   String?       @db.Text
-  status        SurveyStatus  @default(RECEIVED)
-  route         SurveyRoute
-  routeReason   String        // TIN_SHED, ROOF_NOT_SUPPORTED, RCC_SIMPLE, RCC_COMPLEX …
-  routeNote     String        @db.Text
+  requestNote     String?      @db.Text
+  status          SurveyStatus @default(RECEIVED)
+  route           SurveyRoute
+  routeReason     String // TIN_SHED, ROOF_NOT_SUPPORTED, RCC_SIMPLE, RCC_COMPLEX …
+  routeNote       String       @db.Text
   // The rules allow the AI path (RCC). Until AI drafting is switched on these go to the designer queue.
-  aiEligible    Boolean       @default(false)
-  mandatoryReview Boolean     @default(false)
+  aiEligible      Boolean      @default(false)
+  mandatoryReview Boolean      @default(false)
 
-  customerName  String
+  customerName   String
   customerMobile String
-  address       String        @db.Text
-  latitude      Float
-  longitude     Float
-  roofType      String
-  capacityKw    Float
+  address        String @db.Text
+  latitude       Float
+  longitude      Float
+  roofType       String
+  capacityKw     Float
 
-  engineerId    String?
-  engineer      User?         @relation("SurveyEngineer", fields: [engineerId], references: [id], onDelete: SetNull)
+  engineerId  String?
+  engineer    User?     @relation("SurveyEngineer", fields: [engineerId], references: [id], onDelete: SetNull)
   // The designer it is assigned to (round robin among active designers, or moved by the design head / an admin).
   // Only they (and the design head / admins) see it.
-  assigneeId    String?
-  assignee      User?         @relation("SurveyAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  assignedAt    DateTime?
-  assignedHow   String?       @db.VarChar(16) // ROUND_ROBIN | MANUAL
+  assigneeId  String?
+  assignee    User?     @relation("SurveyAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assignedAt  DateTime?
+  assignedHow String?   @db.VarChar(16) // ROUND_ROBIN | MANUAL
   // Who actually started the design, when it was not the assignee (e.g. the design head did it): kept as a tag
-  workedById    String?
-  workedBy      User?         @relation("SurveyWorker", fields: [workedById], references: [id], onDelete: SetNull)
+  workedById  String?
+  workedBy    User?     @relation("SurveyWorker", fields: [workedById], references: [id], onDelete: SetNull)
   // The project made from this survey when a designer picks it up
-  projectId     String?       @unique
-  project       Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectId   String?   @unique
+  project     Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
-  completedAt   DateTime?
-  cancelledReason String?     @db.Text
+  completedAt     DateTime?
+  cancelledReason String?   @db.Text
   // Final files for the ERP once the customer approves: { version, approvedAt, recordHash, summary, files: [{ kind, fileName, mimeType, sizeBytes, sha256, key }] }
-  deliverables  Json?
+  deliverables    Json?
   // The approved-design page for PVERP (/d/<publicToken>): opens without a sign-in or OTP; made at approval
-  publicToken   String?       @unique
+  publicToken     String?   @unique
   // Latest successful AI draft (SurveyJson, lib/ai/survey-json.ts) with its checks
-  aiDraft       Json?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  aiDraft         Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  files      SurveyFile[]
-  events     SurveyEvent[]
-  deliveries ErpDelivery[]
-  aiRuns     AiRun[]
+  files           SurveyFile[]
+  events          SurveyEvent[]
+  fieldSubmission FieldSubmission?
+  deliveries      ErpDelivery[]
+  aiRuns          AiRun[]
 
   @@index([status, updatedAt])
   @@index([updatedAt])
@@ -639,32 +645,32 @@ model SurveyRequest {
 }
 
 enum SurveyFileStatus {
-  PENDING   // waiting to be downloaded from the ERP's URL
-  AWAITING  // no URL given: waiting for a multipart upload (or the engineer's phone)
+  PENDING // waiting to be downloaded from the ERP's URL
+  AWAITING // no URL given: waiting for a multipart upload (or the engineer's phone)
   STORED
   FAILED
 }
 
 model SurveyFile {
-  id         String           @id @default(cuid())
-  surveyId   String
-  survey     SurveyRequest    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
-  slot       String           // ROOF_CORNER_1, HORIZON_SOUTH, SKETCH, OBSTACLE_1 …
-  type       String           // PHOTO | SKETCH | VIDEO | DOCUMENT
-  sourceUrl  String?          @db.Text
-  mimeType   String
-  sizeBytes  Int              @default(0)
-  sha256     String?          // as declared by the sender (checked after download)
-  status     SurveyFileStatus @default(PENDING)
-  storageKey String?
+  id           String           @id @default(cuid())
+  surveyId     String
+  survey       SurveyRequest    @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  slot         String // ROOF_CORNER_1, HORIZON_SOUTH, SKETCH, OBSTACLE_1 …
+  type         String // PHOTO | SKETCH | VIDEO | DOCUMENT
+  sourceUrl    String?          @db.Text
+  mimeType     String
+  sizeBytes    Int              @default(0)
+  sha256       String? // as declared by the sender (checked after download)
+  status       SurveyFileStatus @default(PENDING)
+  storageKey   String?
   storedSha256 String?
-  storedBytes Int?
-  attempts   Int              @default(0)
-  error      String?          @db.Text
+  storedBytes  Int?
+  attempts     Int              @default(0)
+  error        String?          @db.Text
   // "erp" | "engineer:<userId>"
-  uploadedBy String           @default("erp")
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
+  uploadedBy   String           @default("erp")
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
 
   @@index([surveyId, slot])
   @@index([status])
@@ -675,7 +681,7 @@ model SurveyEvent {
   surveyId  String
   survey    SurveyRequest @relation(fields: [surveyId], references: [id], onDelete: Cascade)
   status    SurveyStatus
-  by        String        // "erp", "system", "user:<id>", "customer"
+  by        String // "erp", "system", "user:<id>", "customer"
   note      String?       @db.Text
   createdAt DateTime      @default(now())
 
@@ -688,11 +694,13 @@ enum DeliveryStatus {
   FAILED
 }
 
-/** API 3 webhook calls to the ERP, retried 1 min → 24 h. */
+/**
+ * API 3 webhook calls to the ERP, retried 1 min → 24 h.
+ */
 model ErpDelivery {
   id           String         @id @default(cuid())
   eventId      String         @unique
-  event        String         // design.final_ready | survey.status_changed
+  event        String // design.final_ready | survey.status_changed
   erpClientId  String
   erpClient    ErpClient      @relation(fields: [erpClientId], references: [id], onDelete: Cascade)
   surveyId     String
@@ -711,7 +719,9 @@ model ErpDelivery {
   @@index([surveyId])
 }
 
-/** One-time codes for site engineers' mobile sign-in (customers use OtpChallenge). */
+/**
+ * One-time codes for site engineers' mobile sign-in (customers use OtpChallenge).
+ */
 model StaffOtp {
   id         String    @id @default(cuid())
   // FIELD = site engineer sign-in, RESET = a team member's "forgot password"
@@ -731,27 +741,31 @@ model StaffOtp {
 
 // ---------------------------------------------------------------- AI drafting
 
-/** Small key → JSON settings store (e.g. "ai": providers, priorities, prices, encrypted API keys). */
+/**
+ * Small key → JSON settings store (e.g. "ai": providers, priorities, prices, encrypted API keys).
+ */
 model AppSetting {
   key       String   @id
   value     Json
   updatedAt DateTime @updatedAt
 }
 
-/** One call to an AI provider for a survey draft: what it cost and what came back. */
+/**
+ * One call to an AI provider for a survey draft: what it cost and what came back.
+ */
 model AiRun {
   id            String        @id @default(cuid())
   surveyId      String
   survey        SurveyRequest @relation(fields: [surveyId], references: [id], onDelete: Cascade)
   // groups the attempts of one draft request (primary + fallbacks)
   batchId       String
-  provider      String        // claude | gemini | openai
+  provider      String // claude | gemini | openai
   model         String
-  mode          String        // PRIMARY | FALLBACK | SHADOW
+  mode          String // PRIMARY | FALLBACK | SHADOW
   promptVersion String
   inputHash     String
   imageCount    Int           @default(0)
-  status        String        // OK | FAILED
+  status        String // OK | FAILED
   error         String?       @db.Text
   output        Json?
   inputTokens   Int           @default(0)
@@ -759,7 +773,7 @@ model AiRun {
   costUsd       Float         @default(0)
   costInr       Float         @default(0)
   durationMs    Int           @default(0)
-  by            String        // system | user:<id>
+  by            String // system | user:<id>
   createdAt     DateTime      @default(now())
 
   @@index([surveyId, createdAt])
@@ -921,9 +935,9 @@ model Quote3D {
   assignedAt    DateTime?
   // How the lead reached its first owner: LINK (the salesperson's own customer link), ROUND_ROBIN (the website),
   // ERP (PVERP), STAFF (made by a salesperson). Null for older quotes.
-  leadSource    String?   @db.VarChar(16)
+  leadSource    String?       @db.VarChar(16)
   // Channel partner's top-up (₹): folded into the package price the customer sees; all of it is the CP's. Only on a CP's quote.
-  cpTopUp       Int       @default(0)
+  cpTopUp       Int           @default(0)
 
   customerName       String
   customerSalutation Salutation @default(NONE)
@@ -1064,21 +1078,23 @@ model Quote3DDelivery {
   @@index([status, nextRetryAt])
 }
 
-/** Every call between the portal and the ERP, both ways: what came in, what went out, when, the answer. Kept 90 days. */
+/**
+ * Every call between the portal and the ERP, both ways: what came in, what went out, when, the answer. Kept 90 days.
+ */
 model ApiLog {
   id          String   @id @default(cuid())
   at          DateTime @default(now())
-  direction   String   // IN (ERP → portal) | OUT (portal → ERP)
+  direction   String // IN (ERP → portal) | OUT (portal → ERP)
   erpClientId String?
   clientName  String?
-  what        String?  // e.g. "Design request", "Webhook design.final_ready"
+  what        String? // e.g. "Design request", "Webhook design.final_ready"
   method      String
   url         String   @db.Text // path for calls in, address for calls out (query values hidden)
-  status      Int?     // HTTP status; empty when there was no answer
+  status      Int? // HTTP status; empty when there was no answer
   ok          Boolean
   blocked     Boolean  @default(false) // refused by the PVERP lock, the key or the signature
   ms          Int
-  ip          String?  // caller (calls in)
+  ip          String? // caller (calls in)
   ipChain     String?  @db.Text
   error       String?  @db.Text
   reqBody     String?  @db.MediumText
@@ -1091,14 +1107,16 @@ model ApiLog {
   @@index([direction, at])
 }
 
-/** Every sign-in and sign-out: staff (password, PVERP), site engineers and customers (OTP). Kept a year. */
+/**
+ * Every sign-in and sign-out: staff (password, PVERP), site engineers and customers (OTP). Kept a year.
+ */
 model LoginLog {
   id        String   @id @default(cuid())
   at        DateTime @default(now())
-  kind      String   // STAFF_PASSWORD | PVERP_SSO | FIELD_OTP | CUSTOMER_OTP | QUOTE_OTP | QUOTE_CODE | QUOTE_MOBILE | SIGN_OUT | PASSWORD_CHANGE | PASSWORD_RESET
+  kind      String // STAFF_PASSWORD | PVERP_SSO | FIELD_OTP | CUSTOMER_OTP | QUOTE_OTP | QUOTE_CODE | QUOTE_MOBILE | SIGN_OUT | PASSWORD_CHANGE | PASSWORD_RESET
   ok        Boolean
   userId    String?
-  who       String?  // name / e-mail for staff, masked mobile for customers
+  who       String? // name / e-mail for staff, masked mobile for customers
   detail    String?  @db.Text // project / quote code, or why it failed
   ip        String?
   userAgent String?  @db.Text
@@ -1107,7 +1125,9 @@ model LoginLog {
   @@index([userId, at])
 }
 
-/** An address that may not use the portal: blocked by hand (admin) or by the shield on suspicious activity. */
+/**
+ * An address that may not use the portal: blocked by hand (admin) or by the shield on suspicious activity.
+ */
 model IpBlock {
   ip        String    @id @db.VarChar(64) // one address, or a CIDR range (manual blocks)
   reason    String    @db.Text
@@ -1119,7 +1139,9 @@ model IpBlock {
   createdBy String?   @db.VarChar(180)
 }
 
-/** An address (or range) the shield never blocks: the office, PVERP's servers … */
+/**
+ * An address (or range) the shield never blocks: the office, PVERP's servers …
+ */
 model IpAllow {
   ip        String   @id @db.VarChar(64)
   note      String?  @db.VarChar(255)
@@ -1127,7 +1149,9 @@ model IpAllow {
   createdBy String?  @db.VarChar(180)
 }
 
-/** What the shield saw: suspicious requests, blocks and unblocks. Kept 90 days. */
+/**
+ * What the shield saw: suspicious requests, blocks and unblocks. Kept 90 days.
+ */
 model SecurityEvent {
   id        String   @id @default(cuid())
   at        DateTime @default(now())
@@ -1139,4 +1163,76 @@ model SecurityEvent {
 
   @@index([at])
   @@index([ip, at])
+}
+
+enum FieldSubmissionStatus {
+  DRAFT // sent from the phone; the customer has not confirmed with the code yet
+  VERIFIED // the customer confirmed with the code: the engineer may leave; photos may still be on their way
+  SUBMITTED // level 1 done: the survey is with the designers; videos may still be coming (level 2)
+  COMPLETE // every file is in
+}
+
+/**
+ * A survey sent from the site-survey phone app (docs/mobile-survey/PLAN.md, "Two-level sending").
+ */
+model FieldSubmission {
+  id             String                @id @default(cuid())
+  engineerId     String
+  engineer       User                  @relation(fields: [engineerId], references: [id], onDelete: Cascade)
+  // the phone's own id for the form (one submission per form)
+  formId         String                @db.VarChar(64)
+  enquiryNo      String                @db.VarChar(64)
+  // the API 1 body (lib/erp/schema.ts surveySchema), checked; the roof as drawn on the phone, kept beside it
+  payload        Json
+  roofSketch     Json?
+  customerName   String                @db.VarChar(120)
+  customerMobile String                @db.VarChar(16)
+  customerEmail  String?               @db.VarChar(200)
+  status         FieldSubmissionStatus @default(DRAFT)
+  // the customer's confirmation code: only its HMAC is kept
+  otpId          String?               @db.VarChar(40)
+  otpHash        String?               @db.VarChar(64)
+  otpExpiresAt   DateTime?
+  otpAttempts    Int                   @default(0)
+  otpSentAt      DateTime?
+  otpSends       Int                   @default(0)
+  otpWindowAt    DateTime?
+  verifiedAt     DateTime?
+  verifiedIp     String?               @db.VarChar(64)
+  submittedAt    DateTime?
+  completedAt    DateTime?
+  surveyId       String?               @unique
+  survey         SurveyRequest?        @relation(fields: [surveyId], references: [id], onDelete: SetNull)
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  files FieldSubmissionFile[]
+
+  @@unique([engineerId, formId])
+  @@index([status, updatedAt])
+}
+
+/**
+ * One photo / video / document of a phone survey, sent in small parts so a weak network can pick up where it stopped.
+ */
+model FieldSubmissionFile {
+  id           String          @id @default(cuid())
+  submissionId String
+  submission   FieldSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  slot         String          @db.VarChar(48)
+  type         String          @db.VarChar(12) // PHOTO | VIDEO | DOCUMENT
+  mimeType     String          @db.VarChar(100)
+  bytes        Int
+  parts        Int
+  // the temporary folder the parts go into (a UUID)
+  uploadId     String          @db.VarChar(36)
+  // AWAITING → JOINING → STORED
+  status       String          @default("AWAITING") @db.VarChar(12)
+  storageKey   String?         @db.VarChar(300)
+  sha256       String?         @db.VarChar(64)
+  storedAt     DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([submissionId, slot])
 }

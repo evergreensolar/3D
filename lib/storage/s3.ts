@@ -21,6 +21,11 @@ export class S3Storage implements StorageProvider {
     await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: opts.contentType }));
   }
 
+  async putFile(key: string, file: string, bytes: number, opts: PutOptions) {
+    const { createReadStream } = await import("node:fs");
+    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: createReadStream(file), ContentLength: bytes, ContentType: opts.contentType }));
+  }
+
   async get(key: string) {
     const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     return Buffer.from(await res.Body!.transformToByteArray());
