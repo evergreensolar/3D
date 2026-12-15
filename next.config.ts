@@ -30,6 +30,16 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(self \"https://meet.jit.si\" \"https://8x8.vc\"), microphone=(self \"https://meet.jit.si\" \"https://8x8.vc\"), display-capture=(self \"https://meet.jit.si\" \"https://8x8.vc\"), geolocation=()" },
         ],
       },
+      // Site-survey phone app: the engineer's GPS pin needs geolocation on this page only; never in a frame
+      {
+        source: "/survey-app",
+        headers: [
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(), geolocation=(self)" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
       // Team pages: inside a frame only on the portal itself (the site survey shown inside the Design Studio)
       { source: "/team/:path*", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }, { key: "X-Frame-Options", value: "SAMEORIGIN" }] },
       // Customer quotation pages: inside a frame only on our own main website (the quotation page embedded there),

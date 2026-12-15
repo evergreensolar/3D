@@ -1,4 +1,4 @@
-# Site-survey mobile app: plan (not built yet)
+# Site-survey mobile app: plan and prototype
 
 **সংক্ষেপে (বাংলা):** সাইট ইঞ্জিনিয়ার ফোনেই পুরো সাইট সার্ভে করবেন: খাতা-পেন লাগবে না। প্রশ্নগুলো ধাপে ধাপে আসবে
 (বাড়ির উচ্চতা, তলা, সিঙ্গেল / থ্রি ফেজ, প্যারাপেট, AC কেবল লম্বা, DB কোথায়, ছবি …)। আসল জিনিস (USP) হলো ছাদের নকশা:
@@ -10,7 +10,8 @@
 
 ![Screens: questions, sketch by direction + length, free-hand straightened, closure check and obstacles](mockups.png)
 
-Status: planning only. Nothing in this folder is built yet. Decisions marked **[decide]** need an answer before building.
+Status: **a working prototype is live at `/survey-app`** (section 13): the whole form, the roof sketch and photos /
+videos, kept on the phone only; nothing is sent yet. Decisions marked **[decide]** need an answer before the real app.
 
 ---
 
@@ -219,4 +220,47 @@ Recommended: **A**, because the sketch and its checks live in the portal, and th
 2. Survey goes to the portal first (A) or to PVERP first (B)?
 3. May an engineer start a survey without an assigned one?
 4. Play Store needed, or is the home-screen app enough?
-5. Which questions from PVERP's current survey form are missing above (send a screenshot or the field list)?
+5. ~~Which questions from PVERP's current survey form are missing above?~~ Answered with screenshots of PVERP's
+   "Site Survey Details": every field is in the prototype (table in section 13).
+
+## 13. Prototype (built)
+
+**Open it:** sign in, then `https://design.evergreensolar.co.in/survey-app` on a phone. Site engineers see a yellow
+"সার্ভে অ্যাপ (পরীক্ষা)" card on `/field`; the design head and admins have a "Survey phone app (prototype)" button
+on Design requests. Everything typed, drawn, photographed or filmed stays in that phone's browser (form in
+localStorage, photos / videos in IndexedDB) until "সার্ভে মুছুন"; the "send" button is off. Photos are made smaller
+on the phone (longest side 2560 px). The page alone may use the GPS (`Permissions-Policy: geolocation=(self)`).
+
+Start from: an engineer's assigned surveys in the portal, a **sample PVERP request** (made-up customer, pre-filled
+like the real one will be), or a blank form (walk-in).
+
+Steps: 1 Request (read-only, as PVERP has it: enquiry, FREE / PAID, preferred / scheduled date, requested on, fee,
+requested by (sales), project coordinator, assigned engineer, site incharge; call / directions buttons) · 2 Customer &
+connection · 3 Building & roof (+ parapet) · 4 Roof sketch (section 5) · 5 Obstacles & shade · 6 Electrical ·
+7 What the customer wants · 8 Photos & videos · 9 Check (red = must, orange = doubtful, tap to jump) with the API 1
+body as JSON (download).
+
+PVERP's "Site Survey Details" fields and where they are:
+
+| PVERP | Prototype | API 1 |
+|---|---|---|
+| Client name, phone, email, site address, GPS | 2 Customer (GPS button with accuracy) | `customer.*` |
+| System type, required capacity | 3 System | `system.type`, `system.capacityKw` |
+| Roof type (RCC with roof thickness), roof degree, number of floors / floors count, floor height | 3 Building | `roof.type`, `roof.slopeDeg`, `roof.floors`, `roof.floorHeightM`; thickness in `additional` |
+| Parapet wall height, parapet wall width | 3 Parapet | `roof.parapetHeightM`; width in `additional` |
+| Water tank height / width, staircase height / width | 5 (or taken from the obstacles on the sketch) | `additional` + `obstacles` |
+| Shadow details | 5 Shade (text, quick choices, list of shade sources) | `additional` |
+| Earthing surface, lightning arrester | 6 Electrical | `electrical.*` |
+| Structure required (e.g. Man height) | 7 What the customer wants | `system.structureRequired` (Man height → ELEVATED) + `additional` |
+| Photos: Inverter position, Panel installation, Earthing installation, Main switch area, LA position, Additional 1–4 | 8 Site photos | slots `EXTRA_INVERTER_POSITION` … `EXTRA_ADDITIONAL_4` |
+| Documents: Electricity bill | 8 Documents (photo or PDF) | `ELECTRICITY_BILL` |
+| Videos 1–3 | 8 Videos (+ walk-around) | `EXTRA_VIDEO_1..3`, `WALKAROUND` |
+| (ours) roof corners, horizons, compass, DB / meter, one photo per obstacle | 8 Roof & sky, obstacle photos | the API's required slots |
+| (ours) phase, DISCOM, consumer no., sanctioned load, meter, monthly units, access, condition, levels, AC / DC cable, DB distance, earthing pit, inverter place, PM Surya Ghar, notes | 2, 3, 6, 7 | `electrical.*`, `notes`, `additional` |
+
+Code: `lib/survey/roof-sketch.ts` (geometry, `tests/roof-sketch.test.ts`), `lib/survey/form.ts` (form, checks, API 1
+body, `tests/survey-form.test.ts`: a complete form passes `surveySchema` and `crossCheck`), `lib/survey/filestore.ts`,
+`components/survey/RoofSketch.tsx`, `components/survey/SurveyApp.tsx`, `app/survey-app/page.tsx`.
+
+Not in the prototype yet: sending (needs the decisions in section 12), compass north (5.8), tin-shed slope sides,
+levels, live 3D, the Design Studio opening `roof.sketch`.

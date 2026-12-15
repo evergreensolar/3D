@@ -24,6 +24,11 @@ export default async function MySurveys() {
     <>
       <h1 className="text-xl font-bold tracking-tight text-ink">My surveys</h1>
       <p className="mt-0.5 text-sm text-muted">{todo.length ? `${todo.length} survey${todo.length === 1 ? "" : "s"} need${todo.length === 1 ? "s" : ""} photos or files from you.` : "Nothing is waiting for you."}</p>
+      <a href="/survey-app" className="card card-hover mt-4 flex items-center gap-3 border-sun-300 bg-sun-50 p-4">
+        <span className="text-2xl">📐</span>
+        <span className="min-w-0 flex-1"><span className="block font-semibold text-ink">সার্ভে অ্যাপ (পরীক্ষা)</span><span className="block text-xs text-muted">পুরো সার্ভে ফর্ম, ছাদের নকশা জয়স্টিকে, ছবি ও ভিডিও: ফোনে চেষ্টা করে দেখুন</span></span>
+        <span className="text-muted">›</span>
+      </a>
       <ul className="mt-4 space-y-2">
         {rows.length === 0 && <li className="card p-5 text-sm text-muted">No surveys are assigned to you yet. They appear here when the ERP sends them.</li>}
         {[...todo, ...rows.filter((r) => !todo.includes(r))].map(({ s, need, open }) => (

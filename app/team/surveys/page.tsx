@@ -54,6 +54,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           : <>Requests assigned to you, oldest first. Open one and press <b>Start design</b> — the project is made with the customer&apos;s details. The survey, its photos and measurements stay in the ERP and open live from here.</>}
         right={<div className="flex flex-col items-stretch gap-3 sm:items-end">
           {user.role === "ADMIN" && <Link href="/team/surveys/erp" className="btn-secondary self-start sm:self-end">⚙ ERP connection · API key &amp; webhook</Link>}
+          {head && <a href="/survey-app" className="btn-secondary self-start sm:self-end">📐 Survey phone app (prototype)</a>}
           <StatStrip stats={[
           { label: "In the queue", value: n(GROUPS[0].statuses), context: "waiting for a designer" },
           { label: "In design", value: n(GROUPS[1].statuses) },
