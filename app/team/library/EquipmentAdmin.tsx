@@ -22,6 +22,7 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "maxSeriesFuseA", label: "Max series fuse", type: "num", unit: "A" }, { k: "maxSystemV", label: "Max system voltage", type: "num", unit: "V" }, { k: "warrantyYears", label: "Power warranty", type: "num", unit: "years" },
     { k: "noct", label: "NOCT / NMOT", type: "num", unit: "°C" }, { k: "depthMm", label: "Frame depth", type: "num", unit: "mm" },
     { k: "tolLowPct", label: "Power tolerance −", type: "num", unit: "%" }, { k: "tolUpPct", label: "Power tolerance +", type: "num", unit: "%" },
+    { k: "degr1Pct", label: "Degradation, 1st year", type: "num", unit: "%" }, { k: "degrYrPct", label: "Degradation, each year after", type: "num", unit: "%" },
     { k: "dcr", label: "DCR (domestic content)", type: "bool" }, { k: "bifacial", label: "Bifacial", type: "bool" }, { k: "bifaciality", label: "Bifaciality (rear ÷ front)", type: "num", unit: "e.g. 0.80" },
   ],
   inverter: [
@@ -36,7 +37,7 @@ const FIELDS: Record<Kind, F[]> = {
 
 /** Data only a PVsyst file gives (curves, models, measurements): kept as it is when the form is saved. */
 const FILE_ONLY: Record<Kind, readonly string[]> = {
-  module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA"],
+  module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA", "productWarrantyYears", "windPa", "snowPa", "panStc", "datasheetNote"],
   inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote", "dcPerMppt", "dcNote", "pvNote", "datasheetNote"],
 };
 
@@ -74,6 +75,10 @@ function PanExtras({ v }: { v: Partial<ModuleSpec> }) {
   if (v.diode) rows.push(["Diode model", `Rs ${v.diode.rs} Ω · Rsh ${v.diode.rsh} Ω${v.diode.rsh0 ? ` (${v.diode.rsh0} Ω at 0 W/m²)` : ""} · γ ${v.diode.gamma}`]);
   if (v.lidPct !== undefined) rows.push(["LID", `${v.lidPct} %`]);
   if (v.dataSource) rows.push(["Tested by", v.dataSource]);
+  if (v.productWarrantyYears) rows.push(["Product warranty", `${v.productWarrantyYears} years`]);
+  if (v.windPa || v.snowPa) rows.push(["Mechanical load", [v.windPa && `wind ${v.windPa} Pa`, v.snowPa && `snow ${v.snowPa} Pa`].filter(Boolean).join(" · ")]);
+  if (v.panStc) rows.push(["PVsyst file STC", `Voc ${v.panStc.voc} · Isc ${v.panStc.isc} · Vmp ${v.panStc.vmp} · Imp ${v.panStc.imp} (the datasheet values above are used)`]);
+  if (v.datasheetNote) rows.push(["Datasheet", v.datasheetNote]);
   if (!rows.length) return null;
   return (
     <div className="mt-3 rounded-lg bg-energy-50 p-2 text-[11px] text-ink">
@@ -189,12 +194,12 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
   }
 
   /** Values the team's datasheet gives for a saved inverter (lib/engineering/datasheets.ts). */
-  const dsPending = (i: EqItem) => { const ds = datasheetFor(i.make, i.model); const ch = ds ? datasheetChanges(i.spec as InverterSpec, ds) : []; return ds && ch.length ? { ds, ch } : null; };
+  const dsPending = (i: EqItem) => { const ds = datasheetFor(kind, i.make, i.model); const ch = ds ? datasheetChanges(kind, i.spec, ds) : []; return ds && ch.length ? { ds, ch } : null; };
   async function useDatasheet(i: EqItem) {
     const d = dsPending(i);
     if (!d) return;
     if (!confirm(`Use the ${d.ds.title} values for ${i.make} ${i.model}?\n\n${d.ch.join("\n")}\n\nNew designs and the 3D quote use them. Saved designs keep their copy until re-saved.`)) return;
-    const spec = withDatasheet({ ...(i.spec as InverterSpec), make: i.make, model: i.model }, d.ds);
+    const spec = withDatasheet(kind, { ...(i.spec as object), make: i.make, model: i.model }, d.ds);
     const res = await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) });
     const j = await res.json().catch(() => ({}));
     setMsg(res.ok ? { ok: true, text: `${i.make} ${i.model}: datasheet values saved (${d.ch.length} changed).` } : { ok: false, text: j.error ?? "Could not save" });
@@ -239,8 +244,8 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                   {kind === "inverter" && (i.spec as InverterSpec).phaseNote && !phaseIssue(i.spec as InverterSpec) && <Chip tone="energy">Phase corrected from current</Chip>}
                   {kind === "inverter" && dcIssue(i.spec as InverterSpec) && <Chip tone="alert">MPPT current looks low</Chip>}
                   {kind === "inverter" && !dsPending(i) && pvIssue(i.spec as InverterSpec) && <Chip tone="alert">Max PV power looks low</Chip>}
-                  {kind === "inverter" && dsPending(i) && <Chip tone="money">Datasheet values available</Chip>}
-                  {kind === "inverter" && !dsPending(i) && (i.spec as InverterSpec).datasheetNote && <Chip tone="energy">Datasheet</Chip>}
+                  {dsPending(i) && <Chip tone="money">Datasheet values available</Chip>}
+                  {!dsPending(i) && (i.spec as { datasheetNote?: string }).datasheetNote && <Chip tone="energy">Datasheet</Chip>}
                 </div>
                 <div className="truncate text-xs text-muted">{sub(i)}</div>
                 {kind === "inverter" && (() => { const pi = phaseIssue(i.spec as InverterSpec); return pi ? (
@@ -253,7 +258,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                     <span className="min-w-0 flex-1">{d.text}</span>
                     <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => fixDc(i)}>Use {(i.spec as InverterSpec).dcTotalA} A per MPPT</button>
                   </div>) : null; })()}
-                {kind === "inverter" && (() => { const d = dsPending(i); return d ? (
+                {(() => { const d = dsPending(i); return d ? (
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink">
                     <span className="min-w-0 flex-1">{d.ds.title}: {d.ch.join(" · ")}</span>
                     <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => useDatasheet(i)}>Use datasheet values</button>

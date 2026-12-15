@@ -73,5 +73,19 @@ connector, cable length, warranty. The fuse rating is used for string fuses. It 
 (Library → Modules → Edit).
 
 ### Gaps in the two PAN files received
-- Waaree BiN-21-620 (TÜV): `muVocSpec` and `Weight` are missing.
-- Premier PE-132-620THGB-G12R: complete. The max series fuse rating still comes from its datasheet.
+- Waaree BiN-21-620 (TÜV): `muVocSpec` and `Weight` are missing. Its datasheet has not been added yet.
+- Premier PE-132-620THGB-G12R (URS) compared with the "PE-132 TOPCon G12R 600–630 W" datasheet. The
+  datasheet values are kept in `lib/engineering/datasheets.ts` for all seven sizes (600–630 W):
+
+| | PAN file | Datasheet (used) |
+|---|---|---|
+| Voc / Isc | 49.50 V / 15.62 A | **48.98 V / 16.10 A** |
+| Vmp / Imp | 40.60 V / 15.20 A | 40.60 V / **15.28 A** |
+| Coefficients Pmax / Voc / Isc | −0.282 / −0.252 / 0.039 %/°C | −0.29 / −0.25 / 0.045 %/°C |
+| Cell | "mtSiMono" | N-type TOPCon, 16BB, bifacial dual glass |
+| Tolerance | 0 / +2 % | 0 / +3 % |
+| Size, weight | 2382 × 1134 × 30 mm, 34 kg | 2382 × 1134 × 35 mm, 33.5 kg |
+| Not in PAN | — | NOCT 45 °C, fuse 30 A, degradation 1 % then 0.4 %/yr, 30-year power / 12-year product warranty, 2400 / 5400 Pa |
+
+The PAN file's diode model, low-light figures, IAM and measured points (617.6 W at STC) are still
+used. Its STC figures are shown next to the datasheet ones in the Library and the PDF.

@@ -121,8 +121,17 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       ["Efficiency", `${((m.wp / (areaM2 * 1000)) * 100).toFixed(1)} %`, `${m.wp} Wp at STC (1000 W/m², 25 °C)${m.tolUpPct !== undefined ? ` · power tolerance ${m.tolLowPct ?? 0} / +${m.tolUpPct} %` : ""}`],
       ["Cells", `${m.cells || "—"}${m.cellLayout ? ` · ${m.cellLayout}` : ""}`, `${m.cellMm ? `Cell ${m.cellMm[0]} × ${m.cellMm[1]} mm · ` : ""}${m.nDiodes ? `${m.nDiodes} bypass diodes` : ""}${m.frontSurface ? ` · ${m.frontSurface}` : ""}`],
       ["Temperature coefficients", `Pmax ${m.tkPmax} · Voc ${m.tkVoc} · Isc ${m.tkIsc} %/°C`, `NOCT ${m.noct ?? 45} °C${m.noct ? "" : " (typical)"}`],
-      ["Limits", `${m.maxSystemV} V system · ${m.maxSeriesFuseA} A fuse`, m.warrantyYears ? `${m.warrantyYears}-year power warranty` : ""],
+      ["Limits", `${m.maxSystemV} V system · ${m.maxSeriesFuseA} A fuse`, [m.warrantyYears ? `${m.warrantyYears}-year power warranty` : "", m.productWarrantyYears ? `${m.productWarrantyYears}-year product warranty` : ""].filter(Boolean).join(" · ")],
     ];
+    if (m.degr1Pct !== undefined || m.degrYrPct !== undefined) {
+      const yrs = m.warrantyYears ?? 25;
+      // linear warranty: the first-year loss, then the same share of the label power every year
+      const left = 1 - ((m.degr1Pct ?? 0) + (m.degrYrPct ?? 0) * (yrs - 1)) / 100;
+      rows.push(["Degradation", `${m.degr1Pct ?? "—"} % first year · ${m.degrYrPct ?? "—"} % a year after`, `At least ${(left * 100).toFixed(1)} % of ${m.wp} Wp (${(m.wp * left).toFixed(0)} W) after ${yrs} years (linear warranty)`]);
+    }
+    if (m.windPa || m.snowPa) rows.push(["Mechanical load", `${m.windPa ? `Wind ${m.windPa} Pa` : ""}${m.windPa && m.snowPa ? " · " : ""}${m.snowPa ? `snow ${m.snowPa} Pa` : ""}`, "Certified test load (rear / front)"]);
+    if (m.panStc) rows.push(["PVsyst file STC", `Voc ${m.panStc.voc} · Isc ${m.panStc.isc} · Vmp ${m.panStc.vmp} · Imp ${m.panStc.imp}`, `The design uses the datasheet: Voc ${m.voc} · Isc ${m.isc} · Vmp ${m.vmp} · Imp ${m.imp}`]);
+    if (m.datasheetNote) rows.push(["Datasheet", m.datasheetNote, ""]);
     if (m.bifacial) rows.push(["Bifacial", `Bifaciality ${Math.round((m.bifaciality ?? 0.7) * 100)} %`, "Rear side adds power when raised above a bright roof"]);
     if (m.iam?.length) rows.push(["Incidence angle (IAM)", m.iam.filter(([a]) => a >= 50 && a < 90).map(([a, f]) => `${a}° ${f}`).join(" · "), "Share of light through the glass when the sun is low on the panel"]);
     const ll = m.lowLight?.length ? m.lowLight : null;
@@ -132,7 +141,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     if (m.dataSource) rows.push(["Tested by", m.dataSource, m.source === "pan" ? "Data from the manufacturer's PVsyst .PAN file" : ""]);
     if (m.diodeMaxA) rows.push(["Bypass diode", `${m.diodeMaxA} A max`, ""]);
     h2("Module datasheet", tA);
-    table([{ h: "", w: 120 }, { h: "Value", w: 190 }, { h: "Note", w: 210 }], rows, { title: tA });
+    table([{ h: "", w: 120 }, { h: "Value", w: 190 }, { h: "Note", w: 210 }], rows, { title: tA, tint: (i) => (rows[i][0] === "PVsyst file STC" ? "#fef3c7" : null) });
     if (m.measured?.length) {
       const stc = m.measured.find((x) => x.g === 1000 && x.t === 25);
       h2(`Module measured by the test house${m.dataSource ? ` (${m.dataSource})` : ""}`, tA);

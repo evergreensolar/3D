@@ -6,6 +6,8 @@ import type { InverterSpec, ModuleSpec } from "./types";
 import { datasheetFor, withDatasheet } from "./datasheets";
 import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent, pmaxDcIsOnlyRating, PV_PER_AC, pvNoteText } from "./inverter-data";
 
+/** Which module "guessed" notes a datasheet value settles. */
+const MOD_GUESS_KEYS: Record<string, RegExp> = { tkVoc: /^Voc temperature/i, weightKg: /weight/i, maxSeriesFuseA: /^Max series fuse/i, tkPmax: /^Power temperature/i, noct: /^NOCT/i, maxSystemV: /^Max system voltage/i };
 /** Which "guessed" notes a datasheet value settles. */
 const GUESS_KEYS: Record<string, RegExp> = { maxIscA: /^Max Isc/, startV: /^Start voltage/, mpptCount: /^Number of MPPTs/, phase: /^Phase \(/, maxDcKw: /^Max PV power/, maxAcA: /^Max AC current/, euroEffPct: /^European efficiency/, maxInputA: /^Max input current per MPPT/ };
 
@@ -170,10 +172,17 @@ function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   if (spec.maxSystemV === undefined) { spec.maxSystemV = 1500; guessed.push("Max system voltage (1500 V)"); }
   spec.maxSeriesFuseA = isc ? (isc > 14 ? 30 : 25) : 25; guessed.push(`Max series fuse (${spec.maxSeriesFuseA} A)`);
   guessed.push("NOCT (45 °C)", "DCR — tick it if this module is domestic content");
+  // the manufacturer's datasheet (nameplate) wins over the file's STC figures; the file's are kept alongside
+  const ds = datasheetFor("module", spec.make, spec.model);
+  let settledGuesses = guessed;
+  if (ds) {
+    Object.assign(spec, withDatasheet("module", spec, ds));
+    settledGuesses = guessed.filter((g) => !Object.keys(ds.values).some((k) => MOD_GUESS_KEYS[k]?.test(g)));
+  }
   for (const [k, label] of [["make", "Manufacturer"], ["model", "Model"], ["wp", "Power (PNom)"], ["voc", "Voc"], ["isc", "Isc"], ["vmp", "Vmp"], ["imp", "Imp"], ["tkVoc", "Voc temperature coefficient"], ["lengthMm", "Length"], ["widthMm", "Width"]] as const) {
     if (spec[k] === undefined || spec[k] === "") missing.push(label);
   }
-  return { kind: "module", spec, missing, guessed, warnings: [] };
+  return { kind: "module", spec, missing, guessed: settledGuesses, warnings: [] };
 }
 
 function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
@@ -270,10 +279,10 @@ function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
     if (spec[k] === undefined) missing.push(label);
   }
   // values the manufacturer's datasheet gives that the file leaves out or gets wrong
-  const ds = datasheetFor(spec.make, spec.model);
+  const ds = datasheetFor("inverter", spec.make, spec.model);
   if (ds) {
     const pvNote = spec.pvNote;
-    Object.assign(spec, withDatasheet(spec, ds));
+    Object.assign(spec, withDatasheet("inverter", spec, ds));
     delete spec.pvNote;
     const settled = (g: string) => Object.keys(ds.values).some((k) => GUESS_KEYS[k]?.test(g));
     return { kind: "inverter", spec, missing, guessed: guessed.filter((g) => !settled(g)), warnings: warnings.filter((w) => w !== pvNote) };

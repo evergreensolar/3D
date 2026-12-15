@@ -51,6 +51,18 @@ export interface ModuleSpec {
   measured?: { g: number; t: number; voc: number; isc: number; vmp: number; imp: number; pmp: number }[];
   /** Max reverse current of a bypass diode (A). */
   diodeMaxA?: number;
+  // ---- from the manufacturer's datasheet (lib/engineering/datasheets.ts)
+  /** Degradation: first year and each year after (%). */
+  degr1Pct?: number;
+  degrYrPct?: number;
+  productWarrantyYears?: number;
+  /** Certified mechanical load (Pa): wind (rear), snow (front). */
+  windPa?: number;
+  snowPa?: number;
+  /** The PVsyst file's own STC figures, when the datasheet's (used) differ. */
+  panStc?: { voc: number; isc: number; vmp: number; imp: number };
+  /** Which values came from the datasheet. */
+  datasheetNote?: string;
 }
 
 export interface InverterSpec {

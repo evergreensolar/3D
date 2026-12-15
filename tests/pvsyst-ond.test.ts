@@ -294,15 +294,71 @@ test("PVBLINK PVBSM3.3K-M1: the datasheet's values replace the file's gaps", () 
   assert.match(s.datasheetNote!, /Max PV power: 4\.62 → 4\.95 kWp/);
   assert.ok(inverterSpecSchema.parse(s).datasheetNote);
   // an entry saved before (file values, 3.3 kWp) is offered the datasheet values
-  const ds = datasheetFor("PVBLINK", "PVBSM3.3K-M1")!;
+  const ds = datasheetFor("inverter", "PVBLINK", "PVBSM3.3K-M1")!;
   const saved = { ...s, maxDcKw: 3.3, maxIscA: 22.5, startV: 96, pfMin: undefined, datasheetNote: undefined };
-  assert.deepEqual(datasheetChanges(saved, ds).slice(0, 2), ["Max PV power: 3.3 → 4.95 kWp", "Isc per MPPT: 22.5 → 22 A"]);
-  assert.equal(datasheetChanges(withDatasheet(saved, ds), ds).length, 0);
-  assert.equal(datasheetFor("pvblink", "PVBSM4K-M1")?.values.maxDcKw, 6);
-  assert.equal(datasheetFor("Deye", "SUN-5K-G04"), null);
+  assert.deepEqual(datasheetChanges("inverter", saved, ds).slice(0, 2), ["Max PV power: 3.3 → 4.95 kWp", "Isc per MPPT: 22.5 → 22 A"]);
+  assert.equal(datasheetChanges("inverter", withDatasheet("inverter", saved, ds), ds).length, 0);
+  assert.equal(datasheetFor("inverter", "pvblink", "PVBSM4K-M1")?.values.maxDcKw, 6);
+  assert.equal(datasheetFor("inverter", "Deye", "SUN-5K-G04"), null);
   // 6 × 620 W = 3.72 kWp on it passes; 9 × 620 W = 5.58 kWp is too much
   const mod = { ...(parsePvsyst(PAN, "m.PAN").spec as ModuleSpec), weightKg: 34, dcr: true };
   const run = (n: number) => evaluate(suggestDesign(orientationGroups([...Array(n)].map(() => facing(180, 15)), 0).groups, mod, s), { lat: 22.57, lng: 88.36, northOffsetDeg: 0, energy: null, panelsAvailable: n });
   assert.ok(!run(6).checks.some((c) => c.level === "fail"), JSON.stringify(run(6).checks.filter((c) => c.level === "fail")));
   assert.ok(run(9).checks.some((c) => c.level === "fail" && /Too much PV/.test(c.title)));
+});
+
+// Premier PE-132-620THGB-G12R PAN (URS test house): its STC figures differ from the datasheet's, it calls the cell "mono"
+const PREMIER_PAN = `PVObject_=pvModule
+  PVObject_Commercial=pvCommercial
+    Manufacturer=Premier Energies Global Environment Pvt.
+    Model=PE-132-620THGB-G12R
+    DataSource=URS PRODUCTS AND TESTING PVT LTD.
+    Width=1.134
+    Height=2.382
+    Depth=0.030
+    Weight=34.000
+  End of PVObject pvCommercial
+  Technol=mtSiMono
+  NCelS=66
+  NCelP=2
+  NDiode=3
+  PNom=620.0
+  PNomTolUp=2.00
+  BifacialityFactor=0.800
+  Isc=15.620
+  Voc=49.50
+  Imp=15.200
+  Vmp=40.60
+  muISC=6.08
+  muVocSpec=-124.5
+  muPmpReq=-0.282
+  RShunt=1400
+  RSerie=0.149
+  Gamma=1.062
+  VMaxIEC=1500
+End of PVObject pvModule
+`;
+
+test("Premier PE-132-620 G12R: the datasheet is the nameplate; the PAN's own STC is kept alongside", () => {
+  const p = parsePvsyst(PREMIER_PAN, "PE-132-620THGB-G12R.PAN");
+  const m = p.spec as ModuleSpec;
+  assert.deepEqual([m.voc, m.isc, m.vmp, m.imp], [48.98, 16.1, 40.6, 15.28]);
+  assert.deepEqual(m.panStc, { voc: 49.5, isc: 15.62, vmp: 40.6, imp: 15.2 });
+  assert.deepEqual([m.tkVoc, m.tkPmax, m.tkIsc, m.noct], [-0.25, -0.29, 0.045, 45]);
+  assert.equal(m.tech, "N-type TOPCon bifacial");
+  assert.deepEqual([m.maxSeriesFuseA, m.weightKg, m.depthMm, m.tolUpPct], [30, 33.5, 35, 3]);
+  assert.deepEqual([m.degr1Pct, m.degrYrPct, m.warrantyYears, m.windPa, m.snowPa], [1, 0.4, 30, 2400, 5400]);
+  assert.ok(m.diode, "the PAN's diode model is still used for hot Vmp and low light");
+  assert.ok(!p.guessed.some((g) => /fuse|NOCT|temperature coefficient/i.test(g)), p.guessed.join(" | "));
+  assert.match(m.datasheetNote!, /Voc: 49\.5 → 48\.98 V/);
+  assert.ok(moduleSpecSchema.safeParse(m).success, JSON.stringify(moduleSpecSchema.safeParse(m).error?.issues));
+  // every size in the range, and a saved entry is offered the datasheet values
+  assert.equal(datasheetFor("module", "Premier Energies", "PE-132-600THGB-G12R")?.values.voc, 48.18);
+  assert.equal(datasheetFor("module", "Premier Energies", "TOPCon 620 Wp (DCR)"), null, "typical catalogue entries are not touched");
+  const saved = { ...m, voc: 49.5, isc: 15.62, panStc: undefined, datasheetNote: undefined };
+  const ds = datasheetFor("module", m.make, m.model)!;
+  assert.deepEqual(datasheetChanges("module", saved, ds).slice(0, 2), ["Voc: 49.5 → 48.98 V", "Isc: 15.62 → 16.1 A"]);
+  assert.equal(datasheetChanges("module", withDatasheet("module", saved, ds), ds).length, 0);
+  // the Waaree PAN has no datasheet kept yet
+  assert.equal(datasheetFor("module", "WAAREE ENERGIES LIMITED", "BiN-21-620"), null);
 });
