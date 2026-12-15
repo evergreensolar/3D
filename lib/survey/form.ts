@@ -22,20 +22,28 @@ export interface RequestInfo {
   source: "demo" | "portal" | "blank";
 }
 
+// Choices: [stored value, Bengali, English]. The app shows one language at a time (switch at the top).
+export type Opt = readonly [string, string, string];
 export const ROOF_TYPES = [
-  ["RCC", "আরসিসি (ঢালাই ছাদ)"], ["TIN_SHED", "টিনের শেড"], ["ASBESTOS", "অ্যাসবেস্টস"], ["TILED", "টালি"], ["OTHER", "অন্য"],
+  ["RCC", "আরসিসি (ঢালাই ছাদ)", "RCC (concrete)"], ["TIN_SHED", "টিনের শেড", "Tin shed"], ["ASBESTOS", "অ্যাসবেস্টস", "Asbestos"], ["TILED", "টালি", "Tiled"], ["OTHER", "অন্য", "Other"],
 ] as const;
-export const SYSTEM_TYPES = [["ON_GRID", "অন-গ্রিড"], ["OFF_GRID", "অফ-গ্রিড"], ["HYBRID", "হাইব্রিড"]] as const;
+export const SYSTEM_TYPES = [["ON_GRID", "অন-গ্রিড", "On-grid"], ["OFF_GRID", "অফ-গ্রিড", "Off-grid"], ["HYBRID", "হাইব্রিড", "Hybrid"]] as const;
 export const STRUCTURES = [
-  ["STANDARD", "সাধারণ"], ["MAN_HEIGHT", "মানুষ-সমান উঁচু (Man height)"], ["ELEVATED", "আরও উঁচু"], ["FLUSH", "ছাদে লাগানো (Flush)"], ["CUSTOM", "অন্য রকম"],
+  ["STANDARD", "সাধারণ", "Standard"], ["MAN_HEIGHT", "মানুষ-সমান উঁচু (Man height)", "Man height"], ["ELEVATED", "আরও উঁচু", "Elevated (higher)"], ["FLUSH", "ছাদে লাগানো (Flush)", "Flush"], ["CUSTOM", "অন্য রকম", "Custom"],
 ] as const;
-export const EARTHING = [["SOIL", "মাটি"], ["ROCK", "পাথর"], ["CONCRETE", "কংক্রিট"], ["OTHER", "অন্য"]] as const;
-export const LA = [["STANDARD", "সাধারণ (Standard)"], ["ESE", "ESE"], ["NONE", "লাগবে না"]] as const;
-export const ACCESS = [["STAIRS", "সিঁড়ি"], ["LADDER", "মই"], ["NONE", "ওঠার পথ নেই"]] as const;
-export const CONDITION = [["GOOD", "ভালো"], ["CRACKS", "ফাটল আছে"], ["LEAKAGE", "জল চুঁইয়ে পড়ে"]] as const;
-export const SHADE_DIRS = ["উত্তর", "উত্তর-পূর্ব", "পূর্ব", "দক্ষিণ-পূর্ব", "দক্ষিণ", "দক্ষিণ-পশ্চিম", "পশ্চিম", "উত্তর-পশ্চিম"] as const;
+export const EARTHING = [["SOIL", "মাটি", "Soil"], ["ROCK", "পাথর", "Rock"], ["CONCRETE", "কংক্রিট", "Concrete"], ["OTHER", "অন্য", "Other"]] as const;
+export const LA = [["STANDARD", "সাধারণ (Standard)", "Standard"], ["ESE", "ESE", "ESE"], ["NONE", "লাগবে না", "Not needed"]] as const;
+export const ACCESS = [["STAIRS", "সিঁড়ি", "Stairs"], ["LADDER", "মই", "Ladder"], ["NONE", "ওঠার পথ নেই", "No access"]] as const;
+export const CONDITION = [["GOOD", "ভালো", "Good"], ["CRACKS", "ফাটল আছে", "Cracks"], ["LEAKAGE", "জল চুঁইয়ে পড়ে", "Leakage"]] as const;
+export const PHASE_OPTS = [["SINGLE", "সিঙ্গেল ফেজ", "Single phase"], ["THREE", "থ্রি ফেজ", "Three phase"]] as const;
+export const SHADE_DIRS = [
+  ["N", "উত্তর", "North"], ["NE", "উত্তর-পূর্ব", "North-east"], ["E", "পূর্ব", "East"], ["SE", "দক্ষিণ-পূর্ব", "South-east"],
+  ["S", "দক্ষিণ", "South"], ["SW", "দক্ষিণ-পশ্চিম", "South-west"], ["W", "পশ্চিম", "West"], ["NW", "উত্তর-পশ্চিম", "North-west"],
+] as const;
+/** The label of a stored value in one language. */
+export const optLabel = (list: readonly Opt[], v: string | null | undefined, lang: "bn" | "en" = "bn") => { const o = list.find(([k]) => k === v); return o ? (lang === "en" ? o[2] : o[1]) : null; };
 
-type V<T extends readonly (readonly [string, string])[]> = T[number][0];
+type V<T extends readonly Opt[]> = T[number][0];
 
 export interface ShadeItem { what: string; dir: string; distanceM: number | null; heightM: number | null }
 
@@ -86,7 +94,7 @@ export function newForm(request: RequestInfo, prefill: Partial<SurveyForm["custo
 // ------------------------------------------------------------------ photos, documents, videos
 
 export type Accept = "photo" | "video" | "document";
-export interface SlotDef { slot: string; label: string; en: string; accept: Accept; required: boolean; group: "pverp" | "roof" | "doc" | "video" | "obstacle"; tip?: string }
+export interface SlotDef { slot: string; label: string; en: string; accept: Accept; required: boolean; group: "pverp" | "roof" | "doc" | "video" | "obstacle"; tip?: string; tipEn?: string }
 
 /** PVERP's own photo slots go out as EXTRA_<name> (the API's slot names allow that). */
 export const SLOTS: SlotDef[] = [
@@ -99,17 +107,17 @@ export const SLOTS: SlotDef[] = [
   { slot: "EXTRA_ADDITIONAL_2", label: "অতিরিক্ত ২", en: "Additional 2", accept: "photo", required: false, group: "pverp" },
   { slot: "EXTRA_ADDITIONAL_3", label: "অতিরিক্ত ৩", en: "Additional 3", accept: "photo", required: false, group: "pverp" },
   { slot: "EXTRA_ADDITIONAL_4", label: "অতিরিক্ত ৪", en: "Additional 4", accept: "photo", required: false, group: "pverp" },
-  { slot: "ROOF_CORNER_1", label: "ছাদের কোণা A থেকে", en: "Roof corner 1", accept: "photo", required: true, group: "roof", tip: "কোণা A-তে দাঁড়িয়ে পুরো ছাদ" },
+  { slot: "ROOF_CORNER_1", label: "ছাদের কোণা A থেকে", en: "Roof corner 1", accept: "photo", required: true, group: "roof", tip: "কোণা A-তে দাঁড়িয়ে পুরো ছাদ", tipEn: "Stand at corner A, whole roof in view" },
   { slot: "ROOF_CORNER_2", label: "ছাদের কোণা B থেকে", en: "Roof corner 2", accept: "photo", required: true, group: "roof" },
   { slot: "ROOF_CORNER_3", label: "ছাদের কোণা C থেকে", en: "Roof corner 3", accept: "photo", required: true, group: "roof" },
   { slot: "ROOF_CORNER_4", label: "ছাদের কোণা D থেকে", en: "Roof corner 4", accept: "photo", required: true, group: "roof" },
-  { slot: "HORIZON_NORTH", label: "উত্তর দিকের আকাশ", en: "Horizon — north", accept: "photo", required: true, group: "roof", tip: "ছায়া দেখার জন্য: দিগন্ত পর্যন্ত" },
+  { slot: "HORIZON_NORTH", label: "উত্তর দিকের আকাশ", en: "Horizon — north", accept: "photo", required: true, group: "roof", tip: "ছায়া দেখার জন্য: দিগন্ত পর্যন্ত", tipEn: "For shade: show up to the horizon" },
   { slot: "HORIZON_EAST", label: "পূর্ব দিকের আকাশ", en: "Horizon — east", accept: "photo", required: true, group: "roof" },
   { slot: "HORIZON_SOUTH", label: "দক্ষিণ দিকের আকাশ", en: "Horizon — south", accept: "photo", required: true, group: "roof" },
   { slot: "HORIZON_WEST", label: "পশ্চিম দিকের আকাশ", en: "Horizon — west", accept: "photo", required: true, group: "roof" },
-  { slot: "COMPASS", label: "কম্পাস (A–B বরাবর)", en: "Compass", accept: "photo", required: true, group: "roof", tip: "ফোনের কম্পাস অ্যাপ, দেওয়াল A–B বরাবর ধরে" },
+  { slot: "COMPASS", label: "কম্পাস (A–B বরাবর)", en: "Compass", accept: "photo", required: true, group: "roof", tip: "ফোনের কম্পাস অ্যাপ, দেওয়াল A–B বরাবর ধরে", tipEn: "Phone compass app held along wall A–B" },
   { slot: "DB_METER", label: "ডিবি / মিটার", en: "DB / meter", accept: "photo", required: true, group: "roof" },
-  { slot: "ELECTRICITY_BILL", label: "ইলেকট্রিক বিল", en: "Electricity Bill", accept: "document", required: true, group: "doc", tip: "ছবি বা PDF" },
+  { slot: "ELECTRICITY_BILL", label: "ইলেকট্রিক বিল", en: "Electricity Bill", accept: "document", required: true, group: "doc", tip: "ছবি বা PDF", tipEn: "Photo or PDF" },
   { slot: "EXTRA_VIDEO_1", label: "ভিডিও ১", en: "Video 1", accept: "video", required: false, group: "video" },
   { slot: "EXTRA_VIDEO_2", label: "ভিডিও ২", en: "Video 2", accept: "video", required: false, group: "video" },
   { slot: "EXTRA_VIDEO_3", label: "ভিডিও ৩", en: "Video 3", accept: "video", required: false, group: "video" },
@@ -121,16 +129,18 @@ export const OB_NAME: Record<string, string> = { STAIR: "Stair room", TANK: "Wat
 
 /** Every slot for this form: the fixed ones plus one photo per obstacle on the sketch. */
 export function slotsFor(f: SurveyForm): SlotDef[] {
-  const ob = f.sketch.obstacles.map((o, i): SlotDef => ({ slot: `OBSTACLE_${i + 1}`, label: `বাধা ${i + 1}: ${OB_BN[o.kind] ?? o.kind}`, en: `Obstacle ${i + 1}`, accept: "photo", required: true, group: "obstacle" }));
+  const ob = f.sketch.obstacles.map((o, i): SlotDef => ({ slot: `OBSTACLE_${i + 1}`, label: `বাধা ${i + 1}: ${OB_BN[o.kind] ?? o.kind}`, en: `Obstacle ${i + 1}: ${OB_NAME[o.kind] ?? o.kind}`, accept: "photo", required: true, group: "obstacle" }));
   return [...SLOTS, ...ob];
 }
 
 // ------------------------------------------------------------------ checks
 
-export interface Issue { step: StepKey; text: string }
+/** One thing missing or doubtful, in both languages. */
+export interface Issue { step: StepKey; text: string; en: string }
 export const STEPS = [
-  ["request", "অনুরোধ"], ["customer", "গ্রাহক ও সংযোগ"], ["building", "বাড়ি ও ছাদ"], ["sketch", "ছাদের নকশা"], ["site", "বাধা ও ছায়া"],
-  ["electrical", "ইলেকট্রিক্যাল"], ["wants", "গ্রাহকের চাহিদা"], ["files", "ছবি ও ভিডিও"], ["check", "যাচাই"],
+  ["request", "অনুরোধ", "Request"], ["customer", "গ্রাহক ও সংযোগ", "Customer"], ["building", "বাড়ি ও ছাদ", "Building & roof"], ["sketch", "ছাদের নকশা", "Roof sketch"],
+  ["site", "বাধা ও ছায়া", "Obstacles & shade"], ["electrical", "ইলেকট্রিক্যাল", "Electrical"], ["wants", "গ্রাহকের চাহিদা", "Customer wants"],
+  ["files", "ছবি ও ভিডিও", "Photos & videos"], ["check", "যাচাই", "Check"],
 ] as const;
 export type StepKey = (typeof STEPS)[number][0];
 
@@ -140,55 +150,55 @@ const mobileOk = (m: string) => /^(?:\+?91)?[6-9]\d{9}$/.test(m.replace(/[\s-]/g
 /** Red = must be fixed before sending; orange = doubtful, worth a second look. */
 export function check(f: SurveyForm): { red: Issue[]; orange: Issue[] } {
   const red: Issue[] = [], orange: Issue[] = [];
-  const R = (step: StepKey, text: string) => red.push({ step, text });
-  const O = (step: StepKey, text: string) => orange.push({ step, text });
+  const R = (step: StepKey, text: string, en: string) => red.push({ step, text, en });
+  const O = (step: StepKey, text: string, en: string) => orange.push({ step, text, en });
   const c = f.customer, b = f.building, e = f.electrical;
 
-  if (!c.name.trim()) R("customer", "গ্রাহকের নাম");
-  if (!mobileOk(c.mobile)) R("customer", "গ্রাহকের ১০ সংখ্যার মোবাইল");
-  if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) O("customer", "ইমেল ঠিক দেখাচ্ছে না");
-  if (!c.address.trim()) R("customer", "ঠিকানা");
-  if (c.lat == null || c.lng == null) R("customer", "GPS লোকেশন");
-  else if (c.gpsAccuracyM != null && c.gpsAccuracyM > 30) O("customer", `GPS ঠিক নয় (±${Math.round(c.gpsAccuracyM)} m): ছাদে উঠে আবার নিন`);
-  if (!f.connection.phase) O("customer", "সিঙ্গেল না থ্রি ফেজ");
+  if (!c.name.trim()) R("customer", "গ্রাহকের নাম", "Customer name");
+  if (!mobileOk(c.mobile)) R("customer", "গ্রাহকের ১০ সংখ্যার মোবাইল", "Customer's 10-digit mobile");
+  if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) O("customer", "ইমেল ঠিক দেখাচ্ছে না", "Email does not look right");
+  if (!c.address.trim()) R("customer", "ঠিকানা", "Address");
+  if (c.lat == null || c.lng == null) R("customer", "GPS লোকেশন", "GPS location");
+  else if (c.gpsAccuracyM != null && c.gpsAccuracyM > 30) O("customer", `GPS ঠিক নয় (±${Math.round(c.gpsAccuracyM)} m): ছাদে উঠে আবার নিন`, `GPS is rough (±${Math.round(c.gpsAccuracyM)} m): take it again on the roof`);
+  if (!f.connection.phase) O("customer", "সিঙ্গেল না থ্রি ফেজ", "Single or three phase");
 
-  if (!b.systemType) R("building", "সিস্টেমের ধরন");
-  if (!(b.capacityKw && b.capacityKw > 0)) R("building", "কত kW চাই");
-  if (!b.roofType) R("building", "ছাদের ধরন");
-  if (b.roofType === "RCC" && b.rccThicknessM == null) O("building", "ঢালাইয়ের পুরুত্ব");
-  if (b.roofType && b.roofType !== "RCC" && b.roofDegree == null) R("building", "ছাদের ঢাল (ডিগ্রি)");
-  if (!(b.floors && b.floors >= 1)) R("building", "কত তলা");
-  if (!(b.floorHeightM && b.floorHeightM > 0)) R("building", "এক তলার উচ্চতা");
-  else if (b.floorHeightM < 2.4 || b.floorHeightM > 6) O("building", `এক তলার উচ্চতা ${b.floorHeightM} m: ঠিক তো?`);
-  if (f.parapet.has == null) R("building", "প্যারাপেট আছে কি না");
-  if (f.parapet.has && !(f.parapet.heightM && f.parapet.heightM > 0)) R("building", "প্যারাপেটের উচ্চতা");
-  if (f.parapet.has && f.parapet.heightM && (f.parapet.heightM < 0.15 || f.parapet.heightM > 2.5)) O("building", `প্যারাপেট ${f.parapet.heightM} m উঁচু: মিটার না মিলিমিটার?`);
+  if (!b.systemType) R("building", "সিস্টেমের ধরন", "System type");
+  if (!(b.capacityKw && b.capacityKw > 0)) R("building", "কত kW চাই", "Capacity wanted (kW)");
+  if (!b.roofType) R("building", "ছাদের ধরন", "Roof type");
+  if (b.roofType === "RCC" && b.rccThicknessM == null) O("building", "ঢালাইয়ের পুরুত্ব", "Roof thickness");
+  if (b.roofType && b.roofType !== "RCC" && b.roofDegree == null) R("building", "ছাদের ঢাল (ডিগ্রি)", "Roof slope (degrees)");
+  if (!(b.floors && b.floors >= 1)) R("building", "কত তলা", "Number of floors");
+  if (!(b.floorHeightM && b.floorHeightM > 0)) R("building", "এক তলার উচ্চতা", "Floor height");
+  else if (b.floorHeightM < 2.4 || b.floorHeightM > 6) O("building", `এক তলার উচ্চতা ${b.floorHeightM} m: ঠিক তো?`, `Floor height ${b.floorHeightM} m: is that right?`);
+  if (f.parapet.has == null) R("building", "প্যারাপেট আছে কি না", "Is there a parapet");
+  if (f.parapet.has && !(f.parapet.heightM && f.parapet.heightM > 0)) R("building", "প্যারাপেটের উচ্চতা", "Parapet height");
+  if (f.parapet.has && f.parapet.heightM && (f.parapet.heightM < 0.15 || f.parapet.heightM > 2.5)) O("building", `প্যারাপেট ${f.parapet.heightM} m উঁচু: মিটার না মিলিমিটার?`, `Parapet ${f.parapet.heightM} m high: metres or millimetres?`);
 
   const cl = closure(f.sketch);
-  if (!f.sketch.closed || f.sketch.legs.length < 2) R("sketch", "ছাদের নকশা (বন্ধ আকার)");
-  else if (f.sketch.legs.some((l) => !l.measured)) R("sketch", "নকশার সব দেওয়ালের মাপ");
-  else if (cl?.ok === false) O("sketch", "নকশার মাপ মিলছে না: একটা কর্ণ মাপুন");
-  else if (cl?.ok == null) O("sketch", "শেষ দেওয়ালটা মাপা হয়নি");
+  if (!f.sketch.closed || f.sketch.legs.length < 2) R("sketch", "ছাদের নকশা (বন্ধ আকার)", "Roof sketch (closed shape)");
+  else if (f.sketch.legs.some((l) => !l.measured)) R("sketch", "নকশার সব দেওয়ালের মাপ", "Lengths of every wall in the sketch");
+  else if (cl?.ok === false) O("sketch", "নকশার মাপ মিলছে না: একটা কর্ণ মাপুন", "Sketch does not close: measure a diagonal");
+  else if (cl?.ok == null) O("sketch", "শেষ দেওয়ালটা মাপা হয়নি", "Last wall not measured");
 
-  if (!f.site.shadowDetails.trim() && !f.site.shade.length) O("site", "ছায়ার কথা (না থাকলে লিখুন \"ছায়া নেই\")");
+  if (!f.site.shadowDetails.trim() && !f.site.shade.length) O("site", "ছায়ার কথা (না থাকলে লিখুন \"ছায়া নেই\")", "Shade (if none, write \"no shadow\")");
 
-  if (!e.earthingSurface) R("electrical", "আর্থিং-এর মাটি");
-  if (!e.lightningArrester) R("electrical", "লাইটনিং অ্যারেস্টার");
-  if (!(e.dbToRoofDistanceM && e.dbToRoofDistanceM > 0)) R("electrical", "ডিবি থেকে ছাদের দূরত্ব");
-  if (e.acCableM == null) O("electrical", "AC কেবল কত লম্বা");
+  if (!e.earthingSurface) R("electrical", "আর্থিং-এর মাটি", "Earthing surface");
+  if (!e.lightningArrester) R("electrical", "লাইটনিং অ্যারেস্টার", "Lightning arrester");
+  if (!(e.dbToRoofDistanceM && e.dbToRoofDistanceM > 0)) R("electrical", "ডিবি থেকে ছাদের দূরত্ব", "DB to roof distance");
+  if (e.acCableM == null) O("electrical", "AC কেবল কত লম্বা", "AC cable length");
   const bh = buildingHeightM(f);
-  if (bh && e.acCableM != null && e.acCableM < bh) O("electrical", `AC কেবল (${e.acCableM} m) বাড়ির উচ্চতার (${bh.toFixed(1)} m) চেয়ে ছোট`);
+  if (bh && e.acCableM != null && e.acCableM < bh) O("electrical", `AC কেবল (${e.acCableM} m) বাড়ির উচ্চতার (${bh.toFixed(1)} m) চেয়ে ছোট`, `AC cable (${e.acCableM} m) is shorter than the building (${bh.toFixed(1)} m)`);
 
-  if (!f.wants.structure) R("wants", "কী স্ট্রাকচার লাগবে");
+  if (!f.wants.structure) R("wants", "কী স্ট্রাকচার লাগবে", "Structure required");
 
-  for (const s of slotsFor(f)) if (s.required && !f.files[s.slot]) R("files", s.label);
+  for (const s of slotsFor(f)) if (s.required && !f.files[s.slot]) R("files", s.label, s.en);
   return { red, orange };
 }
 
 // ------------------------------------------------------------------ the API body
 
 const iso = (d?: string) => (d && !Number.isNaN(Date.parse(d)) ? new Date(d).toISOString().replace("Z", "+00:00") : undefined);
-const label = <T extends readonly (readonly [string, string])[]>(list: T, v: string | null) => list.find(([k]) => k === v)?.[1] ?? null;
+const label = (list: readonly Opt[], v: string | null) => optLabel(list, v, "en");
 
 export function mimeFor(type: string, accept: Accept) { return type || (accept === "video" ? "video/mp4" : accept === "document" ? "application/pdf" : "image/jpeg"); }
 
@@ -225,7 +235,7 @@ export function toPayload(f: SurveyForm, engineer: { id: string; name: string; m
     "DB / meter location": e.dbLocation || null,
     "GPS accuracy (m)": f.customer.gpsAccuracyM,
   };
-  const shade = Object.fromEntries(s.shade.map((x, i) => [`Shade ${i + 1}`, [x.what, x.dir, x.distanceM, x.heightM]]));
+  const shade = Object.fromEntries(s.shade.map((x, i) => [`Shade ${i + 1}`, [x.what, optLabel(SHADE_DIRS, x.dir, "en") ?? x.dir, x.distanceM, x.heightM]]));
   const additional = Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== null && v !== ""));
   return {
     erpSurveyId: (f.request.enquiryNo || f.id).replace(/[^\w.\-:]/g, "-"),
@@ -268,9 +278,9 @@ export function demoRequest(engineer: Person): { request: RequestInfo; prefill: 
   return {
     request: {
       enquiryNo: "DEMO-13900", surveyType: "FREE", status: "ASSIGNED", preferredDate: today, scheduledDate: today, requestedOn: today, feeText: "Free",
-      requestedBy: { name: "নমুনা সেলস", email: "sales@example.com" }, coordinator: { name: "নমুনা কোঅর্ডিনেটর", email: "pc@example.com" },
+      requestedBy: { name: "Sample Sales", email: "sales@example.com" }, coordinator: { name: "Sample Coordinator", email: "pc@example.com" },
       engineer, siteIncharge: engineer, source: "demo",
     },
-    prefill: { name: "নমুনা গ্রাহক", mobile: "9000000001", email: "", address: "আমতা, হাওড়া, পশ্চিমবঙ্গ", lat: 22.5878, lng: 88.0138, capacityKw: 3.72, roofType: "RCC", systemType: "ON_GRID" },
+    prefill: { name: "SAMPLE CUSTOMER", mobile: "9000000001", email: "", address: "Amta, Howrah, West Bengal", lat: 22.5878, lng: 88.0138, capacityKw: 3.72, roofType: "RCC", systemType: "ON_GRID" },
   };
 }

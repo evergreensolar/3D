@@ -231,6 +231,11 @@ on Design requests. Everything typed, drawn, photographed or filmed stays in tha
 localStorage, photos / videos in IndexedDB) until "সার্ভে মুছুন"; the "send" button is off. Photos are made smaller
 on the phone (longest side 2560 px). The page alone may use the GPS (`Permissions-Policy: geolocation=(self)`).
 
+**Language:** a বাংলা | English switch sits at the top of every screen (home, form and roof sketch). The choice is
+kept on the phone (`evg.survey.lang`); every text is written in both languages side by side (`t("বাংলা", "English")`,
+`components/survey/lang.tsx`). Whatever the screen language, what goes to PVERP is the same: choice keys and
+English labels. Free text (notes, shadow details) is sent as typed. Picture: `language-switch.png`.
+
 Start from: an engineer's assigned surveys in the portal, a **sample PVERP request** (made-up customer, pre-filled
 like the real one will be), or a blank form (walk-in).
 

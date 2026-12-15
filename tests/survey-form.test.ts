@@ -44,7 +44,7 @@ test("survey form: a complete form has nothing red and its body passes the API 1
   assert.ok(parsed.success, JSON.stringify(parsed.error?.issues?.slice(0, 3)));
   assert.deepEqual(crossCheck(parsed.data!).errors, []);
   assert.equal(parsed.data!.system.structureRequired, "ELEVATED");
-  assert.equal(parsed.data!.additional!["Structure required"], "মানুষ-সমান উঁচু (Man height)");
+  assert.equal(parsed.data!.additional!["Structure required"], "Man height");
   assert.equal(parsed.data!.roof.edges.length, 4);
   assert.equal(parsed.data!.obstacles[0].kind, "TANK");
 });

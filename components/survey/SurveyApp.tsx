@@ -1,12 +1,13 @@
 "use client";
 // Site-survey phone app, prototype (docs/mobile-survey/PLAN.md). Everything stays on this phone (form in
-// localStorage, photos / videos in IndexedDB); nothing is sent anywhere yet.
+// localStorage, photos / videos in IndexedDB); nothing is sent anywhere yet. বাংলা / English switch at the top.
 import { isValidElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as F from "@/lib/survey/form";
 import * as R from "@/lib/survey/roof-sketch";
 import { fileKey, getFile, putFile, delFile, delForm, shrinkPhoto } from "@/lib/survey/filestore";
 import { M_PER_FT, fmtLen, parseLen } from "@/lib/design/units";
 import RoofSketch from "./RoofSketch";
+import { LangProvider, LangSwitch, useLang, useT } from "./lang";
 
 type U = "m" | "ft";
 export interface Assigned { id: string; code: string; erpSurveyId: string; customerName: string; customerMobile: string; address: string; lat: number; lng: number; roofType: string; capacityKw: number }
@@ -20,7 +21,12 @@ function loadForms(): F.SurveyForm[] {
   } catch { return []; }
 }
 
-export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] }) {
+export default function SurveyApp(props: { engineer: Engineer; assigned: Assigned[] }) {
+  return <LangProvider><App {...props} /></LangProvider>;
+}
+
+function App({ engineer, assigned }: { engineer: Engineer; assigned: Assigned[] }) {
+  const t = useT();
   const [forms, setForms] = useState<F.SurveyForm[]>([]);
   const [ready, setReady] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -39,13 +45,13 @@ export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; 
   }, []);
   const start = (form: F.SurveyForm) => { setForms((all) => [form, ...all]); setOpenId(form.id); };
   const remove = async (id: string) => {
-    if (!confirm("এই সার্ভে আর তার সব ছবি / ভিডিও এই ফোন থেকে মুছে যাবে। মুছবেন?")) return;
+    if (!confirm(t("এই সার্ভে আর তার সব ছবি / ভিডিও এই ফোন থেকে মুছে যাবে। মুছবেন?", "This survey and all its photos / videos will be deleted from this phone. Delete?"))) return;
     setForms((all) => all.filter((x) => x.id !== id));
     try { await delForm(id); } catch { /* nothing stored */ }
     setOpenId(null);
   };
 
-  if (!ready) return <div className="grid h-dvh place-items-center text-muted">লোড হচ্ছে…</div>;
+  if (!ready) return <div className="grid h-dvh place-items-center text-muted">{t("লোড হচ্ছে…", "Loading…")}</div>;
   const form = forms.find((x) => x.id === openId);
   if (form) return <FormScreen form={form} engineer={engineer} units={units} setUnits={setUnits} onBack={() => setOpenId(null)} onRemove={() => remove(form.id)} set={(f) => update(form.id, f)} />;
 
@@ -54,16 +60,17 @@ export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; 
   return (
     <div className="min-h-dvh bg-canvas pb-10">
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-3">
-        <div className="flex-1">
-          <div className="font-bold">সাইট সার্ভে <span className="rounded bg-sun-100 px-1 text-[10px] font-semibold text-sun-600">পরীক্ষা</span></div>
-          <div className="text-[11px] text-muted">{engineer.name}</div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-bold">{t("সাইট সার্ভে", "Site survey")} <span className="rounded bg-sun-100 px-1 text-[10px] font-semibold text-sun-600">{t("পরীক্ষা", "Prototype")}</span></div>
+          <div className="truncate text-[11px] text-muted">{engineer.name}</div>
         </div>
-        <a href="/" className="text-xs text-muted underline">পোর্টাল</a>
+        <LangSwitch />
+        <a href="/" className="text-xs text-muted underline">{t("পোর্টাল", "Portal")}</a>
       </header>
       <main className="mx-auto max-w-lg space-y-5 px-4 pt-4">
         <section>
-          <h2 className="text-sm font-bold text-muted">চলছে / এই ফোনে রাখা</h2>
-          {forms.length === 0 && <p className="mt-2 rounded-xl bg-white p-4 text-sm text-muted ring-1 ring-slate-200">এখনও কোনো সার্ভে শুরু হয়নি। নিচ থেকে একটা বেছে নিন।</p>}
+          <h2 className="text-sm font-bold text-muted">{t("চলছে / এই ফোনে রাখা", "In progress / on this phone")}</h2>
+          {forms.length === 0 && <p className="mt-2 rounded-xl bg-white p-4 text-sm text-muted ring-1 ring-slate-200">{t("এখনও কোনো সার্ভে শুরু হয়নি। নিচ থেকে একটা বেছে নিন।", "No survey started yet. Pick one below.")}</p>}
           <ul className="mt-2 space-y-2">
             {forms.map((x) => {
               const c = F.check(x);
@@ -71,11 +78,11 @@ export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; 
                 <li key={x.id}>
                   <button onClick={() => setOpenId(x.id)} className="flex w-full items-center gap-3 rounded-xl bg-white p-3.5 text-left ring-1 ring-slate-200 active:bg-slate-50">
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-semibold">{x.customer.name || "নাম নেই"}</div>
-                      <div className="truncate text-xs text-muted">{x.request.enquiryNo} · {x.customer.address || "ঠিকানা নেই"}</div>
+                      <div className="truncate font-semibold">{x.customer.name || t("নাম নেই", "No name")}</div>
+                      <div className="truncate text-xs text-muted">{x.request.enquiryNo} · {x.customer.address || t("ঠিকানা নেই", "No address")}</div>
                     </div>
-                    {c.red.length ? <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">{c.red.length} বাকি</span>
-                      : <span className="rounded-full bg-money-50 px-2 py-0.5 text-xs font-semibold text-money-600">তৈরি ✓</span>}
+                    {c.red.length ? <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">{c.red.length} {t("বাকি", "to do")}</span>
+                      : <span className="shrink-0 rounded-full bg-money-50 px-2 py-0.5 text-xs font-semibold text-money-600">{t("তৈরি ✓", "Ready ✓")}</span>}
                   </button>
                 </li>
               );
@@ -84,7 +91,7 @@ export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; 
         </section>
 
         <section>
-          <h2 className="text-sm font-bold text-muted">নতুন সার্ভে শুরু করুন</h2>
+          <h2 className="text-sm font-bold text-muted">{t("নতুন সার্ভে শুরু করুন", "Start a new survey")}</h2>
           <ul className="mt-2 space-y-2">
             {assigned.filter((a) => !started.has(a.erpSurveyId)).map((a) => (
               <li key={a.id}>
@@ -101,20 +108,22 @@ export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; 
             <li>
               <button className="w-full rounded-xl bg-white p-3.5 text-left ring-1 ring-sun-300 active:bg-sun-50"
                 onClick={() => { const d = F.demoRequest(me); start(F.newForm({ ...d.request, enquiryNo: `DEMO-${Math.floor(Date.now() / 1000) % 100000}` }, d.prefill)); }}>
-                <div className="font-semibold">নমুনা অনুরোধ (PVERP থেকে যেমন আসবে)</div>
-                <div className="text-xs text-muted">গ্রাহক, ফোন, ঠিকানা, kW, সেলস ও কোঅর্ডিনেটর আগে থেকে ভরা: চেষ্টা করে দেখার জন্য</div>
+                <div className="font-semibold">{t("নমুনা অনুরোধ (PVERP থেকে যেমন আসবে)", "Sample request (as PVERP will send it)")}</div>
+                <div className="text-xs text-muted">{t("গ্রাহক, ফোন, ঠিকানা, kW, সেলস ও কোঅর্ডিনেটর আগে থেকে ভরা: চেষ্টা করে দেখার জন্য", "Customer, phone, address, kW, sales and coordinator filled in: to try it out")}</div>
               </button>
             </li>
             <li>
               <button className="w-full rounded-xl bg-white p-3.5 text-left ring-1 ring-slate-200 active:bg-slate-50"
                 onClick={() => start(F.newForm({ enquiryNo: `NEW-${Math.floor(Date.now() / 1000) % 100000}`, surveyType: "FREE", status: "WALK_IN", engineer: me, siteIncharge: me, source: "blank" }))}>
-                <div className="font-semibold">খালি ফর্ম</div>
-                <div className="text-xs text-muted">অনুরোধ ছাড়া, সব নিজে লিখবেন</div>
+                <div className="font-semibold">{t("খালি ফর্ম", "Blank form")}</div>
+                <div className="text-xs text-muted">{t("অনুরোধ ছাড়া, সব নিজে লিখবেন", "No request: you fill in everything")}</div>
               </button>
             </li>
           </ul>
         </section>
-        <p className="text-[11px] leading-relaxed text-muted">এটা পরীক্ষার সংস্করণ। সব তথ্য, ছবি আর ভিডিও শুধু এই ফোনের ব্রাউজারে থাকে, কোথাও পাঠানো হয় না। আসল অ্যাপে PVERP থেকে অনুরোধ আসবে আর শেষে পাঠানো যাবে।</p>
+        <p className="text-[11px] leading-relaxed text-muted">{t(
+          "এটা পরীক্ষার সংস্করণ। সব তথ্য, ছবি আর ভিডিও শুধু এই ফোনের ব্রাউজারে থাকে, কোথাও পাঠানো হয় না। আসল অ্যাপে PVERP থেকে অনুরোধ আসবে আর শেষে পাঠানো যাবে।",
+          "This is a prototype. All details, photos and videos stay in this phone's browser and are not sent anywhere. In the real app requests come from PVERP and the survey is sent at the end.")}</p>
       </main>
     </div>
   );
@@ -125,6 +134,7 @@ export default function SurveyApp({ engineer, assigned }: { engineer: Engineer; 
 function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: {
   form: F.SurveyForm; engineer: Engineer; units: U; setUnits: (u: U) => void; set: (f: (x: F.SurveyForm) => F.SurveyForm) => void; onBack: () => void; onRemove: () => void;
 }) {
+  const t = useT(), lang = useLang();
   const [step, setStep] = useState<F.StepKey>("request");
   const [sketching, setSketching] = useState(false);
   const top = useRef<HTMLDivElement>(null);
@@ -132,11 +142,12 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
   const idx = F.STEPS.findIndex(([k]) => k === step);
   const go = (k: F.StepKey) => { setStep(k); top.current?.scrollTo({ top: 0 }); window.scrollTo({ top: 0 }); };
   const redIn = (k: F.StepKey) => issues.red.filter((i) => i.step === k).length;
+  const stepLabel = (i: number) => (lang === "en" ? F.STEPS[i][2] : F.STEPS[i][1]);
 
   const patch = <K extends keyof F.SurveyForm>(k: K, v: Partial<F.SurveyForm[K]>) => set((x) => ({ ...x, [k]: { ...(x[k] as object), ...v } }));
 
   if (sketching) {
-    return <RoofSketch who={`${form.customer.name || "সার্ভে"} · ${form.request.enquiryNo}`} initial={form.sketch} onBack={() => setSketching(false)}
+    return <RoofSketch who={`${form.customer.name || t("সার্ভে", "Survey")} · ${form.request.enquiryNo}`} initial={form.sketch} onBack={() => setSketching(false)}
       onChange={(s) => set((x) => (x.sketch === s ? x : { ...x, sketch: s }))} />;
   }
 
@@ -144,21 +155,22 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
     <div ref={top} className="min-h-dvh bg-canvas pb-24">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white">
         <div className="flex items-center gap-2 px-3 py-2">
-          <button onClick={onBack} className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold">‹</button>
+          <button onClick={onBack} aria-label={t("তালিকায় ফিরে যান", "Back to the list")} className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold">‹</button>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-bold">{form.customer.name || "নতুন সার্ভে"}</div>
-            <div className="truncate text-[11px] text-muted">{form.request.enquiryNo} · {issues.red.length ? `${issues.red.length}টা বাকি` : "সব ভরা ✓"}</div>
+            <div className="truncate text-sm font-bold">{form.customer.name || t("নতুন সার্ভে", "New survey")}</div>
+            <div className="truncate text-[11px] text-muted">{form.request.enquiryNo} · {issues.red.length ? t(`${issues.red.length}টা বাকি`, `${issues.red.length} to do`) : t("সব ভরা ✓", "All filled ✓")}</div>
           </div>
-          <div className="flex overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
-            {(["m", "ft"] as const).map((u) => <button key={u} onClick={() => setUnits(u)} className={`px-2.5 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u === "m" ? "মিটার" : "ফুট"}</button>)}
+          <div role="group" aria-label={t("মাপের একক", "Units")} className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
+            {(["m", "ft"] as const).map((u) => <button key={u} onClick={() => setUnits(u)} aria-pressed={units === u} className={`px-2 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u}</button>)}
           </div>
+          <LangSwitch />
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-2 [scrollbar-width:none]">
-          {F.STEPS.map(([k, label], i) => {
+          {F.STEPS.map(([k], i) => {
             const red = redIn(k);
             return (
               <button key={k} onClick={() => go(k)} ref={k === step ? (el) => el?.scrollIntoView({ block: "nearest", inline: "center" }) : undefined} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${k === step ? "bg-brand-600 text-white" : "bg-slate-100 text-ink"}`}>
-                {i + 1}. {label}{k !== "request" && k !== "check" && (red ? <span className={`ml-1 rounded-full px-1.5 ${k === step ? "bg-white/25" : "bg-red-100 text-red-700"}`}>{red}</span> : <span className="ml-1">✓</span>)}
+                {i + 1}. {stepLabel(i)}{k !== "request" && k !== "check" && (red ? <span className={`ml-1 rounded-full px-1.5 ${k === step ? "bg-white/25" : "bg-red-100 text-red-700"}`}>{red}</span> : <span className="ml-1">✓</span>)}
               </button>
             );
           })}
@@ -178,10 +190,10 @@ function FormScreen({ form, engineer, units, setUnits, set, onBack, onRemove }: 
       </main>
 
       <footer className="fixed inset-x-0 bottom-0 z-10 flex gap-2 border-t border-slate-200 bg-white px-3 py-2.5" style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}>
-        <button disabled={idx === 0} onClick={() => go(F.STEPS[idx - 1][0])} className="rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold disabled:opacity-40">‹ আগের</button>
+        <button disabled={idx === 0} onClick={() => go(F.STEPS[idx - 1][0])} className="rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold disabled:opacity-40">‹ {t("আগের", "Back")}</button>
         {idx < F.STEPS.length - 1
-          ? <button onClick={() => go(F.STEPS[idx + 1][0])} className="flex-1 rounded-xl bg-brand-600 py-3 text-sm font-bold text-white">পরের: {F.STEPS[idx + 1][1]} ›</button>
-          : <button onClick={onBack} className="flex-1 rounded-xl bg-slate-100 py-3 text-sm font-semibold">তালিকায় ফিরে যান</button>}
+          ? <button onClick={() => go(F.STEPS[idx + 1][0])} className="flex-1 truncate rounded-xl bg-brand-600 px-2 py-3 text-sm font-bold text-white">{t("পরের", "Next")}: {stepLabel(idx + 1)} ›</button>
+          : <button onClick={onBack} className="flex-1 rounded-xl bg-slate-100 py-3 text-sm font-semibold">{t("তালিকায় ফিরে যান", "Back to the list")}</button>}
       </footer>
     </div>
   );
@@ -222,14 +234,15 @@ function Area({ value, onChange, placeholder }: { value: string; onChange: (v: s
   return <textarea className={`${inputCls} min-h-20`} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />;
 }
 function Num({ value, onChange, suffix, step, name }: { value: number | null; onChange: (v: number | null) => void; suffix?: string; step?: number; name?: string }) {
-  const [t, setT] = useState(value == null ? "" : String(value));
-  useEffect(() => { setT((cur) => (parseFloat(cur) === value ? cur : value == null ? "" : String(value))); }, [value]);
+  const t = useT();
+  const [txt, setTxt] = useState(value == null ? "" : String(value));
+  useEffect(() => { setTxt((cur) => (parseFloat(cur) === value ? cur : value == null ? "" : String(value))); }, [value]);
   return (
     <div className="flex items-center gap-2">
-      {step && <button type="button" aria-label="কমান" onClick={() => onChange(Math.max(0, (value ?? 0) - step))} className="h-11 w-11 rounded-xl bg-slate-100 text-lg font-bold">−</button>}
-      <input className={`${inputCls} ${step ? "text-center" : ""}`} inputMode="decimal" value={t} aria-label={name}
-        onChange={(e) => { setT(e.target.value); const n = parseFloat(e.target.value.replace(",", ".")); onChange(Number.isFinite(n) ? n : null); }} />
-      {step && <button type="button" aria-label="বাড়ান" onClick={() => onChange((value ?? 0) + step)} className="h-11 w-11 rounded-xl bg-slate-100 text-lg font-bold">+</button>}
+      {step && <button type="button" aria-label={t("কমান", "Less")} onClick={() => onChange(Math.max(0, (value ?? 0) - step))} className="h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-lg font-bold">−</button>}
+      <input className={`${inputCls} ${step ? "text-center" : ""}`} inputMode="decimal" value={txt} aria-label={name}
+        onChange={(e) => { setTxt(e.target.value); const n = parseFloat(e.target.value.replace(",", ".")); onChange(Number.isFinite(n) ? n : null); }} />
+      {step && <button type="button" aria-label={t("বাড়ান", "More")} onClick={() => onChange((value ?? 0) + step)} className="h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-lg font-bold">+</button>}
       {suffix && <span className="shrink-0 text-sm text-muted">{suffix}</span>}
     </div>
   );
@@ -237,35 +250,38 @@ function Num({ value, onChange, suffix, step, name }: { value: number | null; on
 const ftText = (m: number) => { const totalIn = Math.round((m / M_PER_FT) * 12 * 10) / 10; const ft = Math.floor(totalIn / 12); const inch = Math.round((totalIn - ft * 12) * 10) / 10; return inch ? `${ft}'${inch}` : `${ft}'`; };
 /** A length: typed in the chosen units (m, or ft'in), or with its own unit ("800mm", "6in"); stored in metres. */
 function Len({ value, onChange, units }: { value: number | null; onChange: (v: number | null) => void; units: U }) {
+  const t = useT();
   const show = (v: number | null) => (v == null ? "" : units === "m" ? String(Math.round(v * 1000) / 1000) : ftText(v));
-  const [t, setT] = useState(show(value));
+  const [txt, setTxt] = useState(show(value));
   const [focus, setFocus] = useState(false);
-  useEffect(() => { if (!focus) setT(show(value)); }, [value, units, focus]); // eslint-disable-line react-hooks/exhaustive-deps
-  const parsed = t.trim() ? parseLen(t, units) : null;
+  useEffect(() => { if (!focus) setTxt(show(value)); }, [value, units, focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parsed = txt.trim() ? parseLen(txt, units) : null;
   return (
     <div>
       <div className="flex items-center gap-2">
-        <input className={inputCls} inputMode="decimal" value={t} placeholder={units === "m" ? "যেমন 2.5" : "যেমন 8'6"}
+        <input className={inputCls} inputMode="decimal" value={txt} placeholder={units === "m" ? t("যেমন 2.5", "e.g. 2.5") : t("যেমন 8'6", "e.g. 8'6")}
           onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
-          onChange={(e) => { setT(e.target.value); const v = e.target.value.trim() ? parseLen(e.target.value, units) : null; onChange(v != null && v >= 0 ? Math.round(v * 1000) / 1000 : null); }} />
+          onChange={(e) => { setTxt(e.target.value); const v = e.target.value.trim() ? parseLen(e.target.value, units) : null; onChange(v != null && v >= 0 ? Math.round(v * 1000) / 1000 : null); }} />
         <span className="w-8 shrink-0 text-sm text-muted">{units === "m" ? "m" : "ft"}</span>
       </div>
-      {focus && t.trim() && <span className="mt-0.5 block text-[11px] text-muted">{parsed != null ? `= ${fmtLen(parsed, "m")} · ${fmtLen(parsed, "ft")}` : "বোঝা গেল না: যেমন 2.5, 8'6, 800mm"}</span>}
+      {focus && txt.trim() && <span className="mt-0.5 block text-[11px] text-muted">{parsed != null ? `= ${fmtLen(parsed, "m")} · ${fmtLen(parsed, "ft")}` : t("বোঝা গেল না: যেমন 2.5, 8'6, 800mm", "Not understood: e.g. 2.5, 8'6, 800mm")}</span>}
     </div>
   );
 }
-function Choice<T extends string>({ value, options, onChange, cols = 2 }: { value: T | null; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; cols?: number }) {
+function Choice<T extends string>({ value, options, onChange, cols = 2 }: { value: T | null; options: readonly (readonly [T, string, string])[]; onChange: (v: T) => void; cols?: number }) {
+  const lang = useLang();
   return (
     <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-      {options.map(([k, label]) => (
-        <button key={k} type="button" onClick={() => onChange(k)}
-          className={`rounded-xl px-2 py-2.5 text-[13px] font-semibold leading-tight ${value === k ? "bg-brand-600 text-white" : "bg-slate-100 text-ink active:bg-slate-200"}`}>{label}</button>
+      {options.map(([k, bn, en]) => (
+        <button key={k} type="button" onClick={() => onChange(k)} aria-pressed={value === k}
+          className={`rounded-xl px-2 py-2.5 text-[13px] font-semibold leading-tight ${value === k ? "bg-brand-600 text-white" : "bg-slate-100 text-ink active:bg-slate-200"}`}>{lang === "en" ? en : bn}</button>
       ))}
     </div>
   );
 }
+const YESNO = [["y", "হ্যাঁ", "Yes"], ["n", "না", "No"]] as const;
 const YesNo = ({ value, onChange }: { value: boolean | null; onChange: (v: boolean) => void }) => (
-  <Choice value={value == null ? null : value ? "y" : "n"} options={[["y", "হ্যাঁ"], ["n", "না"]] as const} onChange={(v) => onChange(v === "y")} />
+  <Choice value={value == null ? null : value ? "y" : "n"} options={YESNO} onChange={(v) => onChange(v === "y")} />
 );
 const Row = ({ k, v }: { k: string; v?: React.ReactNode }) => (
   <div><div className="text-[11px] text-muted">{k}</div><div className="text-[14px] font-semibold">{v || "—"}</div></div>
@@ -274,117 +290,124 @@ const Row = ({ k, v }: { k: string; v?: React.ReactNode }) => (
 // ------------------------------------------------------------------ steps
 
 function RequestStep({ f }: { f: F.SurveyForm }) {
+  const t = useT(), lang = useLang();
   const r = f.request, c = f.customer;
   const person = (p?: F.Person) => (p ? <>{p.name}{p.email && <div className="text-[11px] font-normal text-muted">{p.email}</div>}{p.mobile && <div className="text-[11px] font-normal text-muted">{p.mobile}</div>}</> : null);
   return (
     <>
-      {r.source === "demo" && <p className="rounded-xl bg-sun-50 p-3 text-[12px] text-sun-600 ring-1 ring-sun-300">নমুনা: আসল অ্যাপে সেলস পারসন PVERP-তে সার্ভের অনুরোধ করবেন, প্রজেক্ট কোঅর্ডিনেটর আপনাকে দেবেন, আর এই তথ্যগুলো নিজে থেকেই আসবে।</p>}
-      <Card title="সার্ভের অনুরোধ">
+      {r.source === "demo" && <p className="rounded-xl bg-sun-50 p-3 text-[12px] text-sun-600 ring-1 ring-sun-300">{t(
+        "নমুনা: আসল অ্যাপে সেলস পারসন PVERP-তে সার্ভের অনুরোধ করবেন, প্রজেক্ট কোঅর্ডিনেটর আপনাকে দেবেন, আর এই তথ্যগুলো নিজে থেকেই আসবে।",
+        "Sample: in the real app the sales person requests the survey in PVERP, the project coordinator assigns it to you, and these details arrive by themselves.")}</p>}
+      <Card title={t("সার্ভের অনুরোধ", "Survey request")}>
         <div className="grid grid-cols-2 gap-3">
-          <Row k="এনকোয়ারি" v={r.enquiryNo} />
-          <Row k="ধরন" v={r.surveyType === "FREE" ? "FREE (বিনা খরচে)" : "PAID"} />
-          <Row k="পছন্দের তারিখ" v={r.preferredDate} />
-          <Row k="ঠিক হওয়া তারিখ" v={r.scheduledDate} />
-          <Row k="অনুরোধের দিন" v={r.requestedOn} />
-          <Row k="সার্ভে ফি" v={r.feeText} />
+          <Row k={t("এনকোয়ারি", "Enquiry")} v={r.enquiryNo} />
+          <Row k={t("ধরন", "Type")} v={r.surveyType === "FREE" ? t("FREE (বিনা খরচে)", "FREE") : "PAID"} />
+          <Row k={t("পছন্দের তারিখ", "Preferred date")} v={r.preferredDate} />
+          <Row k={t("ঠিক হওয়া তারিখ", "Scheduled date")} v={r.scheduledDate} />
+          <Row k={t("অনুরোধের দিন", "Requested on")} v={r.requestedOn} />
+          <Row k={t("সার্ভে ফি", "Survey fee")} v={r.feeText} />
         </div>
       </Card>
-      <Card title="কারা যুক্ত">
-        <Row k="অনুরোধ করেছেন (সেলস)" v={person(r.requestedBy)} />
-        <Row k="প্রজেক্ট কোঅর্ডিনেটর" v={person(r.coordinator)} />
-        <Row k="সাইট ইঞ্জিনিয়ার (PC দিয়েছেন)" v={person(r.engineer)} />
-        <Row k="সাইট ইনচার্জ" v={person(r.siteIncharge)} />
+      <Card title={t("কারা যুক্ত", "People involved")}>
+        <Row k={t("অনুরোধ করেছেন (সেলস)", "Requested by (sales)")} v={person(r.requestedBy)} />
+        <Row k={t("প্রজেক্ট কোঅর্ডিনেটর", "Project coordinator")} v={person(r.coordinator)} />
+        <Row k={t("সাইট ইঞ্জিনিয়ার (PC দিয়েছেন)", "Assigned site engineer (by PC)")} v={person(r.engineer)} />
+        <Row k={t("সাইট ইনচার্জ", "Site incharge")} v={person(r.siteIncharge)} />
       </Card>
-      <Card title="গ্রাহক">
+      <Card title={t("গ্রাহক", "Customer")}>
         <div className="grid grid-cols-2 gap-3">
-          <Row k="নাম" v={c.name} />
-          <Row k="মোবাইল" v={c.mobile} />
-          <Row k="সিস্টেম" v={F.SYSTEM_TYPES.find(([k]) => k === f.building.systemType)?.[1]} />
-          <Row k="চাই" v={f.building.capacityKw ? `${f.building.capacityKw} kW` : undefined} />
+          <Row k={t("নাম", "Name")} v={c.name} />
+          <Row k={t("মোবাইল", "Mobile")} v={c.mobile} />
+          <Row k={t("সিস্টেম", "System")} v={F.optLabel(F.SYSTEM_TYPES, f.building.systemType, lang) ?? undefined} />
+          <Row k={t("চাই", "Capacity")} v={f.building.capacityKw ? `${f.building.capacityKw} kW` : undefined} />
         </div>
-        <Row k="ঠিকানা" v={c.address} />
+        <Row k={t("ঠিকানা", "Address")} v={c.address} />
         <div className="flex gap-2">
-          {c.mobile && <a href={`tel:${c.mobile}`} className="flex-1 rounded-xl bg-money-50 py-2.5 text-center text-sm font-semibold text-money-600 ring-1 ring-money-500/30">📞 ফোন করুন</a>}
-          {c.lat != null && c.lng != null && <a href={`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}`} target="_blank" rel="noreferrer" className="flex-1 rounded-xl bg-energy-50 py-2.5 text-center text-sm font-semibold text-brand-600 ring-1 ring-brand-200">🧭 রাস্তা দেখুন</a>}
+          {c.mobile && <a href={`tel:${c.mobile}`} className="flex-1 rounded-xl bg-money-50 py-2.5 text-center text-sm font-semibold text-money-600 ring-1 ring-money-500/30">📞 {t("ফোন করুন", "Call")}</a>}
+          {c.lat != null && c.lng != null && <a href={`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}`} target="_blank" rel="noreferrer" className="flex-1 rounded-xl bg-energy-50 py-2.5 text-center text-sm font-semibold text-brand-600 ring-1 ring-brand-200">🧭 {t("রাস্তা দেখুন", "Directions")}</a>}
         </div>
       </Card>
     </>
   );
 }
 
+const DISCOMS = [["WBSEDCL", "WBSEDCL", "WBSEDCL"], ["CESC", "CESC", "CESC"], ["OTHER", "অন্য", "Other"]] as const;
+
 function CustomerStep({ f, patch }: { f: F.SurveyForm; patch: Patch }) {
+  const t = useT();
   const c = f.customer, k = f.connection;
   const [gps, setGps] = useState<string | null>(null);
   const locate = () => {
-    if (!navigator.geolocation) return setGps("এই ফোনে GPS পাওয়া যাচ্ছে না");
-    setGps("GPS খোঁজা হচ্ছে… (ছাদে বা খোলা জায়গায় দাঁড়ান)");
+    if (!navigator.geolocation) return setGps(t("এই ফোনে GPS পাওয়া যাচ্ছে না", "GPS is not available on this phone"));
+    setGps(t("GPS খোঁজা হচ্ছে… (ছাদে বা খোলা জায়গায় দাঁড়ান)", "Finding GPS… (stand on the roof or in the open)"));
     navigator.geolocation.getCurrentPosition(
       (p) => { patch("customer", { lat: Math.round(p.coords.latitude * 1e6) / 1e6, lng: Math.round(p.coords.longitude * 1e6) / 1e6, gpsAccuracyM: Math.round(p.coords.accuracy) }); setGps(null); },
-      (e) => setGps(e.code === 1 ? "GPS-এর অনুমতি দেওয়া হয়নি: ব্রাউজারের সেটিংসে লোকেশন চালু করুন" : "GPS পাওয়া গেল না, আবার চেষ্টা করুন"),
+      (e) => setGps(e.code === 1 ? t("GPS-এর অনুমতি দেওয়া হয়নি: ব্রাউজারের সেটিংসে লোকেশন চালু করুন", "Location permission refused: turn on location for this site in the browser settings") : t("GPS পাওয়া গেল না, আবার চেষ্টা করুন", "Could not get GPS, try again")),
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
     );
   };
   return (
     <>
-      <Card title="গ্রাহক" note="PVERP থেকে যা এসেছে তা মিলিয়ে নিন, ভুল থাকলে ঠিক করুন।">
-        <Field label="নাম" need><Text value={c.name} onChange={(v) => patch("customer", { name: v })} /></Field>
-        <Field label="মোবাইল" need><Text value={c.mobile} mode="tel" onChange={(v) => patch("customer", { mobile: v })} /></Field>
-        <Field label="ইমেল"><Text value={c.email} mode="email" type="email" onChange={(v) => patch("customer", { email: v })} /></Field>
-        <Field label="সাইটের ঠিকানা" need><Area value={c.address} onChange={(v) => patch("customer", { address: v })} /></Field>
-        <Field label="GPS লোকেশন" need group hint="ছাদের উপরে দাঁড়িয়ে নিন: তাহলে সবচেয়ে ঠিক হয়।">
+      <Card title={t("গ্রাহক", "Customer")} note={t("PVERP থেকে যা এসেছে তা মিলিয়ে নিন, ভুল থাকলে ঠিক করুন।", "Check what came from PVERP and correct anything wrong.")}>
+        <Field label={t("নাম", "Name")} need><Text value={c.name} onChange={(v) => patch("customer", { name: v })} /></Field>
+        <Field label={t("মোবাইল", "Mobile")} need><Text value={c.mobile} mode="tel" onChange={(v) => patch("customer", { mobile: v })} /></Field>
+        <Field label={t("ইমেল", "Email")}><Text value={c.email} mode="email" type="email" onChange={(v) => patch("customer", { email: v })} /></Field>
+        <Field label={t("সাইটের ঠিকানা", "Site address")} need><Area value={c.address} onChange={(v) => patch("customer", { address: v })} /></Field>
+        <Field label={t("GPS লোকেশন", "GPS location")} need group hint={t("ছাদের উপরে দাঁড়িয়ে নিন: তাহলে সবচেয়ে ঠিক হয়।", "Take it standing on the roof: that is the most accurate.")}>
           <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-            <div className="text-sm">{c.lat != null && c.lng != null ? <>{c.lat}, {c.lng}{c.gpsAccuracyM != null && <span className={c.gpsAccuracyM > 30 ? " text-sun-600" : " text-money-600"}> · ±{c.gpsAccuracyM} m</span>}</> : <span className="text-muted">নেওয়া হয়নি</span>}</div>
-            <button type="button" onClick={locate} className="mt-2 w-full rounded-xl bg-brand-600 py-2.5 text-sm font-bold text-white">📍 এখানকার GPS নিন</button>
+            <div className="text-sm">{c.lat != null && c.lng != null ? <>{c.lat}, {c.lng}{c.gpsAccuracyM != null && <span className={c.gpsAccuracyM > 30 ? " text-sun-600" : " text-money-600"}> · ±{c.gpsAccuracyM} m</span>}</> : <span className="text-muted">{t("নেওয়া হয়নি", "Not taken")}</span>}</div>
+            <button type="button" onClick={locate} className="mt-2 w-full rounded-xl bg-brand-600 py-2.5 text-sm font-bold text-white">📍 {t("এখানকার GPS নিন", "Take GPS here")}</button>
             {gps && <p className="mt-1 text-[12px] text-muted">{gps}</p>}
           </div>
         </Field>
       </Card>
-      <Card title="বিদ্যুৎ সংযোগ" note="বিল দেখে ভরুন। বিলের ছবি ‘ছবি ও ভিডিও’ ধাপে।">
-        <Field label="সংযোগ"><Choice value={k.phase} options={[["SINGLE", "সিঙ্গেল ফেজ"], ["THREE", "থ্রি ফেজ"]] as const} onChange={(v) => patch("connection", { phase: v })} /></Field>
-        <Field label="বিদ্যুৎ সংস্থা (DISCOM)" group>
+      <Card title={t("বিদ্যুৎ সংযোগ", "Electricity connection")} note={t("বিল দেখে ভরুন। বিলের ছবি ‘ছবি ও ভিডিও’ ধাপে।", "Fill in from the bill. The bill's photo goes in ‘Photos & videos’.")}>
+        <Field label={t("সংযোগ", "Connection")}><Choice value={k.phase} options={F.PHASE_OPTS} onChange={(v) => patch("connection", { phase: v })} /></Field>
+        <Field label={t("বিদ্যুৎ সংস্থা (DISCOM)", "DISCOM")} group>
           <Choice value={["WBSEDCL", "CESC"].includes(k.discom) ? k.discom : k.discom ? "OTHER" : null} cols={3}
-            options={[["WBSEDCL", "WBSEDCL"], ["CESC", "CESC"], ["OTHER", "অন্য"]] as const} onChange={(v) => patch("connection", { discom: v === "OTHER" ? " " : v })} />
-          {k.discom && !["WBSEDCL", "CESC"].includes(k.discom) && <div className="mt-1.5"><Text value={k.discom.trim()} placeholder="সংস্থার নাম" onChange={(v) => patch("connection", { discom: v || " " })} /></div>}
+            options={DISCOMS} onChange={(v) => patch("connection", { discom: v === "OTHER" ? " " : v })} />
+          {k.discom && !["WBSEDCL", "CESC"].includes(k.discom) && <div className="mt-1.5"><Text value={k.discom.trim()} placeholder={t("সংস্থার নাম", "Company name")} onChange={(v) => patch("connection", { discom: v || " " })} /></div>}
         </Field>
-        <Field label="কনজিউমার নম্বর"><Text value={k.consumerNumber} mode="numeric" onChange={(v) => patch("connection", { consumerNumber: v })} /></Field>
+        <Field label={t("কনজিউমার নম্বর", "Consumer number")}><Text value={k.consumerNumber} mode="numeric" onChange={(v) => patch("connection", { consumerNumber: v })} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="অনুমোদিত লোড"><Num value={k.sanctionedLoadKw} suffix="kW" onChange={(v) => patch("connection", { sanctionedLoadKw: v })} /></Field>
-          <Field label="মাসে গড় ইউনিট"><Num value={k.avgMonthlyUnits} suffix="kWh" onChange={(v) => patch("connection", { avgMonthlyUnits: v })} /></Field>
+          <Field label={t("অনুমোদিত লোড", "Sanctioned load")}><Num value={k.sanctionedLoadKw} suffix="kW" onChange={(v) => patch("connection", { sanctionedLoadKw: v })} /></Field>
+          <Field label={t("মাসে গড় ইউনিট", "Avg. monthly units")}><Num value={k.avgMonthlyUnits} suffix="kWh" onChange={(v) => patch("connection", { avgMonthlyUnits: v })} /></Field>
         </div>
-        <Field label="মিটারের ধরন"><Text value={k.meterType} placeholder="যেমন ডিজিটাল, স্মার্ট" onChange={(v) => patch("connection", { meterType: v })} /></Field>
+        <Field label={t("মিটারের ধরন", "Meter type")}><Text value={k.meterType} placeholder={t("যেমন ডিজিটাল, স্মার্ট", "e.g. digital, smart")} onChange={(v) => patch("connection", { meterType: v })} /></Field>
       </Card>
     </>
   );
 }
 
 function BuildingStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: U }) {
+  const t = useT();
   const b = f.building, p = f.parapet;
   const h = F.buildingHeightM(f);
   return (
     <>
-      <Card title="সিস্টেম">
-        <Field label="সিস্টেমের ধরন" need><Choice value={b.systemType} options={F.SYSTEM_TYPES} cols={3} onChange={(v) => patch("building", { systemType: v })} /></Field>
-        <Field label="কত kW চাই" need><Num value={b.capacityKw} suffix="kW" onChange={(v) => patch("building", { capacityKw: v })} /></Field>
+      <Card title={t("সিস্টেম", "System")}>
+        <Field label={t("সিস্টেমের ধরন", "System type")} need><Choice value={b.systemType} options={F.SYSTEM_TYPES} cols={3} onChange={(v) => patch("building", { systemType: v })} /></Field>
+        <Field label={t("কত kW চাই", "Required capacity")} need><Num value={b.capacityKw} suffix="kW" onChange={(v) => patch("building", { capacityKw: v })} /></Field>
       </Card>
-      <Card title="বাড়ি ও ছাদ">
-        <Field label="ছাদের ধরন" need><Choice value={b.roofType} options={F.ROOF_TYPES} onChange={(v) => patch("building", { roofType: v })} /></Field>
-        {b.roofType === "RCC" && <Field label="ঢালাইয়ের পুরুত্ব (Roof thickness)" hint="মিমি-তে লিখতে পারেন: যেমন 150mm"><Len value={b.rccThicknessM} units={units} onChange={(v) => patch("building", { rccThicknessM: v })} /></Field>}
-        {b.roofType && b.roofType !== "RCC" && <Field label="ছাদের ঢাল (Roof degree)" need><Num value={b.roofDegree} suffix="°" onChange={(v) => patch("building", { roofDegree: v })} /></Field>}
+      <Card title={t("বাড়ি ও ছাদ", "Building & roof")}>
+        <Field label={t("ছাদের ধরন", "Roof type")} need><Choice value={b.roofType} options={F.ROOF_TYPES} onChange={(v) => patch("building", { roofType: v })} /></Field>
+        {b.roofType === "RCC" && <Field label={t("ঢালাইয়ের পুরুত্ব (Roof thickness)", "Roof thickness")} hint={t("মিমি-তে লিখতে পারেন: যেমন 150mm", "You can type mm: e.g. 150mm")}><Len value={b.rccThicknessM} units={units} onChange={(v) => patch("building", { rccThicknessM: v })} /></Field>}
+        {b.roofType && b.roofType !== "RCC" && <Field label={t("ছাদের ঢাল (Roof degree)", "Roof degree (slope)")} need><Num value={b.roofDegree} suffix="°" onChange={(v) => patch("building", { roofDegree: v })} /></Field>}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="কত তলা" need group><Num name="কত তলা" value={b.floors} step={1} onChange={(v) => patch("building", { floors: v == null ? null : Math.round(v) })} /></Field>
-          <Field label="এক তলার উচ্চতা" need><Len value={b.floorHeightM} units={units} onChange={(v) => patch("building", { floorHeightM: v })} /></Field>
+          <Field label={t("কত তলা", "Number of floors")} need group><Num name={t("কত তলা", "Number of floors")} value={b.floors} step={1} onChange={(v) => patch("building", { floors: v == null ? null : Math.round(v) })} /></Field>
+          <Field label={t("এক তলার উচ্চতা", "Floor height")} need><Len value={b.floorHeightM} units={units} onChange={(v) => patch("building", { floorHeightM: v })} /></Field>
         </div>
-        {h != null && <p className="rounded-lg bg-slate-50 px-3 py-2 text-[13px]">বাড়ির মোট উচ্চতা ≈ <b>{fmtLen(h, units)}</b></p>}
-        <Field label="ছাদে ওঠার পথ"><Choice value={b.roofAccess} options={F.ACCESS} cols={3} onChange={(v) => patch("building", { roofAccess: v })} /></Field>
-        <Field label="ছাদের অবস্থা"><Choice value={b.roofCondition} options={F.CONDITION} cols={3} onChange={(v) => patch("building", { roofCondition: v })} /></Field>
-        <Field label="ছাদ কি একাধিক উচ্চতায়?" hint="যেমন সিঁড়িঘরের উপর আলাদা ছাদ, বা একটা অংশ উঁচু"><YesNo value={b.multiLevel} onChange={(v) => patch("building", { multiLevel: v })} /></Field>
+        {h != null && <p className="rounded-lg bg-slate-50 px-3 py-2 text-[13px]">{t("বাড়ির মোট উচ্চতা", "Building height")} ≈ <b>{fmtLen(h, units)}</b></p>}
+        <Field label={t("ছাদে ওঠার পথ", "Roof access")}><Choice value={b.roofAccess} options={F.ACCESS} cols={3} onChange={(v) => patch("building", { roofAccess: v })} /></Field>
+        <Field label={t("ছাদের অবস্থা", "Roof condition")}><Choice value={b.roofCondition} options={F.CONDITION} cols={3} onChange={(v) => patch("building", { roofCondition: v })} /></Field>
+        <Field label={t("ছাদ কি একাধিক উচ্চতায়?", "More than one roof level?")} hint={t("যেমন সিঁড়িঘরের উপর আলাদা ছাদ, বা একটা অংশ উঁচু", "e.g. a roof on the stair room, or a raised part")}><YesNo value={b.multiLevel} onChange={(v) => patch("building", { multiLevel: v })} /></Field>
       </Card>
-      <Card title="প্যারাপেট (ছাদের চারপাশের দেওয়াল)">
-        <Field label="প্যারাপেট আছে?" need><YesNo value={p.has} onChange={(v) => patch("parapet", { has: v })} /></Field>
+      <Card title={t("প্যারাপেট (ছাদের চারপাশের দেওয়াল)", "Parapet (wall around the roof)")}>
+        <Field label={t("প্যারাপেট আছে?", "Is there a parapet?")} need><YesNo value={p.has} onChange={(v) => patch("parapet", { has: v })} /></Field>
         {p.has && (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="উচ্চতা" need hint="যেমন 800mm"><Len value={p.heightM} units={units} onChange={(v) => patch("parapet", { heightM: v })} /></Field>
-            <Field label="চওড়া (Width)" hint="যেমন 150mm"><Len value={p.widthM} units={units} onChange={(v) => patch("parapet", { widthM: v })} /></Field>
+            <Field label={t("উচ্চতা", "Height")} need hint={t("যেমন 800mm", "e.g. 800mm")}><Len value={p.heightM} units={units} onChange={(v) => patch("parapet", { heightM: v })} /></Field>
+            <Field label={t("চওড়া (Width)", "Width")} hint={t("যেমন 150mm", "e.g. 150mm")}><Len value={p.widthM} units={units} onChange={(v) => patch("parapet", { widthM: v })} /></Field>
           </div>
         )}
       </Card>
@@ -393,14 +416,15 @@ function BuildingStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; unit
 }
 
 function MiniSketch({ s }: { s: R.RoofSketch }) {
+  const t = useT();
   const pts = R.points(s);
-  if (pts.length < 2) return <div className="grid h-40 place-items-center rounded-xl bg-slate-50 text-sm text-muted">এখনও আঁকা হয়নি</div>;
+  if (pts.length < 2) return <div className="grid h-40 place-items-center rounded-xl bg-slate-50 text-sm text-muted">{t("এখনও আঁকা হয়নি", "Not drawn yet")}</div>;
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => -p[1]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const pad = Math.max(x1 - x0, y1 - y0) * 0.15 + 0.5;
   const vb = `${x0 - pad} ${y0 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}`;
   return (
-    <svg viewBox={vb} className="h-44 w-full rounded-xl bg-slate-50">
+    <svg viewBox={vb} className="h-44 w-full rounded-xl bg-slate-50" role="img" aria-label={t("ছাদের নকশা", "Roof sketch")}>
       <polygon points={pts.map((p) => `${p[0]},${-p[1]}`).join(" ")} fill={s.closed ? "#dbeafe" : "none"} stroke="#0f1e45" strokeWidth={2.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
       {s.obstacles.map((o) => <rect key={o.id} x={o.x - o.w / 2} y={-o.y - o.l / 2} width={o.w} height={o.l} fill="#e2e8f0" stroke="#475569" strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
     </svg>
@@ -408,94 +432,99 @@ function MiniSketch({ s }: { s: R.RoofSketch }) {
 }
 
 function SketchStep({ f, units, open }: { f: F.SurveyForm; units: U; open: () => void }) {
+  const t = useT();
   const s = f.sketch, cl = R.closure(s), est = s.closed ? R.estimatePanels(s) : null;
   const out = R.toSurvey(s);
   return (
-    <Card title="ছাদের নকশা" note="জয়স্টিকে দিক, কিপ্যাডে মাপ: কোণাগুলো নিজে থেকেই A, B, C… হবে। চাইলে আঙুলে এঁকে সোজা করে নিতে পারেন।">
+    <Card title={t("ছাদের নকশা", "Roof sketch")} note={t("জয়স্টিকে দিক, কিপ্যাডে মাপ: কোণাগুলো নিজে থেকেই A, B, C… হবে। চাইলে আঙুলে এঁকে সোজা করে নিতে পারেন।", "Direction with the joystick, length on the keypad: corners become A, B, C… by themselves. Or draw with a finger and let it straighten.")}>
       <MiniSketch s={s} />
       {cl && (
         <div className="grid grid-cols-3 gap-1.5 text-center">
-          <Row k="ক্ষেত্রফল" v={units === "m" ? `${cl.area.toFixed(1)} m²` : `${Math.round(cl.area / 0.092903)} ft²`} />
-          <Row k="দেওয়াল" v={`${out.edges.length}টা`} />
-          <Row k="≈ প্যানেল" v={est ? `${est.panels} (${est.kw} kW)` : "—"} />
+          <Row k={t("ক্ষেত্রফল", "Area")} v={units === "m" ? `${cl.area.toFixed(1)} m²` : `${Math.round(cl.area / 0.092903)} ft²`} />
+          <Row k={t("দেওয়াল", "Walls")} v={`${out.edges.length}`} />
+          <Row k={t("≈ প্যানেল", "≈ Panels")} v={est ? `${est.panels} (${est.kw} kW)` : "—"} />
         </div>
       )}
-      {out.edges.length > 0 && <p className="text-[12px] text-muted">{out.edges.map((e) => `${e.label} ${fmtLen(e.lengthM, units)}`).join(" · ")}{out.diagonals.length ? ` · কর্ণ ${out.diagonals.map((d) => `${d.from}${d.to} ${fmtLen(d.lengthM, units)}`).join(", ")}` : ""}</p>}
-      {cl && <p className={`rounded-lg px-3 py-2 text-[12px] ${cl.ok === true ? "bg-money-50 text-money-600" : cl.ok === false ? "bg-sun-50 text-sun-600" : "bg-slate-50 text-muted"}`}>{cl.ok === true ? "মাপ মিলে গেছে ✓" : cl.ok === false ? "মাপ মিলছে না: নকশা খুলে একটা কর্ণ মাপুন" : "শেষ দেওয়ালটা মাপলে মিলিয়ে দেখা যাবে"}</p>}
-      <button onClick={open} className="w-full rounded-xl bg-sun-400 py-3.5 text-base font-bold text-ink active:bg-sun-500">✎ {s.legs.length ? "নকশা খুলুন" : "নকশা আঁকুন"}</button>
-      <p className="text-[11px] text-muted">জলের ট্যাঙ্ক, সিঁড়িঘর, পিলার ইত্যাদি নকশার মধ্যে ‘বাধা’ দিয়ে বসান: প্রতিটার ছবি ‘ছবি ও ভিডিও’ ধাপে চাওয়া হবে।</p>
+      {out.edges.length > 0 && <p className="text-[12px] text-muted">{out.edges.map((e) => `${e.label} ${fmtLen(e.lengthM, units)}`).join(" · ")}{out.diagonals.length ? ` · ${t("কর্ণ", "diagonal")} ${out.diagonals.map((d) => `${d.from}${d.to} ${fmtLen(d.lengthM, units)}`).join(", ")}` : ""}</p>}
+      {cl && <p className={`rounded-lg px-3 py-2 text-[12px] ${cl.ok === true ? "bg-money-50 text-money-600" : cl.ok === false ? "bg-sun-50 text-sun-600" : "bg-slate-50 text-muted"}`}>{cl.ok === true ? t("মাপ মিলে গেছে ✓", "Measurements agree ✓") : cl.ok === false ? t("মাপ মিলছে না: নকশা খুলে একটা কর্ণ মাপুন", "Does not close: open the sketch and measure a diagonal") : t("শেষ দেওয়ালটা মাপলে মিলিয়ে দেখা যাবে", "Measure the last wall to check the shape")}</p>}
+      <button onClick={open} className="w-full rounded-xl bg-sun-400 py-3.5 text-base font-bold text-ink active:bg-sun-500">✎ {s.legs.length ? t("নকশা খুলুন", "Open the sketch") : t("নকশা আঁকুন", "Draw the roof")}</button>
+      <p className="text-[11px] text-muted">{t("জলের ট্যাঙ্ক, সিঁড়িঘর, পিলার ইত্যাদি নকশার মধ্যে ‘বাধা’ দিয়ে বসান: প্রতিটার ছবি ‘ছবি ও ভিডিও’ ধাপে চাওয়া হবে।", "Place water tanks, stair rooms, pillars etc. with ‘Obstacle’ in the sketch: each one's photo is asked for in ‘Photos & videos’.")}</p>
     </Card>
   );
 }
 
+const SHADE_QUICK = [["ছায়া নেই", "No shadow"], ["সকালে একটু ছায়া", "Some shade in the morning"], ["বিকেলে ছায়া", "Shade in the afternoon"], ["সারা দিন আংশিক ছায়া", "Partial shade all day"]] as const;
+
 function SiteStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: U }) {
+  const t = useT(), lang = useLang();
   const s = f.site;
   const tank = f.sketch.obstacles.find((o) => o.kind === "TANK"), stair = f.sketch.obstacles.find((o) => o.kind === "STAIR");
-  const addShade = () => patch("site", { shade: [...s.shade, { what: "", dir: "দক্ষিণ", distanceM: null, heightM: null }] });
+  const addShade = () => patch("site", { shade: [...s.shade, { what: "", dir: "S", distanceM: null, heightM: null }] });
   const setShade = (i: number, v: Partial<F.ShadeItem>) => patch("site", { shade: s.shade.map((x, k) => (k === i ? { ...x, ...v } : x)) });
   return (
     <>
-      <Card title="জলের ট্যাঙ্ক ও সিঁড়িঘর" note={tank || stair ? "নকশায় বসানো মাপ থেকে নেওয়া যায়।" : "নকশায় ‘বাধা’ হিসেবে বসালে মাপ নিজে থেকেই আসবে।"}>
+      <Card title={t("জলের ট্যাঙ্ক ও সিঁড়িঘর", "Water tank & staircase")} note={tank || stair ? t("নকশায় বসানো মাপ থেকে নেওয়া যায়।", "Can be taken from the obstacles on the sketch.") : t("নকশায় ‘বাধা’ হিসেবে বসালে মাপ নিজে থেকেই আসবে।", "Place them as ‘Obstacle’ on the sketch and the sizes come by themselves.")}>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="ট্যাঙ্কের উচ্চতা"><Len value={s.waterTankHeightM} units={units} onChange={(v) => patch("site", { waterTankHeightM: v })} /></Field>
-          <Field label="ট্যাঙ্কের চওড়া"><Len value={s.waterTankWidthM} units={units} onChange={(v) => patch("site", { waterTankWidthM: v })} /></Field>
-          <Field label="সিঁড়িঘরের উচ্চতা"><Len value={s.staircaseHeightM} units={units} onChange={(v) => patch("site", { staircaseHeightM: v })} /></Field>
-          <Field label="সিঁড়িঘরের চওড়া"><Len value={s.staircaseWidthM} units={units} onChange={(v) => patch("site", { staircaseWidthM: v })} /></Field>
+          <Field label={t("ট্যাঙ্কের উচ্চতা", "Water tank height")}><Len value={s.waterTankHeightM} units={units} onChange={(v) => patch("site", { waterTankHeightM: v })} /></Field>
+          <Field label={t("ট্যাঙ্কের চওড়া", "Water tank width")}><Len value={s.waterTankWidthM} units={units} onChange={(v) => patch("site", { waterTankWidthM: v })} /></Field>
+          <Field label={t("সিঁড়িঘরের উচ্চতা", "Staircase height")}><Len value={s.staircaseHeightM} units={units} onChange={(v) => patch("site", { staircaseHeightM: v })} /></Field>
+          <Field label={t("সিঁড়িঘরের চওড়া", "Staircase width")}><Len value={s.staircaseWidthM} units={units} onChange={(v) => patch("site", { staircaseWidthM: v })} /></Field>
         </div>
         {(tank || stair) && (
           <button className="w-full rounded-xl bg-slate-100 py-2.5 text-sm font-semibold" onClick={() => patch("site", {
             ...(tank ? { waterTankHeightM: tank.h, waterTankWidthM: Math.max(tank.w, tank.l) } : {}),
             ...(stair ? { staircaseHeightM: stair.h, staircaseWidthM: Math.min(stair.w, stair.l) } : {}),
-          })}>নকশা থেকে মাপ নিন</button>
+          })}>{t("নকশা থেকে মাপ নিন", "Take sizes from the sketch")}</button>
         )}
       </Card>
-      <Card title="ছায়া" note="চারপাশে উঁচু বাড়ি, গাছ, জলের ট্যাঙ্ক: কোন দিকে, কত দূরে, কত উঁচু।">
-        <Field label="ছায়ার বিবরণ (Shadow details)" group>
-          <Area value={s.shadowDetails} placeholder="যেমন: দক্ষিণে ৫ মিটার দূরে নারকেল গাছ, বিকেলে ছায়া" onChange={(v) => patch("site", { shadowDetails: v })} />
+      <Card title={t("ছায়া", "Shade")} note={t("চারপাশে উঁচু বাড়ি, গাছ, জলের ট্যাঙ্ক: কোন দিকে, কত দূরে, কত উঁচু।", "Tall buildings, trees, tanks around: which side, how far, how high.")}>
+        <Field label={t("ছায়ার বিবরণ (Shadow details)", "Shadow details")} group>
+          <Area value={s.shadowDetails} placeholder={t("যেমন: দক্ষিণে ৫ মিটার দূরে নারকেল গাছ, বিকেলে ছায়া", "e.g. coconut tree 5 m to the south, shade in the afternoon")} onChange={(v) => patch("site", { shadowDetails: v })} />
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {["ছায়া নেই", "সকালে একটু ছায়া", "বিকেলে ছায়া", "সারা দিন আংশিক ছায়া"].map((t) => (
-              <button key={t} type="button" onClick={() => patch("site", { shadowDetails: t })} className="rounded-full bg-slate-100 px-3 py-1 text-xs">{t}</button>
+            {SHADE_QUICK.map(([bn, en]) => (
+              <button key={en} type="button" onClick={() => patch("site", { shadowDetails: lang === "en" ? en : bn })} className="rounded-full bg-slate-100 px-3 py-1 text-xs">{lang === "en" ? en : bn}</button>
             ))}
           </div>
         </Field>
         {s.shade.map((x, i) => (
           <div key={i} className="space-y-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
             <div className="flex items-center gap-2">
-              <Text value={x.what} placeholder="কী (গাছ / বাড়ি / টাওয়ার)" onChange={(v) => setShade(i, { what: v })} />
-              <button type="button" onClick={() => patch("site", { shade: s.shade.filter((_, k) => k !== i) })} className="shrink-0 rounded-lg px-2 text-red-600">✕</button>
+              <Text value={x.what} placeholder={t("কী (গাছ / বাড়ি / টাওয়ার)", "What (tree / building / tower)")} onChange={(v) => setShade(i, { what: v })} />
+              <button type="button" aria-label={t("মুছুন", "Remove")} onClick={() => patch("site", { shade: s.shade.filter((_, k) => k !== i) })} className="shrink-0 rounded-lg px-2 text-red-600">✕</button>
             </div>
             <div className="flex flex-wrap gap-1">
-              {F.SHADE_DIRS.map((d) => <button key={d} type="button" onClick={() => setShade(i, { dir: d })} className={`rounded-full px-2.5 py-1 text-[11px] ${x.dir === d ? "bg-brand-600 text-white" : "bg-white ring-1 ring-slate-200"}`}>{d}</button>)}
+              {F.SHADE_DIRS.map(([k, bn, en]) => <button key={k} type="button" aria-pressed={x.dir === k || x.dir === bn} onClick={() => setShade(i, { dir: k })} className={`rounded-full px-2.5 py-1 text-[11px] ${x.dir === k || x.dir === bn ? "bg-brand-600 text-white" : "bg-white ring-1 ring-slate-200"}`}>{lang === "en" ? en : bn}</button>)}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <Field label="কত দূরে"><Len value={x.distanceM} units={units} onChange={(v) => setShade(i, { distanceM: v })} /></Field>
-              <Field label="কত উঁচু"><Len value={x.heightM} units={units} onChange={(v) => setShade(i, { heightM: v })} /></Field>
+              <Field label={t("কত দূরে", "How far")}><Len value={x.distanceM} units={units} onChange={(v) => setShade(i, { distanceM: v })} /></Field>
+              <Field label={t("কত উঁচু", "How high")}><Len value={x.heightM} units={units} onChange={(v) => setShade(i, { heightM: v })} /></Field>
             </div>
           </div>
         ))}
-        <button type="button" onClick={addShade} className="w-full rounded-xl bg-slate-100 py-2.5 text-sm font-semibold">+ ছায়ার কারণ যোগ করুন</button>
+        <button type="button" onClick={addShade} className="w-full rounded-xl bg-slate-100 py-2.5 text-sm font-semibold">+ {t("ছায়ার কারণ যোগ করুন", "Add a shade source")}</button>
       </Card>
     </>
   );
 }
 
 function ElectricalStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: U }) {
+  const t = useT();
   const e = f.electrical;
   const h = F.buildingHeightM(f);
   return (
     <>
-      <Card title="আর্থিং ও লাইটনিং অ্যারেস্টার">
-        <Field label="আর্থিং-এর জায়গার মাটি (Earthing surface)" need><Choice value={e.earthingSurface} options={F.EARTHING} cols={4} onChange={(v) => patch("electrical", { earthingSurface: v })} /></Field>
-        <Field label="আর্থিং পিট থেকে ইনভার্টারের দূরত্ব"><Len value={e.earthingPitDistanceM} units={units} onChange={(v) => patch("electrical", { earthingPitDistanceM: v })} /></Field>
-        <Field label="লাইটনিং অ্যারেস্টার" need><Choice value={e.lightningArrester} options={F.LA} cols={3} onChange={(v) => patch("electrical", { lightningArrester: v })} /></Field>
+      <Card title={t("আর্থিং ও লাইটনিং অ্যারেস্টার", "Earthing & lightning arrester")}>
+        <Field label={t("আর্থিং-এর জায়গার মাটি (Earthing surface)", "Earthing surface")} need><Choice value={e.earthingSurface} options={F.EARTHING} cols={4} onChange={(v) => patch("electrical", { earthingSurface: v })} /></Field>
+        <Field label={t("আর্থিং পিট থেকে ইনভার্টারের দূরত্ব", "Earthing pit to inverter distance")}><Len value={e.earthingPitDistanceM} units={units} onChange={(v) => patch("electrical", { earthingPitDistanceM: v })} /></Field>
+        <Field label={t("লাইটনিং অ্যারেস্টার", "Lightning arrester")} need><Choice value={e.lightningArrester} options={F.LA} cols={3} onChange={(v) => patch("electrical", { lightningArrester: v })} /></Field>
       </Card>
-      <Card title="ডিবি, ইনভার্টার ও কেবল">
-        <Field label="ডিবি / মিটার কোথায়"><Text value={e.dbLocation} placeholder="যেমন একতলার সিঁড়ির নিচে" onChange={(v) => patch("electrical", { dbLocation: v })} /></Field>
-        <Field label="ডিবি থেকে ছাদের দূরত্ব" need><Len value={e.dbToRoofDistanceM} units={units} onChange={(v) => patch("electrical", { dbToRoofDistanceM: v })} /></Field>
-        <Field label="ইনভার্টার কোথায় বসবে"><Text value={e.inverterLocation} placeholder="যেমন সিঁড়িঘরের দেওয়ালে" onChange={(v) => patch("electrical", { inverterLocation: v })} /></Field>
+      <Card title={t("ডিবি, ইনভার্টার ও কেবল", "DB, inverter & cables")}>
+        <Field label={t("ডিবি / মিটার কোথায়", "Where is the DB / meter")}><Text value={e.dbLocation} placeholder={t("যেমন একতলার সিঁড়ির নিচে", "e.g. under the ground-floor stairs")} onChange={(v) => patch("electrical", { dbLocation: v })} /></Field>
+        <Field label={t("ডিবি থেকে ছাদের দূরত্ব", "DB to roof distance")} need><Len value={e.dbToRoofDistanceM} units={units} onChange={(v) => patch("electrical", { dbToRoofDistanceM: v })} /></Field>
+        <Field label={t("ইনভার্টার কোথায় বসবে", "Where will the inverter go")}><Text value={e.inverterLocation} placeholder={t("যেমন সিঁড়িঘরের দেওয়ালে", "e.g. on the stair room wall")} onChange={(v) => patch("electrical", { inverterLocation: v })} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="AC কেবল (ডিবি → ইনভার্টার)" hint={h ? `বাড়ি ≈ ${fmtLen(h, units)} উঁচু` : undefined}><Len value={e.acCableM} units={units} onChange={(v) => patch("electrical", { acCableM: v })} /></Field>
-          <Field label="DC কেবল (প্যানেল → ইনভার্টার)"><Len value={e.dcCableM} units={units} onChange={(v) => patch("electrical", { dcCableM: v })} /></Field>
+          <Field label={t("AC কেবল (ডিবি → ইনভার্টার)", "AC cable (DB → inverter)")} hint={h ? t(`বাড়ি ≈ ${fmtLen(h, units)} উঁচু`, `building ≈ ${fmtLen(h, units)} high`) : undefined}><Len value={e.acCableM} units={units} onChange={(v) => patch("electrical", { acCableM: v })} /></Field>
+          <Field label={t("DC কেবল (প্যানেল → ইনভার্টার)", "DC cable (panels → inverter)")}><Len value={e.dcCableM} units={units} onChange={(v) => patch("electrical", { dcCableM: v })} /></Field>
         </div>
       </Card>
     </>
@@ -503,15 +532,16 @@ function ElectricalStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; un
 }
 
 function WantsStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: U }) {
+  const t = useT();
   const w = f.wants;
   return (
-    <Card title="গ্রাহক কী চান">
-      <Field label="কী স্ট্রাকচার লাগবে (Structure required)" need><Choice value={w.structure} options={F.STRUCTURES} onChange={(v) => patch("wants", { structure: v })} /></Field>
+    <Card title={t("গ্রাহক কী চান", "What the customer wants")}>
+      <Field label={t("কী স্ট্রাকচার লাগবে (Structure required)", "Structure required")} need><Choice value={w.structure} options={F.STRUCTURES} onChange={(v) => patch("wants", { structure: v })} /></Field>
       {(w.structure === "MAN_HEIGHT" || w.structure === "ELEVATED" || w.structure === "CUSTOM") && (
-        <Field label="স্ট্রাকচার কত উঁচু চান"><Len value={w.structureHeightM} units={units} onChange={(v) => patch("wants", { structureHeightM: v })} /></Field>
+        <Field label={t("স্ট্রাকচার কত উঁচু চান", "Structure height wanted")}><Len value={w.structureHeightM} units={units} onChange={(v) => patch("wants", { structureHeightM: v })} /></Field>
       )}
-      <Field label="পিএম সূর্য ঘর ভর্তুকি নেবেন?"><YesNo value={w.pmSuryaGhar} onChange={(v) => patch("wants", { pmSuryaGhar: v })} /></Field>
-      <Field label="অন্য কথা (নোট)"><Area value={w.notes} placeholder="গ্রাহক যা বললেন, বা ডিজাইনারের জানা দরকার" onChange={(v) => patch("wants", { notes: v })} /></Field>
+      <Field label={t("পিএম সূর্য ঘর ভর্তুকি নেবেন?", "PM Surya Ghar subsidy?")}><YesNo value={w.pmSuryaGhar} onChange={(v) => patch("wants", { pmSuryaGhar: v })} /></Field>
+      <Field label={t("অন্য কথা (নোট)", "Notes")}><Area value={w.notes} placeholder={t("গ্রাহক যা বললেন, বা ডিজাইনারের জানা দরকার", "What the customer said, or what the designer should know")} onChange={(v) => patch("wants", { notes: v })} /></Field>
     </Card>
   );
 }
@@ -521,18 +551,19 @@ function WantsStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: 
 const kb = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 function FilesStep({ f, set }: { f: F.SurveyForm; set: (fn: (x: F.SurveyForm) => F.SurveyForm) => void }) {
+  const t = useT();
   const defs = F.slotsFor(f);
   const groups: [F.SlotDef["group"], string, string?][] = [
-    ["pverp", "সাইটের ছবি"],
-    ["roof", "ছাদ, আকাশ ও কম্পাস", "ছায়া আর দিক বোঝার জন্য"],
-    ["obstacle", "বাধার ছবি", "নকশায় বসানো প্রতিটা বাধার একটা করে"],
-    ["doc", "কাগজপত্র"],
-    ["video", "ভিডিও"],
+    ["pverp", t("সাইটের ছবি", "Site photos")],
+    ["roof", t("ছাদ, আকাশ ও কম্পাস", "Roof, sky & compass"), t("ছায়া আর দিক বোঝার জন্য", "For shade and direction")],
+    ["obstacle", t("বাধার ছবি", "Obstacle photos"), t("নকশায় বসানো প্রতিটা বাধার একটা করে", "One for each obstacle on the sketch")],
+    ["doc", t("কাগজপত্র", "Documents")],
+    ["video", t("ভিডিও", "Videos")],
   ];
   const missing = defs.filter((d) => d.required && !f.files[d.slot]).length;
   return (
     <>
-      <p className={`rounded-xl px-3 py-2 text-[13px] ${missing ? "bg-red-50 text-red-700" : "bg-money-50 text-money-600"}`}>{missing ? `${missing}টা দরকারি ছবি / ফাইল বাকি (লাল তারা)` : "সব দরকারি ছবি নেওয়া হয়েছে ✓"}</p>
+      <p className={`rounded-xl px-3 py-2 text-[13px] ${missing ? "bg-red-50 text-red-700" : "bg-money-50 text-money-600"}`}>{missing ? t(`${missing}টা দরকারি ছবি / ফাইল বাকি (লাল তারা)`, `${missing} required photos / files still missing (red star)`) : t("সব দরকারি ছবি নেওয়া হয়েছে ✓", "All required photos taken ✓")}</p>
       {groups.map(([g, title, note]) => {
         const list = defs.filter((d) => d.group === g);
         if (!list.length) return null;
@@ -544,17 +575,20 @@ function FilesStep({ f, set }: { f: F.SurveyForm; set: (fn: (x: F.SurveyForm) =>
           </Card>
         );
       })}
-      <p className="text-[11px] text-muted">ছবি ফোনেই ছোটো করে রাখা হয় (লম্বা দিক 2560 px)। ভিডিও যেমন তোলা তেমনই থাকে।</p>
+      <p className="text-[11px] text-muted">{t("ছবি ফোনেই ছোটো করে রাখা হয় (লম্বা দিক 2560 px)। ভিডিও যেমন তোলা তেমনই থাকে।", "Photos are made smaller on the phone (longest side 2560 px). Videos are kept as recorded.")}</p>
     </>
   );
 }
 
 function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn: (x: F.SurveyForm) => F.SurveyForm) => void; wide: boolean }) {
+  const t = useT(), lang = useLang();
   const meta = f.files[d.slot];
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const key = fileKey(f.id, d.slot);
+  const label = lang === "en" ? d.en : d.label;
+  const tip = lang === "en" ? d.tipEn : d.tip;
   useEffect(() => {
     let u: string | null = null, live = true;
     if (meta && d.accept !== "video") getFile(key).then((b) => { if (b && live && b.type.startsWith("image/")) { u = URL.createObjectURL(b); setUrl(u); } }).catch(() => {});
@@ -569,11 +603,11 @@ function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn
       await putFile(key, blob);
       set((x) => ({ ...x, files: { ...x.files, [d.slot]: { name: file.name, type: blob.type || file.type, size: blob.size, at: new Date().toISOString() } } }));
     } catch {
-      alert("ফোনে জায়গা নেই বা রাখা গেল না। পুরনো সার্ভে মুছে আবার চেষ্টা করুন।");
+      alert(t("ফোনে জায়গা নেই বা রাখা গেল না। পুরনো সার্ভে মুছে আবার চেষ্টা করুন।", "No space on the phone, or it could not be saved. Delete an old survey and try again."));
     } finally { setBusy(false); if (input.current) input.current.value = ""; }
   };
   const drop = async () => {
-    if (!confirm(`${d.label}: মুছবেন?`)) return;
+    if (!confirm(`${label}: ${t("মুছবেন?", "delete?")}`)) return;
     try { await delFile(key); } catch { /* gone */ }
     set((x) => { const files = { ...x.files }; delete files[d.slot]; return { ...x, files }; });
   };
@@ -582,22 +616,22 @@ function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn
   return (
     <div className={`overflow-hidden rounded-xl ring-1 ${meta ? "ring-money-500/40" : d.required ? "ring-red-300" : "ring-slate-200"} bg-white`}>
       <input ref={input} type="file" accept={accept} capture={d.accept === "document" ? undefined : "environment"} className="hidden" onChange={(e) => take(e.target.files?.[0])} />
-      <button type="button" onClick={() => input.current?.click()} className={`relative flex w-full items-center justify-center bg-slate-50 ${wide ? "h-16 gap-3 px-3 justify-start" : "aspect-[4/3] flex-col"}`}>
+      <button type="button" aria-label={label} onClick={() => input.current?.click()} className={`relative flex w-full items-center justify-center bg-slate-50 ${wide ? "h-16 gap-3 px-3 justify-start" : "aspect-[4/3] flex-col"}`}>
         {url ? <img src={url} alt="" className={wide ? "h-12 w-16 rounded object-cover" : "absolute inset-0 h-full w-full object-cover"} />
           : <span className="text-2xl opacity-70">{meta ? (d.accept === "video" ? "🎬✓" : "📄✓") : icon}</span>}
-        {wide && <span className="text-left text-[13px] font-semibold">{d.label}{d.required && !meta && <span className="text-red-600"> *</span>}<span className="block text-[11px] font-normal text-muted">{meta ? `${meta.name} · ${kb(meta.size)}` : d.tip ?? d.en}</span></span>}
-        {busy && <span className="absolute inset-0 grid place-items-center bg-white/70 text-xs">রাখা হচ্ছে…</span>}
+        {wide && <span className="text-left text-[13px] font-semibold">{label}{d.required && !meta && <span className="text-red-600"> *</span>}<span className="block text-[11px] font-normal text-muted">{meta ? `${meta.name} · ${kb(meta.size)}` : tip ?? (lang === "en" ? "" : d.en)}</span></span>}
+        {busy && <span className="absolute inset-0 grid place-items-center bg-white/70 text-xs">{t("রাখা হচ্ছে…", "Saving…")}</span>}
       </button>
       {!wide && (
         <div className="flex items-center gap-1 px-2 py-1.5">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12px] font-semibold">{d.label}{d.required && !meta && <span className="text-red-600"> *</span>}</div>
-            <div className="truncate text-[10px] text-muted">{meta ? kb(meta.size) : d.tip ?? d.en}</div>
+            <div className="truncate text-[12px] font-semibold">{label}{d.required && !meta && <span className="text-red-600"> *</span>}</div>
+            <div className="truncate text-[10px] text-muted">{meta ? kb(meta.size) : tip ?? (lang === "en" ? t("ছুঁয়ে ছবি তুলুন", "Tap to take a photo") : d.en)}</div>
           </div>
-          {meta && <button type="button" onClick={drop} className="rounded px-1 text-xs text-red-600" aria-label="মুছুন">✕</button>}
+          {meta && <button type="button" onClick={drop} className="rounded px-1 text-xs text-red-600" aria-label={t("মুছুন", "Delete")}>✕</button>}
         </div>
       )}
-      {wide && meta && <div className="flex justify-end border-t border-slate-100 px-2 py-1"><button type="button" onClick={drop} className="text-xs text-red-600">মুছুন</button></div>}
+      {wide && meta && <div className="flex justify-end border-t border-slate-100 px-2 py-1"><button type="button" onClick={drop} className="text-xs text-red-600">{t("মুছুন", "Delete")}</button></div>}
     </div>
   );
 }
@@ -605,9 +639,11 @@ function SlotTile({ f, d, set, wide }: { f: F.SurveyForm; d: F.SlotDef; set: (fn
 // ------------------------------------------------------------------ check and send
 
 function CheckStep({ f, issues, engineer, go, onRemove }: { f: F.SurveyForm; issues: { red: F.Issue[]; orange: F.Issue[] }; engineer: Engineer; go: (k: F.StepKey) => void; onRemove: () => void }) {
+  const t = useT(), lang = useLang();
   const body = useMemo(() => F.toPayload(f, { id: engineer.id, name: engineer.name, mobile: engineer.mobile }), [f, engineer]);
   const json = JSON.stringify(body, null, 2);
-  const stepName = (k: F.StepKey) => F.STEPS.find(([s]) => s === k)?.[1];
+  const stepName = (k: F.StepKey) => { const s = F.STEPS.find(([x]) => x === k); return s ? (lang === "en" ? s[2] : s[1]) : ""; };
+  const text = (i: F.Issue) => (lang === "en" ? i.en : i.text);
   const download = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
@@ -616,28 +652,28 @@ function CheckStep({ f, issues, engineer, go, onRemove }: { f: F.SurveyForm; iss
   };
   return (
     <>
-      <Card title="যাচাই">
-        {issues.red.length === 0 && issues.orange.length === 0 && <p className="rounded-lg bg-money-50 px-3 py-2 text-sm text-money-600">সব ঠিক আছে ✓</p>}
+      <Card title={t("যাচাই", "Check")}>
+        {issues.red.length === 0 && issues.orange.length === 0 && <p className="rounded-lg bg-money-50 px-3 py-2 text-sm text-money-600">{t("সব ঠিক আছে ✓", "Everything is in order ✓")}</p>}
         {issues.red.length > 0 && (
           <div>
-            <div className="text-[13px] font-bold text-red-700">বাকি আছে ({issues.red.length}): এগুলো না হলে পাঠানো যাবে না</div>
-            <ul className="mt-1 space-y-1">{issues.red.map((i, k) => <li key={k}><button onClick={() => go(i.step)} className="w-full rounded-lg bg-red-50 px-3 py-2 text-left text-[13px] text-red-800">● {i.text} <span className="text-[11px] text-red-500">· {stepName(i.step)} ›</span></button></li>)}</ul>
+            <div className="text-[13px] font-bold text-red-700">{t(`বাকি আছে (${issues.red.length}): এগুলো না হলে পাঠানো যাবে না`, `Missing (${issues.red.length}): needed before sending`)}</div>
+            <ul className="mt-1 space-y-1">{issues.red.map((i, k) => <li key={k}><button onClick={() => go(i.step)} className="w-full rounded-lg bg-red-50 px-3 py-2 text-left text-[13px] text-red-800">● {text(i)} <span className="text-[11px] text-red-500">· {stepName(i.step)} ›</span></button></li>)}</ul>
           </div>
         )}
         {issues.orange.length > 0 && (
           <div>
-            <div className="text-[13px] font-bold text-sun-600">একবার দেখে নিন ({issues.orange.length})</div>
-            <ul className="mt-1 space-y-1">{issues.orange.map((i, k) => <li key={k}><button onClick={() => go(i.step)} className="w-full rounded-lg bg-sun-50 px-3 py-2 text-left text-[13px] text-sun-600">▲ {i.text} <span className="text-[11px]">· {stepName(i.step)} ›</span></button></li>)}</ul>
+            <div className="text-[13px] font-bold text-sun-600">{t(`একবার দেখে নিন (${issues.orange.length})`, `Worth a second look (${issues.orange.length})`)}</div>
+            <ul className="mt-1 space-y-1">{issues.orange.map((i, k) => <li key={k}><button onClick={() => go(i.step)} className="w-full rounded-lg bg-sun-50 px-3 py-2 text-left text-[13px] text-sun-600">▲ {text(i)} <span className="text-[11px]">· {stepName(i.step)} ›</span></button></li>)}</ul>
           </div>
         )}
       </Card>
-      <Card title="পাঠানো">
-        <button disabled className="w-full rounded-xl bg-brand-600 py-3 text-sm font-bold text-white opacity-40">PVERP / পোর্টালে পাঠান</button>
-        <p className="text-[12px] text-muted">পরীক্ষার সংস্করণে পাঠানো বন্ধ। আসল অ্যাপে লাল কিছু না থাকলে তবেই পাঠানো যাবে; নেট না থাকলে পরে নিজে থেকে যাবে।</p>
-        <details><summary className="text-[13px] font-semibold">যা পাঠানো হবে (JSON)</summary><pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-slate-900 p-2 text-[10px] text-slate-100">{json}</pre></details>
+      <Card title={t("পাঠানো", "Send")}>
+        <button disabled className="w-full rounded-xl bg-brand-600 py-3 text-sm font-bold text-white opacity-40">{t("PVERP / পোর্টালে পাঠান", "Send to PVERP / portal")}</button>
+        <p className="text-[12px] text-muted">{t("পরীক্ষার সংস্করণে পাঠানো বন্ধ। আসল অ্যাপে লাল কিছু না থাকলে তবেই পাঠানো যাবে; নেট না থাকলে পরে নিজে থেকে যাবে।", "Sending is off in the prototype. In the real app it can be sent once nothing is red; without network it goes later by itself.")}</p>
+        <details><summary className="text-[13px] font-semibold">{t("যা পাঠানো হবে (JSON)", "What will be sent (JSON)")}</summary><pre className="mt-2 max-h-72 overflow-auto rounded-lg bg-slate-900 p-2 text-[10px] text-slate-100">{json}</pre></details>
         <div className="flex gap-2">
-          <button onClick={download} className="flex-1 rounded-xl bg-slate-100 py-2.5 text-sm font-semibold">JSON ডাউনলোড</button>
-          <button onClick={onRemove} className="rounded-xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700">সার্ভে মুছুন</button>
+          <button onClick={download} className="flex-1 rounded-xl bg-slate-100 py-2.5 text-sm font-semibold">{t("JSON ডাউনলোড", "Download JSON")}</button>
+          <button onClick={onRemove} className="rounded-xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700">{t("সার্ভে মুছুন", "Delete survey")}</button>
         </div>
       </Card>
     </>

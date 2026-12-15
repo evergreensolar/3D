@@ -5,6 +5,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as R from "@/lib/survey/roof-sketch";
 import { fmtLen, parseLen } from "@/lib/design/units";
+import { LangSwitch, useLang, useT } from "./lang";
+
+type T = (bn: string, en: string) => string;
 
 type U = "m" | "ft";
 type Mode =
@@ -18,13 +21,15 @@ type Mode =
   | { k: "done" };
 
 const KEY = "evg.roofSketch.v1";
-const OB_LABEL: Record<R.ObstacleKind, string> = {
-  STAIR: "সিঁড়িঘর", TANK: "জলের ট্যাঙ্ক", PILLAR: "পিলার", VENT: "ভেন্ট", SKYLIGHT: "স্কাইলাইট", NEIGHBOUR: "পাশের দেওয়াল", TREE: "গাছ", BOX: "বাক্স", OTHER: "অন্য",
+const OB_LABEL: Record<R.ObstacleKind, [string, string]> = {
+  STAIR: ["সিঁড়িঘর", "Stair room"], TANK: ["জলের ট্যাঙ্ক", "Water tank"], PILLAR: ["পিলার", "Pillar"], VENT: ["ভেন্ট", "Vent"], SKYLIGHT: ["স্কাইলাইট", "Skylight"],
+  NEIGHBOUR: ["পাশের দেওয়াল", "Neighbour wall"], TREE: ["গাছ", "Tree"], BOX: ["বাক্স", "Box"], OTHER: ["অন্য", "Other"],
 };
+const obName = (t: T, k: R.ObstacleKind) => t(OB_LABEL[k][0], OB_LABEL[k][1]);
 const OB_SIZE: Record<R.ObstacleKind, [number, number, number]> = {
   STAIR: [3, 3, 2.4], TANK: [1.5, 1.5, 1.8], PILLAR: [0.3, 0.3, 1], VENT: [0.3, 0.3, 0.6], SKYLIGHT: [1, 1, 0.3], NEIGHBOUR: [4, 0.25, 3], TREE: [3, 3, 6], BOX: [0.6, 0.6, 0.6], OTHER: [1, 1, 1],
 };
-const LINK_LABEL: Record<R.LinkKind, string> = { connect: "যোগ", diagonal: "কর্ণ (মাপ)", ridge: "রিজ" };
+const LINK_LABEL: Record<R.LinkKind, [string, string]> = { connect: ["যোগ", "Connect"], diagonal: ["কর্ণ (মাপ)", "Diagonal (measured)"], ridge: ["রিজ", "Ridge"] };
 
 const buzz = () => { try { navigator.vibrate?.(8); } catch { /* not on this phone */ } };
 const L = (i: number) => R.letter(i);
@@ -54,6 +59,9 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
   const [obSize, setObSize] = useState<[string, string, string]>(["1.5", "1.5", "1.8"]);
   const [selOb, setSelOb] = useState<string | null>(null);
   const [showOut, setShowOut] = useState(false);
+  const t = useT();
+  const lang = useLang();
+  useEffect(() => { setNote(null); }, [lang]); // a hint already on screen was written in the other language
 
   useEffect(() => {
     const s = initial ?? load();
@@ -107,26 +115,26 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
   const showClosure = (s: R.RoofSketch) => {
     const c = R.closure(s);
     if (!c) return;
-    if (c.ok === true) say(`মিলে গেছে ✓ ${L(n - 1)}–A মাপ ${fmt(c.measured!)}, নকশায় ${fmt(c.computed)} (ফারাক ${Math.round(c.miss! * 100)} সেমি)`, "ok");
+    if (c.ok === true) say(t(`মিলে গেছে ✓ ${L(n - 1)}–A মাপ ${fmt(c.measured!)}, নকশায় ${fmt(c.computed)} (ফারাক ${Math.round(c.miss! * 100)} সেমি)`, `It fits ✓ ${L(n - 1)}–A measured ${fmt(c.measured!)}, drawing ${fmt(c.computed)} (off by ${Math.round(c.miss! * 100)} cm)`), "ok");
     else if (c.ok === false) {
       const d = R.nextDiagonal(s);
-      say(`মিলছে না: ${L(n - 1)}–A মাপ ${fmt(c.measured!)}, নকশায় ${fmt(c.computed)}। কোণ ঠিক ৯০° নয় হয়তো।${d ? ` কর্ণ ${L(d[0])}–${L(d[1])} মেপে দিন।` : ""}`, "warn");
+      say(t(`মিলছে না: ${L(n - 1)}–A মাপ ${fmt(c.measured!)}, নকশায় ${fmt(c.computed)}। কোণ ঠিক ৯০° নয় হয়তো।${d ? ` কর্ণ ${L(d[0])}–${L(d[1])} মেপে দিন।` : ""}`, `Does not fit: ${L(n - 1)}–A measured ${fmt(c.measured!)}, drawing ${fmt(c.computed)}. A corner may not be exactly 90°.${d ? ` Measure diagonal ${L(d[0])}–${L(d[1])}.` : ""}`), "warn");
     }
   };
 
   const next = () => {
     if (angleTyping && mode.k === "draw") {
       const v = parseFloat(entry);
-      if (!Number.isFinite(v)) return say("কোণ লিখুন, যেমন 95", "warn");
+      if (!Number.isFinite(v)) return say(t("কোণ লিখুন, যেমন 95", "Type the angle, e.g. 95"), "warn");
       if (first) setTurn(R.norm180(v));
-      else if (v <= 0 || v > 180) return say("কোণ 1 থেকে 180-এর মধ্যে", "warn");
+      else if (v <= 0 || v > 180) return say(t("কোণ 1 থেকে 180-এর মধ্যে", "Angle must be 1 to 180"), "warn");
       else setTurn((t) => (t < 0 ? -1 : 1) * (180 - v));
       setAngleTyping(false); setEntry(""); buzz();
       return;
     }
     if (mode.k === "draw") {
       if (sk.closed) return;
-      if (entryM == null || entryM <= 0) return say("দৈর্ঘ্য লিখুন", "warn");
+      if (entryM == null || entryM <= 0) return say(t("দৈর্ঘ্য লিখুন", "Type the length"), "warn");
       const s = R.addLeg(sk, turn, entryM);
       commit(s); setEntry(""); buzz();
       if (s.closed) { setMode({ k: "done" }); showClosure(s); }
@@ -137,7 +145,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       const isClose = mode.edge === sk.legs.length;
       if (entryM == null || entryM <= 0) {
         if (!isClose && sk.legs[mode.edge]?.measured) { setEntry(""); setMode(sk.closed ? { k: "done" } : { k: "draw" }); return; }
-        return say("দৈর্ঘ্য লিখুন", "warn");
+        return say(t("দৈর্ঘ্য লিখুন", "Type the length"), "warn");
       }
       const s = R.setLegLength(sk, mode.edge, entryM);
       commit(s); setEntry(""); buzz();
@@ -148,7 +156,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
     }
     if (mode.k === "angle") {
       const v = parseFloat(entry);
-      if (!(v > 0 && v < 180)) return say("কোণ 1 থেকে 179-এর মধ্যে", "warn");
+      if (!(v > 0 && v < 180)) return say(t("কোণ 1 থেকে 179-এর মধ্যে", "Angle must be 1 to 179"), "warn");
       const s = R.setCornerAngle(sk, mode.corner, v);
       commit(s); setEntry(""); buzz();
       setMode(s.closed ? { k: "done" } : { k: "draw" });
@@ -158,20 +166,20 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
     if (mode.k === "close") {
       const s = entryM && entryM > 0 ? { ...sk, closeLen: Math.round(entryM * 1000) / 1000 } : sk;
       commit(s); setEntry(""); setMode({ k: "done" });
-      if (s.closeLen != null) showClosure(s); else say("শেষ দেওয়াল মাপা হয়নি: নকশা থেকে ধরা হল", "info");
+      if (s.closeLen != null) showClosure(s); else say(t("শেষ দেওয়াল মাপা হয়নি: নকশা থেকে ধরা হল", "Last wall not measured: taken from the drawing"), "info");
       return;
     }
     if (mode.k === "link" && mode.kind === "diagonal") {
-      if (mode.a == null || mode.b == null) return say("দুটো কোণা বাছুন", "warn");
-      if (entryM == null || entryM <= 0) return say(`কর্ণ ${L(mode.a)}–${L(mode.b)} কত লম্বা?`, "warn");
+      if (mode.a == null || mode.b == null) return say(t("দুটো কোণা বাছুন", "Pick two corners"), "warn");
+      if (entryM == null || entryM <= 0) return say(t(`কর্ণ ${L(mode.a)}–${L(mode.b)} কত লম্বা?`, `How long is diagonal ${L(mode.a)}–${L(mode.b)}?`), "warn");
       const withLink = R.addLink(sk, mode.a, mode.b, "diagonal", entryM);
       const r = R.solve(withLink);
       commit(r.sketch); setEntry(""); buzz();
       setMode(r.sketch.closed ? { k: "done" } : { k: "draw" });
       const c = R.closure(r.sketch);
-      if (r.failed.length) say(`${r.failed.join(", ")} এই মাপে মিলছে না (ত্রিভুজ হয় না)। মাপ আবার দেখুন।`, "warn");
-      else if (c?.ok === false) { const d = R.nextDiagonal(r.sketch); say(`${r.fixed.join(", ")} ঠিক করা হল। এখনও মিলছে না${d ? `: কর্ণ ${L(d[0])}–${L(d[1])} মাপুন` : ""}।`, "warn"); }
-      else say(`${r.fixed.length ? `${r.fixed.join(", ")} কোণা ` : ""}মাপ দিয়ে ঠিক করা হল ✓`, "ok");
+      if (r.failed.length) say(t(`${r.failed.join(", ")} এই মাপে মিলছে না (ত্রিভুজ হয় না)। মাপ আবার দেখুন।`, `${r.failed.join(", ")} cannot fit these lengths (no triangle). Check the measurements.`), "warn");
+      else if (c?.ok === false) { const d = R.nextDiagonal(r.sketch); say(t(`${r.fixed.join(", ")} ঠিক করা হল। এখনও মিলছে না${d ? `: কর্ণ ${L(d[0])}–${L(d[1])} মাপুন` : ""}।`, `${r.fixed.join(", ")} fixed. Still does not fit${d ? `: measure diagonal ${L(d[0])}–${L(d[1])}` : ""}.`), "warn"); }
+      else say(t(`${r.fixed.length ? `${r.fixed.join(", ")} কোণা ` : ""}মাপ দিয়ে ঠিক করা হল ✓`, `${r.fixed.length ? `Corner ${r.fixed.join(", ")} ` : "Shape "}set from the measurements ✓`), "ok");
     }
   };
 
@@ -181,7 +189,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
     commit(s); setEntry(""); buzz();
     setMode({ k: "close" });
     const c = R.closure(s)!;
-    say(`শেষ দেওয়াল ${L(n - 1)}–A নকশায় ${fmt(c.computed)}। মেপে লিখুন (না মাপলে ↵)`, "info");
+    say(t(`শেষ দেওয়াল ${L(n - 1)}–A নকশায় ${fmt(c.computed)}। মেপে লিখুন (না মাপলে ↵)`, `Last wall ${L(n - 1)}–A is ${fmt(c.computed)} in the drawing. Measure it and type it (or ↵ to skip)`), "info");
   };
 
   const startLink = (kind: R.LinkKind) => {
@@ -195,56 +203,56 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
     else if (i !== mode.a) setMode({ ...mode, b: i });
   };
   const addPlainLink = () => {
-    if (mode.k !== "link" || mode.a == null || mode.b == null) return say("দুটো কোণা বাছুন", "warn");
+    if (mode.k !== "link" || mode.a == null || mode.b == null) return say(t("দুটো কোণা বাছুন", "Pick two corners"), "warn");
     const s = R.addLink(sk, mode.a, mode.b, mode.kind);
-    if (s === sk) return say("এটা তো আগে থেকেই দেওয়াল", "warn");
+    if (s === sk) return say(t("এটা তো আগে থেকেই দেওয়াল", "That is already a wall"), "warn");
     commit(s); buzz();
-    say(`${L(mode.a)}–${L(mode.b)} ${mode.kind === "ridge" ? "রিজ" : "যোগ"} হল: ${fmt(R.dist(pts[mode.a], pts[mode.b]))}`, "ok");
+    say(t(`${L(mode.a)}–${L(mode.b)} ${mode.kind === "ridge" ? "রিজ" : "যোগ"} হল: ${fmt(R.dist(pts[mode.a], pts[mode.b]))}`, `${L(mode.a)}–${L(mode.b)} ${mode.kind === "ridge" ? "ridge" : "link"} added: ${fmt(R.dist(pts[mode.a], pts[mode.b]))}`), "ok");
     setMode(s.closed ? { k: "done" } : { k: "draw" });
   };
 
   const tapEdge = (i: number) => {
     if (mode.k === "free" || mode.k === "obstacle") return;
     buzz(); setEntry(""); setAngleTyping(false);
-    if (i === sk.legs.length && sk.closed) { setMode({ k: "close" }); say(`শেষ দেওয়াল ${L(n - 1)}–A: মাপ লিখুন`, "info"); return; }
+    if (i === sk.legs.length && sk.closed) { setMode({ k: "close" }); say(t(`শেষ দেওয়াল ${L(n - 1)}–A: মাপ লিখুন`, `Last wall ${L(n - 1)}–A: type the length`), "info"); return; }
     setMode({ k: "len", edge: i }); setNote(null);
   };
   const tapCorner = (k: number) => {
     if (mode.k === "link") return pickChip(k);
     if (mode.k === "free" || mode.k === "obstacle") return;
     if (k >= 1 && k < sk.legs.length) { buzz(); setEntry(""); setMode({ k: "angle", corner: k }); setNote(null); }
-    else say("এই কোণাটা বাকি মাপ থেকে আসে: পাশের দেওয়াল বা কর্ণের মাপ বদলান", "info");
+    else say(t("এই কোণাটা বাকি মাপ থেকে আসে: পাশের দেওয়াল বা কর্ণের মাপ বদলান", "This corner comes from the other lengths: change a wall or a diagonal instead"), "info");
   };
 
   const clearAll = () => {
-    if (!confirm("পুরো নকশা মুছে নতুন শুরু করবেন?")) return;
+    if (!confirm(t("পুরো নকশা মুছে নতুন শুরু করবেন?", "Delete the whole sketch and start again?"))) return;
     commit(R.emptyRoof()); setMode({ k: "draw" }); setTurn(0); setEntry(""); setNote(null); setShowOut(false);
   };
 
   const startFree = () => {
-    if (sk.legs.length && !confirm("হাতে আঁকলে এখনকার নকশা বদলে যাবে। চালিয়ে যাবেন?")) return;
-    setMode({ k: "free" }); setNote({ text: "আঙুল দিয়ে ছাদের ধারটা এক টানে আঁকুন। সোজা হয়ে যাবে।", tone: "info" });
+    if (sk.legs.length && !confirm(t("হাতে আঁকলে এখনকার নকশা বদলে যাবে। চালিয়ে যাবেন?", "Drawing by hand replaces the current sketch. Continue?"))) return;
+    setMode({ k: "free" }); setNote({ text: t("আঙুল দিয়ে ছাদের ধারটা এক টানে আঁকুন। সোজা হয়ে যাবে।", "Trace the roof edge with one finger in one stroke. It will be straightened."), tone: "info" });
   };
   const onStroke = (stroke: R.Pt[]) => {
     const s = R.straighten(stroke);
-    if (!s || s.legs.length < 2) { say("আঁকাটা বোঝা গেল না, আবার টানুন", "warn"); return; }
+    if (!s || s.legs.length < 2) { say(t("আঁকাটা বোঝা গেল না, আবার টানুন", "Could not read the drawing, try again"), "warn"); return; }
     commit(s); buzz();
     setMode({ k: "len", edge: 0, from: "free" });
-    say(`${s.legs.length + (s.closed ? 1 : 0)}টা দেওয়াল পাওয়া গেছে। এবার একে একে মাপ লিখুন।`, "ok");
+    say(t(`${s.legs.length + (s.closed ? 1 : 0)}টা দেওয়াল পাওয়া গেছে। এবার একে একে মাপ লিখুন।`, `Found ${s.legs.length + (s.closed ? 1 : 0)} walls. Now type each length.`), "ok");
   };
 
   const startObstacle = () => {
-    if (sk.legs.length < 2) return say("আগে ছাদের ধার আঁকুন", "warn");
+    if (sk.legs.length < 2) return say(t("আগে ছাদের ধার আঁকুন", "Draw the roof edge first"), "warn");
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     setCursor([Math.round(((Math.min(...xs) + Math.max(...xs)) / 2) * 10) / 10, Math.round(((Math.min(...ys) + Math.max(...ys)) / 2) * 10) / 10]);
     setMode({ k: "obstacle" }); setSelOb(null);
-    setNote({ text: "জয়স্টিক দিয়ে নকশা সরান, + চিহ্ন যেখানে বাধা সেখানে আনুন। বা দেওয়াল থেকে বাধার ধার পর্যন্ত ফাঁক মেপে লিখুন।", tone: "info" });
+    setNote({ text: t("জয়স্টিক দিয়ে নকশা সরান, + চিহ্ন যেখানে বাধা সেখানে আনুন। বা দেওয়াল থেকে বাধার ধার পর্যন্ত ফাঁক মেপে লিখুন।", "Move the drawing with the joystick until the + is on the obstacle. Or measure the gap from a wall to the obstacle's edge and type it."), tone: "info" });
   };
   const placeObstacle = (at: R.Pt) => {
     const [w, l, h] = obSize.map((v) => parseLen(v, units));
-    if (!(w && l && h && w > 0 && l > 0 && h > 0)) return say("মাপ (চওড়া × লম্বা × উঁচু) ঠিক লিখুন", "warn");
+    if (!(w && l && h && w > 0 && l > 0 && h > 0)) return say(t("মাপ (চওড়া × লম্বা × উঁচু) ঠিক লিখুন", "Type the size (width × length × height)"), "warn");
     commit(R.addObstacle(sk, { kind: obKind, x: at[0], y: at[1], w, l, h, round: obKind === "TANK" || obKind === "TREE" }));
-    buzz(); say(`${OB_LABEL[obKind]} বসানো হল`, "ok");
+    buzz(); say(t(`${obName(t, obKind)} বসানো হল`, `${obName(t, obKind)} placed`), "ok");
   };
 
   const obBox = useMemo((): [number, number, boolean] => {
@@ -262,38 +270,39 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
   }, [mode.k, sk, turn, entryM, first, pts, n]);
 
   const keypadTarget = (() => {
-    if (angleTyping && mode.k === "draw") return first ? "দিক (ডিগ্রি)" : "কোণ (ডিগ্রি)";
+    if (angleTyping && mode.k === "draw") return first ? t("দিক (ডিগ্রি)", "Direction (°)") : t("কোণ (ডিগ্রি)", "Angle (°)");
     switch (mode.k) {
-      case "draw": return `${L(n - 1)}–${L(n)} দৈর্ঘ্য`;
-      case "len": return mode.edge === sk.legs.length ? `${L(n - 1)}–A দৈর্ঘ্য` : `${L(mode.edge)}–${L(mode.edge + 1)} দৈর্ঘ্য${mode.from === "free" ? ` (${mode.edge + 1}/${sk.legs.length})` : ""}`;
-      case "angle": return `কোণ ${L(mode.corner)} (ডিগ্রি)`;
-      case "close": return `শেষ দেওয়াল ${L(n - 1)}–A (মাপা)`;
-      case "link": return mode.a != null && mode.b != null ? `কর্ণ ${L(mode.a)}–${L(mode.b)}` : "কর্ণ: দুটো কোণা বাছুন";
+      case "draw": return `${L(n - 1)}–${L(n)} ${t("দৈর্ঘ্য", "length")}`;
+      case "len": return mode.edge === sk.legs.length ? `${L(n - 1)}–A ${t("দৈর্ঘ্য", "length")}` : `${L(mode.edge)}–${L(mode.edge + 1)} ${t("দৈর্ঘ্য", "length")}${mode.from === "free" ? ` (${mode.edge + 1}/${sk.legs.length})` : ""}`;
+      case "angle": return t(`কোণ ${L(mode.corner)} (ডিগ্রি)`, `Angle ${L(mode.corner)} (°)`);
+      case "close": return t(`শেষ দেওয়াল ${L(n - 1)}–A (মাপা)`, `Last wall ${L(n - 1)}–A (measured)`);
+      case "link": return mode.a != null && mode.b != null ? t(`কর্ণ ${L(mode.a)}–${L(mode.b)}`, `Diagonal ${L(mode.a)}–${L(mode.b)}`) : t("কর্ণ: দুটো কোণা বাছুন", "Diagonal: pick two corners");
       default: return "";
     }
   })();
   const keypadDegrees = (angleTyping && mode.k === "draw") || mode.k === "angle";
   const highlight: [number, number] | null = mode.k === "len" ? (mode.edge === sk.legs.length ? [n - 1, 0] : [mode.edge, mode.edge + 1]) : mode.k === "close" ? [n - 1, 0] : null;
 
-  if (!ready) return <div className="grid h-dvh place-items-center text-muted">লোড হচ্ছে…</div>;
+  if (!ready) return <div className="grid h-dvh place-items-center text-muted">{t("লোড হচ্ছে…", "Loading…")}</div>;
 
   const showPad = ["draw", "len", "angle", "close"].includes(mode.k) || (mode.k === "link" && mode.kind === "diagonal");
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink" style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
       <header className="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-        {onBack ? <button onClick={onBack} className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold" aria-label="ফর্মে ফিরে যান">‹ ফর্ম</button>
-          : <a href={backHref} className="rounded-lg px-2 py-1 text-lg" aria-label="ফিরে যান">‹</a>}
+        {onBack ? <button onClick={onBack} className="rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold" aria-label={t("ফর্মে ফিরে যান", "Back to the form")}>‹ {t("ফর্ম", "Form")}</button>
+          : <a href={backHref} className="rounded-lg px-2 py-1 text-lg" aria-label={t("ফিরে যান", "Back")}>‹</a>}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-bold">ছাদের নকশা <span className="rounded bg-sun-100 px-1 text-[10px] font-semibold text-sun-600">পরীক্ষা</span></div>
+          <div className="truncate text-sm font-bold">{t("ছাদের নকশা", "Roof sketch")} <span className="rounded bg-sun-100 px-1 text-[10px] font-semibold text-sun-600">{t("পরীক্ষা", "Trial")}</span></div>
           <div className="truncate text-[11px] text-muted">{who}</div>
         </div>
-        <div className="flex overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
+        <LangSwitch compact />
+        <div role="group" aria-label={t("একক", "Units")} className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
           {(["m", "ft"] as const).map((u) => (
-            <button key={u} onClick={() => setUnits(u)} className={`px-2.5 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u === "m" ? "মিটার" : "ফুট"}</button>
+            <button key={u} onClick={() => setUnits(u)} aria-pressed={units === u} aria-label={u === "m" ? t("মিটার", "Metres") : t("ফুট", "Feet")} className={`px-2 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u}</button>
           ))}
         </div>
-        <button onClick={() => setShowOut(true)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold">ফলাফল</button>
+        <button onClick={() => setShowOut(true)} aria-label={t("ফলাফল", "Result")} title={t("ফলাফল", "Result")} className="shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold">📋</button>
       </header>
 
       <div className="relative min-h-0 flex-1">
@@ -313,13 +322,13 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
         )}
         {selOb && (() => { const o = sk.obstacles.find((x) => x.id === selOb); return o ? (
           <div className="absolute inset-x-2 bottom-2 flex items-center gap-2 rounded-xl bg-white/95 px-3 py-2 text-sm shadow ring-1 ring-slate-200">
-            <span className="flex-1">{OB_LABEL[o.kind]} · {fmt(o.w)} × {fmt(o.l)} · উঁচু {fmt(o.h)}</span>
-            <button className="rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-700" onClick={() => { commit(R.removeObstacle(sk, o.id)); setSelOb(null); }}>মুছুন</button>
+            <span className="flex-1">{obName(t, o.kind)} · {fmt(o.w)} × {fmt(o.l)} · {t("উঁচু", "height")} {fmt(o.h)}</span>
+            <button className="rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-700" onClick={() => { commit(R.removeObstacle(sk, o.id)); setSelOb(null); }}>{t("মুছুন", "Delete")}</button>
           </div>) : null; })()}
         {sk.closed && clo && mode.k !== "obstacle" && !selOb && (
           <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg bg-white/90 px-2 py-1 text-[11px] leading-tight shadow-sm ring-1 ring-slate-200">
-            <div>ক্ষেত্রফল <b>{units === "m" ? `${clo.area.toFixed(1)} m²` : `${Math.round(clo.area / 0.092903)} ft²`}</b></div>
-            {est && <div>≈ <b>{est.panels}</b> প্যানেল · {est.kw} kW <span className="text-muted">(আন্দাজ)</span></div>}
+            <div>{t("ক্ষেত্রফল", "Area")} <b>{units === "m" ? `${clo.area.toFixed(1)} m²` : `${Math.round(clo.area / 0.092903)} ft²`}</b></div>
+            {est && <div>≈ <b>{est.panels}</b> {t("প্যানেল", "panels")} · {est.kw} kW <span className="text-muted">({t("আন্দাজ", "estimate")})</span></div>}
           </div>
         )}
       </div>
@@ -329,7 +338,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
           <div className="px-3 pt-2">
             <div className="flex gap-1.5">
               {(["diagonal", "connect", "ridge"] as const).map((k) => (
-                <button key={k} onClick={() => startLink(k)} className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-semibold ${mode.kind === k ? "bg-brand-600 text-white" : "bg-slate-100"}`}>{LINK_LABEL[k]}</button>
+                <button key={k} onClick={() => startLink(k)} className={`flex-1 rounded-lg px-2 py-1.5 text-xs font-semibold ${mode.kind === k ? "bg-brand-600 text-white" : "bg-slate-100"}`}>{t(LINK_LABEL[k][0], LINK_LABEL[k][1])}</button>
               ))}
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -339,7 +348,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
             </div>
             {mode.kind !== "diagonal" && (
               <button onClick={addPlainLink} className="mt-2 w-full rounded-xl bg-brand-600 py-2.5 text-sm font-bold text-white">
-                {mode.a != null && mode.b != null ? `${L(mode.a)}–${L(mode.b)} ${mode.kind === "ridge" ? "রিজ" : "যোগ"} করো` : "দুটো কোণা বাছুন"}
+                {mode.a != null && mode.b != null ? t(`${L(mode.a)}–${L(mode.b)} ${mode.kind === "ridge" ? "রিজ" : "যোগ"} করো`, `Add ${L(mode.a)}–${L(mode.b)} ${mode.kind === "ridge" ? "ridge" : "link"}`) : t("দুটো কোণা বাছুন", "Pick two corners")}
               </button>
             )}
           </div>
@@ -356,20 +365,20 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
                 <>
                   <Joystick value={turn} absolute={first} onChange={(t) => { setTurn(t); setAngleTyping(false); }} />
                   <div className="mt-1 flex w-full items-center justify-between gap-1">
-                    <button aria-label="১ ডিগ্রি বাঁয়ে" onClick={() => setTurn((t) => R.norm180(t - 1))} className="h-9 w-10 rounded-lg bg-slate-100 text-xs font-bold">↺1°</button>
+                    <button aria-label={t("১ ডিগ্রি বাঁয়ে", "1° left")} onClick={() => setTurn((t) => R.norm180(t - 1))} className="h-9 w-10 rounded-lg bg-slate-100 text-xs font-bold">↺1°</button>
                     <button onClick={() => { setAngleTyping((v) => !v); setEntry(""); }} className={`flex-1 rounded-lg px-1 py-1.5 text-[11px] font-semibold leading-tight ${angleTyping ? "bg-sun-100 ring-1 ring-sun-400" : "bg-slate-50"}`}>
-                      {turnText(turn, first)}
+                      {turnText(turn, first, t)}
                     </button>
-                    <button aria-label="১ ডিগ্রি ডানে" onClick={() => setTurn((t) => R.norm180(t + 1))} className="h-9 w-10 rounded-lg bg-slate-100 text-xs font-bold">↻1°</button>
+                    <button aria-label={t("১ ডিগ্রি ডানে", "1° right")} onClick={() => setTurn((t) => R.norm180(t + 1))} className="h-9 w-10 rounded-lg bg-slate-100 text-xs font-bold">↻1°</button>
                   </div>
                 </>
               ) : (
                 <div className="flex h-full w-full flex-col justify-center gap-1.5 text-[12px] leading-snug text-muted">
-                  {mode.k === "len" && <p>দেওয়ালের আসল মাপ লিখুন। বাকি নকশা সেই মতো সরে যাবে।</p>}
-                  {mode.k === "angle" && <p>দুই দেওয়ালের মাঝের কোণ। চৌকো হলে 90। ঠিক না জানলে কর্ণ মাপা ভালো।</p>}
-                  {mode.k === "close" && <p>শেষ দেওয়ালটা মেপে দিলে নকশা মিলছে কি না দেখানো হবে (১% বা ১০ সেমির মধ্যে হলে সবুজ)।</p>}
-                  {mode.k === "link" && <p>কোণা থেকে কোণা আড়াআড়ি মাপুন। কোণের আন্দাজ ছাড়াই আকার ঠিক হবে (ত্রিভুজ দিয়ে)।</p>}
-                  {mode.k !== "draw" && <button onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setEntry(""); }} className="mt-1 self-start rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-ink">বাতিল</button>}
+                  {mode.k === "len" && <p>{t("দেওয়ালের আসল মাপ লিখুন। বাকি নকশা সেই মতো সরে যাবে।", "Type the real length of the wall. The rest of the drawing moves to fit.")}</p>}
+                  {mode.k === "angle" && <p>{t("দুই দেওয়ালের মাঝের কোণ। চৌকো হলে 90। ঠিক না জানলে কর্ণ মাপা ভালো।", "The angle between the two walls: 90 if square. If unsure, measure a diagonal instead.")}</p>}
+                  {mode.k === "close" && <p>{t("শেষ দেওয়ালটা মেপে দিলে নকশা মিলছে কি না দেখানো হবে (১% বা ১০ সেমির মধ্যে হলে সবুজ)।", "Measure the last wall to check that the drawing fits (green within 1% or 10 cm).")}</p>}
+                  {mode.k === "link" && <p>{t("কোণা থেকে কোণা আড়াআড়ি মাপুন। কোণের আন্দাজ ছাড়াই আকার ঠিক হবে (ত্রিভুজ দিয়ে)।", "Measure across from corner to corner. The shape is fixed by triangles, no angle guessing.")}</p>}
+                  {mode.k !== "draw" && <button onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setEntry(""); }} className="mt-1 self-start rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-ink">{t("বাতিল", "Cancel")}</button>}
                 </div>
               )}
             </div>
@@ -380,17 +389,17 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
         ) : mode.k === "done" ? (
           <DonePanel sk={sk} clo={clo} est={est} units={units} />
         ) : mode.k === "free" ? (
-          <div className="px-3 pt-3 text-center text-sm text-muted">উপরে আঙুল দিয়ে আঁকুন · <button className="font-semibold text-brand-600 underline" onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setNote(null); }}>বাতিল</button></div>
+          <div className="px-3 pt-3 text-center text-sm text-muted">{t("উপরে আঙুল দিয়ে আঁকুন", "Draw above with your finger")} · <button className="font-semibold text-brand-600 underline" onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setNote(null); }}>{t("বাতিল", "Cancel")}</button></div>
         ) : null}
 
         <div className="flex gap-1.5 overflow-x-auto px-3 pt-2 pb-2.5 text-[12px] font-semibold [scrollbar-width:none]">
-          <Act onClick={undo} disabled={!hist.length}>↶ ফেরাও</Act>
-          {!sk.closed && <Act onClick={doClose} disabled={!R.canClose(sk)} tone="brand">⬡ বন্ধ করো</Act>}
-          <Act onClick={() => startLink("diagonal")} disabled={n < 3} active={mode.k === "link"}>⤢ কর্ণ / যোগ</Act>
-          <Act onClick={startObstacle} disabled={sk.legs.length < 2} active={mode.k === "obstacle"}>▣ বাধা</Act>
-          <Act onClick={startFree} active={mode.k === "free"}>✎ হাতে আঁকো</Act>
-          {mode.k === "obstacle" && <Act onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setNote(null); }} tone="brand">✓ হয়ে গেছে</Act>}
-          <Act onClick={clearAll}>✕ নতুন</Act>
+          <Act onClick={undo} disabled={!hist.length}>↶ {t("ফেরাও", "Undo")}</Act>
+          {!sk.closed && <Act onClick={doClose} disabled={!R.canClose(sk)} tone="brand">⬡ {t("বন্ধ করো", "Close shape")}</Act>}
+          <Act onClick={() => startLink("diagonal")} disabled={n < 3} active={mode.k === "link"}>⤢ {t("কর্ণ / যোগ", "Diagonal / link")}</Act>
+          <Act onClick={startObstacle} disabled={sk.legs.length < 2} active={mode.k === "obstacle"}>▣ {t("বাধা", "Obstacle")}</Act>
+          <Act onClick={startFree} active={mode.k === "free"}>✎ {t("হাতে আঁকো", "Draw by hand")}</Act>
+          {mode.k === "obstacle" && <Act onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setNote(null); }} tone="brand">✓ {t("হয়ে গেছে", "Done")}</Act>}
+          <Act onClick={clearAll}>✕ {t("নতুন", "New")}</Act>
         </div>
       </div>
 
@@ -399,11 +408,12 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
   );
 }
 
-function turnText(t: number, first: boolean) {
-  if (first) return <>দিক {Math.round(((t % 360) + 360) % 360)}°<br /><span className="font-normal text-muted">ছুঁয়ে লিখুন</span></>;
-  if (t === 0) return <>সোজা<br /><span className="font-normal text-muted">ছুঁয়ে কোণ লিখুন</span></>;
-  if (Math.abs(t) === 180) return <>পিছনে<br /><span className="font-normal text-muted">ছুঁয়ে কোণ লিখুন</span></>;
-  return <>{t > 0 ? "ডানে" : "বাঁয়ে"} · কোণ {Math.round((180 - Math.abs(t)) * 10) / 10}°<br /><span className="font-normal text-muted">ছুঁয়ে কোণ লিখুন</span></>;
+function turnText(v: number, first: boolean, t: T) {
+  const tap = <span className="font-normal text-muted">{first ? t("ছুঁয়ে লিখুন", "tap to type") : t("ছুঁয়ে কোণ লিখুন", "tap to type angle")}</span>;
+  if (first) return <>{t("দিক", "Direction")} {Math.round(((v % 360) + 360) % 360)}°<br />{tap}</>;
+  if (v === 0) return <>{t("সোজা", "Straight")}<br />{tap}</>;
+  if (Math.abs(v) === 180) return <>{t("পিছনে", "Back")}<br />{tap}</>;
+  return <>{v > 0 ? t("ডানে", "Right") : t("বাঁয়ে", "Left")} · {t("কোণ", "angle")} {Math.round((180 - Math.abs(v)) * 10) / 10}°<br />{tap}</>;
 }
 
 function Act({ children, onClick, disabled, active, tone }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; tone?: "brand" }) {
@@ -436,17 +446,18 @@ function Joystick({ value, absolute, onChange }: { value: number; absolute: bool
     if (v !== last.current) { last.current = v; buzz(); onChange(v); }
   };
   useEffect(() => { last.current = value; }, [value]);
+  const t = useT();
   const d = R.dirOf(value);
   return (
-    <div ref={ref} role="slider" aria-label="দিক" aria-valuenow={value}
+    <div ref={ref} role="slider" aria-label={t("দিক", "Direction")} aria-valuenow={value}
       className="relative aspect-square w-full max-w-[150px] touch-none select-none rounded-full bg-gradient-to-b from-slate-100 to-slate-200 shadow-inner ring-1 ring-slate-300"
       onPointerDown={(e) => { (e.target as Element).setPointerCapture?.(e.pointerId); pick(e); }}
       onPointerMove={(e) => { if (drag) pick(e); }}
       onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)}>
       <svg viewBox="-50 -50 100 100" className="absolute inset-0 h-full w-full">
         {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => { const p = R.dirOf(a); return <circle key={a} cx={p[0] * 42} cy={-p[1] * 42} r={a % 90 ? 1.4 : 2.2} fill="#94a3b8" />; })}
-        <text x="0" y="-33" textAnchor="middle" fontSize="8" fill="#64748b">{absolute ? "উপর" : "সোজা"}</text>
-        {!absolute && <><text x="36" y="3" textAnchor="middle" fontSize="8" fill="#64748b">ডান</text><text x="-36" y="3" textAnchor="middle" fontSize="8" fill="#64748b">বাঁ</text></>}
+        <text x="0" y="-33" textAnchor="middle" fontSize="8" fill="#64748b">{absolute ? t("উপর", "Up") : t("সোজা", "Straight")}</text>
+        {!absolute && <><text x="36" y="15" textAnchor="middle" fontSize="8" fill="#64748b">{t("ডান", "Right")}</text><text x="-36" y="15" textAnchor="middle" fontSize="8" fill="#64748b">{t("বাঁ", "Left")}</text></>}
         <line x1="0" y1="0" x2={d[0] * 30} y2={-d[1] * 30} stroke="#f5a300" strokeWidth="4" strokeLinecap="round" />
         <circle cx={d[0] * 30} cy={-d[1] * 30} r="4" fill="#f5a300" />
       </svg>
@@ -485,8 +496,9 @@ function PanStick({ onMove, onRelease }: { onMove: (dx: number, dy: number) => v
   };
   const end = () => { defl.current = null; setKnob(null); cancelAnimationFrame(raf.current); onRelease(); };
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  const t = useT();
   return (
-    <div ref={ref} aria-label="নকশা সরান" className="relative aspect-square w-full max-w-[128px] touch-none select-none rounded-full bg-gradient-to-b from-slate-100 to-slate-200 shadow-inner ring-1 ring-slate-300"
+    <div ref={ref} aria-label={t("নকশা সরান", "Move the drawing")} className="relative aspect-square w-full max-w-[128px] touch-none select-none rounded-full bg-gradient-to-b from-slate-100 to-slate-200 shadow-inner ring-1 ring-slate-300"
       onPointerDown={(e) => { (e.target as Element).setPointerCapture?.(e.pointerId); set(e); loop(); }}
       onPointerMove={(e) => { if (defl.current) set(e); }} onPointerUp={end} onPointerCancel={end}>
       <svg viewBox="-50 -50 100 100" className="absolute inset-0 h-full w-full text-slate-400">
@@ -503,6 +515,7 @@ function PanStick({ onMove, onRelease }: { onMove: (dx: number, dy: number) => v
 function Keypad({ target, entry, setEntry, units, degrees, onNext, hint, parsed }: {
   target: string; entry: string; setEntry: (f: (s: string) => string) => void; units: U; degrees: boolean; onNext: () => void; hint?: string; parsed: number | null;
 }) {
+  const t = useT();
   const press = (k: string) => {
     buzz();
     setEntry((s) => {
@@ -523,13 +536,13 @@ function Keypad({ target, entry, setEntry, units, degrees, onNext, hint, parsed 
           {entry || <span className="text-slate-500">{hint ?? "0"}</span>}<span className="ml-0.5 text-sm text-sun-300">{entry ? unit : ""}</span>
         </span>
       </div>
-      {units === "ft" && !degrees && <div className="mt-0.5 text-right text-[10px] text-muted">ফুট, তারপর ′, তারপর ইঞ্চি{parsed ? ` = ${parsed.toFixed(2)} m` : ""}</div>}
+      {units === "ft" && !degrees && <div className="mt-0.5 text-right text-[10px] text-muted">{t("ফুট, তারপর ′, তারপর ইঞ্চি", "feet, then ′, then inches")}{parsed ? ` = ${parsed.toFixed(2)} m` : ""}</div>}
       <div className="mt-1 grid grid-cols-3 gap-1">
         {keys.map((k) => (
           <button key={k} onClick={() => press(k)} className="h-10 rounded-lg bg-slate-100 text-lg font-semibold active:bg-slate-300">{k}</button>
         ))}
       </div>
-      <button onClick={onNext} className="mt-1 h-11 w-full rounded-xl bg-sun-400 text-base font-bold text-ink active:bg-sun-500">পরের ↵</button>
+      <button onClick={onNext} className="mt-1 h-11 w-full rounded-xl bg-sun-400 text-base font-bold text-ink active:bg-sun-500">{t("পরের", "Next")} ↵</button>
     </div>
   );
 }
@@ -548,6 +561,7 @@ function Drawing(p: {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState<[number, number]>([360, 400]);
   const [stroke, setStroke] = useState<R.Pt[] | null>(null);
+  const t = useT();
   useEffect(() => {
     const el = box.current; if (!el) return;
     const ro = new ResizeObserver(() => setSize([el.clientWidth || 1, el.clientHeight || 1]));
@@ -649,7 +663,7 @@ function Drawing(p: {
               <line x1={a[0]} y1={-a[1]} x2={b[0]} y2={-b[1]} stroke={col} strokeWidth={hl ? 5 : 3} strokeLinecap="round" strokeDasharray={measured ? undefined : "8 6"} vectorEffect="non-scaling-stroke" />
               <Label at={lab} fs={fs} color={col} bold>
                 {measured ? fmtLen(len, units) : `${fmtLen(len, units)}?`}
-                {isClose && sk.closeLen != null && Math.abs(sk.closeLen - len) > 0.005 ? ` (মাপা ${fmtLen(sk.closeLen, units)})` : ""}
+                {isClose && sk.closeLen != null && Math.abs(sk.closeLen - len) > 0.005 ? ` (${t("মাপা", "measured")} ${fmtLen(sk.closeLen, units)})` : ""}
               </Label>
             </g>
           );
@@ -710,7 +724,7 @@ function Drawing(p: {
           </g>
         )}
       </svg>
-      <div className="pointer-events-none absolute right-2 top-14 rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-muted">ঘর = {step} m</div>
+      <div className="pointer-events-none absolute right-2 top-14 rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-muted">{t("ঘর", "grid")} = {step} m</div>
     </div>
   );
 }
@@ -733,12 +747,13 @@ function ObstaclePanel({ sk, cursor, setCursor, units, kind, setKind, size, setS
   const [w, l] = [parseLen(size[0], units) || 1, parseLen(size[1], units) || 1];
   const ne = R.gaps(sk, cursor, w, l);
   const [d1, setD1] = useState(""); const [d2, setD2] = useState("");
+  const t = useT();
   const byDist = () => {
-    if (ne.length < 2) return say("দুটো আড়াআড়ি দেওয়াল লাগবে", "warn");
+    if (ne.length < 2) return say(t("দুটো আড়াআড়ি দেওয়াল লাগবে", "Needs two walls across from each other"), "warn");
     const a = d1 ? parseLen(d1, units) : ne[0].d, b = d2 ? parseLen(d2, units) : ne[1].d;
-    if (a == null || b == null || a < 0 || b < 0) return say("দূরত্ব ঠিক লিখুন", "warn");
+    if (a == null || b == null || a < 0 || b < 0) return say(t("দূরত্ব ঠিক লিখুন", "Type the distances correctly"), "warn");
     const p = R.placeByGaps(sk, ne[0].edge, a, ne[1].edge, b, cursor, w, l);
-    if (!p) return say("এই দুটো দেওয়াল থেকে মাপা যাচ্ছে না", "warn");
+    if (!p) return say(t("এই দুটো দেওয়াল থেকে মাপা যাচ্ছে না", "Cannot place it from these two walls"), "warn");
     setCursor(() => p); setD1(""); setD2("");
   };
   const field = "w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm tabular-nums";
@@ -746,17 +761,17 @@ function ObstaclePanel({ sk, cursor, setCursor, units, kind, setKind, size, setS
     <div className="px-3 pt-2">
       <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
         {R.OBSTACLE_KINDS.map((k) => (
-          <button key={k} onClick={() => setKind(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${kind === k ? "bg-brand-600 text-white" : "bg-slate-100"}`}>{OB_LABEL[k]}</button>
+          <button key={k} onClick={() => setKind(k)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${kind === k ? "bg-brand-600 text-white" : "bg-slate-100"}`}>{obName(t, k)}</button>
         ))}
       </div>
       <div className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-3">
         <div className="flex flex-col items-center gap-1">
           <PanStick onMove={(dx, dy) => setCursor((c) => [c[0] + dx, c[1] + dy])} onRelease={() => setCursor((c) => [Math.round(c[0] * 20) / 20, Math.round(c[1] * 20) / 20])} />
-          <span className="text-[10px] text-muted">নকশা সরান</span>
+          <span className="text-[10px] text-muted">{t("নকশা সরান", "Move drawing")}</span>
         </div>
         <div className="space-y-1.5 text-[12px]">
           <div className="grid grid-cols-3 gap-1">
-            {(["চওড়া", "লম্বা", "উঁচু"] as const).map((lab, i) => (
+            {[t("চওড়া", "Width"), t("লম্বা", "Length"), t("উঁচু", "Height")].map((lab, i) => (
               <label key={lab}><span className="text-[10px] text-muted">{lab}</span>
                 <input inputMode="decimal" className={field} value={size[i]} onChange={(e) => { const s = [...size] as [string, string, string]; s[i] = e.target.value; setSize(s); }} />
               </label>
@@ -764,12 +779,12 @@ function ObstaclePanel({ sk, cursor, setCursor, units, kind, setKind, size, setS
           </div>
           {ne.length >= 2 && (
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-1">
-              <label><span className="text-[10px] text-muted">{ne[0].label} থেকে ফাঁক</span><input inputMode="decimal" className={field} placeholder={fmtLen(ne[0].d, units)} value={d1} onChange={(e) => setD1(e.target.value)} /></label>
-              <label><span className="text-[10px] text-muted">{ne[1].label} থেকে ফাঁক</span><input inputMode="decimal" className={field} placeholder={fmtLen(ne[1].d, units)} value={d2} onChange={(e) => setD2(e.target.value)} /></label>
-              <button onClick={byDist} className="rounded-lg bg-slate-100 px-2 py-1.5 font-semibold">সরাও</button>
+              <label><span className="text-[10px] text-muted">{t(`${ne[0].label} থেকে ফাঁক`, `Gap from ${ne[0].label}`)}</span><input inputMode="decimal" className={field} placeholder={fmtLen(ne[0].d, units)} value={d1} onChange={(e) => setD1(e.target.value)} /></label>
+              <label><span className="text-[10px] text-muted">{t(`${ne[1].label} থেকে ফাঁক`, `Gap from ${ne[1].label}`)}</span><input inputMode="decimal" className={field} placeholder={fmtLen(ne[1].d, units)} value={d2} onChange={(e) => setD2(e.target.value)} /></label>
+              <button onClick={byDist} className="rounded-lg bg-slate-100 px-2 py-1.5 font-semibold">{t("সরাও", "Move")}</button>
             </div>
           )}
-          <button onClick={() => onPlace(cursor)} className="w-full rounded-xl bg-sun-400 py-2.5 text-sm font-bold">+ এখানে {OB_LABEL[kind]} বসাও</button>
+          <button onClick={() => onPlace(cursor)} className="w-full rounded-xl bg-sun-400 py-2.5 text-sm font-bold">+ {t(`এখানে ${obName(t, kind)} বসাও`, `Place ${obName(t, kind)} here`)}</button>
         </div>
       </div>
     </div>
@@ -779,17 +794,20 @@ function ObstaclePanel({ sk, cursor, setCursor, units, kind, setKind, size, setS
 // ------------------------------------------------------------------ summary and output
 
 function DonePanel({ sk, clo, est, units }: { sk: R.RoofSketch; clo: R.Closure | null; est: R.Estimate | null; units: U }) {
+  const t = useT();
   if (!clo) return null;
   const d = R.nextDiagonal(sk);
   return (
     <div className="grid grid-cols-3 gap-1.5 px-3 pt-2 text-center">
-      <Stat label="ক্ষেত্রফল" value={units === "m" ? `${clo.area.toFixed(1)} m²` : `${Math.round(clo.area / 0.092903)} ft²`} />
-      <Stat label="পরিধি" value={fmtLen(clo.perimeter, units)} />
-      <Stat label="≈ প্যানেল" value={est ? `${est.panels} · ${est.kw} kW` : "—"} />
+      <Stat label={t("ক্ষেত্রফল", "Area")} value={units === "m" ? `${clo.area.toFixed(1)} m²` : `${Math.round(clo.area / 0.092903)} ft²`} />
+      <Stat label={t("পরিধি", "Perimeter")} value={fmtLen(clo.perimeter, units)} />
+      <Stat label={t("≈ প্যানেল", "≈ Panels")} value={est ? `${est.panels} · ${est.kw} kW` : "—"} />
       <div className={`col-span-3 rounded-lg px-2 py-1.5 text-[12px] ${clo.ok === true ? "bg-money-50 text-money-600" : clo.ok === false ? "bg-sun-50 text-sun-600" : "bg-slate-50 text-muted"}`}>
-        {clo.ok === true ? `মাপ মিলে গেছে ✓ (ফারাক ${Math.round(clo.miss! * 100)} সেমি)` : clo.ok === false ? `মাপ মিলছে না: ফারাক ${fmtLen(clo.miss!, units)}${d ? ` · কর্ণ ${R.letter(d[0])}–${R.letter(d[1])} মাপুন` : ""}` : "শেষ দেওয়াল মাপা হয়নি: সেটা ছুঁয়ে মাপ দিন, তাহলে মিলিয়ে দেখা যাবে"}
+        {clo.ok === true ? t(`মাপ মিলে গেছে ✓ (ফারাক ${Math.round(clo.miss! * 100)} সেমি)`, `Measurements fit ✓ (off by ${Math.round(clo.miss! * 100)} cm)`)
+          : clo.ok === false ? t(`মাপ মিলছে না: ফারাক ${fmtLen(clo.miss!, units)}${d ? ` · কর্ণ ${R.letter(d[0])}–${R.letter(d[1])} মাপুন` : ""}`, `Measurements do not fit: off by ${fmtLen(clo.miss!, units)}${d ? ` · measure diagonal ${R.letter(d[0])}–${R.letter(d[1])}` : ""}`)
+          : t("শেষ দেওয়াল মাপা হয়নি: সেটা ছুঁয়ে মাপ দিন, তাহলে মিলিয়ে দেখা যাবে", "Last wall not measured: tap it and type its length to check the fit")}
       </div>
-      <p className="col-span-3 text-[11px] text-muted">কোনো দেওয়াল বা কোণা ছুঁয়ে মাপ বদলানো যায়। প্যানেলের সংখ্যা মোটামুটি আন্দাজ, ছায়া ধরা হয়নি।</p>
+      <p className="col-span-3 text-[11px] text-muted">{t("কোনো দেওয়াল বা কোণা ছুঁয়ে মাপ বদলানো যায়। প্যানেলের সংখ্যা মোটামুটি আন্দাজ, ছায়া ধরা হয়নি।", "Tap any wall or corner to change it. The panel count is a rough estimate; shade is not counted.")}</p>
     </div>
   );
 }
@@ -801,25 +819,26 @@ function OutputSheet({ sk, units, onClose, onClear }: { sk: R.RoofSketch; units:
   const out = R.toSurvey(sk);
   const json = JSON.stringify({ roof: { edges: out.edges, diagonals: out.diagonals, sketch: out.sketch }, obstacles: out.obstacles }, null, 2);
   const [copied, setCopied] = useState(false);
+  const t = useT();
   return (
     <div className="fixed inset-0 z-20 flex flex-col bg-black/40" onClick={onClose}>
       <div className="mt-auto max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between"><h2 className="font-bold">ফলাফল (সার্ভে ফর্মে যা যাবে)</h2><button onClick={onClose} className="px-2 text-xl">×</button></div>
+        <div className="flex items-center justify-between"><h2 className="font-bold">{t("ফলাফল (সার্ভে ফর্মে যা যাবে)", "Result (what goes into the survey)")}</h2><button onClick={onClose} aria-label={t("বন্ধ", "Close")} className="px-2 text-xl">×</button></div>
         <table className="mt-2 w-full text-sm">
           <tbody>
             {out.edges.map((e) => <tr key={e.label} className="border-b border-slate-100"><td className="py-1 font-semibold">{e.label}</td><td className="text-right tabular-nums">{fmtLen(e.lengthM, units)}</td></tr>)}
-            {out.diagonals.map((e) => <tr key={e.from + e.to} className="border-b border-slate-100 text-violet-700"><td className="py-1">কর্ণ {e.from}–{e.to}</td><td className="text-right tabular-nums">{fmtLen(e.lengthM, units)}</td></tr>)}
-            {sk.obstacles.map((o, i) => <tr key={o.id} className="border-b border-slate-100"><td className="py-1">{OB_LABEL[o.kind]} {i + 1}</td><td className="text-right tabular-nums">{fmtLen(o.w, units)} × {fmtLen(o.l, units)} × {fmtLen(o.h, units)}</td></tr>)}
+            {out.diagonals.map((e) => <tr key={e.from + e.to} className="border-b border-slate-100 text-violet-700"><td className="py-1">{t("কর্ণ", "Diagonal")} {e.from}–{e.to}</td><td className="text-right tabular-nums">{fmtLen(e.lengthM, units)}</td></tr>)}
+            {sk.obstacles.map((o, i) => <tr key={o.id} className="border-b border-slate-100"><td className="py-1">{obName(t, o.kind)} {i + 1}</td><td className="text-right tabular-nums">{fmtLen(o.w, units)} × {fmtLen(o.l, units)} × {fmtLen(o.h, units)}</td></tr>)}
           </tbody>
         </table>
         <details className="mt-3"><summary className="text-sm font-semibold">JSON (roof.edges, roof.diagonals, roof.sketch)</summary>
           <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-slate-900 p-2 text-[10px] text-slate-100">{json}</pre>
         </details>
         <div className="mt-3 flex gap-2">
-          <button className="flex-1 rounded-xl bg-brand-600 py-2.5 text-sm font-bold text-white" onClick={async () => { try { await navigator.clipboard.writeText(json); setCopied(true); } catch { /* not allowed */ } }}>{copied ? "কপি হয়েছে ✓" : "JSON কপি করো"}</button>
-          <button className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold" onClick={onClear}>নতুন নকশা</button>
+          <button className="flex-1 rounded-xl bg-brand-600 py-2.5 text-sm font-bold text-white" onClick={async () => { try { await navigator.clipboard.writeText(json); setCopied(true); } catch { /* not allowed */ } }}>{copied ? t("কপি হয়েছে ✓", "Copied ✓") : t("JSON কপি করো", "Copy JSON")}</button>
+          <button className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold" onClick={onClear}>{t("নতুন নকশা", "New sketch")}</button>
         </div>
-        <p className="mt-2 text-[11px] text-muted">এটা পরীক্ষার সংস্করণ: নকশা শুধু এই ফোনের ব্রাউজারে রাখা থাকে, কোথাও পাঠানো হয় না।</p>
+        <p className="mt-2 text-[11px] text-muted">{t("এটা পরীক্ষার সংস্করণ: নকশা শুধু এই ফোনের ব্রাউজারে রাখা থাকে, কোথাও পাঠানো হয় না।", "This is a trial version: the sketch stays in this phone's browser and is not sent anywhere.")}</p>
       </div>
     </div>
   );
