@@ -18,8 +18,8 @@ function gltfLoader(manager?: THREE.LoadingManager) {
   return l;
 }
 
-export async function loadModel(url: string, format: ModelFormat, onProgress?: (fraction: number) => void): Promise<THREE.Object3D> {
-  const progress = (e: ProgressEvent) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+export async function loadModel(url: string, format: ModelFormat, onProgress?: (fraction: number, loaded: number, total: number) => void): Promise<THREE.Object3D> {
+  const progress = (e: ProgressEvent) => e.lengthComputable && onProgress?.(e.loaded / e.total, e.loaded, e.total);
   if (format === "GLB") {
     const gltf = await gltfLoader().loadAsync(url, progress);
     return gltf.scene;

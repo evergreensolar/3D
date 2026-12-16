@@ -35,7 +35,16 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
   const note = async (m: string) => { log.push(`${new Date().toISOString()} ${m}`); say(m); await breathe(); };
 
   await note(`Loading the ${p.format} model`);
-  const root = await loadModel(p.modelUrl, p.format);
+  // how much has come down, so a slow line or a stuck file shows (and the page knows it is still alive)
+  let shown = 0;
+  const mb = (n: number) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+  const root = await loadModel(p.modelUrl, p.format, (f, loaded, total) => {
+    const now = Date.now();
+    if (now - shown < 700 && f < 1) return;
+    shown = now;
+    say(f >= 1 ? `Downloaded ${mb(total)} MB — opening the model (a big model takes a minute)` : `Loading the ${p.format} model — ${mb(loaded)} of ${mb(total)} MB`);
+  });
+  await note(`Model opened`);
   let glb: ArrayBuffer | undefined;
   if (p.format !== "GLB") {
     await note("Converting COLLADA to GLB");

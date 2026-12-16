@@ -28,6 +28,12 @@ are applied automatically every time the server starts.
 **Processing** (shading, snapshots, PDF) runs in the designer's browser on the project page right after
 an upload, so no special server software is needed. Keep the page open for the ~30 seconds it takes.
 On a VPS you can also run `npm run worker` (needs Chromium) to process uploads on the server instead.
+The server only sends the uploaded file (streamed). The box shows how much of the model has come down
+(`12 of 85 MB`) and a running clock. If the background thread goes silent for 3 minutes (out of memory, a file it
+cannot open) it is stopped and the page tries once more itself; 5 minutes with no progress there marks the version
+**Failed** with the step it stopped at, so **Try again** appears instead of an endless spinner. A tab that is
+working sends a sign of life every minute; if it was closed or froze, another open tab takes the job over after
+4 minutes.
 
 For development with ready-made team users: put `DATABASE_URL="mysql://…"` and `SESSION_SECRET` in `.env`, then run
 `npx prisma migrate deploy && npm run db:seed && npm run dev`. All seed users have the password `evergreen123`.
