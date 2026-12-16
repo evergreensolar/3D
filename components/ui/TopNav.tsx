@@ -78,7 +78,11 @@ function Menu({ button, children, label }: { button: React.ReactNode; children: 
   return (
     <div ref={ref} className="relative">
       <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn h-10 w-10 bg-white p-0 ring-1 ring-black/5 shadow-[0_4px_14px_rgba(20,30,60,0.05)] hover:bg-slate-50">{button}</button>
-      {open && <div className="tip-in absolute right-0 z-50 mt-2 w-80 origin-top-right rounded-3xl bg-white p-2 ring-1 ring-black/5 shadow-[0_20px_50px_rgba(20,30,60,0.16)]" onClick={() => setOpen(false)}>{children}</div>}
+      {open && <div className="tip-in absolute right-0 z-50 mt-2 w-80 origin-top-right rounded-3xl bg-white p-2 ring-1 ring-black/5 shadow-[0_20px_50px_rgba(20,30,60,0.16)]" onClick={(e) => {
+        // a click on a link closes the menu; a click inside a form (Sign out) must not: closing removes the form before the
+        // browser submits it ("Form submission canceled because the form is not connected") and nothing happens
+        if (!(e.target as HTMLElement).closest("form")) setOpen(false);
+      }}>{children}</div>}
     </div>
   );
 }
