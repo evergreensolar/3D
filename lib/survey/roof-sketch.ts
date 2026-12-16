@@ -104,6 +104,25 @@ export const undo = (s: RoofSketch): RoofSketch => {
 export const canClose = (s: RoofSketch) => !s.closed && s.legs.length >= 2;
 export const close = (s: RoofSketch, measured?: number): RoofSketch => (canClose(s) ? { ...s, closed: true, closeLen: measured && measured > 0 ? r3(measured) : undefined } : s);
 
+/**
+ * The last wall was walked back to corner A but its end missed A on the drawing: make that wall the closing wall
+ * (its length kept as the measured closing length). fitCorners then turns the corners so it meets A.
+ */
+export function connectEnds(s: RoofSketch): RoofSketch {
+  if (s.closed || s.legs.length < 3) return s;
+  const n = s.legs.length; // index of the loose end
+  const last = s.legs[n - 1];
+  const links = s.links.map((l) => ({ ...l, a: l.a === n ? 0 : l.a, b: l.b === n ? 0 : l.b })).filter((l) => l.a !== l.b);
+  return { ...s, legs: s.legs.slice(0, -1), links, closed: true, closeLen: r3(last.len) };
+}
+
+/** How far the loose end is from corner A (null when closed or too short to close). */
+export function endGap(s: RoofSketch): number | null {
+  if (s.closed || s.legs.length < 3) return null;
+  const p = points(s);
+  return dist(p[p.length - 1], p[0]);
+}
+
 /** Edges as corner index pairs, the closing line last. */
 export function edges(s: RoofSketch): [number, number][] {
   const n = s.legs.length + 1;

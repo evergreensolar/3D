@@ -127,6 +127,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
   const showClosure = (s: R.RoofSketch) => {
     const c = R.closure(s);
     if (!c) return;
+    const n = R.points(s).length; // this sketch's corners (it may not be committed yet)
     const off = c.measured != null && (c.miss ?? 0) > 0.01;
     const linksOff = s.links.some((l) => l.measured && l.kind === "connect" && Math.abs(R.dist(R.points(s)[l.a], R.points(s)[l.b]) - l.measured) > 0.01);
     if (off || linksOff) {
@@ -164,7 +165,12 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       const s = R.addLeg(sk, turn, entryM);
       commit(s); setEntry(""); buzz();
       if (s.closed) { setMode({ k: "done" }); showClosure(s); }
-      else { setTurn(90); setNote(null); }
+      else {
+        setTurn(90); setNote(null);
+        // the last wall came back near A but missed it on the drawing: offer to connect the ends
+        const gap = R.endGap(s);
+        if (gap != null && gap > 0.01 && gap < Math.max(1.5, entryM * 0.25)) say(t(`শেষ বিন্দু A-র কাছে এসেছে কিন্তু মেলেনি (${fmt(gap)} দূরে)। এটাই শেষ দেওয়াল হলে "⊕ প্রান্ত মেলাও" চাপুন: দেওয়ালের মাপ একই থাকবে, কোণগুলো একটু ঘুরে মিলে যাবে।`, `The end came back near A but missed it (${fmt(gap)} away). If this was the last wall, press "⊕ Connect ends": wall lengths stay, the corners turn a little so it meets.`), "info");
+      }
       return;
     }
     if (mode.k === "len") {
@@ -218,6 +224,15 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       else if (c?.ok === false) { const d = R.nextDiagonal(r.sketch); say(t(`${r.fixed.join(", ")} ঠিক করা হল। এখনও মিলছে না${d ? `: কর্ণ ${L(d[0])}–${L(d[1])} মাপুন` : ""}।`, `${r.fixed.join(", ")} fixed. Still does not fit${d ? `: measure diagonal ${L(d[0])}–${L(d[1])}` : ""}.`), "warn"); }
       else say(t(`${r.fixed.length ? `${r.fixed.join(", ")} কোণা ` : ""}মাপ দিয়ে ঠিক করা হল ✓`, `${r.fixed.length ? `Corner ${r.fixed.join(", ")} ` : "Shape "}set from the measurements ✓`), "ok");
     }
+  };
+
+  /** The loose end goes onto A: the last wall becomes the closing wall, the corners turn so it fits. */
+  const connectEnds = () => {
+    const s = R.connectEnds(sk);
+    if (s === sk) return;
+    commit(s); setEntry(""); buzz();
+    setMode({ k: "done" });
+    showClosure(s);
   };
 
   const doClose = () => {
@@ -436,7 +451,8 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
         <div className="flex gap-1.5 overflow-x-auto px-3 pt-2 pb-2.5 text-[12px] font-semibold [scrollbar-width:none]">
           <Act onClick={() => setGuide(true)} tone={sk.legs.length ? undefined : "brand"}>📏 {t("গাইডেড মাপ", "Guided measure")}</Act>
           <Act onClick={undo} disabled={!hist.length}>↶ {t("ফেরাও", "Undo")}</Act>
-          {!sk.closed && <Act onClick={doClose} disabled={!R.canClose(sk)} tone="brand">⬡ {t("বন্ধ করো", "Close shape")}</Act>}
+          {!sk.closed && sk.legs.length >= 3 && <Act onClick={connectEnds} tone="brand">⊕ {t("প্রান্ত মেলাও", "Connect ends")}</Act>}
+          {!sk.closed && <Act onClick={doClose} disabled={!R.canClose(sk)}>⬡ {t("বন্ধ করো", "Close shape")}</Act>}
           <Act onClick={() => startLink("diagonal")} disabled={n < 3} active={mode.k === "link"}>⤢ {t("কর্ণ / যোগ", "Diagonal / link")}</Act>
           <Act onClick={startObstacle} disabled={sk.legs.length < 2} active={mode.k === "obstacle"}>▣ {t("বাধা", "Obstacle")}</Act>
           <Act onClick={() => { setMode({ k: "north" }); setEntry(""); setNote({ text: t("উত্তর দিক ঠিক করুন: বোতাম দিয়ে, বা ফোনটা A–B দেওয়ালের পাশে সমান্তরাল ধরে (উপরটা B-র দিকে) কম্পাস চাপুন।", "Set north: with the buttons, or hold the phone flat along wall A–B (top towards B) and press Compass."), tone: "info" }); }} disabled={sk.legs.length < 1} active={mode.k === "north"}>🧭 {sk.north == null ? t("উত্তর ?", "North ?") : t("উত্তর", "North")}</Act>

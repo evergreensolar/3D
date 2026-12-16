@@ -346,6 +346,10 @@ time. In a browser (no app) the page itself does the one-at-a-time and broken-ph
   change (least squares), works for any number of walls, and never touches a corner angle the engineer typed.
   The phone lists what changed ("B 90°→88.4°"); ↶ Undo puts it back. If no shape can have those lengths it says
   so (re-measure), and it refuses a fit that would make walls cross. A change above 8° is shown as a warning.
+- **Connect ends.** When the engineer walks every wall, the last one back to corner A, but small angle slips leave
+  the end beside A on the drawing (any number of walls, 4, 10 or 16), "⊕ Connect ends" joins the end to A: the
+  last wall becomes the closing wall with its measured length, and `fitCorners` turns the corners so it meets.
+  No length changes. The phone suggests it by itself when the end lands near A.
 - **North on the sketch.** "🧭 North" in the sketch: Up / Right / Down / Left, ±1° / ±10°, or the phone's compass
   held flat along wall A–B. An N–S arrow sits in the drawing's corner and turns with it. It goes into the survey as
   `roof.northBearingDeg` (clockwise from the sketch's "up" to true north) and `sketch.north`. The check page warns

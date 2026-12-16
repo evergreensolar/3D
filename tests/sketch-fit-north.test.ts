@@ -80,3 +80,24 @@ test("survey form: a form saved before (everything required) is read as optional
   assert.equal(saved.obstaclePhoto, "required");
   assert.ok(normaliseConfig(old).slots.every((x) => x.required), "what the admin sends is kept");
 });
+
+test("connect ends: 10 walls walked back to A with small angle slips; the end is joined to A, lengths kept", () => {
+  // a true 10-cornered roof
+  const truth: R.Pt[] = Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * 2 * Math.PI; const r = i % 2 ? 9 : 11; return [r * Math.sin(a), r * Math.cos(a)] as R.Pt; });
+  const legs = R.legsFrom([...truth, truth[0]]);
+  // the engineer reads each corner 1–2° off, so the last wall ends beside A, not on it
+  const slip = [0, 1.5, -1, 2, -1.5, 1, 1.8, -2, 1.2, -0.8];
+  let s = R.emptyRoof();
+  legs.forEach((l, i) => { s = { ...s, legs: [...s.legs, { turn: R.norm180(l.turn + slip[i]), len: l.len, measured: true }] }; });
+  const gap = R.endGap(s)!;
+  assert.ok(gap > 0.05, `end misses A by ${gap}`);
+  const c = R.connectEnds(s);
+  assert.equal(c.closed, true);
+  assert.equal(c.legs.length, 9);
+  assert.equal(c.closeLen, Math.round(legs[9].len * 1000) / 1000);
+  const f = R.fitCorners(c);
+  assert.equal(f.ok, true, f.why);
+  assert.ok(Math.abs(R.closure(f.sketch)!.computed - c.closeLen!) < 0.005);
+  assert.deepEqual(f.sketch.legs.map((l) => l.len), c.legs.map((l) => l.len));
+  assert.ok(f.maxChange < 4, `max change ${f.maxChange}`);
+});
