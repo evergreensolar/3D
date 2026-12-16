@@ -24,15 +24,15 @@ const STEADY_MS = 1500;
 
 // ------------------------------------------------------------------ sensors
 
-interface Sample { t: number; rel: number | null; abs: number | null; beta: number | null; gamma: number | null }
+interface Sample { t: number; rel: number | null; abs: number | null; beta: number | null; gamma: number | null; pose: G.Pose }
 type IOSEvent = DeviceOrientationEvent & { webkitCompassHeading?: number };
 
 /** The phone's direction, live. `capture` = the average of the last steady second and a half. */
 function useOrientation(on: boolean) {
   const buf = useRef<Sample[]>([]);
-  const last = useRef<Sample>({ t: 0, rel: null, abs: null, beta: null, gamma: null });
+  const last = useRef<Sample>({ t: 0, rel: null, abs: null, beta: null, gamma: null, pose: "tilted" });
   const session = useRef(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-  const [live, setLive] = useState<Sample & { steady: number; seen: { rel: boolean; abs: boolean } }>({ t: 0, rel: null, abs: null, beta: null, gamma: null, steady: 0, seen: { rel: false, abs: false } });
+  const [live, setLive] = useState<Sample & { steady: number; seen: { rel: boolean; abs: boolean } }>({ t: 0, rel: null, abs: null, beta: null, gamma: null, pose: "tilted", steady: 0, seen: { rel: false, abs: false } });
   const seen = useRef({ rel: false, abs: false });
 
   useEffect(() => {
@@ -44,14 +44,21 @@ function useOrientation(on: boolean) {
       buf.current.push(v);
       while (buf.current.length && buf.current[0].t < t - 2500) buf.current.shift();
     };
+    // flat: the heading of the phone's top; upright on a wall: the heading its back faces
     const rel = (e: IOSEvent) => {
       if (e.alpha == null) return;
+      const p = G.phonePose(e.alpha, e.beta, e.gamma);
       if (e.webkitCompassHeading != null) { seen.current.abs = true; push({ abs: e.webkitCompassHeading }); }
-      if (e.absolute === true) { seen.current.abs = true; push({ abs: G.headingFromAlpha(e.alpha), beta: e.beta, gamma: e.gamma }); return; }
+      if (e.absolute === true) { seen.current.abs = true; push({ abs: p.heading, beta: e.beta, gamma: e.gamma, pose: p.pose }); return; }
       seen.current.rel = true;
-      push({ rel: G.headingFromAlpha(e.alpha), beta: e.beta, gamma: e.gamma });
+      push({ rel: p.heading, beta: e.beta, gamma: e.gamma, pose: p.pose });
     };
-    const abs = (e: DeviceOrientationEvent) => { if (e.alpha == null) return; seen.current.abs = true; push({ abs: G.headingFromAlpha(e.alpha), beta: e.beta ?? last.current.beta, gamma: e.gamma ?? last.current.gamma }); };
+    const abs = (e: DeviceOrientationEvent) => {
+      if (e.alpha == null) return;
+      seen.current.abs = true;
+      const p = G.phonePose(e.alpha, e.beta ?? last.current.beta, e.gamma ?? last.current.gamma);
+      push({ abs: p.heading, beta: e.beta ?? last.current.beta, gamma: e.gamma ?? last.current.gamma, pose: p.pose });
+    };
     // the gyroscope's zero may move while the app is hidden: from then on it is a new session
     const vis = () => { if (document.visibilityState === "hidden") session.current = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; };
     window.addEventListener("deviceorientation", rel as EventListener);
@@ -61,10 +68,11 @@ function useOrientation(on: boolean) {
       const now = performance.now();
       const win = buf.current.filter((s) => s.t >= now - STEADY_MS);
       let steady = 0;
-      // steady = flat, and the heading has not moved for the whole window
+      // steady = flat (or upright on the wall), held the same way, and the heading has not moved for the whole window
+      const pose = last.current.pose;
       for (let i = buf.current.length - 1; i >= 0; i--) {
         const s = buf.current[i];
-        if (!G.isFlat(s.beta, s.gamma)) break;
+        if (pose === "tilted" || s.pose !== pose) break;
         const part = buf.current.slice(i).map((x) => (x.rel ?? x.abs)).filter((x): x is number => x != null);
         if (part.length && G.circSpread(part) > 1) break;
         steady = now - s.t;
@@ -81,12 +89,14 @@ function useOrientation(on: boolean) {
 
   const capture = useCallback((): G.Cap | null => {
     const now = performance.now();
-    const win = buf.current.filter((s) => s.t >= now - STEADY_MS);
+    const pose = last.current.pose;
+    if (pose === "tilted") return null;
+    const win = buf.current.filter((s) => s.t >= now - STEADY_MS && s.pose === pose);
     const rels = win.map((s) => s.rel).filter((x): x is number => x != null);
     const abss = win.map((s) => s.abs).filter((x): x is number => x != null);
     const rel = G.circMean(rels), abs = G.circMean(abss);
     if (rel == null && abs == null) return null;
-    return { rel: rel == null ? null : Math.round(rel * 100) / 100, abs: abs == null ? null : Math.round(abs * 10) / 10, absSpread: abss.length ? Math.round(G.circSpread(abss) * 10) / 10 : null, t: Date.now(), session: session.current };
+    return { rel: rel == null ? null : Math.round(rel * 100) / 100, abs: abs == null ? null : Math.round(abs * 10) / 10, absSpread: abss.length ? Math.round(G.circSpread(abss) * 10) / 10 : null, t: Date.now(), session: session.current, pose };
   }, []);
 
   return { live, capture };
@@ -170,8 +180,14 @@ export default function GuidedMeasure({ storeKey, units, onDone, onClose, savePh
     askOr(r, G.lengthQuestions(r, k), go, () => setPhase({ p: "len", k, back }));
   };
 
+  /** A reading turned into the wall's direction (upright: a quarter turn to the next corner's side). */
+  const toWall = (c: G.Cap | null): G.Cap | null => {
+    if (!c || c.pose !== "upright") return c;
+    const sd = run.side ?? 1;
+    return { ...c, rel: c.rel == null ? null : G.wallHeading(c.rel, "upright", sd), abs: c.abs == null ? null : G.wallHeading(c.abs, "upright", sd) };
+  };
   const takeDir = (k: number, back?: boolean) => {
-    const c = capture();
+    const c = toWall(capture());
     if (!c) return;
     buzz(120);
     const walls = run.walls.slice();
@@ -192,8 +208,13 @@ export default function GuidedMeasure({ storeKey, units, onDone, onClose, savePh
     setRun({ ...run, walls, closed: toA });
     setPhase({ p: "dir", k });
   };
+  /** The corner reached is corner A itself: the last wall measured already closes the roof (no more walls). */
+  const closeHere = (k: number) => {
+    setRun({ ...run, walls: run.walls.slice(0, k), closed: true });
+    setPhase({ p: "check" });
+  };
   const takeCheck = (back?: boolean) => {
-    const c = capture();
+    const c = toWall(capture());
     if (!c) return;
     buzz(120);
     setRun({ ...run, check: c });
@@ -232,7 +253,7 @@ export default function GuidedMeasure({ storeKey, units, onDone, onClose, savePh
             <p className="font-semibold">{t("কী লাগবে: এই ফোন আর একটা মাপার ফিতে।", "You need: this phone and a measuring tape.")}</p>
             <ol className="list-decimal space-y-2 pl-5">
               <li>{t("কোণা A বেছে নিন (যে কোনো একটা কোণা)। সেখান থেকে ঘড়ির কাঁটার দিকে বা উল্টো দিকে, যেদিকে সুবিধা, প্রতিটা দেওয়াল ধরে এগোবেন।", "Choose corner A (any corner). From there go round the roof wall by wall, whichever way is easier.")}</li>
-              <li>{t("প্রতিটা দেওয়ালে ফোনটা শুইয়ে পাঁচিলের উপর রাখবেন, লম্বা ধারটা দেওয়ালের গায়ে, ফোনের উপরের দিক পরের কোণার দিকে। ফোন নিজে দিক মেপে নেবে।", "On each wall lay the phone flat on the parapet, its long edge against the wall, its top towards the next corner. The phone measures the direction.")}</li>
+              <li>{t("প্রতিটা দেওয়ালে ফোনটা দুভাবে রাখা যায়: (ক) পাঁচিলের উপর শুইয়ে, লম্বা ধারটা দেওয়াল বরাবর, উপরের দিক পরের কোণার দিকে; অথবা (খ) দেওয়ালের দিকে মুখ করে দাঁড়িয়ে ফোনের পিঠটা দেওয়ালে চেপে খাড়া করে ধরে। ফোন নিজে দিক মেপে নেবে।", "On each wall hold the phone either way: (a) flat on the parapet top, its long edge along the wall, its top towards the next corner; or (b) stand facing the wall and press the phone's back flat on it, upright. The phone measures the direction.")}</li>
               <li>{t("তারপর ফিতে দিয়ে দেওয়ালটা মাপবেন, আর কোণায় ফিতের দাগে আঙুল রেখে ছবি তুলবেন। ফোন সংখ্যাটা পড়ে নেবে, আপনি শুধু মিলিয়ে দেখবেন।", "Then measure the wall with the tape and photograph the tape at the corner, your finger on the mark. The phone reads the number; you only confirm it.")}</li>
               <li>{t("শেষে ফোনটা আবার প্রথম দেওয়ালে রাখবেন: এতে সেন্সরের ভুল ধরা পড়ে আর বাদ যায়।", "At the end, put the phone back on the first wall: this catches the sensor's error and takes it out.")}</li>
             </ol>
@@ -246,15 +267,18 @@ export default function GuidedMeasure({ storeKey, units, onDone, onClose, savePh
           <div className="space-y-3 p-4">
             <p className="text-[15px] font-semibold">{t(`আপনি কোণা ${L(phase.k)}-তে। এখান থেকে দেওয়াল কোথায় যাচ্ছে?`, `You are at corner ${L(phase.k)}. Where does the wall go from here?`)}</p>
             <button onClick={() => nextWall(phase.k, false)} className="w-full rounded-xl bg-brand-600 py-3.5 text-base font-bold text-white">{t(`নতুন কোণা ${L(phase.k + 1)}-র দিকে`, `To a new corner ${L(phase.k + 1)}`)}</button>
-            {phase.k >= 2 && <button onClick={() => nextWall(phase.k, true)} className="w-full rounded-xl bg-white py-3.5 text-base font-bold ring-2 ring-brand-600">{t("ফিরে কোণা A-তে (এটাই শেষ দেওয়াল)", "Back to corner A (this is the last wall)")}</button>}
+            {phase.k >= 3 && <button onClick={() => closeHere(phase.k)} className="w-full rounded-xl bg-money-600 py-3.5 text-base font-bold text-white" data-close-here>{t(`✓ এই কোণাটাই A: সব দেওয়াল মাপা হয়ে গেছে`, `✓ This corner is A: every wall is measured`)}</button>}
+            {phase.k >= 2 && <button onClick={() => nextWall(phase.k, true)} className="w-full rounded-xl bg-white py-3.5 text-base font-bold ring-2 ring-brand-600">{t(`আরও একটা দেওয়াল আছে: ${L(phase.k)} থেকে সোজা A-তে (শেষ দেওয়াল)`, `One more wall: from ${L(phase.k)} straight to A (the last wall)`)}</button>}
+            {phase.k >= 3 && <p className="text-[12px] text-muted">{t(`ছাদে ${phase.k}টা কোণা থাকলে প্রথমটা বাছুন: শেষ দেওয়ালটা ইতিমধ্যে A-তে এসে মিলেছে।`, `If the roof has ${phase.k} corners, pick the first: the last wall already ended at A.`)}</p>}
           </div>
         )}
 
         {(phase.p === "dir" || phase.p === "check") && (
-          <DirStep live={live} title={phase.p === "check" ? t("শেষ যাচাই: ফোনটা আবার প্রথম দেওয়াল A → B-র উপর রাখুন, ঠিক প্রথমবারের মতো (উপরের দিক B-র দিকে)।", "Final check: put the phone back on the first wall A → B, exactly as the first time (top towards B).")
-            : t(`কোণা ${L(phase.k)}-র কাছে দেওয়াল ${wallName(phase.k)}-এর উপর ফোনটা শুইয়ে রাখুন: লম্বা ধারটা দেওয়ালের গায়ে, ফোনের উপরের দিক ${phase.k === run.walls.length - 1 && run.closed ? "A" : L(phase.k + 1)}-র দিকে।`, `Near corner ${L(phase.k)}, lay the phone flat on wall ${wallName(phase.k)}: long edge against the wall, top towards ${phase.k === run.walls.length - 1 && run.closed ? "A" : L(phase.k + 1)}.`)}
+          <DirStep live={live} side={run.side ?? 1} setSide={(sd) => setRun((r) => ({ ...r, side: sd }))} next={phase.p === "check" ? "B" : phase.k === run.walls.length - 1 && run.closed ? "A" : L(phase.k + 1)} title={phase.p === "check" ? t("শেষ যাচাই: ফোনটা আবার প্রথম দেওয়াল A → B-র উপর রাখুন, ঠিক প্রথমবারের মতো (উপরের দিক B-র দিকে)।", "Final check: put the phone back on the first wall A → B, exactly as the first time (top towards B).")
+            : t(`কোণা ${L(phase.k)}-র কাছে দেওয়াল ${wallName(phase.k)}: ফোনটা পাঁচিলের উপর শুইয়ে রাখুন (উপরের দিক ${phase.k === run.walls.length - 1 && run.closed ? "A" : L(phase.k + 1)}-র দিকে), অথবা দেওয়ালের দিকে মুখ করে ফোনের পিঠ দেওয়ালে চেপে খাড়া করে ধরুন।`, `Near corner ${L(phase.k)}, wall ${wallName(phase.k)}: lay the phone flat on the wall top (its top towards ${phase.k === run.walls.length - 1 && run.closed ? "A" : L(phase.k + 1)}), or face the wall and press the phone's back flat on it, upright.`)}
             onTake={() => (phase.p === "check" ? takeCheck(phase.back) : takeDir(phase.k, phase.back))}
             onSkip={phase.p === "check" ? () => setPhase({ p: "result" }) : undefined}
+            onBack={phase.p === "dir" && !phase.back && phase.k >= 1 && !run.walls[phase.k]?.cap ? () => setPhase({ p: "next", k: phase.k }) : undefined}
             noSensor={sensorsOn && !live.seen.rel && !live.seen.abs} />
         )}
 
@@ -313,13 +337,18 @@ function LiveDrawing({ run, at }: { run: G.Run; at: number }) {
   );
 }
 
-function DirStep({ live, title, onTake, onSkip, noSensor }: {
-  live: { beta: number | null; gamma: number | null; steady: number; rel: number | null; abs: number | null };
+function DirStep({ live, title, onTake, onSkip, onBack, noSensor, side, setSide, next }: {
+  live: { beta: number | null; gamma: number | null; steady: number; rel: number | null; abs: number | null; pose: G.Pose };
   title: string; onTake: () => void; onSkip?: () => void; noSensor: boolean;
+  /** Back to "where does the wall go" (a wall chosen by mistake, not measured yet). */
+  onBack?: () => void;
+  /** Upright on the wall: the next corner is on the engineer's right (1) or left (-1). */
+  side: 1 | -1; setSide: (s: 1 | -1) => void; next: string;
 }) {
   const t = useT();
   const [armed, setArmed] = useState(false);
-  const flat = G.isFlat(live.beta, live.gamma);
+  const upright = live.pose === "upright";
+  const flat = live.pose !== "tilted"; // held right: flat on the wall top, or upright on the wall
   const steady = Math.min(1, live.steady / STEADY_MS);
   const took = useRef(false);
   useEffect(() => { took.current = false; }, [title]);
@@ -327,7 +356,9 @@ function DirStep({ live, title, onTake, onSkip, noSensor }: {
     if (!armed || took.current) return;
     if (live.steady >= STEADY_MS) { took.current = true; setArmed(false); onTake(); }
   }, [armed, live.steady, onTake]);
-  const bx = Math.max(-1, Math.min(1, (live.gamma ?? 0) / 20)), by = Math.max(-1, Math.min(1, (live.beta ?? 0) / 20));
+  // the bubble: lying flat, how level it is; upright, how far from straight up (the ball runs down when the top leans back)
+  const upPart = live.beta != null && live.gamma != null ? Math.cos(live.beta * Math.PI / 180) * Math.cos(live.gamma * Math.PI / 180) : 0;
+  const bx = upright ? 0 : Math.max(-1, Math.min(1, (live.gamma ?? 0) / 20)), by = upright ? Math.max(-1, Math.min(1, upPart / 0.34)) : Math.max(-1, Math.min(1, (live.beta ?? 0) / 20));
   return (
     <div className="space-y-3 p-4">
       <p className="text-[15px] font-semibold leading-snug">{title}</p>
@@ -338,11 +369,24 @@ function DirStep({ live, title, onTake, onSkip, noSensor }: {
         </div>
         <div className="min-w-0 flex-1 text-[13px] leading-snug">
           {noSensor ? <p className="font-semibold text-red-600">{t("এই ফোনে দিক মাপার সেন্সর পাওয়া যাচ্ছে না। নকশায় ফিরে জয়স্টিক দিয়ে আঁকুন।", "No direction sensor found on this phone. Go back to the sketch and draw with the joystick.")}</p>
-            : !flat ? <p className="font-semibold text-red-600">{t("ফোনটা সমান করে শুইয়ে রাখুন (বলটা মাঝখানে আনুন)।", "Lay the phone flat (bring the ball to the middle).")}</p>
-            : <p className="text-money-600">{t("সমান আছে ✓", "Level ✓")}</p>}
+            : !flat ? <p className="font-semibold text-red-600" data-pose="tilted">{t("ফোনটা পাঁচিলের উপর সমান করে শোয়ান, অথবা পিঠটা দেওয়ালে চেপে একদম খাড়া করে ধরুন।", "Lay the phone flat on the wall top, or press its back flat on the wall, straight up.")}</p>
+            : upright ? <p className="font-semibold text-money-600" data-pose="upright">{t("দেওয়ালে খাড়া ✓", "Upright on the wall ✓")}</p>
+            : <p className="text-money-600" data-pose="flat">{t("সমান আছে ✓", "Level ✓")}</p>}
           <p className="mt-1 font-mono text-[11px] text-muted">{live.rel != null ? `gyro ${live.rel.toFixed(1)}°` : "gyro –"} · {live.abs != null ? `${t("কম্পাস", "compass")} ${live.abs.toFixed(0)}°` : t("কম্পাস –", "compass –")}</p>
         </div>
       </div>
+      {upright && (
+        <div className="rounded-xl bg-slate-50 p-2.5" data-side>
+          <p className="text-[13px] font-semibold">{t(`দেওয়ালের দিকে মুখ করে দাঁড়ালে কোণা ${next} আপনার কোন দিকে?`, `Facing the wall, which side is corner ${next} on?`)}</p>
+          <div className="mt-1.5 grid grid-cols-2 gap-2">
+            {([[-1, t("⬅ বাঁদিকে", "⬅ Left")], [1, t("ডানদিকে ➡", "Right ➡")]] as const).map(([v, lab]) => (
+              <button key={v} onClick={() => setSide(v)} aria-pressed={side === v}
+                className={`rounded-lg py-2 text-sm font-bold ${side === v ? "bg-brand-600 text-white" : "bg-white ring-1 ring-slate-300"}`}>{lab}</button>
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] text-muted">{t("পুরো ছাদ ঘোরার সময় এটা একই থাকে।", "It stays the same all the way round the roof.")}</p>
+        </div>
+      )}
       {armed ? (
         <div className="space-y-1">
           <div className="h-3 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-sun-400 transition-[width]" style={{ width: `${steady * 100}%` }} /></div>
@@ -355,6 +399,7 @@ function DirStep({ live, title, onTake, onSkip, noSensor }: {
         </button>
       )}
       {onSkip && <button onClick={onSkip} className="w-full rounded-xl py-2 text-sm text-muted underline">{t("এই যাচাই বাদ দিন", "Skip this check")}</button>}
+      {onBack && <button onClick={onBack} className="w-full rounded-xl py-2 text-sm font-semibold text-brand-700 underline" data-dir-back>{t("↶ ভুল হয়েছে: আগের প্রশ্নে ফিরুন (এই কোণাটাই A হলে সেখানে বলুন)", "↶ Wrong choice: back to the last question (say there if this corner is A)")}</button>}
     </div>
   );
 }

@@ -21,6 +21,9 @@ export interface Cap {
   t: number;
   /** Gyro frame id: a new one after the app was closed or hidden (its zero may have moved). */
   session: string;
+  /** How the phone was held: flat on the wall top (its top along the wall) or upright with its back on the wall
+   *  (then rel / abs are already turned to the wall's direction). */
+  pose?: "flat" | "upright";
 }
 
 export interface Wall {
@@ -42,6 +45,9 @@ export interface Run {
   check: Cap | null;
   /** Questions the engineer answered "it is right" to. */
   accepted: string[];
+  /** Phone upright on the wall: the next corner is on the engineer's right (1) or left (-1). The same all the way
+   *  round, since the roof stays on the same side while going round it. */
+  side?: 1 | -1;
 }
 
 export const newRun = (): Run => ({ v: 1, walls: [{ cap: null, len: null }], closed: false, check: null, accepted: [] });
@@ -51,6 +57,27 @@ export const wrap = (a: number) => ((a % 360) + 360) % 360;
 
 /** Heading of the phone's top from a device-orientation alpha (phone lying flat). */
 export const headingFromAlpha = (alpha: number) => wrap(360 - alpha);
+export type Pose = "flat" | "upright" | "tilted";
+/**
+ * How the phone is held, and the heading that then matters (degrees clockwise, in the sensor's frame): lying flat →
+ * where its top points; upright (within 20° of vertical, any way round) → where its back faces. From the full
+ * orientation (alpha, beta, gamma: W3C device orientation, Z-X'-Y''), so it holds in portrait and landscape.
+ */
+export function phonePose(alpha: number | null, beta: number | null, gamma: number | null): { pose: Pose; heading: number | null } {
+  if (alpha == null || beta == null || gamma == null) return { pose: "tilted", heading: null };
+  if (isFlat(beta, gamma)) return { pose: "flat", heading: headingFromAlpha(alpha) };
+  const a = alpha * RAD, b = beta * RAD, g = gamma * RAD;
+  const up = Math.cos(b) * Math.cos(g); // the screen's facing, upward part
+  if (Math.abs(up) > Math.sin(20 * RAD)) return { pose: "tilted", heading: null };
+  // the screen's facing in the world (x east, y north); the back faces the other way
+  const x = Math.cos(a) * Math.sin(g) + Math.sin(a) * Math.sin(b) * Math.cos(g);
+  const y = Math.sin(a) * Math.sin(g) - Math.cos(a) * Math.sin(b) * Math.cos(g);
+  return { pose: "upright", heading: wrap(Math.atan2(-x, -y) / RAD) };
+}
+/** The wall's direction from a reading: upright, the back faces the wall, so the wall runs a quarter turn to the side
+ *  the next corner is on. */
+export const wallHeading = (h: number, pose: "flat" | "upright" | undefined, side: 1 | -1 = 1) => (pose === "upright" ? wrap(h + 90 * side) : h);
+
 /** Lying flat enough for the heading to mean the wall's direction. */
 export const isFlat = (beta: number | null, gamma: number | null, tol = 15) => beta != null && gamma != null && Math.abs(beta) < tol && Math.abs(gamma) < tol;
 

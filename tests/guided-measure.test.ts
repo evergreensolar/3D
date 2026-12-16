@@ -98,3 +98,40 @@ test("guided: tape photos go with the survey as optional slots named after the w
   assert.deepEqual(tape.map((x) => [x.slot, x.en, x.required]), [["EXTRA_TAPE_1", "Tape photo: wall A–B", false], ["EXTRA_TAPE_4", "Tape photo: wall D–A", false]]);
   assert.equal(slotLabel("EXTRA_TAPE_4"), "Tape photo, wall 4");
 });
+
+test("phone pose: flat uses the top, upright uses the back, in between is refused", async () => {
+  const G = await import("@/lib/survey/guided");
+  const near = (a: number | null, b: number) => assert.ok(a != null && Math.abs(((a - b + 540) % 360) - 180) < 0.5, `${a} vs ${b}`);
+  const f = G.phonePose(30, 2, -3); assert.equal(f.pose, "flat"); near(f.heading, 330);
+  // tipping the top up to straight: the back now faces where the top pointed
+  const u = G.phonePose(30, 90, 0); assert.equal(u.pose, "upright"); near(u.heading, 330);
+  const u2 = G.phonePose(30, 80, 0); assert.equal(u2.pose, "upright"); near(u2.heading, 330); // leaning back a little: same facing
+  assert.ok(Math.abs(G.phonePose(30, 80, 5).heading! - 325) < 0.5, "twisted sideways 5°: the back turns about 5°");
+  // landscape, held upright
+  const l = G.phonePose(0, 0, 90); assert.equal(l.pose, "upright");
+  assert.equal(G.phonePose(30, 45, 0).pose, "tilted");
+  assert.equal(G.phonePose(null, 0, 0).pose, "tilted");
+  // the wall runs a quarter turn to the side of the next corner
+  near(G.wallHeading(0, "upright", 1), 90);
+  near(G.wallHeading(0, "upright", -1), 270);
+  near(G.wallHeading(10, "flat", -1), 10);
+});
+
+test("a roof measured upright (back on the wall) closes like one measured flat", async () => {
+  const G = await import("@/lib/survey/guided");
+  // a 10 × 6 rectangle walked clockwise from above (east, south, west, north), standing inside facing each wall:
+  // the next corner is then on the left, and the back faces the wall (outward = heading − 90)
+  const run = G.newRun();
+  const hs = [90, 180, 270, 0], lens = [10, 6, 10, 6];
+  run.side = -1;
+  run.walls = hs.map((h, i) => {
+    const back = (h - 90 + 360) % 360; // where the back faces (outward, to the left of the walk)
+    const c = { rel: G.wallHeading(back, "upright", -1), abs: G.wallHeading(back, "upright", -1), t: 1000 + i, session: "s", pose: "upright" as const };
+    return { cap: c, len: lens[i] };
+  });
+  run.closed = true;
+  run.check = { ...run.walls[0].cap!, t: 2000 };
+  const r = G.finish(run);
+  assert.ok(r.sketch, "a sketch comes out");
+  assert.ok(!r.questions.some((q) => q.id === "nofit" || q.id.startsWith("fitbig")), JSON.stringify(r.questions.map((q) => q.id)));
+});

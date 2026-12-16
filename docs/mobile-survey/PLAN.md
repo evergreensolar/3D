@@ -380,3 +380,15 @@ until every question it raises is answered (lib/survey/guided.ts, components/sur
    crossing. Each one: "Measure again" (goes straight to that step) or "Yes, it is right" (kept in the record).
 
 Lengths are never taken from the sensors: a phone's motion sensors cannot measure distance well enough.
+
+**Guided measuring, after the first test on a phone (Dec 2026).**
+- *Two ways to hold the phone* on each wall: flat on the wall top (its top towards the next corner), or upright with
+  its back pressed flat on the wall (standing facing the wall). The pose comes from the full orientation
+  (`phonePose` in `lib/survey/guided.ts`): flat → the heading of the phone's top; upright (within 20° of vertical,
+  portrait or landscape) → the heading its back faces, and the wall runs a quarter turn to the side the next corner
+  is on (`wallHeading`). That side is asked once on the screen ("Facing the wall, which side is corner B on?") and
+  kept in the run (`side`): it stays the same all the way round. Readings keep their pose (`Cap.pose`); a reading
+  only counts when the phone was held the same way for the whole steady time.
+- *"This corner is A"*: at each corner after the third wall the guide now offers **✓ This corner is A: every wall is
+  measured** (the last wall measured already ended at A), next to "To a new corner" and "One more wall to A".
+  A new wall chosen by mistake (not measured yet) has **↶ Wrong choice: back to the last question**.
