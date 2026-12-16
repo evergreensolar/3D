@@ -24,6 +24,9 @@ export interface ShadingSummary {
   method: string;
 }
 
+/** Occluders closer than this along the sun ray are thin panel parts (frame lip, clamp), not shade. */
+export const NEAR_SKIP_M = 0.15;
+
 /** Is a material see-through enough to ignore for shading (window glass etc.)? */
 export function isSeeThrough(m: THREE.Material | THREE.Material[]) {
   const arr = Array.isArray(m) ? m : [m];
@@ -76,7 +79,7 @@ export class ShadingEngine {
         if (nx * d.x + ny * d.y + nz * d.z <= 0.01) dark = true; // sun behind the panel plane
         else {
           ray.origin.set(p.samples[s * 3] + nx * 0.02, p.samples[s * 3 + 1] + ny * 0.02, p.samples[s * 3 + 2] + nz * 0.02);
-          dark = !!(this.bvh && this.bvh.raycastFirst(ray, THREE.DoubleSide, 0, 2000));
+          dark = this.blocked(ray);
         }
         if (dark) { shaded++; if (p.sampleGroups) per[p.sampleGroups[s]]++; }
       }
@@ -90,6 +93,27 @@ export class ShadingEngine {
       }
     }
     return { fractions: out, codes };
+  }
+
+  /**
+   * Does anything block this ray towards the sun? Thin parts right at the panel surface — the module's own
+   * frame lip, clamps, the next module's frame — are passed through: in a 3D model the frame often stands
+   * a few cm above the glass, which made one sample point near the edge of every panel read as "shaded"
+   * (1 of 64 points → "N of N panels have shade · 1.6 %"), while on a real module the lip is a few mm and the
+   * cells start inside it. A solid object (wall, tank, neighbour) is still hit after the skip.
+   */
+  private blocked(ray: THREE.Ray): boolean {
+    if (!this.bvh) return false;
+    let travelled = 0;
+    for (let i = 0; i < 8; i++) {
+      const hit = this.bvh.raycastFirst(ray, THREE.DoubleSide, 0, 2000 - travelled);
+      if (!hit) return false;
+      travelled += hit.distance;
+      if (travelled >= NEAR_SKIP_M) return true;
+      ray.origin.copy(hit.point).addScaledVector(ray.direction, 0.005);
+      travelled += 0.005;
+    }
+    return true;
   }
 
   /**

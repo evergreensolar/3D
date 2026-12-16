@@ -160,3 +160,46 @@ test("sample model: shade counted string by string", async () => {
   assert.equal(ss2.rows.length, 2);
   console.log("one string", ss.panelLossPct, ss.stringLossPct, "two strings", ss2.rows.map((r) => [r.panelLossPct, r.stringLossPct]), "sample size", panels[0].sizeMm);
 });
+
+test("glass that runs under the frame lip is not counted as shade", async () => {
+  const THREE = await import("three");
+  // A module like many SketchUp models: the glass sheet runs 2 cm under a 35 mm frame whose top is 3 cm
+  // above the glass. Points of the glass hidden under the frame never see the sun; they are not "shade".
+  const root = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial();
+  for (let k = 0; k < 3; k++) {
+    const mod = new THREE.Group();
+    mod.name = `Solar Panel ${k + 1}`;
+    mod.position.set(k * 1.15, 2, 0);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.13, 0.004, 2.27), mat);
+    glass.name = "Glass";
+    mod.add(glass);
+    const bar = (w: number, d: number, x: number, z: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, d), mat);
+      m.name = "Frame";
+      m.position.set(x, 0.0125, z); // top 3 cm above the glass
+      mod.add(m);
+    };
+    bar(0.04, 2.27, -0.565 + 0.0, 0); bar(0.04, 2.27, 0.565, 0);
+    bar(1.13, 0.04, 0, -1.135); bar(1.13, 0.04, 0, 1.135);
+    root.add(mod);
+  }
+  root.updateMatrixWorld(true);
+  const panels = detectPanels(root);
+  assert.equal(panels.length, 3);
+  const engine = new ShadingEngine(root, panels);
+  for (const h of [9, 12, 15]) {
+    const f = engine.panelShading(sunState(istDate(SIM_YEAR, 3, 21, h), LAT, LNG).direction);
+    assert.deepEqual(Array.from(f), [0, 0, 0], `open sky at ${h}:00 → no shade, got ${Array.from(f)}`);
+  }
+  // A real wall right beside the first module (5 cm gap, 1 m tall) still shades it in the afternoon.
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1, 3), mat);
+  wall.name = "Parapet";
+  wall.position.set(-0.565 - 0.02 - 0.05 - 0.125, 2.5, 0);
+  root.add(wall);
+  root.updateMatrixWorld(true);
+  const withWall = new ShadingEngine(root, panels);
+  const f = withWall.panelShading(sunState(istDate(SIM_YEAR, 3, 21, 16), LAT, LNG).direction);
+  assert.ok(f[0] > 0.1, `wall beside the module shades it at 4 PM (${f[0]})`);
+  assert.equal(f[2], 0, "the far module stays clear");
+});

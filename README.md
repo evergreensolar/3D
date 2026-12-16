@@ -47,6 +47,11 @@ For development with ready-made team users: put `DATABASE_URL="mysql://…"` and
 3. **3D viewer** on the project page:
    month slider, time slider, *Animate the day*, presets (21 Jun / 21 Dec / 20 Mar / 22 Sep).
    Shaded panels are tinted orange (partly) or red (mostly), with "N of 12 panels have shade · x% of panel area".
+   Each panel is checked at 64 points. Thin parts within 15 cm of the panel surface (the module's own frame lip,
+   clamps, the next module's frame) do not count as shade: in many 3D models the frame stands a few cm above the
+   glass, which used to mark one edge point of every panel ("6 of 6 panels · 1.6 %") with no real shade.
+   Walls, tanks and neighbours right beside a panel still count. The live viewer uses this at once; press
+   **Re-process** to refresh the yearly table, generation figures and PDF of an older version.
    The *Yearly shading* tab shows the monthly chart (tap a month to jump to it) and an hour × month table.
 4. **PDF**: *Download PDF*. It has 4 pages: summary + QR → model views → shading at 9 AM / 12 noon / 3 PM for summer and winter → monthly summary.
 5. **Send to customer**: tick WhatsApp/SMS/email → *Send design to customer*. Check the terminal for the messages
