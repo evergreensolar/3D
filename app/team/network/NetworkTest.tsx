@@ -32,6 +32,7 @@ export function NetworkTest() {
   const [rows, setRows] = useState<Row[]>([]);
   const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [route, setRoute] = useState<string | null>(null);
 
   async function run() {
     setBusy(true); setVerdict(null);
@@ -44,6 +45,10 @@ export function NetworkTest() {
     setRows([...list]);
     const t0 = performance.now();
     const parts: string[] = [];
+    // how this computer reaches the server: IPv4 / IPv6, and the browser's connection type (HTTP/3 runs over UDP)
+    const info = await fetch(`/api/team/speedtest?info=1&n=${Date.now()}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null) as { ip?: string; v6?: boolean } | null;
+    let via = info?.ip ? `${info.v6 ? "IPv6" : "IPv4"} ${info.ip}` : "address unknown";
+    setRoute(via);
     let failed = 0, downBest = 0, upBest = 0;
 
     set(0, { state: "running" });
@@ -78,6 +83,11 @@ export function NetworkTest() {
         set(i, { state: "ok", text: `${(ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
       } catch (e) { failed++; set(i, { state: "failed", text: (e as Error).message }); parts.push(`upload ${size(UP[k])} failed (${(e as Error).message})`); break; }
     }
+    const proto = performance.getEntriesByType("resource").map((e) => e as PerformanceResourceTiming)
+      .filter((e) => e.name.includes("/api/team/speedtest?bytes=") && e.nextHopProtocol).pop()?.nextHopProtocol;
+    const protoText = proto === "h3" ? "HTTP/3 (QUIC, UDP)" : proto === "h2" ? "HTTP/2 (TCP)" : proto ? proto : "";
+    if (protoText) { via += ` · ${protoText}`; setRoute(via); }
+    parts.unshift(via);
     if (downBest) parts.push(`download ${downBest.toFixed(1)} Mbit/s`);
     if (upBest) parts.push(`upload ${upBest.toFixed(1)} Mbit/s`);
 
@@ -101,6 +111,7 @@ export function NetworkTest() {
     <div className="card max-w-2xl p-4 sm:p-6">
       <p className="text-sm text-slate-600">Checks this computer&apos;s connection to the portal: how fast the server answers and how fast files go down and up. Takes under a minute; the result is kept in admin Logs → 3D loading.</p>
       <button className="btn-primary mt-4" onClick={run} disabled={busy} data-network-run>{busy ? "Testing…" : rows.length ? "Test again" : "Test this connection"}</button>
+      {route && <p className="mt-3 text-xs text-slate-600 num" data-network-route>Connected by: {route}</p>}
       {rows.length > 0 && (
         <table className="mt-4 w-full text-sm">
           <tbody>

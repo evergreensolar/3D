@@ -16,7 +16,13 @@ export async function GET(req: Request) {
   const user = await getTeamUser({ channelPartnerOk: true });
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   if (overLimit(`speedtest:${user.id}`, 200, 60 * 60_000)) return NextResponse.json({ error: "Too many tests — wait a while" }, { status: 429 });
-  const n = z.coerce.number().int().min(0).max(MAX_DOWN).safeParse(new URL(req.url).searchParams.get("bytes") ?? 0);
+  const q = new URL(req.url).searchParams;
+  // the address this computer reaches the portal from (shown to the person testing): IPv4 or IPv6 is a clue
+  if (q.get("info")) {
+    const ip = (req.headers.get("cf-connecting-ip") || ipOf(req)).slice(0, 64);
+    return NextResponse.json({ ip, v6: ip.includes(":") }, { headers: NO_STORE });
+  }
+  const n = z.coerce.number().int().min(0).max(MAX_DOWN).safeParse(q.get("bytes") ?? 0);
   if (!n.success) return NextResponse.json({ error: "Invalid" }, { status: 400 });
   noise ??= randomBytes(MAX_DOWN);
   return new Response(new Uint8Array(noise.subarray(0, n.data)), { headers: { ...NO_STORE, "content-type": "application/octet-stream", "content-length": String(n.data) } });

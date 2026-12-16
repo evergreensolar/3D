@@ -107,7 +107,8 @@ shrinks 5–10×; the server unpacks it in `assembleUpload`, at most 1 GB), sent
 
 **Network test (`/team/network`).** Measures this computer's line to the portal — answer time, downloads of 256 KB /
 2 MB / 8 MB and uploads of 512 KB / 2 MB of random data — and says whether the line is fine, slow, or holds transfers
-(antivirus web scanning / firewall / office line). The result is logged on Logs → 3D loading. Run it on a slow PC
+(antivirus web scanning / firewall / office line), and how the computer is connected: IPv4 or IPv6 and HTTP/3 (QUIC over
+UDP) or HTTP/2. The result is logged on Logs → 3D loading. Run it on a slow PC
 and on a fast one to compare; the slow-3D message links to it. `/api/health` (public) shows minutes since the server
 started, the longest recent pause of the server and its memory, to spot restarts or a frozen server from outside.
 
