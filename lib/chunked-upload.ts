@@ -1,6 +1,8 @@
 // Chunked uploads: large SketchUp exports are sent in 2 MB pieces (each a short request; GLB / DAE gzipped in the
 // browser where it helps), then assembled on the server. Avoids host limits on request size, time and memory.
-import { gunzipSync } from "node:zlib";
+import { gunzip } from "node:zlib";
+import { promisify } from "node:util";
+import { MAX_MODEL_BYTES } from "@/lib/upload";
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -41,15 +43,22 @@ export async function assembleUpload(id: string, expectedChunks: number, opts: {
   for (const p of parts) bufs.push(await readFile(path.join(dir, p)));
   await rm(dir, { recursive: true, force: true });
   const all = Buffer.concat(bufs);
-  return opts.unpack === false ? all : unpackIfGzipped(all);
+  return opts.unpack === false ? all : await unpackIfGzipped(all);
 }
 
-/** The browser sends GLB / DAE files gzipped (many times smaller); a gzip stream starts with 1f 8b. */
-export function unpackIfGzipped(buf: Buffer): Buffer {
+const gunzipAsync = promisify(gunzip);
+
+/**
+ * The browser sends GLB / DAE files gzipped (many times smaller); a gzip stream starts with 1f 8b. Unpacked on the
+ * thread pool, never past the model size limit: a small "zip bomb" stops there instead of filling the server's memory.
+ */
+export async function unpackIfGzipped(buf: Buffer, maxBytes = MAX_MODEL_BYTES): Promise<Buffer> {
   if (buf.length < 2 || buf[0] !== 0x1f || buf[1] !== 0x8b) return buf;
   try {
-    return gunzipSync(buf, { maxOutputLength: 1024 * 1024 * 1024 }); // 1 GB at most (no zip bombs)
-  } catch {
+    return await gunzipAsync(buf, { maxOutputLength: maxBytes });
+  } catch (e) {
+    if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || /larger than|maxOutputLength|too large/i.test((e as Error).message))
+      throw new Error(`Model is larger than ${Math.round(maxBytes / 1048576)} MB`);
     throw new Error("The packed upload could not be unpacked. Please upload again.");
   }
 }

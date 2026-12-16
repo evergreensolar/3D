@@ -110,7 +110,7 @@ shrinks 5–10×; the server unpacks it in `assembleUpload`, at most 1 GB), sent
 (antivirus web scanning / firewall / office line), and how the computer is connected: IPv4 or IPv6 and HTTP/3 (QUIC over
 UDP) or HTTP/2. The result is logged on Logs → 3D loading. Run it on a slow PC
 and on a fast one to compare; the slow-3D message links to it. `/api/health` (public) shows minutes since the server
-started, the longest recent pause of the server and its memory, to spot restarts or a frozen server from outside.
+started and the longest recent pause of the server, to spot restarts or a frozen server from outside.
 
 **Lock to PVERP and logs.** On the ERP connection page an admin enters PVERP's domain and server addresses: the portal then calls and opens files only on that domain and answers API calls only from those addresses (`403` otherwise). Every API call both ways (with its body, secrets hidden; survey details read from PVERP only as a size) and every sign-in / sign-out (team password, PVERP, site engineer OTP, customer OTP) is on Admin → Logs (`/team/logs`), which also shows the database name. API log kept `API_LOG_DAYS` (90), sign-in log `LOGIN_LOG_DAYS` (365). Behind more than one proxy, set `TRUST_PROXY_HOPS` so the caller's real address is read.
 

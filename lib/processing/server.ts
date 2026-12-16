@@ -54,14 +54,27 @@ export interface FinalizeInput {
   log: string[];
 }
 
-async function optimize(input: Buffer, log: string[]): Promise<Uint8Array> {
+/**
+ * Compresses the model. A mark is kept while it runs: if the server stops during it (a model too big for the host's
+ * memory), processing it again stores the model as it is instead of stopping the server for everyone once more.
+ */
+export async function optimizeWithMark(input: Buffer, log: string[], markKey: string): Promise<Uint8Array> {
+  const s = storage();
+  if (await s.exists(markKey).catch(() => false)) {
+    log.push("optimise skipped: it stopped the server last time (model too big for it), stored as it is");
+    return input;
+  }
   try {
+    await s.put(markKey, Buffer.from(new Date().toISOString()), { contentType: "text/plain" }).catch(() => {});
     const r = await optimizeGlb(new Uint8Array(input));
     log.push(r.note);
     return r.glb;
   } catch (e) {
     log.push(`optimise skipped: ${(e as Error).message}`);
     return input;
+  } finally {
+    // after a normal end (done or failed) the mark goes; only a stop of the whole server leaves it
+    await s.delete(markKey).catch(() => {});
   }
 }
 
@@ -82,8 +95,8 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
   const version = { ...found, project };
   const s = storage();
 
-  const glb = await optimize(r.glb ?? (await s.get(version.originalKey)), r.log);
   const modelKey = keys.model(project.id, version.number);
+  const glb = await optimizeWithMark(r.glb ?? (await s.get(version.originalKey)), r.log, `${modelKey}.optimizing`);
   await storeModel(modelKey, glb);
 
   const images: ReportImage[] = [];

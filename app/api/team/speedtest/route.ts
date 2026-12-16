@@ -33,9 +33,18 @@ export async function PUT(req: Request) {
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   if (overLimit(`speedtest:${user.id}`, 200, 60 * 60_000)) return NextResponse.json({ error: "Too many tests — wait a while" }, { status: 429 });
   if (Number(req.headers.get("content-length") ?? 0) > MAX_UP) return NextResponse.json({ error: "Too large" }, { status: 413 });
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > MAX_UP) return NextResponse.json({ error: "Too large" }, { status: 413 });
-  return NextResponse.json({ bytes: buf.byteLength }, { headers: NO_STORE });
+  // counted as it arrives (nothing kept), and cut off past the limit even when no length was announced
+  let bytes = 0;
+  const reader = req.body?.getReader();
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_UP) { await reader.cancel().catch(() => {}); return NextResponse.json({ error: "Too large" }, { status: 413 }); }
+    }
+  }
+  return NextResponse.json({ bytes }, { headers: NO_STORE });
 }
 
 const result = z.object({

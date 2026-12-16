@@ -17,6 +17,7 @@ export interface UploadProgress {
 export interface UploadedFile { uploadId: string; chunks: number; gzipped: boolean }
 
 const STALL_MS = 45_000;
+const REPLY_MS = 5 * 60_000;
 const TRIES = 5;
 
 /** GLB / DAE: gzip in the browser (ZIP files are compressed already). */
@@ -35,11 +36,14 @@ function putPart(url: string, body: Blob, onBytes: (n: number) => void): Promise
     const xhr = new XMLHttpRequest();
     let last = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = () => {
+    const arm = (ms = STALL_MS, why = `no progress for ${STALL_MS / 1000} s`) => {
       clearTimeout(timer);
-      timer = setTimeout(() => { xhr.abort(); reject(new Error(`no progress for ${STALL_MS / 1000} s`)); }, STALL_MS);
+      timer = setTimeout(() => { xhr.abort(); reject(new Error(why)); }, ms);
     };
     xhr.upload.onprogress = (e) => { onBytes(e.loaded - last); last = e.loaded; arm(); };
+    // the whole part has left this computer: a proxy or a slow line may still be passing it on, so wait longer for
+    // the server's answer instead of sending it again
+    xhr.upload.onload = () => arm(REPLY_MS, `no answer from the server for ${REPLY_MS / 60_000} min`);
     xhr.onload = () => {
       clearTimeout(timer);
       if (xhr.status >= 200 && xhr.status < 300) { onBytes(body.size - last); resolve(); }

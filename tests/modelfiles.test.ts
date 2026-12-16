@@ -35,3 +35,16 @@ test("a model whose compression stopped the server before is only gzipped (no cr
   assert.equal(await s.exists(`${key}.upgrading`), false);
   assert.match(notes.join(" "), /only gzipped/);
 });
+
+test("a new upload whose compression stopped the server is stored as it is when processed again", async () => {
+  const { optimizeWithMark } = await import("@/lib/processing/server");
+  const s = storage(), mark = "projects/t/v3/model.glb.optimizing";
+  const log: string[] = [];
+  const small = await optimizeWithMark(raw, log, mark);
+  assert.ok(isOptimized(small) && small.length < raw.length, "normally compressed");
+  assert.equal(await s.exists(mark), false, "mark removed after a normal end");
+  await s.put(mark, Buffer.from("earlier"), { contentType: "text/plain" }); // as left by a server stop
+  const again = await optimizeWithMark(raw, log, mark);
+  assert.ok(Buffer.from(again).equals(raw), "stored as it is");
+  assert.match(log.join(" "), /stopped the server last time/);
+});

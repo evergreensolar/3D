@@ -46,7 +46,11 @@ async function createProject(req: Request) {
   let buf: Buffer;
   let filename: string;
   if (typeof uploadId === "string" && uploadId) {
-    buf = await assembleUpload(uploadId, Number(form.get("chunks")));
+    try {
+      buf = await assembleUpload(uploadId, Number(form.get("chunks")));
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 400 });
+    }
     filename = String(form.get("filename") || "model");
   } else if (file instanceof File && file.size > 0) {
     buf = Buffer.from(await file.arrayBuffer());

@@ -42,10 +42,17 @@ test("a customer video is never unpacked, even if it starts like gzip", async ()
   assert.ok((await assembleUpload(id, n, { unpack: false })).equals(odd));
 });
 
-test("a broken packed upload gives a clear message; other files pass through", () => {
-  assert.throws(() => unpackIfGzipped(Buffer.from([0x1f, 0x8b, 1, 2, 3])), /could not be unpacked/);
+test("a broken packed upload gives a clear message; other files pass through", async () => {
+  await assert.rejects(unpackIfGzipped(Buffer.from([0x1f, 0x8b, 1, 2, 3])), /could not be unpacked/);
   const zip = Buffer.from("PK\x03\x04rest");
-  assert.equal(unpackIfGzipped(zip), zip);
+  assert.equal(await unpackIfGzipped(zip), zip);
+});
+
+test("a small upload that unpacks past the size limit (zip bomb) is refused while unpacking", async () => {
+  const bomb = gzipSync(Buffer.alloc(8 * 1024 * 1024)); // 8 MB of zeros: about 8 KB packed
+  assert.ok(bomb.length < 20_000);
+  await assert.rejects(unpackIfGzipped(bomb, 1024 * 1024), /larger than 1 MB/);
+  assert.equal((await unpackIfGzipped(bomb, 16 * 1024 * 1024)).length, 8 * 1024 * 1024);
 });
 
 test("a missing part is reported", async () => {

@@ -23,6 +23,5 @@ export function health() {
     ok: true,
     upMinutes: Math.floor((Date.now() - s.started) / 60_000),
     longestPauseMs,
-    memoryMb: Math.round(process.memoryUsage().rss / 1048576),
   };
 }

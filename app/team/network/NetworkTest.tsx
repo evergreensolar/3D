@@ -11,21 +11,54 @@ const LIMIT_MS = 40_000;
 const mbit = (bytes: number, ms: number) => (bytes * 8) / 1e6 / (ms / 1000);
 const size = (b: number) => (b >= MB ? `${b / MB} MB` : `${b / KB} KB`);
 
-async function timed(url: string, init: RequestInit = {}) {
+class Stalled extends Error { constructor(msg: string, public bytes: number) { super(msg); } }
+
+/** Downloads, giving up only when nothing arrives for 40 s (a slow but working line still finishes). */
+async function timed(url: string) {
   const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), LIMIT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), LIMIT_MS); };
   const t0 = performance.now();
+  let bytes = 0;
   try {
-    const r = await fetch(url, { ...init, cache: "no-store", signal: ac.signal });
+    arm();
+    const r = await fetch(url, { cache: "no-store", signal: ac.signal });
     if (!r.ok) throw new Error(`server answered ${r.status}`);
-    const buf = await r.arrayBuffer();
-    return { ms: performance.now() - t0, bytes: buf.byteLength };
+    const reader = r.body!.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      arm();
+    }
+    return { ms: performance.now() - t0, bytes };
   } catch (e) {
-    throw new Error(ac.signal.aborted ? `nothing for ${LIMIT_MS / 1000} s` : (e as Error).message);
+    throw ac.signal.aborted ? new Stalled(`nothing for ${LIMIT_MS / 1000} s`, bytes) : e;
   } finally {
-    clearTimeout(t);
+    clearTimeout(timer);
   }
 }
+
+/** Uploads with progress; gives up only when nothing moves for 40 s (or no answer for 2 min once all is sent). */
+function sendUp(body: Blob) {
+  return new Promise<{ ms: number }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const t0 = performance.now();
+    let sent = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = (ms = LIMIT_MS) => { clearTimeout(timer); timer = setTimeout(() => { xhr.abort(); reject(new Stalled(`nothing for ${ms / 1000} s`, sent)); }, ms); };
+    xhr.upload.onprogress = (e) => { sent = e.loaded; arm(); };
+    xhr.upload.onload = () => arm(120_000);
+    xhr.onload = () => { clearTimeout(timer); xhr.status < 300 ? resolve({ ms: performance.now() - t0 }) : reject(new Error(`server answered ${xhr.status}`)); };
+    xhr.onerror = () => { clearTimeout(timer); reject(new Error("connection dropped")); };
+    xhr.open("PUT", "/api/team/speedtest");
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    arm();
+    xhr.send(body);
+  });
+}
+
+const why = (e: unknown) => e instanceof Stalled && e.bytes > 0 ? `stopped after ${(e.bytes / MB).toFixed(1)} MB — ${e.message}` : (e as Error).message;
 
 /** Measures this computer's line to the portal server: answer time, download and upload speed. */
 export function NetworkTest() {
@@ -59,7 +92,7 @@ export function NetworkTest() {
       const ping = times[3];
       set(0, { state: "ok", text: `${Math.round(ping)} ms usual · ${Math.round(times[5])} ms slowest` });
       parts.push(`answer ${Math.round(ping)} ms`);
-    } catch (e) { failed++; set(0, { state: "failed", text: (e as Error).message }); parts.push(`answer failed (${(e as Error).message})`); }
+    } catch (e) { failed++; set(0, { state: "failed", text: why(e) }); parts.push(`answer failed (${why(e)})`); }
 
     for (let k = 0; k < DOWN.length; k++) {
       const i = 1 + k;
@@ -68,7 +101,7 @@ export function NetworkTest() {
         const r = await timed(`/api/team/speedtest?bytes=${DOWN[k]}&n=${Date.now()}`);
         const s = mbit(r.bytes, r.ms); downBest = Math.max(downBest, s);
         set(i, { state: "ok", text: `${(r.ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
-      } catch (e) { failed++; set(i, { state: "failed", text: (e as Error).message }); parts.push(`download ${size(DOWN[k])} failed (${(e as Error).message})`); break; }
+      } catch (e) { failed++; set(i, { state: "failed", text: why(e) }); parts.push(`download ${size(DOWN[k])} failed (${why(e)})`); break; }
     }
     for (let k = 0; k < UP.length; k++) {
       const i = 1 + DOWN.length + k;
@@ -77,11 +110,10 @@ export function NetworkTest() {
         const body = new Uint8Array(UP[k]);
         crypto.getRandomValues(body.subarray(0, 65536)); // random start, so nothing on the way can shrink it much
         for (let o = 65536; o < body.length; o += 65536) body.set(body.subarray(0, Math.min(65536, body.length - o)), o);
-        const t = performance.now();
-        await timed(`/api/team/speedtest`, { method: "PUT", body, headers: { "content-type": "application/octet-stream" } });
-        const ms = performance.now() - t, s = mbit(UP[k], ms); upBest = Math.max(upBest, s);
+        const { ms } = await sendUp(new Blob([body]));
+        const s = mbit(UP[k], ms); upBest = Math.max(upBest, s);
         set(i, { state: "ok", text: `${(ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
-      } catch (e) { failed++; set(i, { state: "failed", text: (e as Error).message }); parts.push(`upload ${size(UP[k])} failed (${(e as Error).message})`); break; }
+      } catch (e) { failed++; set(i, { state: "failed", text: why(e) }); parts.push(`upload ${size(UP[k])} failed (${why(e)})`); break; }
     }
     const proto = performance.getEntriesByType("resource").map((e) => e as PerformanceResourceTiming)
       .filter((e) => e.name.includes("/api/team/speedtest?bytes=") && e.nextHopProtocol).pop()?.nextHopProtocol;
