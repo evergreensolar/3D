@@ -1,0 +1,26 @@
+CREATE TABLE `ViewerLoadLog` (
+    `id` VARCHAR(191) NOT NULL,
+    `at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `userId` VARCHAR(191) NULL,
+    `who` VARCHAR(180) NULL,
+    `projectId` VARCHAR(191) NULL,
+    `versionId` VARCHAR(191) NULL,
+    `ok` BOOLEAN NOT NULL,
+    `error` TEXT NULL,
+    `bytes` INTEGER NULL,
+    `cached` BOOLEAN NOT NULL DEFAULT false,
+    `retries` INTEGER NOT NULL DEFAULT 0,
+    `downloadMs` INTEGER NULL,
+    `openMs` INTEGER NULL,
+    `totalMs` INTEGER NOT NULL,
+    `browser` VARCHAR(80) NULL,
+    `gpu` VARCHAR(200) NULL,
+    `software` BOOLEAN NOT NULL DEFAULT false,
+    `cores` INTEGER NULL,
+    `memoryGb` DOUBLE NULL,
+    `ip` VARCHAR(64) NULL,
+
+    INDEX `ViewerLoadLog_at_idx`(`at`),
+    INDEX `ViewerLoadLog_userId_at_idx`(`userId`, `at`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

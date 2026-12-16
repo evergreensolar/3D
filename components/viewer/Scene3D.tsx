@@ -39,6 +39,8 @@ export interface ViewApi {
 
 export interface Scene3DProps {
   url: string;
+  /** Weak or software graphics: smaller shadow map, no high-DPI rendering. */
+  lite?: boolean;
   opts: StageOpts;
   /** Exact panels from processing; null → detect from the model. */
   panels?: Panel[] | null;
@@ -62,7 +64,7 @@ export interface Scene3DProps {
 
 export interface Pin { id: string; n: number; point: Vec3; resolved: boolean; active: boolean }
 
-function StageNode({ url, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick, ground }: Scene3DProps) {
+function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick, ground }: Scene3DProps) {
   const gltf = useLoader(GLTFLoader, url, (loader) => {
     const draco = new DRACOLoader();
     draco.setDecoderPath("/draco/");
@@ -71,9 +73,9 @@ function StageNode({ url, opts, panels, date, highlight, onSun, onReady, onHeadi
   });
   const { gl, scene, camera, controls, invalidate, size } = useThree();
   const stage = useMemo(() => {
-    const big = gl.capabilities.maxTextureSize >= 8192 && !/Mobi|Android/i.test(navigator.userAgent);
+    const big = !lite && gl.capabilities.maxTextureSize >= 8192 && !/Mobi|Android/i.test(navigator.userAgent);
     // Clone: the stage re-parents and mutates the model, and React may build this twice in development.
-    return new DesignStage(gltf.scene.clone(true), { ...opts, panels, shadowMapSize: big ? 4096 : 2048 });
+    return new DesignStage(gltf.scene.clone(true), { ...opts, panels, shadowMapSize: lite ? 1024 : big ? 4096 : 2048 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gltf]);
   useEffect(() => () => stage.dispose(), [stage]);
@@ -256,9 +258,9 @@ function Invalidate({ deps }: { deps: unknown[] }) {
 export default function Scene3D(props: Scene3DProps) {
   return (
     <Canvas
-      shadows="soft"
+      shadows={props.lite ? true : "soft"}
       frameloop="demand"
-      dpr={[1, 2]}
+      dpr={props.lite ? 1 : [1, 2]}
       camera={{ fov: 45, position: [20, 15, 20] }}
       gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace, preserveDrawingBuffer: false }}
       style={{ touchAction: "none", cursor: props.onPick ? "crosshair" : undefined }}

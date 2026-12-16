@@ -77,6 +77,17 @@ The new-project form can be pre-filled from a URL, for example when opened from 
 
 **PVERP's address, token and test mode.** On the ERP connection page: PVERP's base URL (the only thing to change when PVERP goes live; other URLs may be paths under it), PVERP's API token (sent as `Authorization: Bearer`, stored encrypted), and the site survey of a design request is read from `{base}/api/external/evergreen-design/requests/{designId}` unless a Site-survey URL is given. PVERP's answer is shown whatever its layout. Test mode (1/7/30 days, switches itself off): calls in need only the API key (no signature, any address — Postman works) and any host may be called.
 
+**3D on slow office PCs (Admin → Logs → 3D loading).** The project page downloads the model itself in 4 MB parts
+(`lib/net/fetchFile.ts`): bytes shown ("12 of 40 MB"), a part with no data for 30 s is tried again (5 tries, then
+an error with **Try again** instead of "Loading 3D design…" for ever), and the model is kept in the browser so the next
+visit only checks that it is the same file. Browser processing uses the same download. Files are streamed with
+backpressure. If a PC draws 3D without its graphics card (hardware acceleration off: "SwiftShader" / "Microsoft
+Basic Render Driver"), the viewer uses lighter shadows and tells the user how to turn acceleration on. Every opening
+on a team page is logged with download and opening time, browser, graphics, cores and memory, so a slow PC shows up
+with its cause: *software graphics* → turn on Settings → System → "Use graphics acceleration when available"; slow
+download with retries on some PCs only → an antivirus scanning HTTPS (add the site to its exceptions). Team pages show
+a skeleton the moment a menu link is clicked (`app/team/loading.tsx`) while the server builds the page.
+
 **Lock to PVERP and logs.** On the ERP connection page an admin enters PVERP's domain and server addresses: the portal then calls and opens files only on that domain and answers API calls only from those addresses (`403` otherwise). Every API call both ways (with its body, secrets hidden; survey details read from PVERP only as a size) and every sign-in / sign-out (team password, PVERP, site engineer OTP, customer OTP) is on Admin → Logs (`/team/logs`), which also shows the database name. API log kept `API_LOG_DAYS` (90), sign-in log `LOGIN_LOG_DAYS` (365). Behind more than one proxy, set `TRUST_PROXY_HOPS` so the caller's real address is read.
 
 **Design requests from PVERP.** PVERP asks for a design with `POST /api/erp/v1/design-requests`. It sends the

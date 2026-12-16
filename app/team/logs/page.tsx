@@ -44,7 +44,7 @@ const at = (d: Date) => formatIST(d, { day: "numeric", month: "short", hour: "nu
 export default async function LogsPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requireTeamUser(["ADMIN"]);
   const sp = await searchParams;
-  const tab = sp.tab === "signin" || sp.tab === "security" ? sp.tab : "api";
+  const tab = sp.tab === "signin" || sp.tab === "security" || sp.tab === "viewer" ? sp.tab : "api";
   const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? new Date(sp.before) : null;
   const link = (o: Partial<SP>) => {
     const m = { ...sp, ...o };
@@ -52,7 +52,7 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
     return `/team/logs${qs ? `?${qs}` : ""}`;
   };
   const dbi = database();
-  const tabs = [{ key: "api", label: "API log" }, { key: "signin", label: "Sign-in log" }, { key: "security", label: "Security · blocked addresses" }];
+  const tabs = [{ key: "api", label: "API log" }, { key: "signin", label: "Sign-in log" }, { key: "security", label: "Security · blocked addresses" }, { key: "viewer", label: "3D loading" }];
 
   return (
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
@@ -64,7 +64,7 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
           <Link key={t.key} href={`/team/logs?tab=${t.key}`} className={`chip ${t.key === tab ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-600 ring-slate-200"}`}>{t.label}</Link>
         ))}
       </div>
-      {tab === "api" ? await ApiLogView(sp, before, link) : tab === "signin" ? await SignInView(sp, before, link) : await SecurityView(sp, before, link)}
+      {tab === "api" ? await ApiLogView(sp, before, link) : tab === "signin" ? await SignInView(sp, before, link) : tab === "viewer" ? await ViewerView(sp, before, link) : await SecurityView(sp, before, link)}
     </main>
   );
 }
@@ -173,6 +173,56 @@ async function SignInView(sp: SP, before: Date | null, link: (o: Partial<SP>) =>
                 <td className="max-w-[260px] px-3 py-2 text-xs text-muted"><div>{r.ip ?? "—"}</div><div className="truncate" title={r.userAgent ?? ""}>{r.userAgent}</div></td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      </div>
+      {more && <div className="mt-3 text-center"><Link className="btn-ghost" href={link({ before: list[list.length - 1].at.toISOString() })}>Older →</Link></div>}
+    </>
+  );
+}
+
+const sec = (ms: number | null) => (ms == null ? "—" : ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
+
+/** How long the 3D design took to open on each computer: download, then opening it in the browser. */
+async function ViewerView(sp: SP, before: Date | null, link: (o: Partial<SP>) => string) {
+  const where: Prisma.ViewerLoadLogWhereInput = {
+    ...(sp.res === "ok" ? { ok: true } : sp.res === "failed" ? { ok: false } : sp.res === "slow" ? { totalMs: { gte: 30_000 } } : {}),
+    ...(sp.q ? { OR: [{ who: { contains: sp.q } }, { ip: { contains: sp.q } }, { browser: { contains: sp.q } }, { gpu: { contains: sp.q } }] } : {}),
+    ...(before ? { at: { lt: before } } : {}),
+  };
+  const rows = await db.viewerLoadLog.findMany({ where, orderBy: { at: "desc" }, take: PAGE + 1 });
+  const more = rows.length > PAGE;
+  const list = rows.slice(0, PAGE);
+  const projects = new Map((await db.project.findMany({ where: { id: { in: [...new Set(list.map((r) => r.projectId).filter((x): x is string => !!x))] } }, select: { id: true, code: true, customerName: true } })).map((x) => [x.id, x]));
+  return (
+    <>
+      <p className="mt-3 text-xs text-muted">Each time someone opens a project&apos;s 3D design: how long the download took, then how long this computer took to open it, with its browser and graphics. <b>Software graphics</b> = the browser draws 3D without the graphics card (hardware acceleration off) — slow. A slow download with retries on some PCs only usually means an antivirus scanning web pages (HTTPS scanning). Kept 60 days.</p>
+      <form className="mt-3 flex flex-wrap items-end gap-2 text-sm">
+        <input type="hidden" name="tab" value="viewer" />
+        <select name="res" defaultValue={sp.res ?? ""} className="input w-auto" aria-label="Result"><option value="">Every opening</option><option value="slow">Slow (30 s or more)</option><option value="failed">Failed</option><option value="ok">Opened</option></select>
+        <input name="q" defaultValue={sp.q} placeholder="Search name, IP, browser, graphics…" className="input w-64" />
+        <button className="btn-primary px-4">Show</button>
+        {(sp.res || sp.q) && <Link href="/team/logs?tab=viewer" className="btn-ghost px-3 text-xs">Clear</Link>}
+      </form>
+      <div className="card mt-3 overflow-x-auto">
+        <table className="w-full min-w-[900px] text-sm">
+          <thead><tr className="text-left text-[11px] text-muted uppercase"><th className="px-4 py-2.5 font-semibold">When</th><th className="px-3 font-semibold">Who · project</th><th className="px-3 font-semibold">Result</th><th className="px-3 font-semibold">Download</th><th className="px-3 font-semibold">Opening</th><th className="px-3 font-semibold">Browser · graphics</th><th className="px-3 font-semibold">Address</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {list.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted">Nothing yet{sp.q || sp.res ? " that matches" : ""}.</td></tr>}
+            {list.map((r) => {
+              const pr = r.projectId ? projects.get(r.projectId) : null;
+              return (
+                <tr key={r.id} className="align-top" data-viewer-log-row>
+                  <td className="px-4 py-2 text-xs text-muted tabular-nums whitespace-nowrap">{at(r.at)}</td>
+                  <td className="px-3 py-2"><div className="font-semibold text-ink">{r.who ?? "—"}</div>{pr && <Link href={`/team/projects/${pr.id}`} className="text-xs text-brand-600">{pr.code} · {pr.customerName}</Link>}</td>
+                  <td className="px-3 py-2"><Chip tone={!r.ok ? "alert" : r.totalMs >= 30_000 ? "sun" : "money"}>{r.ok ? sec(r.totalMs) : "failed"}</Chip>{r.error && <div className="mt-1 max-w-[220px] text-xs text-alert-600">{r.error}</div>}</td>
+                  <td className="px-3 py-2 text-xs tabular-nums">{r.cached ? "kept copy" : sec(r.downloadMs)}{r.bytes != null && <span className="text-muted"> · {(r.bytes / 1048576).toFixed(1)} MB</span>}{r.retries > 0 && <div className="text-sun-600">{r.retries} retr{r.retries === 1 ? "y" : "ies"}</div>}</td>
+                  <td className="px-3 py-2 text-xs tabular-nums">{sec(r.openMs)}</td>
+                  <td className="max-w-[300px] px-3 py-2 text-xs"><div>{r.browser}{r.cores ? ` · ${r.cores} cores` : ""}{r.memoryGb ? ` · ${r.memoryGb} GB` : ""}</div><div className="truncate text-muted" title={r.gpu ?? ""}>{r.gpu}</div>{r.software && <Chip tone="alert">software graphics</Chip>}</td>
+                  <td className="px-3 py-2 text-xs text-muted">{r.ip ?? "—"}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

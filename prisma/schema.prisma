@@ -1257,3 +1257,33 @@ model FieldDraft {
   @@unique([engineerId, formId])
   @@index([engineerId, updatedAt])
 }
+
+/**
+ * How long the 3D design took to open on a team member's computer (download, then opening it in the browser), with
+ * the browser and graphics it ran on — to find slow PCs (no hardware acceleration, antivirus web scanning). 60 days.
+ */
+model ViewerLoadLog {
+  id         String   @id @default(cuid())
+  at         DateTime @default(now())
+  userId     String?
+  who        String?  @db.VarChar(180)
+  projectId  String?
+  versionId  String?
+  ok         Boolean
+  error      String?  @db.Text
+  bytes      Int?
+  cached     Boolean  @default(false)
+  retries    Int      @default(0)
+  downloadMs Int?
+  openMs     Int?
+  totalMs    Int
+  browser    String?  @db.VarChar(80)
+  gpu        String?  @db.VarChar(200)
+  software   Boolean  @default(false)
+  cores      Int?
+  memoryGb   Float?
+  ip         String?  @db.VarChar(64)
+
+  @@index([at])
+  @@index([userId, at])
+}

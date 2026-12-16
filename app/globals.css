@@ -130,6 +130,7 @@ body {
 @keyframes liquid { from { transform: translateY(100%); } }
 @keyframes wave { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @keyframes breathe { 0%, 100% { opacity: 0.55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes evg-load { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 @keyframes flow { to { stroke-dashoffset: -40; } }
 @keyframes drift { from { transform: translateX(-12px); } to { transform: translateX(12px); } }
 @keyframes wobble { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }

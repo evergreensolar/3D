@@ -153,6 +153,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               heightMarks={(ready.layout as unknown as Layout | null)?.heightMarks ?? null}
               satellite={ready.designJson ? { tileUrl: imageryFor(ready.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null}
               reportUrl={`/api/team/versions/${ready.id}/report`}
+              loadLogVersionId={ready.id}
             />
           ) : (
             p.versions.length === 0 && canEdit ? (

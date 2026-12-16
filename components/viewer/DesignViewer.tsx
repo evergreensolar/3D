@@ -5,7 +5,8 @@ import { ElectricalPanel } from "@/components/engineering/ElectricalPanel";
 import { SavingsPanel } from "@/components/finance/SavingsPanel";
 import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useProgress } from "@react-three/drei";
+import { fetchFile, mbText, type FetchProgress } from "@/lib/net/fetchFile";
+import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { DATE_PRESETS, MONTH_DAY, SIM_YEAR, compassPoint, dayLight } from "@/lib/scene/sun";
@@ -55,6 +56,8 @@ export interface DesignViewerProps {
   savings?: { inputs: FinanceInputs; result: FinanceResult } | null;
   /** Satellite photo under the model (designs made in the Design Studio). */
   satellite?: { tileUrl: string } | null;
+  /** Team: report how long the 3D took to open on this computer (admin Logs → 3D loading). */
+  loadLogVersionId?: string | null;
 }
 
 type Tab = "sun" | "energy" | "savings" | "comments" | "summary" | "details" | "electrical";
@@ -164,14 +167,69 @@ export function DesignViewer(p0: DesignViewerProps) {
   const [panels, setPanels] = useState<Panel[] | null | undefined>(p.panelsUrl ? undefined : null);
   useEffect(() => {
     if (!p.panelsUrl) { setPanels(null); return; }
-    let live = true;
-    fetch(p.panelsUrl)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: PanelsFile | null) => { if (live) setPanels(j?.panels?.length ? deserializePanels(j) : null); })
-      .catch(() => { if (live) setPanels(null); });
-    return () => { live = false; };
+    const ac = new AbortController();
+    fetchFile(p.panelsUrl, { signal: ac.signal, tries: 4, stallMs: 20_000 })
+      .then((buf) => JSON.parse(new TextDecoder().decode(buf)) as PanelsFile)
+      .then((j) => { if (!ac.signal.aborted) setPanels(j?.panels?.length ? deserializePanels(j) : null); })
+      .catch(() => { if (!ac.signal.aborted) setPanels(null); }); // the model can still find its panels itself
+    return () => ac.abort();
   }, [p.panelsUrl]);
   const [error, setError] = useState<string | null>(null);
+  // The model is downloaded here (byte progress, 4 MB parts, retries, a copy kept in this browser) and handed to the
+  // 3D as a local blob: a stalled download no longer leaves "Loading 3D design…" on screen for ever.
+  const [attempt, setAttempt] = useState(0);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [dl, setDl] = useState<FetchProgress | null>(null);
+  const [gpu, setGpu] = useState<GpuInfo | null>(null);
+  const timing = useRef<{ t0: number; downloaded?: number; bytes?: number; cached?: boolean; retries: number; logged?: boolean }>({ t0: 0, retries: 0 });
+  useEffect(() => { setGpu(gpuInfo()); }, []);
+  useEffect(() => {
+    const ac = new AbortController();
+    let url: string | null = null;
+    let last = 0;
+    setBlobUrl(null); setDl(null); setError(null); setPanelCount(null);
+    timing.current = { t0: performance.now(), retries: 0 };
+    fetchFile(p.modelUrl, {
+      cache: true, signal: ac.signal,
+      onProgress: (x) => {
+        if (x.retry) timing.current.retries++;
+        const now = performance.now();
+        if (x.retry || x.cached || x.loaded === x.total || now - last > 250) { last = now; setDl(x); }
+      },
+    }).then((buf) => {
+      if (ac.signal.aborted) return;
+      Object.assign(timing.current, { downloaded: performance.now(), bytes: buf.byteLength });
+      url = URL.createObjectURL(new Blob([buf], { type: "model/gltf-binary" }));
+      setBlobUrl(url);
+    }).catch((e: Error) => { if (!ac.signal.aborted) setError(e.message || "Download failed"); });
+    return () => { ac.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [p.modelUrl, attempt]);
+  useEffect(() => { if (dl?.cached) timing.current.cached = true; }, [dl]);
+  // One line per opening in the admin log: which computer, how long the download and the 3D took, what went wrong.
+  const report = useCallback((ok: boolean, err?: string) => {
+    const t = timing.current;
+    if (!p.loadLogVersionId || t.logged || !t.t0) return;
+    t.logged = true;
+    const send = (now: number) => {
+      const g = gpuInfo();
+      void fetch("/api/team/viewer-log", {
+        method: "POST", headers: { "content-type": "application/json" }, keepalive: true,
+        body: JSON.stringify({
+          versionId: p.loadLogVersionId, ok, error: err?.slice(0, 500),
+          bytes: t.bytes ?? null, cached: !!t.cached, retries: t.retries,
+          downloadMs: t.downloaded ? Math.round(t.downloaded - t.t0) : null,
+          openMs: t.downloaded ? Math.round(now - t.downloaded) : null,
+          totalMs: Math.round(now - t.t0),
+          browser: browserLabel(), gpu: g.renderer || (g.webgl ? "unknown" : "no WebGL"), software: g.software,
+          cores: navigator.hardwareConcurrency || null, memoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
+        }),
+      }).catch(() => {});
+    };
+    // measured once the browser has drawn the 3D (a computer without graphics acceleration can hang on the first frame)
+    requestAnimationFrame(() => requestAnimationFrame(() => send(performance.now())));
+  }, [p.loadLogVersionId]);
+  useEffect(() => { if (panelCount !== null) report(true); }, [panelCount, report]);
+  useEffect(() => { if (error) report(false, error); }, [error, report]);
   const compassRef = useRef<HTMLDivElement>(null);
 
   const light = useMemo(() => dayLight(SIM_YEAR, month, day, p.lat, p.lng), [month, day, p.lat, p.lng]);
@@ -217,10 +275,11 @@ export function DesignViewer(p0: DesignViewerProps) {
     <div className="flex h-full w-full flex-col lg:flex-row bg-white">
       {/* 3D canvas */}
       <div ref={viewRef} className={full ? "fixed inset-0 z-50 bg-sky-200" : "relative min-h-[46vh] min-w-0 flex-1 overflow-hidden bg-sky-200 lg:min-h-0"}>
-        <ErrorCatcher onError={setError}>
+        <ErrorCatcher key={attempt} onError={setError}>
           <Suspense fallback={null}>
-            {panels !== undefined && <Scene3D
-              url={p.modelUrl}
+            {panels !== undefined && blobUrl && <Scene3D
+              url={blobUrl}
+              lite={!!gpu?.software}
               opts={opts}
               panels={panels}
               date={date}
@@ -238,7 +297,8 @@ export function DesignViewer(p0: DesignViewerProps) {
             />}
           </Suspense>
         </ErrorCatcher>
-        <LoadingOverlay done={panelCount !== null} error={error} />
+        <LoadingOverlay done={panelCount !== null} error={error} dl={dl} downloaded={!!blobUrl && panels !== undefined} gpu={gpu}
+          onRetry={() => { setError(null); setAttempt((a) => a + 1); }} />
 
         {full ? (
           <button className="absolute left-3 top-3 z-40 rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(15,30,69,0.3)]" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
@@ -469,20 +529,54 @@ export function DesignViewer(p0: DesignViewerProps) {
   );
 }
 
-function LoadingOverlay({ done, error }: { done: boolean; error: string | null }) {
-  const { progress } = useProgress();
+function LoadingOverlay({ done, error, dl, downloaded, gpu, onRetry }: {
+  done: boolean; error: string | null; dl: FetchProgress | null; downloaded: boolean; gpu: GpuInfo | null; onRetry: () => void;
+}) {
+  // elapsed clock, so a slow computer shows that it is still working
+  const [t0] = useState(() => Date.now());
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (done || error) return;
+    const i = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(i);
+  }, [done, error]);
   if (done && !error) return null;
+  const sec = Math.floor((Date.now() - t0) / 1000);
+  const clock = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  const pct = dl?.total ? (100 * dl.loaded) / dl.total : 0;
+  const noGl = gpu && !gpu.webgl;
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-[#d9e8ff] to-[#fff4dc]">
-      <div className="w-56 text-center">
-        {error ? (
-          <p className="text-sm text-red-700">Could not load the 3D model. Please check your connection and reload.<br /><span className="text-xs text-red-500">{error}</span></p>
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-b from-[#d9e8ff] to-[#fff4dc] p-4" data-viewer-loading>
+      <div className="w-72 max-w-full text-center">
+        {error || noGl ? (
+          <div className="text-sm text-red-700">
+            <p className="font-semibold">{noGl ? "This browser cannot show 3D." : "Could not load the 3D model."}</p>
+            {noGl ? <p className="mt-1 text-xs text-slate-700">Turn on <b>hardware acceleration</b> in the browser settings (Chrome / Edge: Settings → System → “Use graphics acceleration when available”), restart the browser and open this page again.</p>
+              : <p className="mt-1 text-xs text-red-600">{error}</p>}
+            {!noGl && <button type="button" className="btn-primary mt-3 px-4 py-1.5 text-xs" onClick={onRetry} data-viewer-retry>Try again</button>}
+          </div>
         ) : (
           <>
-            <p className="text-sm font-medium text-slate-700">Loading 3D design…</p>
+            <p className="text-sm font-medium text-slate-700">
+              {!downloaded ? (dl?.cached ? "Opening the copy kept on this computer…" : "Downloading the 3D design…") : "Opening the 3D design on this computer…"}
+            </p>
             <div className="mt-2 h-2 rounded-full bg-white">
-              <div className="h-2 rounded-full bg-gradient-to-r from-sun-300 to-sun-500 transition-all" style={{ width: `${Math.max(5, progress)}%` }} />
+              <div className="h-2 rounded-full bg-gradient-to-r from-sun-300 to-sun-500 transition-all" style={{ width: `${downloaded ? 100 : Math.max(5, pct)}%` }} />
             </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 num" data-viewer-progress>
+              {dl && !downloaded ? `${mbText(dl)} · ` : ""}{clock}
+            </p>
+            {dl?.retry && !downloaded && (
+              <p className="mt-1 text-[11px] text-amber-700">Connection slow ({dl.retry.reason}) — trying again ({dl.retry.attempt} of {dl.retry.of})…</p>
+            )}
+            {gpu?.software && (
+              <p className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800" data-viewer-software>
+                This computer draws 3D without its graphics card, so it is slow. Turn on <b>hardware acceleration</b> in the browser (Chrome / Edge: Settings → System → “Use graphics acceleration when available”) and restart it.
+              </p>
+            )}
+            {sec >= 45 && !gpu?.software && (
+              <p className="mt-2 text-[11px] text-slate-600">Taking long? An antivirus that scans web pages (HTTPS / web protection) can hold big downloads — add this site to its exceptions.</p>
+            )}
           </>
         )}
       </div>

@@ -6,6 +6,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { unzipSync } from "fflate";
+import { fetchFile } from "@/lib/net/fetchFile";
 
 export type ModelFormat = "GLB" | "DAE" | "ZIP";
 
@@ -20,8 +21,10 @@ function gltfLoader(manager?: THREE.LoadingManager) {
 
 export async function loadModel(url: string, format: ModelFormat, onProgress?: (fraction: number, loaded: number, total: number) => void): Promise<THREE.Object3D> {
   const progress = (e: ProgressEvent) => e.lengthComputable && onProgress?.(e.loaded / e.total, e.loaded, e.total);
+  // 4 MB parts with retries when a part stalls (a proxy or an antivirus holding the download used to hang here)
+  const download = () => fetchFile(url, { onProgress: (p) => { if (p.total) onProgress?.(p.loaded / p.total, p.loaded, p.total); } });
   if (format === "GLB") {
-    const gltf = await gltfLoader().loadAsync(url, progress);
+    const gltf = await gltfLoader().parseAsync(await download(), "");
     return gltf.scene;
   }
   if (format === "DAE") {
@@ -29,7 +32,7 @@ export async function loadModel(url: string, format: ModelFormat, onProgress?: (
     return dae.scene;
   }
   // ZIP: find the .dae and serve its textures from memory.
-  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  const buf = new Uint8Array(await download());
   const files = unzipSync(buf);
   const names = Object.keys(files).filter((n) => !n.startsWith("__MACOSX"));
   const daeName = names.find((n) => n.toLowerCase().endsWith(".dae"));

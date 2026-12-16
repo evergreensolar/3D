@@ -37,17 +37,39 @@ export class LocalStorage implements StorageProvider {
     return fs.stat(this.file(key)).then((st) => (st.isFile() ? { size: st.size, mtimeMs: st.mtimeMs } : null), () => null);
   }
 
-  /** The file (or a byte range of it) as a stream: big models are sent without loading them into memory. */
+  /**
+   * The file (or a byte range of it) as a stream: big models are sent without loading them into memory. Pull-based,
+   * so a slow client (or a proxy / antivirus that reads slowly) holds the file open instead of the whole file
+   * being pushed into memory at once.
+   */
   stream(key: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
-    const node = createReadStream(this.file(key), range ? { start: range.start, end: range.end } : undefined);
-    return new ReadableStream({
+    const node = createReadStream(this.file(key), { ...(range ? { start: range.start, end: range.end } : {}), highWaterMark: 256 * 1024 });
+    let done = false;
+    return new ReadableStream<Uint8Array>({
       start(ctrl) {
-        node.on("data", (c) => ctrl.enqueue(typeof c === "string" ? new TextEncoder().encode(c) : new Uint8Array(c)));
-        node.on("end", () => ctrl.close());
-        node.on("error", (e) => ctrl.error(e));
+        node.on("end", () => { done = true; ctrl.close(); });
+        node.on("error", (e) => { done = true; ctrl.error(e); });
+        node.pause();
       },
-      cancel() { node.destroy(); },
-    });
+      pull(ctrl) {
+        if (done) return;
+        return new Promise<void>((resolve) => {
+          const onData = (c: Buffer | string) => {
+            node.pause();
+            node.off("end", onEnd);
+            node.off("error", onEnd);
+            ctrl.enqueue(typeof c === "string" ? new TextEncoder().encode(c) : new Uint8Array(c.buffer, c.byteOffset, c.byteLength));
+            resolve();
+          };
+          const onEnd = () => { node.off("data", onData); node.off("end", onEnd); node.off("error", onEnd); resolve(); };
+          node.once("data", onData);
+          node.once("end", onEnd);
+          node.once("error", onEnd);
+          node.resume();
+        });
+      },
+      cancel() { done = true; node.destroy(); },
+    }, { highWaterMark: 4 });
   }
 
   async contentType(key: string): Promise<string> {
