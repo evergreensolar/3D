@@ -8,7 +8,7 @@ import { panelSizeMatch, rankInverters, suggestDesign } from "@/lib/engineering/
 import { siteExtremes } from "@/lib/engineering/climate";
 import { discomFor } from "@/lib/engineering/connection";
 import type { Layout } from "@/lib/scene/layout";
-import { DEFAULT_REAR } from "@/lib/engineering/bifacial";
+import { DEFAULT_REAR, detectedMounts, mixedMounts } from "@/lib/engineering/bifacial";
 import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
@@ -79,6 +79,12 @@ export default async function EngineeringPage({ params, searchParams }: { params
   const modelHeightM = lay?.frontClearM != null && lay.backClearM != null ? Math.round(((lay.frontClearM + lay.backClearM) / 2) * 10) / 10 : null;
   if (!initial.rear) initial = { ...initial, rear: { ...DEFAULT_REAR, heightM: modelHeightM } };
   if (!initial.mounting && lay?.mount) initial = { ...initial, mounting: lay.mount === "flush" ? "flush" : "elevated" };
+  // panels mounted in more than one way (e.g. some on a tin shed, some on a raised structure): one set of questions per group
+  const savedMounts = saved?.mounts && initial.groups.every((g) => saved.mounts![g.id]) ? saved.mounts : undefined;
+  if (savedMounts) initial = { ...initial, mounts: savedMounts };
+  else if (!(saved && same) && mixedMounts(groups)) initial = { ...initial, mounts: detectedMounts(groups, initial) };
+  // the measured mounting of each group (newer processing), for the editor
+  initial = { ...initial, groups: initial.groups.map((g) => { const f = groups.find((x) => x.id === g.id); return f?.mount ? { ...g, mount: f.mount, heightM: f.heightM ?? null } : g; }) };
   const shading = version.shadingSummary as unknown as ShadingSummary | null;
   const canEdit = user.role !== "SALES";
   return (

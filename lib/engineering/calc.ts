@@ -8,7 +8,7 @@
 //   • DC design current = 1.25 × Isc, string fuses only with ≥ 3 strings in parallel (1.5–2.4 × Isc),
 //   • voltage drop ≤ 1.5 % DC and ≤ 1.5 % AC (cable losses stay inside the 8 % general loss allowance).
 import { irradianceTable, panelPoa, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
-import { bifacialResult } from "./bifacial";
+import { bifacialResult, FLUSH_MAX_M, mountOf } from "./bifacial";
 import { diodePoint, moduleLosses } from "./module-model";
 import { compassPoint } from "@/lib/scene/sun";
 import { cellTemp, fmtHour, moduleV, mpptVoltage, nominalDcV, thermal, DEFAULT_NOCT } from "./sim";
@@ -46,28 +46,40 @@ export function earthConductors(material: "copper" | "gi", acMm2: number) {
 
 // ---------------------------------------------------------------- orientation groups
 
-/** Groups panels by orientation (tilt within 4°, facing within 12°). Returns groups + each panel's group id. */
-export function orientationGroups(normals: [number, number, number][], northOffsetDeg: number): { groups: OrientationGroup[]; of: string[] } {
-  const groups: (OrientationGroup & { sx: number; sy: number; sz: number })[] = [];
+/**
+ * Groups panels by orientation (tilt within 4°, facing within 12°) and, when each panel's height above the roof is
+ * known, by how it is mounted: flush on the roof / tin shed vs on a raised structure (they run at different
+ * temperatures and only raised bifacial panels get rear light). Returns groups + each panel's group id.
+ */
+export function orientationGroups(normals: [number, number, number][], northOffsetDeg: number, heights?: (number | null)[]): { groups: OrientationGroup[]; of: string[] } {
+  const groups: (OrientationGroup & { sx: number; sy: number; sz: number; hs: number[] })[] = [];
   const of: string[] = [];
-  for (const n of normals) {
+  normals.forEach((n, i) => {
     const { tilt, azimuth } = tiltAzimuth(n, northOffsetDeg);
     const flat = tilt < 3;
-    let g = groups.find((x) => Math.abs(x.tilt - tilt) <= 4 && (flat || x.tilt < 3 || Math.abs(((x.azimuth - azimuth + 540) % 360) - 180) <= 12));
+    const h = heights?.[i] ?? null;
+    const mount = h === null ? undefined : h < FLUSH_MAX_M ? "flush" as const : "elevated" as const;
+    let g = groups.find((x) => x.mount === mount && Math.abs(x.tilt - tilt) <= 4 && (flat || x.tilt < 3 || Math.abs(((x.azimuth - azimuth + 540) % 360) - 180) <= 12));
     if (!g) {
-      g = { id: String.fromCharCode(65 + groups.length), label: "", tilt, azimuth, count: 0, normal: n, sx: 0, sy: 0, sz: 0 };
+      g = { id: String.fromCharCode(65 + groups.length), label: "", tilt, azimuth, count: 0, normal: n, sx: 0, sy: 0, sz: 0, hs: [], ...(mount ? { mount } : {}) };
       groups.push(g);
     }
     g.count++; g.sx += n[0]; g.sy += n[1]; g.sz += n[2];
+    if (h !== null) g.hs.push(h);
     of.push(g.id);
-  }
+  });
+  // say how each group is mounted only when the site has both kinds
+  const mixed = new Set(groups.map((g) => g.mount ?? "?")).size > 1;
   return {
-    groups: groups.map(({ sx, sy, sz, ...g }) => {
+    groups: groups.map(({ sx, sy, sz, hs, ...g }) => {
       const l = Math.hypot(sx, sy, sz) || 1;
       const normal: [number, number, number] = [sx / l, sy / l, sz / l];
       const ta = tiltAzimuth(normal, northOffsetDeg);
       const tilt = Math.round(ta.tilt), azimuth = Math.round(ta.azimuth) % 360;
-      return { ...g, normal, tilt, azimuth, label: tilt < 3 ? `Flat ${tilt}°` : `${directionName(azimuth)} ${tilt}°` };
+      const sorted = [...hs].sort((a, b) => a - b);
+      const heightM = sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)] * 10) / 10 : null;
+      const how = !mixed || !g.mount ? "" : g.mount === "flush" ? " · flush (on roof / shed)" : ` · raised${heightM !== null ? ` ${heightM} m` : ""}`;
+      return { ...g, normal, tilt, azimuth, ...(g.mount ? { heightM } : {}), label: (tilt < 3 ? `Flat ${tilt}°` : `${directionName(azimuth)} ${tilt}°`) + how };
     }),
     of,
   };
@@ -284,7 +296,11 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const checks: Check[] = [];
   const add = (level: CheckLevel, title: string, detail: string) => checks.push({ level, title, detail });
 
-  const flush = d.mounting === "flush";
+  // mounting per panel group (tin shed / flush runs hotter than a raised structure)
+  const flushOf: Record<string, boolean> = Object.fromEntries(d.groups.map((g) => [g.id, mountOf(d, g.id).flush]));
+  const flush = d.groups.length ? d.groups.some((g) => g.count > 0 && flushOf[g.id]) : d.mounting === "flush"; // the hottest panels set the string limits
+  const allFlush = d.groups.length ? d.groups.filter((g) => g.count > 0).every((g) => flushOf[g.id]) : flush;
+  const mpFlush = (mp: MpptInput) => mp.strings.some((s) => s.segments.some((x) => x.count > 0 && flushOf[x.group]));
   // panels per string for full output all year: Vmp above the MPPT minimum and Voc above the start voltage on hot afternoons
   const vocHot = moduleV(m, cellTemp(d.site.maxAmbC, 1000, m.noct ?? DEFAULT_NOCT, flush), 1000).voc;
   const nRec = Math.min(L.nMax, Math.max(L.nMin, Math.ceil((inv.mpptMinV * 1.1) / L.vmpHot), Math.ceil((inv.startV * 1.1) / vocHot), Math.ceil((nominalDcV(inv) * 0.6) / m.vmp)));
@@ -305,7 +321,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
       index: i, strings: strings.length, seriesMax, vocCold: seriesMax * L.vocCold, vmpHot: seriesMin * L.vmpHot, vmpCold: seriesMax * L.vmpCold,
       impTotal, iscTotal, kwp: (lens.reduce((a, b) => a + b, 0) * m.wp) / 1000, groups, mismatchPct: mismatch * 100,
       fuseA, isolatorA: STD(ISOLATORS, 1.25 * Math.max(m.isc, iscTotal)),
-      volt: strings.length ? mpptVoltage(mp, m, inv, ctx.lat, poa, flush) : { lossPct: 0, startLossPct: 0, windowLossPct: 0, effLossPct: 0, winterStart: { actual: null, ideal: null }, summerStop: { actual: null, ideal: null }, minVmp: 0 },
+      volt: strings.length ? mpptVoltage(mp, m, inv, ctx.lat, poa, mpFlush(mp)) : { lossPct: 0, startLossPct: 0, windowLossPct: 0, effLossPct: 0, winterStart: { actual: null, ideal: null }, summerStop: { actual: null, ideal: null }, minVmp: 0 },
     };
     if (!strings.length) return r;
     const tag = `${nInv > 1 ? `Inverter ${Math.floor(i / inv.mpptCount) + 1} · ` : ""}MPPT ${(i % inv.mpptCount) + 1}`;
@@ -360,7 +376,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     const nStr = Math.ceil(total / perString);
     if (perString < nRec || nStr > inv.stringsPerMppt) continue;
     const parts = split(total, nStr);
-    const alt = mpptVoltage({ strings: parts.map((c) => ({ segments: [{ group: g.id, count: c }] })) }, m, inv, ctx.lat, poa, flush);
+    const alt = mpptVoltage({ strings: parts.map((c) => ({ segments: [{ group: g.id, count: c }] })) }, m, inv, ctx.lat, poa, !!flushOf[g.id]);
     const now = on.reduce((a, r) => a + r.volt.lossPct * r.kwp, 0) / (on.reduce((a, r) => a + r.kwp, 0) || 1);
     if (now - alt.lossPct < 0.3) continue;
     add("warn", `${g.label}: join the short strings`, `${on.map((r) => `${tagOf(r.index)} has ${r.strings} × ${r.seriesMax}`).join(", ")} panels. Put all ${total} on one MPPT as ${parts.length > 1 ? `${parts.length} strings of ${parts.join(" / ")}` : `one string of ${total}`}: higher voltage, earlier start and about ${(now - alt.lossPct).toFixed(1)} % more energy from these panels. The spare MPPT can stay empty.`);
@@ -377,9 +393,9 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     if (bad.length) add("warn", "Inverters unevenly loaded", inverters.map((x) => `Inverter ${x.no}: ${x.kwp.toFixed(2)} kWp (DC/AC ${x.ratio.toFixed(2)})`).join(" · ") + ". Spread the strings so each inverter gets about the same PV power.");
   }
   // module temperature
-  const th = thermal(m, ctx.lat, poa, groupCount, { flush, maxAmbC: d.site.maxAmbC });
+  const th = thermal(m, ctx.lat, poa, groupCount, { flush: flushOf, maxAmbC: d.site.maxAmbC });
   add(m.tkPmax < -0.38 && th.hotDay.lossPct > 15 ? "warn" : "ok", "Panel temperature",
-    `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${flush ? " (flush on the roof)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${th.annualLossPct.toFixed(1)} % with this module (${m.tkPmax} %/°C).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`);
+    `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${allFlush ? " (flush on the roof)" : flush ? " (panels flush on the roof / shed)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${th.annualLossPct.toFixed(1)} % with this module (${m.tkPmax} %/°C).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`);
   const acKw = inv.acKw * nInv;
   const ratio = acKw ? dcKwp / acKw : 0;
   if (ratio > (inv.maxDcKw ? (inv.maxDcKw * nInv) / acKw : 1.4)) add("fail", "Too much PV for the inverter", `${dcKwp.toFixed(2)} kWp on ${acKw} kW (DC/AC ${ratio.toFixed(2)}) is above the inverter's allowed PV power.`);
@@ -524,7 +540,8 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   ];
 
   const bif = bifacialResult(d);
-  if (bif.bifacial && bif.flush) add("warn", "Bifacial module, but flush mounted", `${m.make} ${m.model} is bifacial, but flush on the roof its rear side gets no light — no extra generation. On a raised structure (about 2 m) it would add about ${bif.if2m} %. Otherwise a monofacial module does the same job.`);
+  if (bif.bifacial && !bif.flush && bif.parts?.some((x) => x.flush)) add("ok", `Bifacial rear gain +${bif.gainPct} % (raised panels only)`, `${bif.note} ${bif.parts.filter((x) => !x.flush).map((x) => `${d.groups.find((g) => g.id === x.group)?.label ?? x.group}: +${x.gainPct} %`).join(", ")}; flush panels: none.`);
+  else if (bif.bifacial && bif.flush) add("warn", "Bifacial module, but flush mounted", `${m.make} ${m.model} is bifacial, but flush on the roof its rear side gets no light — no extra generation. On a raised structure (about 2 m) it would add about ${bif.if2m} %. Otherwise a monofacial module does the same job.`);
   else if (bif.bifacial) add("ok", `Bifacial rear gain +${bif.gainPct} %`, `${bif.note} Bifaciality ${Math.round(bif.phi * 100)} %, roof albedo ${bif.albedo}.${bif.albedo < 0.5 ? ` A white reflective roof coating would make it about +${bif.ifWhite} %.` : ""}${bif.heightM < 1.5 ? ` At 2 m height: about +${bif.if2m} %.` : ""}`);
 
   const score: CheckLevel = checks.some((c) => c.level === "fail") ? "fail" : checks.some((c) => c.level === "warn") ? "warn" : "ok";

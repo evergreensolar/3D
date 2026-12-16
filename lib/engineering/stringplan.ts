@@ -94,7 +94,7 @@ export function buildStringPlan(panels: PanelIn[], of: string[], d: Pick<Enginee
 }
 
 /** Same, straight from panels.json entries (groups worked out from the panel normals). */
-export function planFromPanels(panels: (PanelIn & { normal: number[] })[], d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">, northOffsetDeg: number) {
-  const { of } = orientationGroups(panels.map((p) => p.normal as [number, number, number]), northOffsetDeg);
+export function planFromPanels(panels: (PanelIn & { normal: number[]; heightM?: number | null })[], d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">, northOffsetDeg: number) {
+  const { of } = orientationGroups(panels.map((p) => p.normal as [number, number, number]), northOffsetDeg, panels.map((p) => p.heightM ?? null));
   return buildStringPlan(panels, of, d, northOffsetDeg);
 }

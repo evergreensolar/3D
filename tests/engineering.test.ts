@@ -354,3 +354,39 @@ test("PAN extras: IAM, low light, diode model and tolerance feed the losses", as
   assert.equal(l.qualityPct, -0.5);
   assert.equal(l.iamSource, "pan");
 });
+
+test("mixed mounting: tin-shed (flush) and raised panels become their own groups with their own answers", async () => {
+  const { detectedMounts, mixedMounts, mountingSummary } = await import("@/lib/engineering/bifacial");
+  // 4 panels flush on a tin shed and 4 on a raised structure, all facing south 15°
+  const normals = [...Array(8)].map(() => facing(180, 15));
+  const heights = [0.12, 0.15, 0.1, 0.14, 1.8, 1.9, 1.7, 1.85];
+  const { groups, of } = orientationGroups(normals, 0, heights);
+  assert.deepEqual(groups.map((g) => [g.id, g.count, g.mount]), [["A", 4, "flush"], ["B", 4, "elevated"]]);
+  assert.match(groups[0].label, /flush/);
+  assert.match(groups[1].label, /raised 1\.9 m/);
+  assert.deepEqual(of, ["A", "A", "A", "A", "B", "B", "B", "B"]);
+  assert.ok(mixedMounts(groups));
+  // without heights (older processing) nothing changes
+  assert.equal(orientationGroups(normals, 0).groups.length, 1);
+
+  const d = suggestDesign(groups, mod, dual);
+  const all = evaluate({ ...d, mounting: "elevated" }, ctx(8));
+  const mixed = { ...d, mounts: detectedMounts(groups, d) };
+  assert.equal(mixed.mounts.A.mounting, "flush");
+  assert.equal(mixed.mounts.A.rear.surface, "tin");
+  assert.equal(mixed.mounts.B.mounting, "elevated");
+  assert.equal(mixed.mounts.B.rear.heightM, 1.9);
+  const rm = evaluate(mixed, ctx(8));
+  // the tin-shed half runs hotter: more heat loss than all-raised, less than all-flush
+  const allFlush = evaluate({ ...d, mounting: "flush" }, ctx(8));
+  assert.ok(rm.thermal.annualLossPct > all.thermal.annualLossPct && rm.thermal.annualLossPct < allFlush.thermal.annualLossPct,
+    `${all.thermal.annualLossPct} < ${rm.thermal.annualLossPct} < ${allFlush.thermal.annualLossPct}`);
+  assert.match(mountingSummary(mixed)!, /A South 15° \(4 panels\): flush on tin/);
+
+  // bifacial: only the raised half gets rear light → about half the all-raised gain
+  const bif = { ...mod, tech: "N-type TOPCon bifacial", bifacial: true };
+  const raisedAll = evaluate({ ...d, module: bif, mounting: "elevated", rear: { surface: "concrete", albedo: 0.25, heightM: 1.8 } }, ctx(8)).bifacial.gainPct;
+  const half = evaluate({ ...mixed, module: bif, mounts: { ...mixed.mounts, B: { mounting: "elevated", rear: { surface: "concrete", albedo: 0.25, heightM: 1.8 } } } }, ctx(8)).bifacial;
+  assert.ok(Math.abs(half.gainPct - raisedAll / 2) <= 0.2, `${half.gainPct} vs ${raisedAll}/2`);
+  assert.deepEqual(half.parts!.map((x) => [x.group, x.flush]), [["A", true], ["B", false]]);
+});

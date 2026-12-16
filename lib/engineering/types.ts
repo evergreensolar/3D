@@ -138,6 +138,10 @@ export interface OrientationGroup {
   azimuth: number; // compass, 180 = south
   count: number;
   normal: [number, number, number]; // model frame
+  /** How these panels sit, measured from the 3D model: flush on the roof / tin shed, or on a raised structure. */
+  mount?: "flush" | "elevated";
+  /** Middle of the panels above the roof / shed under them, m (median of the group). */
+  heightM?: number | null;
 }
 
 /** Company standard earthing: 4 mm² Cu green cable (LA 10 mm² Cu) or 19 × 3 mm GI strip throughout. */
@@ -170,6 +174,11 @@ export interface EngineeringDesign {
   mounting?: "elevated" | "flush"; // flush on the roof runs hotter
   /** What is under the panels and how high they sit — for the bifacial rear gain. */
   rear?: import("./bifacial").RearSetup;
+  /**
+   * Mounting set per panel group (e.g. A on a tin shed, B on a raised structure). When present it replaces
+   * `mounting` / `rear` for the groups it lists.
+   */
+  mounts?: Record<string, import("./bifacial").GroupMount>;
   savedAt?: string;
   savedBy?: string;
   /** String-wise shading worked out from the 3D model when saved (refreshed when the model is processed again). */

@@ -9,7 +9,7 @@ import { loadModel } from "@/lib/scene/load";
 import { DesignStage, VIEWS, type ViewName } from "@/lib/scene/stage";
 import { bearingVector, sunState, SIM_YEAR } from "@/lib/scene/sun";
 import { estimateEnergy, PROFILE_HOURS } from "@/lib/energy/model";
-import { measureLayout } from "@/lib/scene/layout";
+import { measureLayout, panelHeights } from "@/lib/scene/layout";
 import { serializePanels, wpFromName } from "@/lib/scene/panels";
 import { istDate } from "@/lib/time";
 import type { ProcessingInput, ProcessingOutput } from "./types";
@@ -113,7 +113,9 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
       },
     });
     const panelsFile = serializePanels(stage.panels);
-    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); });
+    // each panel's height above the roof: tells panels on a tin shed (flush) from those on a raised structure
+    const heights = panelHeights(stage.panels, stage.engine);
+    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); x.heightM = heights[i]; });
     await note(`About ${Math.round(energy.annual.clean)} kWh per kWp per year`);
     return { glb, snapshots, summary, energy, layout, totalWp, panelsFile, panelCount: stage.panels.length, bbox: { min: stage.bbox.min.toArray(), max: stage.bbox.max.toArray() }, log };
   } finally {

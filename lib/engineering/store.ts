@@ -12,7 +12,7 @@ import { buildConnection, discomFor } from "./connection";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
 import type { ModelPanelSize, Supply } from "./calc";
 import { stringShading, type StringShade } from "./stringshade";
-import { DEFAULT_REAR } from "./bifacial";
+import { DEFAULT_REAR, mountingSummary } from "./bifacial";
 import type { Layout } from "@/lib/scene/layout";
 import { planFromPanels } from "./stringplan";
 
@@ -123,7 +123,7 @@ export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<
   const normals = f.panels.map((x) => x.normal as [number, number, number]);
   const wps = f.panels.map((x) => x.wp).filter((x): x is number => !!x);
   const wp = wps.length ? Math.round(wps.reduce((a, b) => a + b, 0) / wps.length) : null;
-  return { ...orientationGroups(normals, p.northOffsetDeg), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels) };
+  return { ...orientationGroups(normals, p.northOffsetDeg, f.panels.map((x) => x.heightM ?? null)), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels) };
 }
 
 /** String-wise shading of a design on a version's panels (null without panels or per-section shade data). */
@@ -198,7 +198,8 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
       { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
       ...(r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
-      ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below)` }] : []),
+      ...(mountingSummary(d) ? [{ label: "Mounting", value: mountingSummary(d)! }] : []),
+      ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below${r.bifacial.parts?.some((x) => x.flush) ? "; raised panels only" : ""})` }] : []),
       { label: "Heat loss", value: `${r.thermal.annualLossPct.toFixed(1)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },
       { label: "Protection", value: `DC & AC surge protection, ${r.protection.acMcb.split(",")[0]}` },
     ],

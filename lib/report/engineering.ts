@@ -9,6 +9,7 @@ import { acAmps, acVolts, derateText, effAt, phaseIssue, yearEff } from "@/lib/e
 import { datasheetCheck, datasheetFor, type DsKind } from "@/lib/engineering/datasheets";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
+import { mountingSummary } from "@/lib/engineering/bifacial";
 
 /** Standard PDF fonts only have WinAnsi glyphs: swap the few symbols they lack. */
 export const pdfText = (s: string) =>
@@ -256,7 +257,9 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     const txt = b.bifacial
       ? b.flush
         ? `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %), but flush on the roof its rear side gets no light: no extra generation. On a raised structure (about 2 m) it would add about ${f1(b.if2m)} %.`
-        : `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %). The rear side gets light reflected from the ${b.surface.toLowerCase()} (albedo ${b.albedo}) ${f1(b.heightM)} m below the panels${b.measured ? ", measured in the 3D model" : ""}: about +${f1(b.gainPct)} % extra generation, included above.${b.albedo < 0.5 ? ` A white reflective roof coating would make it about +${f1(b.ifWhite)} %.` : ""}${b.heightM < 1.5 ? ` At 2 m height: about +${f1(b.if2m)} %.` : ""}`
+        : b.parts?.some((x) => x.flush)
+          ? `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %). ${b.note} Rear gain by group: ${b.parts.map((x) => `${x.group} ${x.flush ? "none (flush)" : `+${f1(x.gainPct)} % (${f1(x.heightM)} m over ${x.surface.toLowerCase()})`}`).join(", ")}: about +${f1(b.gainPct)} % over the whole array, included above.`
+          : `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %). The rear side gets light reflected from the ${b.surface.toLowerCase()} (albedo ${b.albedo}) ${f1(b.heightM)} m below the panels${b.measured ? ", measured in the 3D model" : ""}: about +${f1(b.gainPct)} % extra generation, included above.${b.albedo < 0.5 ? ` A white reflective roof coating would make it about +${f1(b.ifWhite)} %.` : ""}${b.heightM < 1.5 ? ` At 2 m height: about +${f1(b.if2m)} %.` : ""}`
       : `${m.make} ${m.model} is monofacial: only the front side makes power.${!b.flush && b.ifBifacial >= 1 ? ` A bifacial module on this structure would add about ${f1(b.ifBifacial)} %.` : ""}`;
     doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(txt + " Rear gain = bifaciality x roof albedo x height factor; indicative."), 40, doc.y, { width: W() });
     doc.moveDown(0.6);
@@ -280,7 +283,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   h2("Panel temperature & heat loss", tA);
   {
     const th = r.thermal;
-    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(`${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C, NOCT ${th.noct} °C).`), 40, doc.y, { width: W() });
+    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(`${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${mountingSummary(d) ? (r.bifacial.parts?.some((x) => x.flush) ? " (the flush-mounted ones)" : "") : d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C, NOCT ${th.noct} °C).`), 40, doc.y, { width: W() });
     doc.moveDown(0.4);
     table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
       ["Air (day)", ...th.months.map((x) => `${x.ambC}°`)],

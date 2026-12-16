@@ -15,7 +15,7 @@ import { SearchSelect } from "@/components/ui/SearchSelect";
 import { StringLegend, StringPlanView, StringShadeTable } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { stringShading } from "@/lib/engineering/stringshade";
-import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, type BifacialResult, type RearSurface } from "@/lib/engineering/bifacial";
+import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMounts, type BifacialResult, type GroupMount, type RearSurface } from "@/lib/engineering/bifacial";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
 
@@ -339,7 +339,73 @@ export function EngineeringEditor(p: {
               </div>
             )}
           </div>
+          {d.mounts ? (
+            <div className="mt-3 rounded-xl ring-1 ring-slate-200" data-group-mounts>
+              <div className="flex items-center justify-between gap-2 px-3 pt-2">
+                <div className="text-sm font-semibold">How each panel group is mounted</div>
+                {!ro && <button type="button" className="text-[11px] font-semibold text-brand-600 hover:underline" data-mounts-same onClick={() => update((x) => {
+                  const first = x.mounts?.[x.groups[0]?.id ?? ""];
+                  const next: EngineeringDesign = { ...x, mounting: first?.mounting ?? x.mounting, rear: first?.rear ?? x.rear };
+                  delete next.mounts;
+                  return next;
+                })}>Same for all panels</button>}
+              </div>
+              <p className="px-3 text-[11px] text-muted">{mixedMounts(d.groups) ? "The 3D model found panels mounted in different ways (e.g. flush on a tin shed and on a raised structure). Check each group: temperature, string voltage and bifacial gain use its own answers." : "Answer for each panel group; temperature, string voltage and bifacial gain use each group's own answers."}</p>
+              {d.groups.filter((g) => g.count > 0).map((g) => {
+                const mo: GroupMount = d.mounts?.[g.id] ?? { mounting: d.mounting ?? "elevated", rear: d.rear ?? DEFAULT_REAR };
+                const set = (fn: (m: GroupMount) => GroupMount) => update((x) => ({ ...x, mounts: { ...(x.mounts ?? {}), [g.id]: fn(x.mounts?.[g.id] ?? mo) } }));
+                const part = r.bifacial.parts?.find((x) => x.group === g.id);
+                return (
+                  <div key={g.id} className="grid grid-cols-2 gap-3 border-t border-slate-100 px-3 py-2 sm:grid-cols-4" data-mount-row={g.id}>
+                    <div className="col-span-2 text-xs font-semibold sm:col-span-4">
+                      {g.id} · {g.label.split(" · ")[0]} · {g.count} panel{g.count === 1 ? "" : "s"}
+                      {g.mount && <span className="font-normal text-muted"> — 3D model: {g.mount === "flush" ? "flush on the roof / shed" : `raised structure${g.heightM != null ? `, ${g.heightM} m` : ""}`}</span>}
+                      {r.bifacial.bifacial && part && <span className="font-normal text-muted"> · rear gain {part.flush ? "none" : `+${part.gainPct} %`}</span>}
+                    </div>
+                    <div>
+                      <label className="label" htmlFor={`mnt-${g.id}`}>Panels mounted</label>
+                      <select id={`mnt-${g.id}`} className="input" value={mo.mounting} disabled={ro} onChange={(e) => {
+                        const v = e.target.value as "elevated" | "flush";
+                        set((m) => ({ mounting: v, rear: v === "flush" && m.rear.surface === "concrete" ? { ...m.rear, surface: "tin", albedo: 0.3 } : m.rear }));
+                      }}>
+                        <option value="elevated">Raised structure (air behind)</option>
+                        <option value="flush">Flush on the roof / tin shed (hotter)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label" htmlFor={`rs-${g.id}`}>Under the panels</label>
+                      <select id={`rs-${g.id}`} className="input" value={mo.rear.surface} disabled={ro} onChange={(e) => {
+                        const sf = REAR_SURFACES.find((x) => x.id === e.target.value);
+                        set((m) => ({ ...m, rear: { ...m.rear, surface: e.target.value as RearSurface, albedo: sf ? sf.albedo : m.rear.albedo } }));
+                      }}>
+                        {REAR_SURFACES.map((x) => <option key={x.id} value={x.id}>{x.label} · {x.albedo}</option>)}
+                        <option value="custom">Custom albedo</option>
+                      </select>
+                    </div>
+                    {mo.rear.surface === "custom" && (
+                      <div>
+                        <label className="label" htmlFor={`al-${g.id}`}>Albedo</label>
+                        <Num id={`al-${g.id}`} value={mo.rear.albedo} min={0.05} max={0.9} step={0.05} disabled={ro} onChange={(n) => set((m) => ({ ...m, rear: { ...m.rear, albedo: n } }))} />
+                      </div>
+                    )}
+                    {mo.mounting !== "flush" && (
+                      <div>
+                        <label className="label" htmlFor={`h-${g.id}`}>Height above roof</label>
+                        <Num id={`h-${g.id}`} value={mo.rear.heightM ?? DEFAULT_HEIGHT_M} min={0} max={10} step={0.1} suffix="m" disabled={ro} onChange={(n) => set((m) => ({ ...m, rear: { ...m.rear, heightM: n } }))} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (d.groups.length > 1 || mixedMounts(d.groups)) && !ro ? (
+            <p className={`mt-3 text-[11px] ${mixedMounts(d.groups) ? "rounded-lg bg-amber-50 p-2 text-amber-900" : "text-muted"}`} data-mounts-each>
+              {mixedMounts(d.groups) ? "The 3D model found panels mounted in different ways (flush on a roof / tin shed and on a raised structure). " : "Panels mounted differently in each group (e.g. a tin shed and a raised structure)? "}
+              <button type="button" className="font-semibold text-brand-600 underline" onClick={() => update((x) => ({ ...x, mounts: detectedMounts(x.groups, x) }))}>Answer for each panel group</button>
+            </p>
+          ) : null}
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {!d.mounts && (<>
             <div>
               <label className="label" htmlFor="mnt">Panels mounted</label>
               <select id="mnt" className="input" value={d.mounting ?? "elevated"} disabled={ro} onChange={(e) => update((x) => ({ ...x, mounting: e.target.value as "elevated" | "flush" }))}>
@@ -370,6 +436,7 @@ export function EngineeringEditor(p: {
                 <p className="mt-0.5 text-[10.5px] text-muted">{p.modelHeightM != null ? `3D model: ${p.modelHeightM} m (middle of the panels)` : "Not measured in the 3D model"}</p>
               </div>
             )}
+            </>)}
             <div>
               <label className="label" htmlFor="la">Lightning arrester</label>
               <select id="la" className="input" value={d.earthing.laType} disabled={ro} onChange={(e) => update((x) => ({ ...x, earthing: { ...x.earthing, laType: e.target.value as "conventional" | "ese" } }))}>

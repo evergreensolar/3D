@@ -43,7 +43,9 @@ export interface ThermalResult {
 }
 
 /** Temperature loss of the whole array with this module (energy weighted over the year). */
-export function thermal(m: ModuleSpec, lat: number, poa: Record<string, number[][]>, counts: Record<string, number>, o: { flush?: boolean; maxAmbC: number }): ThermalResult {
+export function thermal(m: ModuleSpec, lat: number, poa: Record<string, number[][]>, counts: Record<string, number>, o: { flush?: boolean | Record<string, boolean>; maxAmbC: number }): ThermalResult {
+  // one setting for the whole array, or one per panel group (tin shed vs raised structure)
+  const fl = (id: string) => (typeof o.flush === "object" ? !!o.flush[id] : !!o.flush);
   const noct = m.noct ?? DEFAULT_NOCT;
   const temp = siteClimate(lat).temp;
   let wAll = 0, lossAll = 0, modelAll = 0;
@@ -53,17 +55,19 @@ export function thermal(m: ModuleSpec, lat: number, poa: Record<string, number[]
       for (const id in poa) {
         const g = poa[id][mo]?.[k] ?? 0, n = counts[id] ?? 0;
         if (g <= 0 || !n) continue;
-        const amb = ambientAt(t, h), c = cellTemp(amb, g, noct, o.flush);
+        const amb = ambientAt(t, h), c = cellTemp(amb, g, noct, fl(id));
         w += g * n; loss += g * n * (-m.tkPmax / 100) * (c - 25);
         // the generation estimate uses −0.37 %/°C and a 25 °C rise at 1000 W/m² on the monthly mean
         modelAll += g * n * DAYS[mo] * 0.0037 * (t + (25 * g) / 1000 - 25);
-        if (Math.abs(h - 12.5) < 0.6 && g > noonPoa) { noonPoa = g; noonCell = c; }
+        if (Math.abs(h - 12.5) < 0.6 && (g > noonPoa + 1 || (g > noonPoa - 1 && c > noonCell))) { noonPoa = g; noonCell = c; } // hottest panels at the brightest noon (within 1 W/m², so server and browser rounding agree)
       }
     });
     wAll += w * DAYS[mo]; lossAll += loss * DAYS[mo];
     return { ambC: Math.round(t), cellNoonC: Math.round(noonCell), lossPct: w ? (loss / w) * 100 : 0 };
   });
-  const hotCell = cellTemp(o.maxAmbC, 1000, noct, o.flush);
+  // hot day: the hottest panels (flush ones when there are any)
+  const anyFlush = typeof o.flush === "object" ? Object.entries(o.flush).some(([id, f]) => f && (counts[id] ?? 0) > 0) : !!o.flush;
+  const hotCell = cellTemp(o.maxAmbC, 1000, noct, anyFlush);
   const hotLoss = (-m.tkPmax / 100) * (hotCell - 25) * 100;
   return {
     months, noct,

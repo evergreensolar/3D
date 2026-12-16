@@ -4,6 +4,7 @@ import * as THREE from "three";
 import type { Panel } from "./panels";
 import type { ShadingEngine } from "./shading";
 import { tiltAzimuth } from "@/lib/energy/model";
+export { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
 
 export interface Layout {
   panelCount: number;
@@ -72,6 +73,25 @@ export function measureLayout(panels: Panel[], engine: ShadingEngine, northOffse
 }
 
 const median = (a: number[]) => pct(a, 0.5);
+
+/**
+ * Height of each panel above whatever is under it (roof, tin shed, ground): the median of straight-down rays
+ * from the panel's sample points, i.e. roughly the height of the panel's middle. A rail or purlin right under a
+ * few samples does not move the median. null when too few rays hit anything.
+ */
+export function panelHeights(panels: Panel[], engine: ShadingEngine): (number | null)[] {
+  const down = new THREE.Vector3(0, -1, 0);
+  const o = new THREE.Vector3();
+  return panels.map((p) => {
+    const d: number[] = [];
+    for (let s = 0; s < p.samples.length / 3; s++) {
+      o.set(p.samples[s * 3], p.samples[s * 3 + 1] - 0.1, p.samples[s * 3 + 2]);
+      const dist = engine.distanceTo(o, down, 0.25, 60);
+      if (dist !== null) d.push(dist + 0.1);
+    }
+    return d.length >= 4 ? Math.round(median(d) * 100) / 100 : null;
+  });
+}
 
 /**
  * Groups panels into tables (same direction, touching edge to edge) and measures, for each table, the height

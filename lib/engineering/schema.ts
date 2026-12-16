@@ -36,6 +36,7 @@ export const inverterSpecSchema = z.object({
   dcPerMppt: z.boolean().optional(), dcNote: z.string().max(400).optional(), pvNote: z.string().max(400).optional(), datasheetNote: z.string().max(1200).optional(), fromFile: z.array(z.string().max(40)).max(80).optional(),
 }).refine((i) => i.mpptMinV < i.mpptMaxV && i.mpptMaxV <= i.maxDcV, { message: "MPPT range must be inside the max DC voltage" });
 
+const rearSchema = z.object({ surface: z.enum(["concrete", "white", "tin", "tiles", "ground", "custom"]), albedo: n(0.05, 0.9), heightM: n(0, 10).nullable() });
 const vec = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 export const engineeringSchema = z.object({
   version: z.literal(1),
@@ -43,11 +44,13 @@ export const engineeringSchema = z.object({
   inverterId: z.string().nullable(), inverter: inverterSpecSchema,
   inverterCount: z.number().int().min(1).max(20),
   mppts: z.array(z.object({ strings: z.array(z.object({ segments: z.array(z.object({ group: z.string().max(4), count: z.number().int().min(0).max(60) })).max(8) })).max(12) })).max(200),
-  groups: z.array(z.object({ id: z.string().max(4), label: z.string().max(60), tilt: n(0, 90), azimuth: n(0, 360), count: z.number().int().min(0).max(5000), normal: vec })).max(26),
+  groups: z.array(z.object({ id: z.string().max(4), label: z.string().max(60), tilt: n(0, 90), azimuth: n(0, 360), count: z.number().int().min(0).max(5000), normal: vec, mount: z.enum(["flush", "elevated"]).optional(), heightM: n(0, 60).nullable().optional() })).max(26),
   dcRunM: n(1, 500), acRunM: n(1, 500), acCable: z.enum(["cu", "al", "cu-flex"]).optional(),
   acMm2: n(1, 400).nullable().optional(), acCores: z.string().max(6).nullable().optional(), dcMm2: n(1, 50).nullable().optional(),
   site: z.object({ minC: n(-30, 30), maxAmbC: n(20, 55) }),
   earthing: z.object({ pits: z.number().int().min(3).max(10), laType: z.enum(["conventional", "ese"]), material: z.enum(["copper", "gi"]).optional() }),
   mounting: z.enum(["elevated", "flush"]).optional(),
-  rear: z.object({ surface: z.enum(["concrete", "white", "tin", "tiles", "ground", "custom"]), albedo: n(0.05, 0.9), heightM: n(0, 10).nullable() }).optional(),
+  rear: rearSchema.optional(),
+  // per panel group: tin shed / flush vs raised structure
+  mounts: z.record(z.string().regex(/^[A-Z]{1,2}$/), z.object({ mounting: z.enum(["elevated", "flush"]), rear: rearSchema })).optional(),
 });

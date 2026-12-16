@@ -474,6 +474,8 @@ export interface PanelsFile {
     name: string; wp?: number; path?: string; area: number; normal: number[]; center: number[]; tris: number[]; triNormals: number[]; samples: number[]; sampleNormals: number[];
     /** Outer size with the frame, mm (long, short). */
     sizeMm?: number[];
+    /** Height of the panel's middle above the roof / shed / ground under it, m (lib/scene/layout panelHeights). */
+    heightM?: number | null;
     /** Sample → bypass section (see Panel.sampleGroups). */
     sampleGroups?: number[];
     /**
