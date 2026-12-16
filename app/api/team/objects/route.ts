@@ -28,7 +28,7 @@ export async function GET() {
 
 const dim = z.number().finite().min(0.01).max(200);
 const body = z.object({
-  uploadId: z.string().min(8).max(64), chunks: z.number().int().min(1).max(60),
+  uploadId: z.string().min(8).max(64), chunks: z.number().int().min(1).max(160),
   name: z.string().trim().min(2).max(80),
   category: z.enum(OBJECT_CATEGORIES),
   size: z.tuple([dim, dim, dim]),

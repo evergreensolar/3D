@@ -18,7 +18,7 @@ export const maxDuration = 120;
 const body = z.object({
   versionId: z.string(),
   uploadId: z.string(),
-  chunks: z.number().int().min(1).max(60),
+  chunks: z.number().int().min(1).max(160),
   code: z.string().regex(/^\d{6}$/),
   device: z.record(z.string(), z.unknown()).optional(),
 });
@@ -38,7 +38,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   if (!otp.ok) return NextResponse.json({ error: otp.error }, { status: 400 });
 
   let video: Buffer;
-  try { video = await assembleUpload(d.uploadId, d.chunks); } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }
+  try { video = await assembleUpload(d.uploadId, d.chunks, { unpack: false }); } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }
   const kind = sniffVideo(video);
   if (!kind || video.length < 20_000) return NextResponse.json({ error: "The video could not be read. Please record again." }, { status: 400 });
 

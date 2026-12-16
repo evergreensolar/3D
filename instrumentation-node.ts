@@ -4,6 +4,7 @@ import { runMigrations } from "@/lib/setup/migrate";
 import { startScheduler } from "@/lib/scheduler";
 
 export async function startup() {
+  await import("@/lib/health").then((m) => m.startHealth()).catch(() => {});
   applyConfig();
   if (!isConfigured()) {
     console.log("[setup] Not configured yet — open /setup in the browser.");
@@ -24,6 +25,6 @@ export async function startup() {
   // design requests waiting without a designer (from before assignments, or a designer who left): assign them now
   void import("@/lib/erp/assign").then((m) => m.assignWaitingQuietly()).catch(() => {});
   // models processed before compression existed: made small in the background, one at a time
-  setTimeout(() => { void import("@/lib/processing/modelfiles").then((m) => m.upgradeStoredModels()).catch((e) => console.error("[models]", e)); }, 30_000);
+  setTimeout(() => { void import("@/lib/processing/modelfiles").then((m) => m.upgradeStoredModels()).catch((e) => console.error("[models]", e)); }, 120_000);
 
 }

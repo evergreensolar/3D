@@ -1,11 +1,13 @@
-// Chunked uploads: large SketchUp exports are sent in 5 MB pieces (each a short request), then
-// assembled on the server. Avoids host limits on request size, time and memory.
+// Chunked uploads: large SketchUp exports are sent in 2 MB pieces (each a short request; GLB / DAE gzipped in the
+// browser where it helps), then assembled on the server. Avoids host limits on request size, time and memory.
+import { gunzipSync } from "node:zlib";
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { dataDir } from "@/lib/config";
 
-export const CHUNK_BYTES = 5 * 1024 * 1024;
+// 2 MB: short requests get through slow office lines and scanning proxies more reliably than big ones
+export const CHUNK_BYTES = 2 * 1024 * 1024;
 const ID_RE = /^[0-9a-f-]{36}$/;
 
 const root = () => path.join(dataDir(), "uploads");
@@ -26,19 +28,30 @@ export async function startUpload(id: string) {
 }
 
 export async function saveChunk(id: string, index: number, data: Buffer) {
-  if (!Number.isInteger(index) || index < 0 || index > 200) throw new Error("Invalid chunk index");
+  if (!Number.isInteger(index) || index < 0 || index > 400) throw new Error("Invalid chunk index");
   await writeFile(path.join(uploadDir(id), `${String(index).padStart(4, "0")}.part`), data);
 }
 
 /** Joins the chunks (checking none is missing) and removes the temporary folder. */
-export async function assembleUpload(id: string, expectedChunks: number): Promise<Buffer> {
+export async function assembleUpload(id: string, expectedChunks: number, opts: { unpack?: boolean } = {}): Promise<Buffer> {
   const dir = uploadDir(id);
   const parts = (await readdir(dir)).filter((f) => f.endsWith(".part")).sort();
   if (parts.length !== expectedChunks) throw new Error(`Upload incomplete: received ${parts.length} of ${expectedChunks} parts. Please upload again.`);
   const bufs = [];
   for (const p of parts) bufs.push(await readFile(path.join(dir, p)));
   await rm(dir, { recursive: true, force: true });
-  return Buffer.concat(bufs);
+  const all = Buffer.concat(bufs);
+  return opts.unpack === false ? all : unpackIfGzipped(all);
+}
+
+/** The browser sends GLB / DAE files gzipped (many times smaller); a gzip stream starts with 1f 8b. */
+export function unpackIfGzipped(buf: Buffer): Buffer {
+  if (buf.length < 2 || buf[0] !== 0x1f || buf[1] !== 0x8b) return buf;
+  try {
+    return gunzipSync(buf, { maxOutputLength: 1024 * 1024 * 1024 }); // 1 GB at most (no zip bombs)
+  } catch {
+    throw new Error("The packed upload could not be unpacked. Please upload again.");
+  }
 }
 
 /** The part numbers already received (to pick up an interrupted upload where it stopped). */

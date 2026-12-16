@@ -22,7 +22,7 @@ const bomSchema = z.object({
   totalM: z.record(z.string().max(12), num),
 });
 const body = z.object({
-  uploadId: z.string(), chunks: z.number().int().min(1).max(60),
+  uploadId: z.string(), chunks: z.number().int().min(1).max(160),
   name: z.string().trim().min(2).max(120), description: z.string().max(1000).optional(),
   wp: z.number().int().min(50).max(1000),
   meta: z.object({

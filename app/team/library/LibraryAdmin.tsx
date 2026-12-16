@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { analyzeTemplate, bomFromUrl, type AnalyzedTemplate } from "@/lib/design/analyzeTemplate";
 import { fmtLen } from "@/lib/design/units";
+import { uploadFile, uploadText } from "@/lib/net/uploadFile";
 
 type Item = { id: string; name: string; wp: number; panelCount: number; w: number; d: number; h: number; thumbUrl?: string; modelUrl?: string; active: boolean; description: string | null; hasBom?: boolean };
 
@@ -40,14 +41,8 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
   }, [items]);
 
   async function sendChunks(f: File) {
-    const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
-    if (!start.id) throw new Error(start.error ?? "Upload failed");
-    const n = Math.ceil(f.size / start.chunkBytes);
-    for (let i = 0; i < n; i++) {
-      const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: f.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) });
-      if (!r.ok) throw new Error("Upload interrupted — try again");
-    }
-    return { uploadId: start.id as string, chunks: n };
+    const up = await uploadFile(f, (x) => setMsg({ ok: true, text: uploadText(x) }));
+    return { uploadId: up.uploadId, chunks: up.chunks };
   }
 
   /** Saves a model with parts removed in place of the stored one (same library entry, so nothing that uses it breaks). */

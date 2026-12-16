@@ -213,28 +213,44 @@ export function DesignViewer(p0: DesignViewerProps) {
   }, [p.modelUrl, p.modelGzUrl, attempt]);
   useEffect(() => { if (dl?.cached) timing.current.cached = true; }, [dl]);
   // One line per opening in the admin log: which computer, how long the download and the 3D took, what went wrong.
+  const post = useCallback((ok: boolean, err: string | undefined, now: number) => {
+    const t = timing.current;
+    if (!p.loadLogVersionId) return;
+    const g = gpuInfo();
+    void fetch("/api/team/viewer-log", {
+      method: "POST", headers: { "content-type": "application/json" }, keepalive: true,
+      body: JSON.stringify({
+        versionId: p.loadLogVersionId, ok, error: err?.slice(0, 500),
+        bytes: t.bytes ?? null, cached: !!t.cached, retries: t.retries,
+        downloadMs: t.downloaded ? Math.round(t.downloaded - t.t0) : null,
+        openMs: t.downloaded ? Math.round(now - t.downloaded) : null,
+        totalMs: Math.round(now - t.t0),
+        browser: browserLabel(), gpu: g.renderer || (g.webgl ? "unknown" : "no WebGL"), software: g.software,
+        cores: navigator.hardwareConcurrency || null, memoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
+      }),
+    }).catch(() => {});
+  }, [p.loadLogVersionId]);
   const report = useCallback((ok: boolean, err?: string) => {
     const t = timing.current;
     if (!p.loadLogVersionId || t.logged || !t.t0) return;
     t.logged = true;
-    const send = (now: number) => {
-      const g = gpuInfo();
-      void fetch("/api/team/viewer-log", {
-        method: "POST", headers: { "content-type": "application/json" }, keepalive: true,
-        body: JSON.stringify({
-          versionId: p.loadLogVersionId, ok, error: err?.slice(0, 500),
-          bytes: t.bytes ?? null, cached: !!t.cached, retries: t.retries,
-          downloadMs: t.downloaded ? Math.round(t.downloaded - t.t0) : null,
-          openMs: t.downloaded ? Math.round(now - t.downloaded) : null,
-          totalMs: Math.round(now - t.t0),
-          browser: browserLabel(), gpu: g.renderer || (g.webgl ? "unknown" : "no WebGL"), software: g.software,
-          cores: navigator.hardwareConcurrency || null, memoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
-        }),
-      }).catch(() => {});
-    };
     // measured once the browser has drawn the 3D (a computer without graphics acceleration can hang on the first frame)
-    requestAnimationFrame(() => requestAnimationFrame(() => send(performance.now())));
-  }, [p.loadLogVersionId]);
+    requestAnimationFrame(() => requestAnimationFrame(() => post(ok, err, performance.now())));
+  }, [p.loadLogVersionId, post]);
+  // Still not open after a minute: a line now, with where it is stuck — the person often closes the tab before the end.
+  const dlRef = useRef<FetchProgress | null>(null);
+  dlRef.current = dl;
+  useEffect(() => {
+    if (!p.loadLogVersionId) return;
+    const timer = setTimeout(() => {
+      const t = timing.current, d = dlRef.current;
+      if (t.logged) return;
+      const where = t.downloaded ? "downloaded, opening the 3D on this computer"
+        : d ? `downloading: ${mbText(d)}${d.retry ? ` (${d.retry.reason})` : ""}` : "download not started";
+      post(false, `Still loading after 60 s — ${where}${t.retries ? `, ${t.retries} ${t.retries === 1 ? "retry" : "retries"}` : ""}`, performance.now());
+    }, 60_000);
+    return () => clearTimeout(timer);
+  }, [p.loadLogVersionId, post, attempt]);
   useEffect(() => { if (panelCount !== null) report(true); }, [panelCount, report]);
   useEffect(() => { if (error) report(false, error); }, [error, report]);
   const compassRef = useRef<HTMLDivElement>(null);
@@ -305,7 +321,7 @@ export function DesignViewer(p0: DesignViewerProps) {
           </Suspense>
         </ErrorCatcher>
         <LoadingOverlay done={panelCount !== null} error={error} dl={dl} downloaded={!!blobUrl && panels !== undefined} gpu={gpu}
-          onRetry={() => { setError(null); setAttempt((a) => a + 1); }} />
+          team={!!p.loadLogVersionId} onRetry={() => { setError(null); setAttempt((a) => a + 1); }} />
 
         {full ? (
           <button className="absolute left-3 top-3 z-40 rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(15,30,69,0.3)]" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
@@ -536,8 +552,8 @@ export function DesignViewer(p0: DesignViewerProps) {
   );
 }
 
-function LoadingOverlay({ done, error, dl, downloaded, gpu, onRetry }: {
-  done: boolean; error: string | null; dl: FetchProgress | null; downloaded: boolean; gpu: GpuInfo | null; onRetry: () => void;
+function LoadingOverlay({ done, error, dl, downloaded, gpu, team, onRetry }: {
+  done: boolean; error: string | null; dl: FetchProgress | null; downloaded: boolean; gpu: GpuInfo | null; team?: boolean; onRetry: () => void;
 }) {
   // elapsed clock, so a slow computer shows that it is still working
   const [t0] = useState(() => Date.now());
@@ -582,7 +598,7 @@ function LoadingOverlay({ done, error, dl, downloaded, gpu, onRetry }: {
               </p>
             )}
             {sec >= 45 && !gpu?.software && (
-              <p className="mt-2 text-[11px] text-slate-600">Taking long? An antivirus that scans web pages (HTTPS / web protection) can hold big downloads — add this site to its exceptions.</p>
+              <p className="mt-2 text-[11px] text-slate-600">Taking long? An antivirus that scans web pages (HTTPS / web protection) can hold big downloads — add this site to its exceptions.{team && <> <a href="/team/network" target="_blank" className="font-semibold text-brand-600 underline">Test this computer&apos;s connection</a></>}</p>
             )}
           </>
         )}

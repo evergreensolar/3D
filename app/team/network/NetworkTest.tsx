@@ -1,0 +1,121 @@
+"use client";
+import { useState } from "react";
+import { browserLabel } from "@/lib/scene/gpu";
+
+type Row = { name: string; state: "waiting" | "running" | "ok" | "failed"; text?: string };
+const KB = 1024, MB = 1024 * 1024;
+const DOWN = [256 * KB, 2 * MB, 8 * MB];
+const UP = [512 * KB, 2 * MB];
+const LIMIT_MS = 40_000;
+
+const mbit = (bytes: number, ms: number) => (bytes * 8) / 1e6 / (ms / 1000);
+const size = (b: number) => (b >= MB ? `${b / MB} MB` : `${b / KB} KB`);
+
+async function timed(url: string, init: RequestInit = {}) {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), LIMIT_MS);
+  const t0 = performance.now();
+  try {
+    const r = await fetch(url, { ...init, cache: "no-store", signal: ac.signal });
+    if (!r.ok) throw new Error(`server answered ${r.status}`);
+    const buf = await r.arrayBuffer();
+    return { ms: performance.now() - t0, bytes: buf.byteLength };
+  } catch (e) {
+    throw new Error(ac.signal.aborted ? `nothing for ${LIMIT_MS / 1000} s` : (e as Error).message);
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Measures this computer's line to the portal server: answer time, download and upload speed. */
+export function NetworkTest() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run() {
+    setBusy(true); setVerdict(null);
+    const list: Row[] = [
+      { name: "Answer time (6 tries)", state: "waiting" },
+      ...DOWN.map((b) => ({ name: `Download ${size(b)}`, state: "waiting" as const })),
+      ...UP.map((b) => ({ name: `Upload ${size(b)}`, state: "waiting" as const })),
+    ];
+    const set = (i: number, r: Partial<Row>) => { list[i] = { ...list[i], ...r }; setRows([...list]); };
+    setRows([...list]);
+    const t0 = performance.now();
+    const parts: string[] = [];
+    let failed = 0, downBest = 0, upBest = 0;
+
+    set(0, { state: "running" });
+    try {
+      const times: number[] = [];
+      for (let i = 0; i < 6; i++) times.push((await timed(`/api/team/speedtest?bytes=0&n=${Date.now()}`)).ms);
+      times.sort((a, b) => a - b);
+      const ping = times[3];
+      set(0, { state: "ok", text: `${Math.round(ping)} ms usual · ${Math.round(times[5])} ms slowest` });
+      parts.push(`answer ${Math.round(ping)} ms`);
+    } catch (e) { failed++; set(0, { state: "failed", text: (e as Error).message }); parts.push(`answer failed (${(e as Error).message})`); }
+
+    for (let k = 0; k < DOWN.length; k++) {
+      const i = 1 + k;
+      set(i, { state: "running" });
+      try {
+        const r = await timed(`/api/team/speedtest?bytes=${DOWN[k]}&n=${Date.now()}`);
+        const s = mbit(r.bytes, r.ms); downBest = Math.max(downBest, s);
+        set(i, { state: "ok", text: `${(r.ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
+      } catch (e) { failed++; set(i, { state: "failed", text: (e as Error).message }); parts.push(`download ${size(DOWN[k])} failed (${(e as Error).message})`); break; }
+    }
+    for (let k = 0; k < UP.length; k++) {
+      const i = 1 + DOWN.length + k;
+      set(i, { state: "running" });
+      try {
+        const body = new Uint8Array(UP[k]);
+        crypto.getRandomValues(body.subarray(0, 65536)); // random start, so nothing on the way can shrink it much
+        for (let o = 65536; o < body.length; o += 65536) body.set(body.subarray(0, Math.min(65536, body.length - o)), o);
+        const t = performance.now();
+        await timed(`/api/team/speedtest`, { method: "PUT", body, headers: { "content-type": "application/octet-stream" } });
+        const ms = performance.now() - t, s = mbit(UP[k], ms); upBest = Math.max(upBest, s);
+        set(i, { state: "ok", text: `${(ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
+      } catch (e) { failed++; set(i, { state: "failed", text: (e as Error).message }); parts.push(`upload ${size(UP[k])} failed (${(e as Error).message})`); break; }
+    }
+    if (downBest) parts.push(`download ${downBest.toFixed(1)} Mbit/s`);
+    if (upBest) parts.push(`upload ${upBest.toFixed(1)} Mbit/s`);
+
+    const v = failed
+      ? { ok: false, text: "Some transfers stopped with no data. On this computer or this network something holds them up: most often an antivirus that scans web pages (HTTPS / web protection), a firewall, or the office line. Try the same test on this computer through a phone hotspot: if it passes there, the office network is the cause; if it fails there too, it is this computer (antivirus)." }
+      : downBest < 2 || upBest < 1
+        ? { ok: false, text: "The line to the server is slow from here. A large 3D design will take a long time. Compare with another computer or a phone hotspot to see whether it is this computer or the office line." }
+        : { ok: true, text: "The line to the server is fine from this computer. If the 3D is still slow here, it is the computer itself (graphics) — the 3D page says so when that is the case." };
+    setVerdict(v);
+    setBusy(false);
+    void fetch("/api/team/speedtest", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ok: v.ok, summary: parts.join(", ").slice(0, 500), totalMs: Math.round(performance.now() - t0), browser: browserLabel(),
+        cores: navigator.hardwareConcurrency || null, memoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
+      }),
+    }).catch(() => {});
+  }
+
+  return (
+    <div className="card max-w-2xl p-4 sm:p-6">
+      <p className="text-sm text-slate-600">Checks this computer&apos;s connection to the portal: how fast the server answers and how fast files go down and up. Takes under a minute; the result is kept in admin Logs → 3D loading.</p>
+      <button className="btn-primary mt-4" onClick={run} disabled={busy} data-network-run>{busy ? "Testing…" : rows.length ? "Test again" : "Test this connection"}</button>
+      {rows.length > 0 && (
+        <table className="mt-4 w-full text-sm">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name} className="border-t border-slate-100" data-network-row={r.state}>
+                <td className="py-2 pr-3">{r.name}</td>
+                <td className={`py-2 num ${r.state === "failed" ? "text-red-600" : r.state === "ok" ? "text-slate-800" : "text-slate-400"}`}>
+                  {r.state === "running" ? "testing…" : r.state === "waiting" ? "—" : r.text}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {verdict && <p className={`mt-4 rounded-lg p-3 text-sm ${verdict.ok ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900"}`} data-network-verdict>{verdict.text}</p>}
+    </div>
+  );
+}

@@ -82,8 +82,10 @@ The new-project form can be pre-filled from a URL, for example when opened from 
 0.1 mm on a panel) and textures turned into WebP of at most 2048 px. Beside `model.glb` a gzipped copy
 `model.glb.gz` is stored (about 5× smaller again); browsers that can unpack it (Chrome, Edge, Firefox, Safari 16.4+)
 download that one, others the plain file. The uploaded original is never changed, and panels.json and the shading
-stay as they are. Models processed before this are compressed once in the background, one at a time, 30 s after
-the app starts (`lib/processing/modelfiles.ts`; the server log says `[models] … MB → … MB`).
+stay as they are. Models processed before this are compressed once in the background, one at a time, 2 minutes after
+the app starts (`lib/processing/modelfiles.ts`; the server log says `[models] … MB → … MB`). gzip runs on the thread
+pool (it used to freeze every page for a second per model), and each model is marked while it is compressed: if the
+server stops during that (out of memory), the next start only gzips that model, so a restart never repeats the crash.
 
 **3D on slow office PCs (Admin → Logs → 3D loading).** The project page downloads the model itself in 4 MB parts
 (`lib/net/fetchFile.ts`), three parts at a time: bytes shown ("12 of 40 MB"), a part with no data for 30 s is asked again for
@@ -95,7 +97,19 @@ Basic Render Driver"), the viewer uses lighter shadows and tells the user how to
 on a team page is logged with download and opening time, browser, graphics, cores and memory, so a slow PC shows up
 with its cause: *software graphics* → turn on Settings → System → "Use graphics acceleration when available"; slow
 download with retries on some PCs only → an antivirus scanning HTTPS (add the site to its exceptions). Team pages show
-a skeleton the moment a menu link is clicked (`app/team/loading.tsx`) while the server builds the page.
+a skeleton the moment a menu link is clicked (`app/team/loading.tsx`) while the server builds the page. A 3D that is
+still not open after 60 s is logged at once as *still loading*, with how far the download got (people close the tab).
+
+**Uploads on slow lines.** Model uploads (new project, revised model, Design Studio save, object and structure
+library) go through `lib/net/uploadFile.ts`: a GLB / DAE is gzipped in the browser first (a SketchUp export often
+shrinks 5–10×; the server unpacks it in `assembleUpload`, at most 1 GB), sent in 2 MB parts with byte progress
+("Uploading 40% · 1.2 of 3.0 MB (packed from 28.4)"), and a part with no progress for 45 s is sent again (5 tries).
+
+**Network test (`/team/network`).** Measures this computer's line to the portal — answer time, downloads of 256 KB /
+2 MB / 8 MB and uploads of 512 KB / 2 MB of random data — and says whether the line is fine, slow, or holds transfers
+(antivirus web scanning / firewall / office line). The result is logged on Logs → 3D loading. Run it on a slow PC
+and on a fast one to compare; the slow-3D message links to it. `/api/health` (public) shows minutes since the server
+started, the longest recent pause of the server and its memory, to spot restarts or a frozen server from outside.
 
 **Lock to PVERP and logs.** On the ERP connection page an admin enters PVERP's domain and server addresses: the portal then calls and opens files only on that domain and answers API calls only from those addresses (`403` otherwise). Every API call both ways (with its body, secrets hidden; survey details read from PVERP only as a size) and every sign-in / sign-out (team password, PVERP, site engineer OTP, customer OTP) is on Admin → Logs (`/team/logs`), which also shows the database name. API log kept `API_LOG_DAYS` (90), sign-in log `LOGIN_LOG_DAYS` (365). Behind more than one proxy, set `TRUST_PROXY_HOPS` so the caller's real address is read.
 

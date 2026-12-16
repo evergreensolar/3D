@@ -2,6 +2,7 @@
 import { createContext, useContext, useState } from "react";
 import { useRouter } from "next/navigation";
 import { parseLatLng } from "@/lib/validation";
+import { uploadFile, uploadText } from "@/lib/net/uploadFile";
 
 export interface ProjectFormValues {
   customerSalutation: string;
@@ -37,6 +38,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  const [uploadNote, setUploadNote] = useState<string | null>(null);
   const [paste, setPaste] = useState("");
   // Chunks already on the server for the chosen file (reused if only a form field needs fixing).
   const [designHere, setDesignHere] = useState(false);
@@ -81,33 +83,20 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
       router.refresh();
       return;
     }
-    // Send the model in 5 MB pieces (works within host limits and survives flaky connections).
+    // Send the model packed (gzip) in 2 MB pieces with byte progress; a stalled piece is sent again.
     setProgress(0);
     try {
       let up = uploaded;
       if (!up || up.file !== file) {
-        const start = await fetch("/api/team/uploads", { method: "POST" });
-        const sj = await start.json();
-        if (!start.ok) throw new Error(sj.error ?? `Could not start upload (${start.status})`);
-        const n = Math.ceil(file!.size / sj.chunkBytes);
-        for (let i = 0; i < n; i++) {
-          const part = file!.slice(i * sj.chunkBytes, Math.min(file!.size, (i + 1) * sj.chunkBytes));
-          for (let attempt = 1; ; attempt++) {
-            const r = await fetch(`/api/team/uploads/${sj.id}?index=${i}`, { method: "PUT", body: part }).catch(() => null);
-            if (r?.ok) break;
-            if (attempt >= 4) throw new Error(`Upload stopped at ${Math.round((i / n) * 100)}% — please check the connection and try again.`);
-            await new Promise((res) => setTimeout(res, 1500 * attempt));
-          }
-          setProgress(Math.round(((i + 1) / n) * 100));
-        }
-        up = { file: file!, id: sj.id, chunks: n };
+        const u = await uploadFile(file!, (x) => { setProgress(x.phase === "sending" && x.total ? Math.floor((x.sent / x.total) * 100) : 0); setUploadNote(uploadText(x)); });
+        up = { file: file!, id: u.uploadId, chunks: u.chunks };
         setUploaded(up);
       }
       fd.delete("model");
       fd.append("uploadId", up.id);
       fd.append("chunks", String(up.chunks));
       fd.append("filename", file!.name);
-      setProgress(100);
+      setProgress(100); setUploadNote(null);
       const r = await fetch("/api/team/projects", { method: "POST", body: fd });
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.id) { router.push(`/team/projects/${j.id}`); return; }
@@ -118,7 +107,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
       setError(e instanceof Error ? e.message : "Upload failed");
       setUploaded(null);
     }
-    setProgress(null);
+    setProgress(null); setUploadNote(null);
   }
 
   const err = (k: keyof FieldErrors) => errors[k]?.[0] && <p className="mt-1 text-xs text-red-600">{errors[k]![0]}</p>;
@@ -235,6 +224,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
         </button>
         <button type="button" className="btn-ghost" onClick={() => router.back()}>Cancel</button>
       </div>
+      {uploadNote && <p className="text-xs text-slate-600 num" data-upload-progress>{uploadNote}</p>}
     </form>
     </ErrorsCtx.Provider>
   );

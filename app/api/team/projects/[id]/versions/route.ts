@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 
 const body = z.object({
   uploadId: z.string(),
-  chunks: z.number().int().min(1).max(200),
+  chunks: z.number().int().min(1).max(401),
   filename: z.string().max(200),
   changeNotes: z.string().max(2000).optional(),
   // present when the model was designed in the Design Studio

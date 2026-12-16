@@ -23,7 +23,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tid: s
     name: z.string().trim().min(2).max(120).optional(), wp: z.number().int().min(50).max(1000).optional(), active: z.boolean().optional(),
     thumb: z.string().startsWith("data:image/png;base64,").max(4_000_000).optional(),
     // a cleaned model (unwanted parts removed in the preview) that replaces the stored one
-    uploadId: z.string().optional(), chunks: z.number().int().min(1).max(60).optional(),
+    uploadId: z.string().optional(), chunks: z.number().int().min(1).max(160).optional(),
     meta: z.object({
       panelCount: z.number().int().min(1).max(500), w: num, d: num, h: num, cx: num, cz: num, minY: num,
       modules: z.array(z.object({ x: num, z: num, w: num, d: num })).max(500),

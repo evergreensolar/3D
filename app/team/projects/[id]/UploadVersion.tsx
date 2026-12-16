@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { uploadFile, uploadText } from "@/lib/net/uploadFile";
 
 /** Upload a revised SketchUp export as the next version (chunked, like the first upload). */
 export function UploadVersion({ projectId, label = "Upload revised model" }: { projectId: string; label?: string }) {
@@ -14,20 +15,9 @@ export function UploadVersion({ projectId, label = "Upload revised model" }: { p
     if (!file) return;
     setError(null);
     try {
-      setProgress("Uploading 0%");
-      const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
-      if (!start.id) throw new Error(start.error ?? "Could not start upload");
-      const n = Math.ceil(file.size / start.chunkBytes);
-      for (let i = 0; i < n; i++) {
-        let ok = false;
-        for (let a = 0; a < 4 && !ok; a++) {
-          const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: file.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) }).catch(() => null);
-          ok = !!r?.ok;
-          if (!ok) await new Promise((res) => setTimeout(res, 1500 * (a + 1)));
-        }
-        if (!ok) throw new Error("Upload interrupted — please try again");
-        setProgress(`Uploading ${Math.round(((i + 1) / n) * 100)}%`);
-      }
+      const up = await uploadFile(file, (x) => setProgress(uploadText(x)));
+      const start = { id: up.uploadId };
+      const n = up.chunks;
       setProgress("Saving…");
       const r = await fetch(`/api/team/projects/${projectId}/versions`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -48,7 +38,8 @@ export function UploadVersion({ projectId, label = "Upload revised model" }: { p
       <input type="file" accept=".glb,.dae,.zip" className="block w-full text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-1.5 file:font-semibold file:text-brand-700"
         onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       {file && <input className="input text-xs" placeholder="What changed? (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />}
-      <button className="btn-secondary w-full" disabled={!file || !!progress} onClick={send}>{progress ?? label}</button>
+      <button className="btn-secondary w-full" disabled={!file || !!progress} onClick={send} data-upload-version>{progress ? "Uploading…" : label}</button>
+      {progress && <p className="text-xs text-slate-600 num" data-upload-progress>{progress}</p>}
       {error && <p className="text-xs text-red-600">{error}</p>}
     </div>
   );

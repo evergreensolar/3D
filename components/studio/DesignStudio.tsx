@@ -29,6 +29,7 @@ import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSou
 import { baseKey, setBaseSurface } from "@/lib/design/base-surface";
 import { imageryFor } from "@/lib/design/imagery";
 import { ImageryPicker, metresBetween } from "./ImageryPicker";
+import { uploadFile, uploadText } from "@/lib/net/uploadFile";
 
 type Tab = "roof" | "structures" | "obstacles" | "inverter";
 /** The design steps, in order (left rail, "Next"). */
@@ -569,14 +570,9 @@ export function DesignStudio(p: {
       if (placed && d.base) scene.add(placeBase(baseRaw!, d.base, p.base?.tags ?? null, d.array.wp).group);
       const glb = (await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer;
       setSaving("Uploading…");
-      const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
-      if (!start.id) throw new Error(start.error ?? "Could not start upload");
       const blob = new Blob([glb], { type: "model/gltf-binary" });
-      const n = Math.ceil(blob.size / start.chunkBytes);
-      for (let i = 0; i < n; i++) {
-        const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: blob.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) });
-        if (!r.ok) throw new Error("Upload failed — please try again");
-      }
+      const sent = await uploadFile(blob, (x) => setSaving(uploadText(x)), "studio-design.glb");
+      const start = { id: sent.uploadId }, n = sent.chunks;
       setSaving("Saving the design…");
       const r = await fetch(`/api/team/projects/${p.projectId}/versions`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -1070,13 +1066,8 @@ function ObjectLibrary({ d, update, tool, setTool, lib, reload, sel, setSel }: {
     if (!up) return;
     setBusy("Uploading…"); setMsg(null);
     try {
-      const start = await fetch("/api/team/uploads", { method: "POST" }).then((r) => r.json());
-      if (!start.id) throw new Error(start.error ?? "Upload failed");
-      const n = Math.ceil(up.file.size / start.chunkBytes);
-      for (let i = 0; i < n; i++) {
-        const r = await fetch(`/api/team/uploads/${start.id}?index=${i}`, { method: "PUT", body: up.file.slice(i * start.chunkBytes, (i + 1) * start.chunkBytes) });
-        if (!r.ok) throw new Error("Upload interrupted — try again");
-      }
+      const sent = await uploadFile(up.file, (x) => setMsg({ ok: true, text: uploadText(x) }));
+      const start = { id: sent.uploadId }, n = sent.chunks;
       const r = await fetch("/api/team/objects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ uploadId: start.id, chunks: n, name: up.name, category: up.category, size: up.size }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? "Could not save");
