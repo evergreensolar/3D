@@ -524,3 +524,15 @@ and an *In PDF* switch. The first 6 shown go into every PDF; with none the secti
 portal's storage (`configurator/portfolio/…`, rule type `PORTFOLIO`), served only to signed-in module users
 (`/api/cq/portfolio`); only price editors may upload, edit or remove (same-origin checked). Use your own photos, with
 no faces or house numbers.
+
+**Design Studio 3D: drawing upright, and the light** (`components/studio/draw3d.ts`, `Scene3D.tsx`)
+- *Fill a gap in a wall*: pick **Rotated rectangle (K)**, click the two ends of the gap's bottom edge, then move the
+  mouse **up**: the shape now stands upright on that line (hint "upright on the wall: W wide × H high"). Click, or
+  type the height + Enter, to add a **Wall panel** block (0.115 m thick, a half-brick wall) from that height up.
+  Moving below the line draws it flat as before. A **Rectangle (R)** started on an upright face (a wall of the model
+  or of a block) is drawn on that wall; type "width,height" + Enter for exact sizes. Lines and polylines still draw
+  level only.
+- **💡 Light** (bottom bar): Brightness, Fill light, *Light from my view* (a light that follows the camera, so the
+  side you look at is never black), and *light-grey model* (uploaded models shown plain, panels and glass keep their
+  colours). **Bright for designing** is the default; **Sun only (true look)** shows the real sun light. Saved in the
+  browser (`evg.studio.light.v1`). Only the view changes: shadows and the shade check still follow the sun.

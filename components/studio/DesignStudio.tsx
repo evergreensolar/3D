@@ -785,7 +785,7 @@ export function DesignStudio(p: {
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
               onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
               onPlace={draw3.onPlace ?? (!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined)}
-              onHover={draw3.onHover} ghost={draw3.ghost} placeHint={draw3.hint}
+              onHover={draw3.onHover} ghost={draw3.ghost} placeHint={draw3.hint} wallPlane={draw3.wallPlane}
               measure={tool === "measure" && surveyAt !== "3d"} angle={tool === "protractor" && surveyAt !== "3d"}
               onPick={picking && surveyAt !== "3d" ? (t) => onPick(t) : undefined} highlight={picks}
               onSelect={lock3d ? undefined : (t) => {

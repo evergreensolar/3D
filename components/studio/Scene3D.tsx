@@ -5,7 +5,8 @@
 // the panels to inspect the mounting.
 import { Suspense, type DragEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import type { Hit3, WallPlane } from "./draw3d";
 import { Html, OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
 import type { Design, TemplateMeta } from "@/lib/design/types";
@@ -328,13 +329,15 @@ function pullTargetOf(o: THREE.Object3D | null): PullTarget | null {
  * click). Type a distance while pulling and press Enter: it goes that far in the direction you were pulling.
  * Esc puts it back. Orbiting still works when you press on anything else.
  */
-function PullTool({ active, raise = false, moving = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace, onHover, pickRef }: {
-  /** Placing / drawing: where the mouse is over the model, the blocks or the ground (null when it leaves). */
-  onHover?: (p: Pt | null) => void;
+function PullTool({ active, raise = false, moving = false, root, units, h, onInfo, grabbedAt, onSelect, arm, onPlace, onHover, pickRef, wallPlane = null }: {
+  /** Placing / drawing: where the mouse is over the model, the blocks or the ground (null when it leaves), with its height, facing and the point on `wallPlane`. */
+  onHover?: (p: Pt | null, h?: Hit3) => void;
+  /** Drawing upright: the wall plane the mouse may go up on. */
+  wallPlane?: WallPlane | null;
   /** Set here: where on the model / blocks / ground a screen point falls (for a tank dropped from the list). */
   pickRef?: { current: ((cx: number, cy: number) => Pt | null) | null };
   /** A thing to put down (tank, tree, structure …) is chosen: a click puts it where the mouse is (orbiting still works). */
-  onPlace?: (p: Pt) => void;
+  onPlace?: (p: Pt, h?: Hit3) => void;
   active: boolean;
   /** The Push/Pull tool is chosen: a structure grabbed goes up / down (otherwise it slides; Shift + drag raises it). */
   raise?: boolean;
@@ -348,6 +351,7 @@ function PullTool({ active, raise = false, moving = false, root, units, h, onInf
   const { camera, gl, controls, scene: world } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { enabled: boolean } | null; scene: THREE.Scene };
   const placeRef = useRef(onPlace); placeRef.current = onPlace;
   const hoverRef = useRef(onHover); hoverRef.current = onHover;
+  const wallRef = useRef(wallPlane); wallRef.current = wallPlane;
   const hr = useRef(h); hr.current = h;
   const activeRef = useRef(active); activeRef.current = active;
   const raiseRef = useRef(raise); raiseRef.current = raise;
@@ -379,6 +383,39 @@ function PullTool({ active, raise = false, moving = false, root, units, h, onInf
       });
       const p = new THREE.Vector3();
       return hits[0]?.point.clone() ?? (cast(ev).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null);
+    };
+    /** The first solid thing under the mouse with its facing (world), or the ground. */
+    const hitUnder = (ev: { clientX: number; clientY: number }): { point: THREE.Vector3; normal: THREE.Vector3 | null } | null => {
+      const hits = cast(ev).intersectObjects(world.children, true).filter((x) => {
+        const m = x.object as THREE.Mesh;
+        if (!m.isMesh || (m as unknown as THREE.Line).isLine || x.distance > 5000) return false;
+        for (let n: THREE.Object3D | null = m; n; n = n.parent) if (!n.visible) return false;
+        return true;
+      });
+      const h0 = hits[0];
+      if (h0) return { point: h0.point.clone(), normal: h0.face ? h0.face.normal.clone().transformDirection(h0.object.matrixWorld).normalize() : null };
+      const p = new THREE.Vector3();
+      return cast(ev).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? { point: p, normal: new THREE.Vector3(0, 1, 0) } : null;
+    };
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    /** What drawing needs to know about the mouse: height, facing, and where it meets the upright plane being drawn on. */
+    const hit3 = (ev: { clientX: number; clientY: number }, h: { point: THREE.Vector3; normal: THREE.Vector3 | null }): Hit3 => {
+      let wall: [number, number, number] | null = null;
+      const wp = wallRef.current;
+      if (wp) {
+        const P = new THREE.Vector3(...wp.point), N = new THREE.Vector3(...wp.normal).normalize();
+        const ray = cast(ev).ray, v = new THREE.Vector3(), g = new THREE.Vector3();
+        const onV = ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(N, P), v);
+        if (onV) {
+          if (wp.free) wall = [r2(v.x), r2(v.y), r2(v.z)];
+          else {
+            // above the first side, and the wall is met before the level ground behind it: the mouse is "up the wall"
+            const onG = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -P.y), g);
+            if (v.y > P.y + 0.03 && (!onG || ray.origin.distanceTo(v) <= ray.origin.distanceTo(g) + 1e-6)) wall = [r2(v.x), r2(v.y), r2(v.z)];
+          }
+        }
+      }
+      return { y: r2(h.point.y), normal: h.normal ? [h.normal.x, h.normal.y, h.normal.z] : null, wall };
     };
     if (pickRef) pickRef.current = (cx, cy) => { const at = pointUnder({ clientX: cx, clientY: cy }); return at ? [Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100] : null; };
     const hitOf = (ev: PointerEvent) => { const r = root(); return r ? cast(ev).intersectObject(r, true).find((x) => pullTargetOf(x.object)) ?? null : null; };
@@ -461,8 +498,8 @@ function PullTool({ active, raise = false, moving = false, root, units, h, onInf
         if (placeRef.current && hoverRef.current) {
           // drawing / placing: follow the mouse over the roof, the blocks or the ground
           if (ev.target !== el) return;
-          const at = pointUnder(ev);
-          hoverRef.current(at ? [Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100] : null);
+          const h = hitUnder(ev);
+          hoverRef.current(h ? [r2(h.point.x), r2(h.point.z)] : null, h ? hit3(ev, h) : undefined);
           el.style.cursor = "crosshair";
           return;
         }
@@ -510,9 +547,9 @@ function PullTool({ active, raise = false, moving = false, root, units, h, onInf
       if (pr?.place) {
         if (!click || ev.target !== el || !placeRef.current) return;
         // where the mouse points: the first solid thing under it (the roof of the model, a block, the ground)
-        const at = pointUnder(ev);
+        const h = hitUnder(ev);
         grabbedAt.current = Date.now(); // this click placed something: it does not also pick a part of the model
-        if (at) placeRef.current([Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100]);
+        if (h) placeRef.current([r2(h.point.x), r2(h.point.z)], hit3(ev, h));
         return;
       }
       if (slide) {
@@ -623,7 +660,9 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [] }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [], wallPlane = null }: {
+  /** Drawing upright on a wall: the plane the mouse may go up on. */
+  wallPlane?: WallPlane | null;
   /** Everything picked (Ctrl + click for more): tinted orange so it is plain what the next tool works on. */
   highlight?: EditTarget[];
   /** Paint bucket / Scale / Follow Me chosen: a click picks what it works on. */
@@ -632,14 +671,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   angle?: boolean;
   /** Tape measure (T) chosen: click two points in the 3D for the true distance (upright and level parts too). */
   measure?: boolean;
-  /** Placing / drawing: the point under the mouse (plan metres). */
-  onHover?: (p: Pt | null) => void;
-  /** A line / rectangle / circle being drawn in the 3D: its outline so far (plan metres), shown on what is under it. */
-  ghost?: { pts: Pt[]; closed?: boolean; dot?: Pt | null } | null;
+  /** Placing / drawing: the point under the mouse (plan metres), with what the 3D knows about it. */
+  onHover?: (p: Pt | null, h?: Hit3) => void;
+  /** A line / rectangle / circle being drawn in the 3D: its outline so far (plan metres), shown on what is under it; `pts3` = an upright one, in 3D. */
+  ghost?: { pts: Pt[]; closed?: boolean; dot?: Pt | null; pts3?: [number, number, number][] } | null;
   /** What a click does now (shown at the top while placing / drawing). */
   placeHint?: string;
   /** A thing to put down is chosen (tank, tree, structure …): a click in the 3D puts it there. */
-  onPlace?: (p: Pt) => void;
+  onPlace?: (p: Pt, h?: Hit3) => void;
   /** Something dragged from the list (its "place:…" tool) and let go over the 3D, at the spot it fell on. */
   onDropPlace?: (tool: string, p: Pt) => void;
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
@@ -687,6 +726,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const [structureOnly, setStructureOnly] = useState(false);
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
+  const [light, setLight] = useLightPrefs();
+  const [lightOpen, setLightOpen] = useState(false);
   const [hour, setHour] = useState(12);
   const [playing, setPlaying] = useState(false);
   const [libFailed, setLibFailed] = useState<string[]>([]);
@@ -713,9 +754,24 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   // the line / rectangle / circle being drawn in the 3D: orange, on what is under it
   const ghostKey = ghost ? JSON.stringify(ghost) : "";
   const ghostObj = useMemo(() => {
-    if (!ghost || (!ghost.pts.length && !ghost.dot)) return null;
+    if (!ghost || (!ghost.pts.length && !ghost.dot && !ghost.pts3?.length)) return null;
     const g = new THREE.Group();
     g.name = "Draw_Ghost";
+    if (ghost.pts3?.length) {
+      // an upright panel being drawn: its outline and a see-through face, where it will stand
+      const v = ghost.pts3.map((p) => new THREE.Vector3(...p));
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([...v, v[0]]), new THREE.LineBasicMaterial({ color: "#f97316", depthTest: false }));
+      line.renderOrder = 10;
+      g.add(line);
+      if (v.length === 4) {
+        const geo = new THREE.BufferGeometry().setFromPoints([v[0], v[1], v[2], v[0], v[2], v[3]]);
+        const face = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: "#fb923c", transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthTest: false }));
+        face.renderOrder = 9;
+        g.add(face);
+      }
+      g.traverse((o) => { o.raycast = () => {}; });
+      return g;
+    }
     const at = (p: Pt) => new THREE.Vector3(p[0], surfaceAt(live, p) + 0.05, p[1]);
     if (ghost.pts.length >= 2) {
       const pts = ghost.pts.map(at);
@@ -946,7 +1002,9 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       <Canvas gl={{ preserveDrawingBuffer: true }} key={`${frame.current.c.x.toFixed(1)},${frame.current.c.z.toFixed(1)},${frame.current.r.toFixed(1)},${fitN}`} shadows camera={{ fov: 45, position: [c.x + r * 1.6, c.y + r * 1.5, c.z + r * 2.3], near: 0.1, far: 5000 }} style={{ touchAction: "none" }}>
         <color attach="background" args={[sun.up ? "#a5c8ec" : "#1e293b"]} />
         <fog attach="fog" args={[sun.up ? "#cfe0f2" : "#1e293b", r * 20, 4000]} />
-        <hemisphereLight args={["#dbeafe", "#7c705a", sun.up ? 0.75 : 0.25]} />
+        <hemisphereLight args={["#dbeafe", "#7c705a", (sun.up ? 0.75 : 0.25) * light.fill]} />
+        <Exposure value={light.exposure} />
+        {light.head > 0 && <HeadLight intensity={light.head} />}
         <directionalLight position={lightPos} intensity={sun.up ? 2.4 : 0.05} castShadow
           shadow-mapSize={[2048, 2048]} shadow-camera-left={-reach} shadow-camera-right={reach} shadow-camera-top={reach} shadow-camera-bottom={-reach} shadow-camera-near={0.5} shadow-camera-far={r * 10} shadow-bias={-0.0004} />
         <Suspense fallback={null}>
@@ -960,6 +1018,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
             }} />
           )}
           {helper && <primitive object={helper} />}
+          {base && light.plain && <PlainColours root={base} />}
           {shade && <primitive object={shade.over} />}
           {selBox && <primitive object={selBox} />}
           {heatMesh && <primitive object={heatMesh} />}
@@ -968,7 +1027,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         <ViewSetter cmd={viewCmd} c={c} r={r} />
         {(measure || angle) && <MeasureTool units={d.units} onInfo={setMeasureInfo} angle={angle} />}
         {sketchLabels.map((x) => <LabelSprite key={x.id} text={x.text} at={[x.at[0], surfaceAt(d, x.at) + 0.4, x.at[1]]} />)}
-        {pull && !measure && !angle && !onPick && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {pull && !measure && !angle && !onPick && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} wallPlane={wallPlane} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         {onPick && !measure && !angle && <PickTool root={rootOf} onPick={onPick} />}
         <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
@@ -1063,7 +1122,28 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="rounded-md bg-white/15 px-1 py-0.5 text-white" aria-label="Month">
             {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map((m, i) => <option key={m} value={i + 1} className="text-slate-900">{m} 21</option>)}
           </select>
+          <button onClick={() => setLightOpen(!lightOpen)} className={`shrink-0 rounded-md px-2 py-0.5 font-semibold ${lightOpen ? "bg-amber-400 text-slate-900" : "bg-white/15"}`} aria-label="Light" title="Light: brighter view for designing" data-light-btn>💡 Light</button>
         </div>
+        {lightOpen && (
+          <div className="mt-2 grid gap-1.5 border-t border-white/15 pt-2" data-light-panel>
+            <label className="flex items-center gap-2"><span className="w-28 shrink-0">Brightness</span>
+              <input type="range" min={0.6} max={3} step={0.05} value={light.exposure} onChange={(e) => setLight({ ...light, exposure: Number(e.target.value) })} className="h-1.5 min-w-0 flex-1 accent-amber-400" aria-label="Brightness" />
+              <span className="w-10 text-right tabular-nums">{Math.round(light.exposure * 100)}%</span></label>
+            <label className="flex items-center gap-2"><span className="w-28 shrink-0">Fill light</span>
+              <input type="range" min={0.5} max={4} step={0.1} value={light.fill} onChange={(e) => setLight({ ...light, fill: Number(e.target.value) })} className="h-1.5 min-w-0 flex-1 accent-amber-400" aria-label="Fill light" />
+              <span className="w-10 text-right tabular-nums">{Math.round(light.fill * 100)}%</span></label>
+            <label className="flex items-center gap-2"><span className="w-28 shrink-0">Light from my view</span>
+              <input type="range" min={0} max={3} step={0.1} value={light.head} onChange={(e) => setLight({ ...light, head: Number(e.target.value) })} className="h-1.5 min-w-0 flex-1 accent-amber-400" aria-label="Light from my view" />
+              <span className="w-10 text-right tabular-nums">{Math.round(light.head * 100)}%</span></label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={light.plain} onChange={(e) => setLight({ ...light, plain: e.target.checked })} className="accent-amber-400" aria-label="Light grey model" />
+              Show the uploaded model in light grey (like SketchUp's plain style)</label>
+            <div className="flex gap-2">
+              <button onClick={() => setLight(DESIGN_LIGHT)} className="rounded-md bg-amber-400 px-2 py-0.5 font-semibold text-slate-900">Bright for designing</button>
+              <button onClick={() => setLight(SUN_ONLY)} className="rounded-md bg-white/15 px-2 py-0.5">Sun only (true look)</button>
+            </div>
+            <p className="text-[10px] text-white/60">Only the view changes: shadows and the shade check still follow the sun.</p>
+          </div>
+        )}
         {!compact && <div className="mt-1 text-[10px] text-white/70">Sun {sun.up ? `${Math.round(sun.altitudeDeg)}° high, from ${Math.round((sun.azimuthDeg + 360) % 360)}°` : "below the horizon"} · shadows are live</div>}
       </div>
     </div>
@@ -1076,4 +1156,67 @@ function nodeAtPathSafe(root: THREE.Object3D, path: string): THREE.Object3D | nu
   let n: THREE.Object3D | undefined = root;
   for (const i of path.split(".").map(Number)) { n = n?.children[i]; if (!n) return null; }
   return n ?? null;
+}
+
+// ------------------------------------------------------------------ light for designing
+
+interface LightPrefs { exposure: number; fill: number; head: number; plain: boolean }
+const SUN_ONLY: LightPrefs = { exposure: 1, fill: 1, head: 0, plain: false };
+const DESIGN_LIGHT: LightPrefs = { exposure: 1.35, fill: 2, head: 1.2, plain: false };
+const LIGHT_KEY = "evg.studio.light.v1";
+
+/** The designer's light settings, kept in this browser. Designing starts bright (a dark model is hard to work on). */
+function useLightPrefs(): [LightPrefs, (l: LightPrefs) => void] {
+  const [l, setL] = useState<LightPrefs>(DESIGN_LIGHT);
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(LIGHT_KEY) || "null");
+      if (v && typeof v.exposure === "number") setL({ exposure: v.exposure, fill: v.fill ?? 1, head: v.head ?? 0, plain: !!v.plain });
+    } catch { /* defaults */ }
+  }, []);
+  return [l, (x) => { setL(x); try { localStorage.setItem(LIGHT_KEY, JSON.stringify(x)); } catch { /* full */ } }];
+}
+
+/** Overall brightness of the picture (the renderer's exposure). */
+function Exposure({ value }: { value: number }) {
+  const { gl } = useThree();
+  useEffect(() => { gl.toneMappingExposure = value; }, [gl, value]);
+  return null;
+}
+
+/** A soft light from where the designer looks, so the walls facing them are never black. Casts no shadow. */
+function HeadLight({ intensity }: { intensity: number }) {
+  const { camera, scene } = useThree();
+  const ref = useRef<THREE.DirectionalLight>(null);
+  const target = useMemo(() => new THREE.Object3D(), []);
+  useEffect(() => { scene.add(target); return () => { scene.remove(target); }; }, [scene, target]);
+  useFrame(() => {
+    const l = ref.current;
+    if (!l) return;
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    l.position.copy(camera.position);
+    target.position.copy(camera.position).add(dir);
+    l.target = target;
+  });
+  return <directionalLight ref={ref} intensity={intensity} color="#ffffff" />;
+}
+
+/** The uploaded model shown in light grey (its own colours come back when this is switched off). */
+function PlainColours({ root }: { root: THREE.Object3D }) {
+  useEffect(() => {
+    const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+    const plain = new THREE.MeshStandardMaterial({ color: "#e7e5e4", roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.userData?.evgHelper) return;
+      // keep glass and solar panels as they are: only walls, slabs and the rest go grey
+      const names = `${m.name} ${(Array.isArray(m.material) ? m.material[0] : m.material)?.name ?? ""}`.toLowerCase();
+      if (/solar|panel|glass|window/.test(names)) return;
+      swapped.push([m, m.material]);
+      m.material = plain;
+    });
+    return () => { for (const [m, mat] of swapped) m.material = mat; plain.dispose(); };
+  }, [root]);
+  return null;
 }
