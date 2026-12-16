@@ -1,3 +1,4 @@
+import { modelUrls } from "@/lib/processing/modelfiles";
 import { notFound } from "next/navigation";
 import { mapTiles } from "@/lib/map";
 import { imageryFor } from "@/lib/design/imagery";
@@ -48,7 +49,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
       </main>
     );
   }
-  const modelUrl = await storage().getUrl(version.modelKey, { expiresInSec: 6 * 3600 });
+  const { modelUrl, modelGzUrl } = await modelUrls(version.modelKey, 6 * 3600);
   const meeting = await db.meeting.findFirst({
     where: { projectId: project.id, status: "BOOKED", endsAt: { gt: new Date(Date.now() - 30 * 60_000) } },
     orderBy: { startsAt: "asc" }, include: { designer: { select: { name: true } } },
@@ -84,7 +85,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             room: video.roomForApi(meeting.roomName), joinUrl: video.joinUrl(meeting.roomName), joinable: joinableNow(meeting),
           } : null}
           viewer={{
-            modelUrl, panelsUrl,
+            modelUrl, modelGzUrl, panelsUrl,
             annotations: version.annotations as unknown as Measure[] | null,
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
             satellite: version.designJson ? { tileUrl: imageryFor(version.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null,

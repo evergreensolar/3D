@@ -24,6 +24,8 @@ const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false });
 
 export interface DesignViewerProps {
   modelUrl: string;
+  /** The same model gzipped (much smaller); used where the browser can unpack it. */
+  modelGzUrl?: string | null;
   /** panels.json from processing (exact tagged/detected panels). */
   panelsUrl?: string | null;
   lat: number;
@@ -75,8 +77,8 @@ function useSameFile<T extends string | null | undefined>(url: T): T {
 }
 
 export function DesignViewer(p0: DesignViewerProps) {
-  const modelUrl = useSameFile(p0.modelUrl), panelsUrl = useSameFile(p0.panelsUrl);
-  const p = useMemo(() => ({ ...p0, modelUrl, panelsUrl }), [p0, modelUrl, panelsUrl]);
+  const modelUrl = useSameFile(p0.modelUrl), panelsUrl = useSameFile(p0.panelsUrl), modelGzUrl = useSameFile(p0.modelGzUrl);
+  const p = useMemo(() => ({ ...p0, modelUrl, panelsUrl, modelGzUrl }), [p0, modelUrl, panelsUrl, modelGzUrl]);
   const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [day, setDay] = useState(MONTH_DAY);
   const [hour, setHour] = useState(11);
@@ -189,21 +191,26 @@ export function DesignViewer(p0: DesignViewerProps) {
     let last = 0;
     setBlobUrl(null); setDl(null); setError(null); setPanelCount(null);
     timing.current = { t0: performance.now(), retries: 0 };
-    fetchFile(p.modelUrl, {
-      cache: true, signal: ac.signal,
-      onProgress: (x) => {
-        if (x.retry) timing.current.retries++;
-        const now = performance.now();
-        if (x.retry || x.cached || x.loaded === x.total || now - last > 250) { last = now; setDl(x); }
-      },
-    }).then((buf) => {
+    const onProgress = (x: FetchProgress) => {
+      if (x.retry) timing.current.retries++;
+      const now = performance.now();
+      if (x.retry || x.cached || x.loaded === x.total || now - last > 250) { last = now; setDl(x); }
+    };
+    const plain = () => fetchFile(p.modelUrl, { cache: true, signal: ac.signal, onProgress });
+    // the gzipped copy (several times smaller), unpacked here; the plain model where that is not possible
+    const load = p.modelGzUrl && typeof DecompressionStream !== "undefined"
+      ? fetchFile(p.modelGzUrl, { cache: true, signal: ac.signal, onProgress })
+        .then((gz) => new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+        .catch((e: Error) => { if (ac.signal.aborted) throw e; return plain(); })
+      : plain();
+    load.then((buf) => {
       if (ac.signal.aborted) return;
       Object.assign(timing.current, { downloaded: performance.now(), bytes: buf.byteLength });
       url = URL.createObjectURL(new Blob([buf], { type: "model/gltf-binary" }));
       setBlobUrl(url);
     }).catch((e: Error) => { if (!ac.signal.aborted) setError(e.message || "Download failed"); });
     return () => { ac.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [p.modelUrl, attempt]);
+  }, [p.modelUrl, p.modelGzUrl, attempt]);
   useEffect(() => { if (dl?.cached) timing.current.cached = true; }, [dl]);
   // One line per opening in the admin log: which computer, how long the download and the 3D took, what went wrong.
   const report = useCallback((ok: boolean, err?: string) => {

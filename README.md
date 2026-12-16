@@ -77,8 +77,17 @@ The new-project form can be pre-filled from a URL, for example when opened from 
 
 **PVERP's address, token and test mode.** On the ERP connection page: PVERP's base URL (the only thing to change when PVERP goes live; other URLs may be paths under it), PVERP's API token (sent as `Authorization: Bearer`, stored encrypted), and the site survey of a design request is read from `{base}/api/external/evergreen-design/requests/{designId}` unless a Site-survey URL is given. PVERP's answer is shown whatever its layout. Test mode (1/7/30 days, switches itself off): calls in need only the API key (no signature, any address — Postman works) and any host may be called.
 
+**Small 3D models.** When a design is processed the stored model is made small on the server
+(`lib/processing/optimize.ts`): duplicates merged, geometry compressed with meshopt (positions 16-bit: about
+0.1 mm on a panel) and textures turned into WebP of at most 2048 px. Beside `model.glb` a gzipped copy
+`model.glb.gz` is stored (about 5× smaller again); browsers that can unpack it (Chrome, Edge, Firefox, Safari 16.4+)
+download that one, others the plain file. The uploaded original is never changed, and panels.json and the shading
+stay as they are. Models processed before this are compressed once in the background, one at a time, 30 s after
+the app starts (`lib/processing/modelfiles.ts`; the server log says `[models] … MB → … MB`).
+
 **3D on slow office PCs (Admin → Logs → 3D loading).** The project page downloads the model itself in 4 MB parts
-(`lib/net/fetchFile.ts`): bytes shown ("12 of 40 MB"), a part with no data for 30 s is tried again (5 tries, then
+(`lib/net/fetchFile.ts`), three parts at a time: bytes shown ("12 of 40 MB"), a part with no data for 30 s is asked again for
+the bytes still missing (5 tries without progress, then
 an error with **Try again** instead of "Loading 3D design…" for ever), and the model is kept in the browser so the next
 visit only checks that it is the same file. Browser processing uses the same download. Files are streamed with
 backpressure. If a PC draws 3D without its graphics card (hardware acceleration off: "SwiftShader" / "Microsoft

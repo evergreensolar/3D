@@ -1,3 +1,4 @@
+import { modelUrls } from "@/lib/processing/modelfiles";
 import Link from "next/link";
 import { mapTiles } from "@/lib/map";
 import { imageryFor } from "@/lib/design/imagery";
@@ -77,7 +78,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       url: await storage().getUrl(approval.videoKey, { expiresInSec: 3600 }),
     };
   }
-  const modelUrl = ready?.modelKey ? await storage().getUrl(ready.modelKey, { expiresInSec: 6 * 3600 }) : null;
+  const { modelUrl, modelGzUrl } = ready?.modelKey ? await modelUrls(ready.modelKey, 6 * 3600) : { modelUrl: null, modelGzUrl: null };
   const panelsUrl = ready?.panelsKey ? await storage().getUrl(ready.panelsKey, { expiresInSec: 6 * 3600 }) : null;
   const link = `${env.appUrl}/p/${p.shareToken}`;
   const canEdit = user.role !== "SALES";
@@ -139,6 +140,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           {modelUrl && ready ? (
             <DesignViewer
               modelUrl={modelUrl}
+              modelGzUrl={modelGzUrl}
               panelsUrl={panelsUrl}
               annotations={ready.annotations as unknown as Measure[] | null}
               annotateVersionId={canEdit ? ready.id : null}

@@ -1,5 +1,7 @@
 // Server side of processing: claiming a version, and turning the processor's output into the
 // stored model, snapshots and PDF report. Used by the browser-processing API and by the worker.
+import { optimizeGlb } from "./optimize";
+import { storeModel } from "./modelfiles";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage, keys } from "@/lib/storage";
@@ -54,13 +56,9 @@ export interface FinalizeInput {
 
 async function optimize(input: Buffer, log: string[]): Promise<Uint8Array> {
   try {
-    const { NodeIO } = await import("@gltf-transform/core");
-    const { ALL_EXTENSIONS } = await import("@gltf-transform/extensions");
-    const { dedup, prune, weld } = await import("@gltf-transform/functions");
-    const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-    const doc = await io.readBinary(new Uint8Array(input));
-    await doc.transform(dedup(), weld(), prune({ keepLeaves: true }));
-    return await io.writeBinary(doc);
+    const r = await optimizeGlb(new Uint8Array(input));
+    log.push(r.note);
+    return r.glb;
   } catch (e) {
     log.push(`optimise skipped: ${(e as Error).message}`);
     return input;
@@ -86,7 +84,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
 
   const glb = await optimize(r.glb ?? (await s.get(version.originalKey)), r.log);
   const modelKey = keys.model(project.id, version.number);
-  await s.put(modelKey, glb, { contentType: "model/gltf-binary" });
+  await storeModel(modelKey, glb);
 
   const images: ReportImage[] = [];
   const snapMeta: Prisma.InputJsonValue[] = [];

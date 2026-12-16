@@ -17,7 +17,10 @@ export class LocalStorage implements StorageProvider {
   async put(key: string, body: Buffer | Uint8Array, opts: PutOptions) {
     const p = this.file(key);
     await fs.mkdir(path.dirname(p), { recursive: true });
-    await fs.writeFile(p, body);
+    // written beside it, then swapped in: a reader never sees a half-written file (models are replaced while viewed)
+    const tmp = `${p}.${process.pid}.${Date.now()}.part`;
+    await fs.writeFile(tmp, body);
+    await fs.rename(tmp, p);
     await fs.writeFile(p + ".meta.json", JSON.stringify({ contentType: opts.contentType }));
   }
 

@@ -23,5 +23,7 @@ export async function startup() {
   startScheduler(); // meeting reminders
   // design requests waiting without a designer (from before assignments, or a designer who left): assign them now
   void import("@/lib/erp/assign").then((m) => m.assignWaitingQuietly()).catch(() => {});
+  // models processed before compression existed: made small in the background, one at a time
+  setTimeout(() => { void import("@/lib/processing/modelfiles").then((m) => m.upgradeStoredModels()).catch((e) => console.error("[models]", e)); }, 30_000);
 
 }

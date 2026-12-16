@@ -2,6 +2,7 @@
 // customer's approval video and record, what was designed (panels, inverter, structure tiers, BOM) and the site
 // survey's written details. The link is a long random token made at approval; it stops working if the request is
 // cancelled. Not indexed.
+import { modelUrls } from "@/lib/processing/modelfiles";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
@@ -98,11 +99,12 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
   if (!v) notFound();
   const st = storage();
   const hours = 6 * 3600;
-  const [modelUrl, panelsUrl, videoUrl] = await Promise.all([
-    v.modelKey ? st.getUrl(v.modelKey, { expiresInSec: hours }) : null,
+  const [models, panelsUrl, videoUrl] = await Promise.all([
+    v.modelKey ? modelUrls(v.modelKey, hours) : null,
     v.panelsKey ? st.getUrl(v.panelsKey, { expiresInSec: hours }) : null,
     approval ? st.getUrl(approval.videoKey, { expiresInSec: hours }) : null,
   ]);
+  const modelUrl = models?.modelUrl ?? null, modelGzUrl = models?.modelGzUrl ?? null;
   const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName }) })));
   const facts = d?.pkg?.facts ?? null;
   const survey = d?.pkg?.survey ?? null;
@@ -135,7 +137,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
             <div className="h-[520px] sm:h-[620px]">
               {modelUrl ? (
                 <DesignViewer
-                  modelUrl={modelUrl} panelsUrl={panelsUrl}
+                  modelUrl={modelUrl} modelGzUrl={modelGzUrl} panelsUrl={panelsUrl}
                   lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
                   summary={v.shadingSummary as unknown as ShadingSummary | null}
                   energy={readEstimate(v.energyEstimate)} kwp={p.systemSizeKw}

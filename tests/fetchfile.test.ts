@@ -50,10 +50,32 @@ test("a part that stalls is tried again and the file still arrives whole", async
   assert.match(retries[0], /no data/);
 });
 
-test("gives up with a clear message when every try stalls", async () => {
-  const { url, server } = await rangeServer((start) => start === 0);
-  await assert.rejects(fetchFile(url, { stallMs: 200, tries: 2 }), /Download failed after 2 tries/);
-  server.closeAllConnections(); server.close();
+test("answers cut off after 1 MB: each part continues where it stopped", async () => {
+  let requests = 0;
+  const { url, server } = await serve((req, res) => {
+    requests++;
+    const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "")!;
+    const start = Number(m[1]), end = Math.min(Number(m[2]), data.length - 1);
+    const cut = Math.min(end, start + 1024 * 1024 - 1);
+    res.writeHead(206, { "content-range": `bytes ${start}-${end}/${data.length}`, etag: '"v1"' }); // no length: may end early
+    res.end(data.subarray(start, cut + 1));
+  });
+  const buf = await fetchFile(url, { parallel: 3 });
+  server.close();
+  assert.ok(Buffer.from(buf).equals(data));
+  assert.equal(requests, Math.ceil(data.length / (1024 * 1024)), "no byte asked twice");
+});
+
+test("gives up with a clear message when the server sends nothing at all", async () => {
+  const { url, server } = await serve((req, res) => {
+    res.writeHead(206, { "content-range": `bytes 0-1/${data.length}`, etag: '"v1"' });
+    res.flushHeaders(); // headers, then silence
+  });
+  try {
+    await assert.rejects(fetchFile(url, { stallMs: 200, tries: 2 }), /Download failed after 2 tries/);
+  } finally {
+    server.closeAllConnections(); server.close();
+  }
 });
 
 test("a server without byte ranges: the whole file in one answer", async () => {
@@ -61,6 +83,23 @@ test("a server without byte ranges: the whole file in one answer", async () => {
   const buf = await fetchFile(url);
   server.close();
   assert.ok(Buffer.from(buf).equals(data));
+});
+
+test("a file smaller than the first part: one request", async () => {
+  const small = data.subarray(0, 3813);
+  let n = 0;
+  const { url, server } = await serve((req, res) => {
+    n++;
+    const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "");
+    if (!m || Number(m[1]) >= small.length) { res.writeHead(416); res.end(); return; }
+    const start = Number(m[1]), end = Math.min(Number(m[2]), small.length - 1);
+    res.writeHead(206, { "content-range": `bytes ${start}-${end}/${small.length}`, "content-length": end - start + 1, etag: '"s"' });
+    res.end(small.subarray(start, end + 1));
+  });
+  const buf = await fetchFile(url, { cache: true });
+  server.close();
+  assert.ok(Buffer.from(buf).equals(small));
+  assert.equal(n, 1);
 });
 
 test("an expired link is not retried", async () => {
