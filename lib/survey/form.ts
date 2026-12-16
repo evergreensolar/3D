@@ -190,6 +190,7 @@ export function check(f: SurveyForm): { red: Issue[]; orange: Issue[] } {
   else if (f.sketch.legs.some((l) => !l.measured)) R("sketch", "নকশার সব দেওয়ালের মাপ", "Lengths of every wall in the sketch");
   else if (cl?.ok === false) O("sketch", "নকশার মাপ মিলছে না: একটা কর্ণ মাপুন", "Sketch does not close: measure a diagonal");
   else if (cl?.ok == null) O("sketch", "শেষ দেওয়ালটা মাপা হয়নি", "Last wall not measured");
+  if (f.sketch.closed && f.sketch.north == null) O("sketch", "উত্তর দিক ঠিক করা হয়নি (নকশায় 🧭)", "North not set on the sketch (🧭 in the sketch)");
 
   if (!f.site.shadowDetails.trim() && !f.site.shade.length) O("site", "ছায়ার কথা (না থাকলে লিখুন \"ছায়া নেই\")", "Shade (if none, write \"no shadow\")");
 
@@ -245,6 +246,7 @@ export function toPayload(f: SurveyForm, engineer: { id: string; name: string; m
     "DC cable length (m)": e.dcCableM,
     "DB / meter location": e.dbLocation || null,
     "GPS accuracy (m)": f.customer.gpsAccuracyM,
+    "North set on the sketch": f.sketch.north != null,
   };
   const shade = Object.fromEntries(s.shade.map((x, i) => [`Shade ${i + 1}`, [x.what, optLabel(SHADE_DIRS, x.dir, "en") ?? x.dir, x.distanceM, x.heightM]]));
   const additional = Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== null && v !== ""));
@@ -255,7 +257,7 @@ export function toPayload(f: SurveyForm, engineer: { id: string; name: string; m
     roof: {
       type: roofTypeOut, floors: b.floors ?? 0, floorHeightM: b.floorHeightM ?? 0,
       parapetHeightM: f.parapet.has ? f.parapet.heightM : null,
-      slopeDeg: b.roofDegree ?? 0, northBearingDeg: 0, multiLevel: b.multiLevel ?? undefined,
+      slopeDeg: b.roofDegree ?? 0, northBearingDeg: f.sketch.north != null ? Math.round(f.sketch.north * 10) / 10 % 360 : 0, multiLevel: b.multiLevel ?? undefined,
       edges: sk.edges, diagonals: sk.diagonals,
     },
     obstacles: sk.obstacles.map((o) => ({

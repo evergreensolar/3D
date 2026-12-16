@@ -14,8 +14,12 @@ export const isBuiltIn = (slot: string) => BUILT_IN.has(slot);
 const asGroup = (g: SlotDef["group"]): SlotGroup => (g === "obstacle" ? "pverp" : g);
 export const groupFor = (a: Accept): SlotGroup => (a === "video" ? "video" : a === "document" ? "doc" : "pverp");
 
+/**
+ * Until an admin saves the Survey form page: every slot shown and every one optional (the owner's choice while the
+ * app is being tried out), obstacle photos optional. Tick "Required" on that page to ask for a photo again.
+ */
 export function defaultConfig(): SurveyFormConfig {
-  return { slots: SLOTS.map((s) => ({ slot: s.slot, label: s.label, en: s.en, accept: s.accept, required: s.required, enabled: true, group: asGroup(s.group), tip: s.tip, tipEn: s.tipEn, builtIn: true })), obstaclePhoto: "required" };
+  return { slots: SLOTS.map((s) => ({ slot: s.slot, label: s.label, en: s.en, accept: s.accept, required: false, enabled: true, group: asGroup(s.group), tip: s.tip, tipEn: s.tipEn, builtIn: true })), obstaclePhoto: "optional" };
 }
 
 const text = (max: number) => z.string().trim().max(max);
@@ -39,9 +43,13 @@ export const configSchema = z.object({
  * Any stored or sent config → a whole one: unknown slots dropped, a built-in slot keeps its kind of file (the
  * portal and PVERP expect it), a built-in slot missing from the list comes back (switched on), names are trimmed.
  */
-export function normaliseConfig(raw: unknown): SurveyFormConfig {
+export const FORM_VERSION = 2;
+export function normaliseConfig(raw: unknown, opts: { stored?: boolean } = {}): SurveyFormConfig {
   const base = defaultConfig();
-  const r = (raw ?? {}) as { slots?: unknown; obstaclePhoto?: unknown; by?: unknown; at?: unknown };
+  const r = (raw ?? {}) as { slots?: unknown; obstaclePhoto?: unknown; by?: unknown; at?: unknown; v?: unknown };
+  // A form saved before version 2 had every photo required. The owner made them all optional (Dec 2026): such a
+  // stored form is read with nothing required, once; the admin can tick "Required" again and save.
+  const before2 = opts.stored === true && r.v !== FORM_VERSION;
   const seen = new Set<string>();
   const slots: FormSlot[] = [];
   for (const x of Array.isArray(r.slots) ? r.slots : []) {
@@ -50,10 +58,10 @@ export function normaliseConfig(raw: unknown): SurveyFormConfig {
     const b = BUILT_IN.get(p.data.slot);
     if (!b && !p.data.slot.startsWith("EXTRA_")) continue;
     seen.add(p.data.slot);
-    slots.push({ ...p.data, accept: b ? b.accept : p.data.accept, tip: p.data.tip || undefined, tipEn: p.data.tipEn || undefined, builtIn: !!b });
+    slots.push({ ...p.data, required: before2 ? false : p.data.required, accept: b ? b.accept : p.data.accept, tip: p.data.tip || undefined, tipEn: p.data.tipEn || undefined, builtIn: !!b });
   }
   for (const s of base.slots) if (!seen.has(s.slot)) slots.push(s);
-  const op = r.obstaclePhoto === "optional" || r.obstaclePhoto === "off" ? r.obstaclePhoto : "required";
+  const op = r.obstaclePhoto === "off" ? "off" : r.obstaclePhoto === "required" && !before2 ? "required" : "optional";
   return { slots, obstaclePhoto: op, by: typeof r.by === "string" ? r.by : null, at: typeof r.at === "string" ? r.at : null };
 }
 

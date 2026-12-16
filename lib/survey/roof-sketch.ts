@@ -12,6 +12,8 @@ export interface Leg {
   len: number;
   /** false = length guessed from a free-hand stroke, still to be measured on the roof. */
   measured: boolean;
+  /** The engineer typed this corner's angle (or measured it): fitting the shape never changes it. */
+  angleSure?: boolean;
 }
 
 export type LinkKind = "connect" | "diagonal" | "ridge";
@@ -30,6 +32,11 @@ export interface RoofSketch {
   closeLen?: number;
   links: Link[];
   obstacles: Obstacle[];
+  /**
+   * Where true north is on the sketch: a heading (degrees clockwise from the sketch's "up"). 0 = north is up,
+   * 90 = north is to the right. Unset until the engineer sets it (buttons or the phone's compass).
+   */
+  north?: number;
 }
 
 export const emptyRoof = (): RoofSketch => ({ v: 1, start: [0, 0], legs: [], closed: false, links: [], obstacles: [] });
@@ -125,7 +132,7 @@ export function cornerAngle(s: RoofSketch, k: number): number | null {
 }
 export function setCornerAngle(s: RoofSketch, k: number, angle: number): RoofSketch {
   if (k < 1 || k >= s.legs.length || !(angle > 0 && angle < 180)) return s;
-  return { ...s, legs: s.legs.map((l, i) => (i === k ? { ...l, turn: r3((l.turn < 0 ? -1 : 1) * (180 - angle)) } : l)) };
+  return { ...s, legs: s.legs.map((l, i) => (i === k ? { ...l, turn: r3((l.turn < 0 ? -1 : 1) * (180 - angle)), angleSure: true } : l)) };
 }
 
 // ---------------------------------------------------------------- closure check
@@ -488,6 +495,8 @@ export function toSurvey(s: RoofSketch) {
       closed: s.closed,
       links: s.links.map((l) => ({ from: letter(l.a), to: letter(l.b), kind: l.kind, lengthM: l.measured ?? r3(dist(pts[l.a], pts[l.b])) })),
       obstacles: s.obstacles.map(({ id: _id, ...o }) => o),
+      /** Heading on the sketch (clockwise from up) that points to true north; null when not set. */
+      north: s.north ?? null,
     },
   };
 }
@@ -505,4 +514,132 @@ export function gaps(s: RoofSketch, p: Pt, w: number, l: number): EdgeDist[] {
 /** Centre of a w × l obstacle that leaves gap g1 to wall e1 and g2 to wall e2 (what a tape measures on the roof). */
 export function placeByGaps(s: RoofSketch, e1: [number, number], g1: number, e2: [number, number], g2: number, near: Pt, w: number, l: number): Pt | null {
   return placeByDistances(s, e1, g1 + halfExtent(s, e1, w, l), e2, g2 + halfExtent(s, e2, w, l), near);
+}
+
+// ---------------------------------------------------------------- fitting the corners to the tape
+
+export interface FitChange { corner: number; from: number; to: number }
+export interface Fit { ok: boolean; sketch: RoofSketch; changes: FitChange[]; maxChange: number; why?: "impossible" | "crossing" | "nothing" }
+
+/** The lengths the shape must have besides its walls: the measured closing wall and measured corner-to-corner lines. */
+function targets(s: RoofSketch): { a: number; b: number; len: number }[] {
+  const n = s.legs.length + 1;
+  const out: { a: number; b: number; len: number }[] = [];
+  if (s.closed && s.closeLen) out.push({ a: n - 1, b: 0, len: s.closeLen });
+  for (const l of s.links) if (l.measured && (l.kind === "diagonal" || l.kind === "connect")) out.push({ a: l.a, b: l.b, len: l.measured });
+  return out;
+}
+
+/** Whether two walls of the closed outline cross (a shape that folds over itself). */
+export function selfCrossing(pts: Pt[]): boolean {
+  const n = pts.length;
+  const cross = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const hit = (p1: Pt, p2: Pt, q1: Pt, q2: Pt) => {
+    const d1 = cross(q1, q2, p1), d2 = cross(q1, q2, p2), d3 = cross(p1, p2, q1), d4 = cross(p1, p2, q2);
+    return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+  };
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    if (hit(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) return true;
+  }
+  return false;
+}
+
+/** Solves the small linear system M x = v (Gaussian elimination with pivoting); null when singular. */
+function linSolve(M: number[][], v: number[]): number[] | null {
+  const n = v.length, A = M.map((r, i) => [...r, v[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-12) return null;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k <= n; k++) A[r][k] -= f * A[c][k]; }
+  }
+  return A.map((r, i) => r[n] / A[i][i]);
+}
+
+/**
+ * The measured last wall (and any measured corner-to-corner line) does not match the drawing: keep every wall's
+ * length exactly and turn the corners as little as possible until it does. Corners whose angle the engineer typed
+ * (angleSure) stay as they are. The smallest total change of angle wins (Gauss–Newton, minimum-norm steps), so a
+ * shape drawn with square corners stays as square as the tape allows.
+ */
+export function fitCorners(s: RoofSketch): Fit {
+  const want = targets(s);
+  const free = s.legs.map((l, i) => i).filter((i) => i >= 1 && !s.legs[i].angleSure);
+  const none: Fit = { ok: false, sketch: s, changes: [], maxChange: 0 };
+  if (!want.length || !free.length) return { ...none, why: "nothing" };
+  // the closing wall can be at most as long as all the other walls together
+  if (s.closed && s.closeLen) {
+    const all = [...s.legs.map((l) => l.len), s.closeLen], total = all.reduce((t, x) => t + x, 0);
+    if (all.some((x) => x >= total - x - 1e-6)) return { ...none, why: "impossible" };
+  }
+  // unrounded corners: the trial turns below move them by less than a millimetre
+  const at = (turns: number[]) => {
+    const out: Pt[] = [s.start];
+    let h = 0, p = s.start;
+    s.legs.forEach((l, i) => { h = i === 0 ? turns[i] : h + turns[i]; const d = dirOf(h); p = [p[0] + d[0] * l.len, p[1] + d[1] * l.len]; out.push(p); });
+    return out;
+  };
+  const resid = (turns: number[]) => { const p = at(turns); return want.map((w) => w.len - dist(p[w.a], p[w.b])); };
+  let turns = s.legs.map((l) => l.turn);
+  const H = 1e-3;
+  for (let it = 0; it < 60; it++) {
+    const r = resid(turns);
+    if (Math.max(...r.map(Math.abs)) < 5e-4) break;
+    // Jacobian: how each constrained length changes when a free corner turns (per degree)
+    const J = want.map(() => free.map(() => 0));
+    free.forEach((k, j) => {
+      const up = [...turns]; up[k] += H;
+      const pu = at(up), p0 = at(turns);
+      want.forEach((w, i) => { J[i][j] = (dist(pu[w.a], pu[w.b]) - dist(p0[w.a], p0[w.b])) / H; });
+    });
+    const JJ = want.map((_, i) => want.map((__, k) => J[i].reduce((t, x, j) => t + x * J[k][j], 0) + (i === k ? 1e-9 : 0)));
+    const y = linSolve(JJ, r);
+    if (!y) break;
+    let step = free.map((_, j) => want.reduce((t, __, i) => t + J[i][j] * y[i], 0));
+    const big = Math.max(...step.map(Math.abs));
+    if (big > 5) step = step.map((d) => (d * 5) / big); // small steps: stay near the drawn shape
+    turns = turns.map((t, i) => { const j = free.indexOf(i); return j < 0 ? t : t + step[j]; });
+  }
+  const r = resid(turns);
+  if (Math.max(...r.map(Math.abs)) > 0.005) return { ...none, why: "impossible" };
+  const legs = s.legs.map((l, i) => ({ ...l, turn: r3(norm180(turns[i])) }));
+  if (legs.some((l, i) => i >= 1 && Math.abs(l.turn) >= 179)) return { ...none, why: "impossible" };
+  const next = { ...s, legs };
+  const pts = points(next);
+  if (s.closed && selfCrossing(pts)) return { ...none, why: "crossing" };
+  const changes: FitChange[] = [];
+  const corners = s.legs.length + 1;
+  for (let k = 0; k < corners; k++) {
+    const from = cornerAngle(s, k), to = cornerAngle(next, k);
+    if (from != null && to != null && Math.abs(from - to) >= 0.05) changes.push({ corner: k, from, to });
+  }
+  return { ok: true, sketch: next, changes, maxChange: changes.reduce((m, c) => Math.max(m, Math.abs(c.to - c.from)), 0) };
+}
+
+// ---------------------------------------------------------------- north
+
+/** North as a heading on the sketch, 0 ≤ n < 360. */
+export const setNorth = (s: RoofSketch, heading: number | null): RoofSketch => {
+  if (heading == null) { const { north: _n, ...rest } = s; return rest; }
+  return { ...s, north: r3((((heading % 360) + 360) % 360)) };
+};
+
+/**
+ * North from the phone's compass held along wall A→B: the wall points to compass bearing `bearing` (0 = north,
+ * clockwise), and on the sketch it points to heading h. North on the sketch is then h − bearing.
+ */
+export function northFromWall(s: RoofSketch, bearing: number, wall = 0): number | null {
+  const p = points(s);
+  if (p.length < 2 || wall + 1 >= p.length) return null;
+  const h = headingOf(p[wall], p[wall + 1]);
+  return r3((((h - bearing) % 360) + 360) % 360);
+}
+
+/** Compass point a sketch heading faces: "N", "NE" … (for labels). */
+export function compassOf(s: RoofSketch, heading: number): string | null {
+  if (s.north == null) return null;
+  const b = (((heading - s.north) % 360) + 360) % 360;
+  return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(b / 45) % 8];
 }

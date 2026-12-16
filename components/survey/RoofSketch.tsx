@@ -18,6 +18,7 @@ type Mode =
   | { k: "link"; kind: R.LinkKind; a?: number; b?: number }
   | { k: "free" }
   | { k: "obstacle" }
+  | { k: "north" }
   | { k: "done" };
 
 const KEY = "evg.roofSketch.v1";
@@ -112,14 +113,33 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
     setMode(s.closed ? { k: "done" } : { k: "draw" });
   };
 
+  /**
+   * After a length or angle changed on a closed shape: when the measured last wall (or a measured line between two
+   * corners) does not match the drawing, every wall keeps its length and the corners turn a little until it does.
+   * That fit is its own step, so ↶ Undo gives the drawing back as it was.
+   */
   const showClosure = (s: R.RoofSketch) => {
     const c = R.closure(s);
     if (!c) return;
-    if (c.ok === true) say(t(`মিলে গেছে ✓ ${L(n - 1)}–A মাপ ${fmt(c.measured!)}, নকশায় ${fmt(c.computed)} (ফারাক ${Math.round(c.miss! * 100)} সেমি)`, `It fits ✓ ${L(n - 1)}–A measured ${fmt(c.measured!)}, drawing ${fmt(c.computed)} (off by ${Math.round(c.miss! * 100)} cm)`), "ok");
-    else if (c.ok === false) {
+    const off = c.measured != null && (c.miss ?? 0) > 0.01;
+    const linksOff = s.links.some((l) => l.measured && l.kind === "connect" && Math.abs(R.dist(R.points(s)[l.a], R.points(s)[l.b]) - l.measured) > 0.01);
+    if (off || linksOff) {
+      const f = R.fitCorners(s);
+      if (f.ok) {
+        commit(f.sketch);
+        const list = f.changes.slice(0, 6).map((x) => `${L(x.corner)} ${round1(x.from)}°→${round1(x.to)}°`).join(", ") + (f.changes.length > 6 ? " …" : "");
+        if (f.maxChange > 8) say(t(`মাপ মেলাতে কোণ অনেকটা বদলাতে হলো (সবচেয়ে বেশি ${round1(f.maxChange)}°): ${list}। কোনো দেওয়ালের মাপ ভুল হতে পারে, একবার দেখে নিন। ↶ ফেরাও দিলে আগের মতো।`, `To fit, corners had to turn a lot (up to ${round1(f.maxChange)}°): ${list}. A wall may be mismeasured: check it. ↶ Undo puts it back.`), "warn");
+        else say(t(`দেওয়ালের মাপ একই রেখে কোণ মিলিয়ে দেওয়া হলো ✓ ${list}। ↶ ফেরাও দিলে আগের মতো।`, `Corners adjusted, every wall keeps its length ✓ ${list}. ↶ Undo puts it back.`), "ok");
+        return;
+      }
+      if (f.why === "impossible") { say(t(`এই মাপে আকার বন্ধ হয় না: ${L(n - 1)}–A ${fmt(c.measured ?? c.computed)}, কিন্তু বাকি দেওয়াল দিয়ে তা হয় না। কোনো দেওয়ালের মাপ ভুল: মাপ আবার দেখুন।`, `These lengths cannot close: ${L(n - 1)}–A ${fmt(c.measured ?? c.computed)} cannot be reached with the other walls. A wall is mismeasured: check the lengths.`), "warn"); return; }
+      if (f.why === "crossing") { const d = R.nextDiagonal(s); say(t(`কোণ মেলাতে গেলে দেওয়াল কাটাকাটি করছে।${d ? ` কর্ণ ${L(d[0])}–${L(d[1])} মেপে দিন।` : " মাপ আবার দেখুন।"}`, `Fitting the corners makes walls cross.${d ? ` Measure diagonal ${L(d[0])}–${L(d[1])}.` : " Check the lengths."}`), "warn"); return; }
+      // every corner was typed by hand: nothing left to turn
       const d = R.nextDiagonal(s);
-      say(t(`মিলছে না: ${L(n - 1)}–A মাপ ${fmt(c.measured!)}, নকশায় ${fmt(c.computed)}। কোণ ঠিক ৯০° নয় হয়তো।${d ? ` কর্ণ ${L(d[0])}–${L(d[1])} মেপে দিন।` : ""}`, `Does not fit: ${L(n - 1)}–A measured ${fmt(c.measured!)}, drawing ${fmt(c.computed)}. A corner may not be exactly 90°.${d ? ` Measure diagonal ${L(d[0])}–${L(d[1])}.` : ""}`), "warn");
+      say(t(`মিলছে না: ${L(n - 1)}–A মাপ ${fmt(c.measured ?? 0)}, নকশায় ${fmt(c.computed)}। সব কোণ হাতে লেখা, তাই নিজে থেকে মেলানো গেল না।${d ? ` কর্ণ ${L(d[0])}–${L(d[1])} মেপে দিন।` : ""}`, `Does not fit: ${L(n - 1)}–A measured ${fmt(c.measured ?? 0)}, drawing ${fmt(c.computed)}. Every corner was typed, so nothing could turn.${d ? ` Measure diagonal ${L(d[0])}–${L(d[1])}.` : ""}`), "warn");
+      return;
     }
+    if (c.ok === true && c.measured != null) say(t(`মিলে গেছে ✓ ${L(n - 1)}–A মাপ ${fmt(c.measured)}`, `It fits ✓ ${L(n - 1)}–A measured ${fmt(c.measured)}`), "ok");
   };
 
   const next = () => {
@@ -169,6 +189,16 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       if (s.closeLen != null) showClosure(s); else say(t("শেষ দেওয়াল মাপা হয়নি: নকশা থেকে ধরা হল", "Last wall not measured: taken from the drawing"), "info");
       return;
     }
+    if (mode.k === "link" && mode.kind === "connect") {
+      if (mode.a == null || mode.b == null) return say(t("দুটো কোণা বাছুন", "Pick two corners"), "warn");
+      if (entryM == null || entryM <= 0) return addPlainLink();
+      const s = R.addLink(sk, mode.a, mode.b, "connect", entryM);
+      if (s === sk) return say(t("এটা তো আগে থেকেই দেওয়াল", "That is already a wall"), "warn");
+      commit(s); setEntry(""); buzz();
+      setMode(s.closed ? { k: "done" } : { k: "draw" });
+      if (s.closed) showClosure(s); else say(t(`${L(mode.a)}–${L(mode.b)} ${fmt(entryM)} যোগ হলো`, `${L(mode.a)}–${L(mode.b)} ${fmt(entryM)} added`), "ok");
+      return;
+    }
     if (mode.k === "link" && mode.kind === "diagonal") {
       if (mode.a == null || mode.b == null) return say(t("দুটো কোণা বাছুন", "Pick two corners"), "warn");
       if (entryM == null || entryM <= 0) return say(t(`কর্ণ ${L(mode.a)}–${L(mode.b)} কত লম্বা?`, `How long is diagonal ${L(mode.a)}–${L(mode.b)}?`), "warn");
@@ -177,6 +207,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       commit(r.sketch); setEntry(""); buzz();
       setMode(r.sketch.closed ? { k: "done" } : { k: "draw" });
       const c = R.closure(r.sketch);
+      if (!r.failed.length && c && c.measured != null && (c.miss ?? 0) > 0.01) { showClosure(r.sketch); return; }
       if (r.failed.length) say(t(`${r.failed.join(", ")} এই মাপে মিলছে না (ত্রিভুজ হয় না)। মাপ আবার দেখুন।`, `${r.failed.join(", ")} cannot fit these lengths (no triangle). Check the measurements.`), "warn");
       else if (c?.ok === false) { const d = R.nextDiagonal(r.sketch); say(t(`${r.fixed.join(", ")} ঠিক করা হল। এখনও মিলছে না${d ? `: কর্ণ ${L(d[0])}–${L(d[1])} মাপুন` : ""}।`, `${r.fixed.join(", ")} fixed. Still does not fit${d ? `: measure diagonal ${L(d[0])}–${L(d[1])}` : ""}.`), "warn"); }
       else say(t(`${r.fixed.length ? `${r.fixed.join(", ")} কোণা ` : ""}মাপ দিয়ে ঠিক করা হল ✓`, `${r.fixed.length ? `Corner ${r.fixed.join(", ")} ` : "Shape "}set from the measurements ✓`), "ok");
@@ -276,7 +307,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       case "len": return mode.edge === sk.legs.length ? `${L(n - 1)}–A ${t("দৈর্ঘ্য", "length")}` : `${L(mode.edge)}–${L(mode.edge + 1)} ${t("দৈর্ঘ্য", "length")}${mode.from === "free" ? ` (${mode.edge + 1}/${sk.legs.length})` : ""}`;
       case "angle": return t(`কোণ ${L(mode.corner)} (ডিগ্রি)`, `Angle ${L(mode.corner)} (°)`);
       case "close": return t(`শেষ দেওয়াল ${L(n - 1)}–A (মাপা)`, `Last wall ${L(n - 1)}–A (measured)`);
-      case "link": return mode.a != null && mode.b != null ? t(`কর্ণ ${L(mode.a)}–${L(mode.b)}`, `Diagonal ${L(mode.a)}–${L(mode.b)}`) : t("কর্ণ: দুটো কোণা বাছুন", "Diagonal: pick two corners");
+      case "link": return mode.a != null && mode.b != null ? (mode.kind === "connect" ? t(`যোগ ${L(mode.a)}–${L(mode.b)} (মাপ, না জানলে ↵)`, `Link ${L(mode.a)}–${L(mode.b)} (length, or ↵)`) : t(`কর্ণ ${L(mode.a)}–${L(mode.b)}`, `Diagonal ${L(mode.a)}–${L(mode.b)}`)) : t("দুটো কোণা বাছুন", "Pick two corners");
       default: return "";
     }
   })();
@@ -285,7 +316,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
 
   if (!ready) return <div className="grid h-dvh place-items-center text-muted">{t("লোড হচ্ছে…", "Loading…")}</div>;
 
-  const showPad = ["draw", "len", "angle", "close"].includes(mode.k) || (mode.k === "link" && mode.kind === "diagonal");
+  const showPad = ["draw", "len", "angle", "close"].includes(mode.k) || (mode.k === "link" && mode.kind !== "ridge");
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink" style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
@@ -315,6 +346,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
           closure={clo} onEdge={tapEdge} onCorner={tapCorner}
           selOb={selOb} onOb={(id) => { if (mode.k === "obstacle" || mode.k === "free") return; setSelOb(id === selOb ? null : id); }}
         />
+        {!selOb && <NorthRose north={sk.north} onTap={() => { if (sk.legs.length) setMode({ k: "north" }); }} />}
         {note && (
           <button onClick={() => setNote(null)} className={`absolute inset-x-2 top-2 rounded-xl px-3 py-2 text-left text-[13px] leading-snug shadow ${note.tone === "ok" ? "bg-money-50 text-money-600 ring-1 ring-money-500/30" : note.tone === "warn" ? "bg-sun-50 text-sun-600 ring-1 ring-sun-400/50" : "bg-white/95 text-ink ring-1 ring-slate-200"}`}>
             {note.text}
@@ -376,8 +408,9 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
                 <div className="flex h-full w-full flex-col justify-center gap-1.5 text-[12px] leading-snug text-muted">
                   {mode.k === "len" && <p>{t("দেওয়ালের আসল মাপ লিখুন। বাকি নকশা সেই মতো সরে যাবে।", "Type the real length of the wall. The rest of the drawing moves to fit.")}</p>}
                   {mode.k === "angle" && <p>{t("দুই দেওয়ালের মাঝের কোণ। চৌকো হলে 90। ঠিক না জানলে কর্ণ মাপা ভালো।", "The angle between the two walls: 90 if square. If unsure, measure a diagonal instead.")}</p>}
-                  {mode.k === "close" && <p>{t("শেষ দেওয়ালটা মেপে দিলে নকশা মিলছে কি না দেখানো হবে (১% বা ১০ সেমির মধ্যে হলে সবুজ)।", "Measure the last wall to check that the drawing fits (green within 1% or 10 cm).")}</p>}
-                  {mode.k === "link" && <p>{t("কোণা থেকে কোণা আড়াআড়ি মাপুন। কোণের আন্দাজ ছাড়াই আকার ঠিক হবে (ত্রিভুজ দিয়ে)।", "Measure across from corner to corner. The shape is fixed by triangles, no angle guessing.")}</p>}
+                  {mode.k === "close" && <p>{t("শেষ দেওয়ালটা মেপে লিখুন। নকশার সঙ্গে না মিললে দেওয়ালের মাপ একই রেখে কোণগুলো নিজে থেকে একটু ঘুরে মিলে যাবে।", "Measure the last wall and type it. If it does not match the drawing, the corners turn a little by themselves; every wall keeps its length.")}</p>}
+                  {mode.k === "link" && mode.kind === "connect" && <p>{t("দুই কোণার মাঝে যোগ। মাপ লিখলে নকশা সেই মাপে মিলিয়ে নেবে (দেওয়ালের মাপ একই থাকবে)।", "A line between two corners. Type its measured length and the drawing fits to it (wall lengths stay).")}</p>}
+                  {mode.k === "link" && mode.kind === "diagonal" && <p>{t("কোণা থেকে কোণা আড়াআড়ি মাপুন। কোণের আন্দাজ ছাড়াই আকার ঠিক হবে (ত্রিভুজ দিয়ে)।", "Measure across from corner to corner. The shape is fixed by triangles, no angle guessing.")}</p>}
                   {mode.k !== "draw" && <button onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setEntry(""); }} className="mt-1 self-start rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-ink">{t("বাতিল", "Cancel")}</button>}
                 </div>
               )}
@@ -386,6 +419,8 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
               hint={mode.k === "len" ? fmt(mode.edge === sk.legs.length ? (sk.closeLen ?? clo?.computed ?? 0) : sk.legs[mode.edge]?.len ?? 0) : mode.k === "angle" ? `${R.cornerAngle(sk, mode.corner)}°` : mode.k === "close" ? fmt(clo?.computed ?? 0) : undefined}
               parsed={keypadDegrees ? null : entryM} />
           </div>
+        ) : mode.k === "north" ? (
+          <NorthPanel sk={sk} set={(h) => commit(R.setNorth(sk, h))} done={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setNote(null); }} say={say} />
         ) : mode.k === "done" ? (
           <DonePanel sk={sk} clo={clo} est={est} units={units} />
         ) : mode.k === "free" ? (
@@ -397,6 +432,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
           {!sk.closed && <Act onClick={doClose} disabled={!R.canClose(sk)} tone="brand">⬡ {t("বন্ধ করো", "Close shape")}</Act>}
           <Act onClick={() => startLink("diagonal")} disabled={n < 3} active={mode.k === "link"}>⤢ {t("কর্ণ / যোগ", "Diagonal / link")}</Act>
           <Act onClick={startObstacle} disabled={sk.legs.length < 2} active={mode.k === "obstacle"}>▣ {t("বাধা", "Obstacle")}</Act>
+          <Act onClick={() => { setMode({ k: "north" }); setEntry(""); setNote({ text: t("উত্তর দিক ঠিক করুন: বোতাম দিয়ে, বা ফোনটা A–B দেওয়ালের পাশে সমান্তরাল ধরে (উপরটা B-র দিকে) কম্পাস চাপুন।", "Set north: with the buttons, or hold the phone flat along wall A–B (top towards B) and press Compass."), tone: "info" }); }} disabled={sk.legs.length < 1} active={mode.k === "north"}>🧭 {sk.north == null ? t("উত্তর ?", "North ?") : t("উত্তর", "North")}</Act>
           <Act onClick={startFree} active={mode.k === "free"}>✎ {t("হাতে আঁকো", "Draw by hand")}</Act>
           {mode.k === "obstacle" && <Act onClick={() => { setMode(sk.closed ? { k: "done" } : { k: "draw" }); setNote(null); }} tone="brand">✓ {t("হয়ে গেছে", "Done")}</Act>}
           <Act onClick={clearAll}>✕ {t("নতুন", "New")}</Act>
@@ -404,6 +440,100 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
       </div>
 
       {showOut && <OutputSheet sk={sk} units={units} onClose={() => setShowOut(false)} onClear={clearAll} />}
+    </div>
+  );
+}
+
+const round1 = (x: number) => Math.round(x * 10) / 10;
+
+// ------------------------------------------------------------------ north
+
+/** N–S arrow in the drawing's corner, turned to where north is on the sketch (letters stay upright). Grey "?" until set. */
+function NorthRose({ north, onTap }: { north?: number; onTap: () => void }) {
+  const t = useT();
+  const set = north != null;
+  const h = ((north ?? 0) * Math.PI) / 180;
+  const at = (r: number, k: 1 | -1) => ({ x: k * r * Math.sin(h), y: -k * r * Math.cos(h) });
+  const nL = at(23, 1), sL = at(23, -1);
+  return (
+    <button onClick={onTap} aria-label={t("উত্তর দিক", "North")} data-north={set ? north : "unset"}
+      className={`absolute bottom-2 right-2 z-[1] grid h-[68px] w-[68px] place-items-center rounded-full bg-white/90 shadow ring-1 ${set ? "ring-slate-300" : "ring-2 ring-sun-400"}`}>
+      <svg viewBox="-32 -32 64 64" className="h-16 w-16">
+        <g transform={`rotate(${north ?? 0})`}>
+          <path d="M0 -16 L5 0 L-5 0 Z" fill={set ? "#dc2626" : "#cbd5e1"} />
+          <path d="M0 16 L5 0 L-5 0 Z" fill={set ? "#334155" : "#e2e8f0"} />
+        </g>
+        <text x={nL.x} y={nL.y} dy="3.5" textAnchor="middle" fontSize="10" fontWeight="800" fill={set ? "#dc2626" : "#94a3b8"}>N</text>
+        <text x={sL.x} y={sL.y} dy="3.5" textAnchor="middle" fontSize="10" fontWeight="800" fill={set ? "#334155" : "#94a3b8"}>S</text>
+      </svg>
+      {!set && <span className="absolute -top-1 right-0 rounded bg-sun-400 px-1 text-[10px] font-bold text-ink">?</span>}
+    </button>
+  );
+}
+
+/** The phone's compass heading (0 = north, clockwise) while listening; null when this phone has none. */
+function useCompass(on: boolean): { heading: number | null; ask: () => Promise<boolean>; supported: boolean } {
+  const [heading, setHeading] = useState<number | null>(null);
+  const supported = typeof window !== "undefined" && ("ondeviceorientationabsolute" in window || "DeviceOrientationEvent" in window);
+  useEffect(() => {
+    if (!on) return;
+    const abs = (e: DeviceOrientationEvent) => { if (e.alpha != null) setHeading((360 - e.alpha) % 360); };
+    const ios = (e: DeviceOrientationEvent & { webkitCompassHeading?: number }) => { if (e.webkitCompassHeading != null) setHeading(e.webkitCompassHeading); };
+    window.addEventListener("deviceorientationabsolute", abs as EventListener);
+    window.addEventListener("deviceorientation", ios as EventListener);
+    return () => { window.removeEventListener("deviceorientationabsolute", abs as EventListener); window.removeEventListener("deviceorientation", ios as EventListener); };
+  }, [on]);
+  const ask = async () => {
+    const D = (window as Window & { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+    if (D?.requestPermission) { try { return (await D.requestPermission()) === "granted"; } catch { return false; } }
+    return true;
+  };
+  return { heading, ask, supported };
+}
+
+function NorthPanel({ sk, set, done, say }: { sk: R.RoofSketch; set: (h: number | null) => void; done: () => void; say: (text: string, tone?: "ok" | "warn" | "info") => void }) {
+  const t = useT();
+  const [listen, setListen] = useState(false);
+  const c = useCompass(listen);
+  const n = sk.north;
+  const turn = (d: number) => set(((n ?? 0) + d + 360) % 360);
+  const fromCompass = () => {
+    if (c.heading == null) { say(t("কম্পাস পাওয়া যাচ্ছে না। ফোনটা একটু নাড়িয়ে আবার চাপুন, বা বোতাম দিয়ে ঠিক করুন।", "No compass reading yet. Move the phone a little and press again, or use the buttons."), "warn"); return; }
+    const h = R.northFromWall(sk, c.heading, 0);
+    if (h == null) return;
+    set(h); setListen(false);
+    say(t(`উত্তর ঠিক হলো: A–B দেওয়াল কম্পাসে ${Math.round(c.heading)}° (${R.compassOf({ ...sk, north: h }, R.headingOf(R.points(sk)[0], R.points(sk)[1]))})`, `North set: wall A–B points to ${Math.round(c.heading)}° (${R.compassOf({ ...sk, north: h }, R.headingOf(R.points(sk)[0], R.points(sk)[1]))}) on the compass`), "ok");
+  };
+  const quick: [number, string, string][] = [[0, "উপরে", "Up"], [90, "ডানে", "Right"], [180, "নিচে", "Down"], [270, "বাঁয়ে", "Left"]];
+  return (
+    <div className="space-y-2 px-3 pt-2 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold">{t("নকশায় উত্তর কোন দিকে?", "Which way is north on the sketch?")}</span>
+        <span className="font-mono text-base font-bold">{n == null ? "—" : `${Math.round(n)}°`}</span>
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {quick.map(([h, bn, en]) => (
+          <button key={h} onClick={() => set(h)} className={`rounded-lg py-2 text-xs font-semibold ${n === h ? "bg-brand-600 text-white" : "bg-slate-100"}`}>{["↑", "→", "↓", "←"][h / 90]} {t(bn, en)}</button>
+        ))}
+      </div>
+      <div className="flex gap-1.5">
+        {[-10, -1, 1, 10].map((d) => <button key={d} onClick={() => turn(d)} className="flex-1 rounded-lg bg-slate-100 py-2 text-xs font-bold">{d > 0 ? "↻" : "↺"}{Math.abs(d)}°</button>)}
+      </div>
+      <div className="rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+        <p className="text-[12px] leading-snug text-muted">{t("সবচেয়ে ঠিক: ফোনটা সমান করে A–B দেওয়ালের গা ঘেঁষে ধরুন, ফোনের উপরটা B-র দিকে। তারপর চাপুন।", "Most accurate: hold the phone flat against wall A–B, its top pointing towards B. Then press.")}</p>
+        {!listen ? (
+          <button onClick={async () => { if (await c.ask()) setListen(true); else say(t("কম্পাসের অনুমতি পাওয়া গেল না", "Compass permission was refused"), "warn"); }} disabled={!c.supported || sk.legs.length < 1}
+            className="mt-1.5 w-full rounded-xl bg-white py-2.5 text-sm font-semibold ring-1 ring-slate-300 disabled:opacity-40">🧭 {t("ফোনের কম্পাস চালু করুন", "Use the phone's compass")}</button>
+        ) : (
+          <button onClick={fromCompass} className="mt-1.5 w-full rounded-xl bg-sun-400 py-2.5 text-sm font-bold text-ink">
+            {t("A–B বরাবর ধরেছি: উত্তর ঠিক করো", "Held along A–B: set north")} {c.heading != null ? `(${Math.round(c.heading)}°)` : "…"}
+          </button>
+        )}
+      </div>
+      <div className="flex gap-1.5 pb-1">
+        {n != null && <button onClick={() => set(null)} className="rounded-xl bg-slate-100 px-3 py-2.5 text-xs font-semibold">{t("মুছুন", "Clear")}</button>}
+        <button onClick={done} className="flex-1 rounded-xl bg-brand-600 py-2.5 text-sm font-bold text-white">✓ {t("হয়ে গেছে", "Done")}</button>
+      </div>
     </div>
   );
 }

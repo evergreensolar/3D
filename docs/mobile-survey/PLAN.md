@@ -336,3 +336,20 @@ process dies anyway the app opens the page again instead of closing (`onRenderPr
 phone closed the app (the camera needed the memory) is handed to the right slot when the app is back; a broken or
 empty picture (the 1 KB "photo") is refused with "take it again" instead of being kept; photos are processed one at a
 time. In a browser (no app) the page itself does the one-at-a-time and broken-photo checks.
+
+## 16. Sketch round 4: closing wall fits, north on the sketch, photos optional (Dec 2026)
+
+- **Closing wall fits by itself.** When the engineer types the measured length of the last wall (or of a
+  "connect" line between two corners) and it does not match the drawing (for example the drawing says 9 m, the
+  tape says 8 m because a corner was 88° and not 90°), `fitCorners` (lib/survey/roof-sketch.ts) turns the corners a
+  little so the shape closes at the measured length. Every wall keeps its length. It makes the smallest total
+  change (least squares), works for any number of walls, and never touches a corner angle the engineer typed.
+  The phone lists what changed ("B 90°→88.4°"); ↶ Undo puts it back. If no shape can have those lengths it says
+  so (re-measure), and it refuses a fit that would make walls cross. A change above 8° is shown as a warning.
+- **North on the sketch.** "🧭 North" in the sketch: Up / Right / Down / Left, ±1° / ±10°, or the phone's compass
+  held flat along wall A–B. An N–S arrow sits in the drawing's corner and turns with it. It goes into the survey as
+  `roof.northBearingDeg` (clockwise from the sketch's "up" to true north) and `sketch.north`. The check page warns
+  (orange, not blocking) when it was not set. The Design Studio plan is always north-up, with its N arrow.
+- **Photos optional by default.** Every photo/video slot and obstacle photos start as not required. A form the
+  admin saved before this change is read with nothing required (once; stored forms now carry `v: 2`). The admin
+  can tick "Required" again on Team → Survey form.
