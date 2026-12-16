@@ -114,6 +114,8 @@ export interface BaseModel {
   northOffsetDeg: number;
   /** Parts removed in the studio (node paths from the model root). */
   hidden: string[];
+  /** Single sides of parts hidden in the studio (e.g. one side of a pedestal, to measure inside); put back any time. */
+  hiddenSides?: import("./hide-side").HiddenSide[];
 }
 
 export interface Design {

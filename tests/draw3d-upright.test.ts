@@ -18,3 +18,10 @@ test("upright panel: footprint along the bottom edge, thickness to the chosen si
   assert.equal(uprightPanel([0, 0], [0, 0], 0, 1, 0), null);
   assert.equal(uprightPanel([0, 0], [1, 0], 1, 1, 0), null);
 });
+
+test("dimension length: true 3D length when drawn on the model, plan length otherwise", async () => {
+  const { dimLen } = await import("@/lib/design/sketch");
+  assert.equal(dimLen({ id: "a", a: [0, 0], b: [3, 4] }), 5);
+  assert.equal(dimLen({ id: "b", a: [1, 1], b: [1, 1], ya: 0.5, yb: 3.5 }), 3); // straight up a pillar
+  assert.ok(Math.abs(dimLen({ id: "c", a: [0, 0], b: [3, 0], ya: 0, yb: 4 }) - 5) < 1e-9);
+});

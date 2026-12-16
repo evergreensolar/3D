@@ -12,7 +12,7 @@ import type { EditTarget } from "@/lib/design/tools3";
 import { heatColor, type HeatMap } from "@/lib/scene/heatmap";
 import { speciesOf } from "@/lib/design/trees";
 import { addPolyline, angleAt, arcPoints, guideId, onGuide, polygonLoop, protractorPoint, rotRectLoop, sideOf } from "@/lib/design/sketch";
-import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
+import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, dimLen, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { maxImageryZoom } from "@/lib/design/imagery";
 
@@ -41,7 +41,7 @@ export const SKETCH_TOOLBAR: { tool: Tool; name: string; key: string; tip: strin
   { tool: "pushpull", name: "Push/Pull", key: "P", tip: "Raise or lower a face or block; type how far." },
   { tool: "erase", name: "Eraser", key: "E", tip: "Click a line, block or dimension to remove it." },
   { tool: "measure", name: "Tape measure", key: "T", tip: "Click two points to measure." },
-  { tool: "dim", name: "Dimension", key: "D", tip: "Click two points; the length stays on the drawing." },
+  { tool: "dim", name: "Dimension", key: "D", tip: "Click two points; the length stays on the drawing. In the 3D: click or press-and-drag between true points anywhere (a pillar top, a corner); ✕ on its label deletes it." },
   { tool: "protractor", name: "Protractor", key: "U", tip: "Click the corner, then along one side: it shows the angle to the mouse. Click (or type degrees + Enter) to leave a guide line at that angle. Snaps every 15°." },
   { tool: "text", name: "Text", key: "W", tip: "Click where the note goes and type it (e.g. \"water tank 500 L\"). The Eraser removes it." },
 ];
@@ -1079,7 +1079,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         {(tool === "arc" || tool === "rrect") && chain && pt2 && pick && (() => { const v = third(); return v != null ? label(pick.p, `${tool === "arc" ? "Bulge" : "Width"} ${fmtLen(Math.abs(v), d.units)}`, "a3", "#1e3a8a") : null; })()}
         {(tool === "arc" || tool === "rrect" || tool === "protractor") && chain && !pt2 && pick && label(pick.p, tool === "protractor" ? "Click along one side (the 0° arm)" : `${tool === "arc" ? "Chord" : "Side"} ${fmtLen(Math.hypot(secondAt(pick.p)[0] - chain[0], secondAt(pick.p)[1] - chain[1]), d.units)}`, "a2", "#1e3a8a")}
         {tool === "protractor" && chain && pt2 && pick && (() => { const a = protDeg(); return a != null ? label(pick.p, `${a}°${typed ? " (typed)" : ""} · click for a guide line`, "pr", "#0369a1") : null; })()}
-        {[...(sk.dims ?? []), ...(tool === "dim" && dimA && pick ? [{ id: "new", a: dimA, b: pick.p }] : [])].map((x) => label([(x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2], fmtLen(Math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]), d.units), `dl${x.id}`, "#be185d"))}
+        {[...(sk.dims ?? []), ...(tool === "dim" && dimA && pick ? [{ id: "new", a: dimA, b: pick.p }] : [])].map((x) => label([(x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2], fmtLen(dimLen(x), d.units), `dl${x.id}`, "#be185d"))}
         {measure && (measure.b || hover) && (() => {
           const b = measure.b ?? hover!;
           return label([(measure.a[0] + b[0]) / 2, (measure.a[1] + b[1]) / 2], fmtLen(Math.hypot(b[0] - measure.a[0], b[1] - measure.a[1]), d.units), "m", "#be185d");

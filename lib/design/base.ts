@@ -2,6 +2,7 @@
 // The uploaded model (SketchUp export) a Studio design is drawn on: loaded once, turned to true north,
 // stood on the ground (y = 0), parts the designer removed taken out, and the designer-tagged panels
 // named so the processing pipeline keeps their rating. Also a top-down picture of it for the plan.
+import { hideSides } from "./hide-side";
 import * as THREE from "three";
 import { loadModel, type ModelFormat } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
@@ -32,6 +33,7 @@ export function loadBase(src: BaseSource): Promise<THREE.Object3D> {
 export function placeBase(loaded: THREE.Object3D, b: BaseModel, tags: PanelTag[] | null, defaultWp: number): { group: THREE.Group; panels: number } {
   const root = loaded.clone(true);
   root.updateMatrixWorld(true);
+  hideSides(root, b.hiddenSides ?? []);
   const byPath = new Map<string, THREE.Object3D>();
   root.traverse((o) => { if (typeof o.userData.basePath === "string") byPath.set(o.userData.basePath, o); });
   // panels found the way processing finds them (designer tags first), named with their rating

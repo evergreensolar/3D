@@ -536,3 +536,19 @@ no faces or house numbers.
   side you look at is never black), and *light-grey model* (uploaded models shown plain, panels and glass keep their
   colours). **Bright for designing** is the default; **Sun only (true look)** shows the real sun light. Saved in the
   browser (`evg.studio.light.v1`). Only the view changes: shadows and the shade check still follow the sun.
+
+**Design Studio 3D: dimensions, Push/Pull stopping point, hiding one side of a part**
+- **Dimension (D) in the 3D** takes true 3D points anywhere: a pillar top, a corner, an edge (the point snaps to
+  corners and edges under the mouse; straight up locks to the blue axis). Click one end then the other, or press on
+  one end and drag to the other (the view stays still while dragging; turn it with the wheel button or Alt + drag).
+  Every dimension is kept in the design (`sketch.dims`, with the heights of its ends `ya` / `yb`), shown in pink
+  with its true length, and deleted with the ✕ on its label (while Dimension or Eraser is picked; the plan's
+  Eraser deletes them too). Older dimensions from the plan lie on what is under them.
+- **Push/Pull**: a drag now stops exactly where the mouse is let go (it no longer keeps following the mouse after
+  letting go). Clicking a face with the Push/Pull tool and moving, then clicking again, still works; typing a height
+  + Enter still works.
+- **Hide one side of a part of the uploaded model** (e.g. one side of a pedestal, to measure inside it): click the
+  part (Select tool) → **Hide this side only**. Only that flat side goes (`base.hiddenSides`: the part, the side's
+  facing and a point on it, in the part's own coordinates, so it is found again on every load; other parts and other
+  pedestals in the same part stay). A bar at the bottom of the 3D shows what is hidden or removed, with
+  **↶ Put back the last**, **Put back the sides** and **Put all back** (Ctrl + Z also works).

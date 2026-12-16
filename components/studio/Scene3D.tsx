@@ -17,7 +17,8 @@ import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
-import { faces as sketchFaces, solidOf } from "@/lib/design/sketch";
+import type { HiddenSide } from "@/lib/design/hide-side";
+import { dimLen, faces as sketchFaces, solidOf, type SketchDim } from "@/lib/design/sketch";
 import { fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { editKey, type EditTarget } from "@/lib/design/tools3";
 import { objectsFor, type ObjectModels } from "@/lib/design/objects3d";
@@ -36,8 +37,12 @@ const SHADE_OVER = new THREE.MeshBasicMaterial({ color: "#ef4444", transparent: 
  * parapet, then its top edge). Corners and edges of what is under the mouse pull the point to them; straight up from
  * the first point locks to the blue (upright) axis. The last measurement stays until the next one; Esc clears it.
  */
-function MeasureTool({ units, onInfo, angle = false }: { units: Units; onInfo: (t: string | null) => void; angle?: boolean }) {
+function MeasureTool({ units, onInfo, angle = false, onSave }: { units: Units; onInfo: (t: string | null) => void; angle?: boolean;
+  /** Dimension tool: each measurement is kept on the drawing (ends in 3D). A press-and-drag draws one too. */
+  onSave?: (a: [number, number, number], b: [number, number, number]) => void }) {
   const { camera, gl, scene: world } = useThree();
+  const controls = useThree((s) => s.controls) as unknown as { enabled: boolean } | null;
+  const saveRef = useRef(onSave); saveRef.current = onSave;
   const [a, setA] = useState<THREE.Vector3 | null>(null);
   const [b, setB] = useState<THREE.Vector3 | null>(null);
   const [c, setC] = useState<THREE.Vector3 | null>(null); // Protractor: the second arm
@@ -96,26 +101,50 @@ function MeasureTool({ units, onInfo, angle = false }: { units: Units; onInfo: (
       return { p, name };
     };
     let press: { x: number; y: number } | null = null;
-    const down = (ev: PointerEvent) => { if (ev.button === 0) press = { x: ev.clientX, y: ev.clientY }; };
+    let drag: { from: THREE.Vector3; to: THREE.Vector3 } | null = null; // Dimension: press on a point and drag to the other end
+    const r3v = (v: THREE.Vector3): [number, number, number] => [Math.round(v.x * 1000) / 1000, Math.round(v.y * 1000) / 1000, Math.round(v.z * 1000) / 1000];
+    const save = (p: THREE.Vector3, q: THREE.Vector3) => { if (p.distanceTo(q) > 0.01) saveRef.current?.(r3v(p), r3v(q)); setA(null); setB(null); setDone(false); };
+    const down = (ev: PointerEvent) => {
+      if (ev.button !== 0 || ev.target !== el) return;
+      press = { x: ev.clientX, y: ev.clientY };
+      // Dimension with nothing started: the press is the first end, a drag pulls the dimension (the view stays still)
+      if (saveRef.current && !ev.altKey && !ev.shiftKey && (!st.current.a || st.current.done)) {
+        const k = pick(ev);
+        if (!k) return;
+        drag = { from: k.p, to: k.p };
+        if (controls) controls.enabled = false;
+      }
+    };
     const up = (ev: PointerEvent) => {
       const pr = press; press = null;
+      const dg = drag; drag = null;
+      if (dg) {
+        if (controls) controls.enabled = true;
+        if (pr && Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) > 5) { save(dg.from, dg.to); return; }
+      }
       if (!pr || ev.button !== 0 || Math.hypot(ev.clientX - pr.x, ev.clientY - pr.y) > 5) return; // a drag turns the view
-      const k = pick(ev);
+      const k = dg ? { p: dg.from, name: "" } : pick(ev);
       if (!k) return;
       const { a: a0, done: d0, armB: ab, angle: an } = st.current;
+      if (saveRef.current && a0 && !d0) { save(a0, k.p); return; } // second click: kept, ready for the next one
       if (!a0 || d0) { setA(k.p); setB(k.p); setC(null); setArmB(false); setDone(false); }
       else if (an && !ab) { setB(k.p); setArmB(true); setC(k.p); }
       else if (an) { setC(k.p); setDone(true); }
       else { setB(k.p); setDone(true); }
     };
     const move = (ev: PointerEvent) => {
+      if (drag && ev.buttons & 1) {
+        const k = pick(ev);
+        if (k && Math.hypot(ev.clientX - (press?.x ?? ev.clientX), ev.clientY - (press?.y ?? ev.clientY)) > 5) { drag.to = k.p; if (!st.current.a) setA(drag.from); setB(k.p); setSnapName(k.name); }
+        return;
+      }
       if (ev.buttons || ev.target !== el) return;
       const k = pick(ev);
       el.style.cursor = "crosshair";
       setSnapName(k?.name ?? null);
       if (k && st.current.a && !st.current.done) { if (st.current.angle && st.current.armB) setC(k.p); else setB(k.p); }
     };
-    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape" && st.current.a) { ev.stopImmediatePropagation(); setA(null); setB(null); setC(null); setArmB(false); setDone(false); } };
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape" && st.current.a) { drag = null; if (controls) controls.enabled = true; ev.stopImmediatePropagation(); setA(null); setB(null); setC(null); setArmB(false); setDone(false); } };
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointermove", move);
@@ -124,8 +153,9 @@ function MeasureTool({ units, onInfo, angle = false }: { units: Units; onInfo: (
       el.style.cursor = "";
       el.removeEventListener("pointerdown", down); el.removeEventListener("pointerup", up); el.removeEventListener("pointermove", move);
       window.removeEventListener("keydown", key, { capture: true });
+      if (drag && controls) controls.enabled = true;
     };
-  }, [camera, gl, world]);
+  }, [camera, gl, world, controls]);
   const parts = a && b ? { all: a.distanceTo(b), up: b.y - a.y, flat: Math.hypot(b.x - a.x, b.z - a.z) } : null;
   const f = (v: number) => fmtLen(Math.abs(v), units);
   // Protractor: the true angle at a between a→b and a→c, and how steep the second arm is (its tilt from level)
@@ -138,6 +168,12 @@ function MeasureTool({ units, onInfo, angle = false }: { units: Units; onInfo: (
       if (!a) { onInfo(`📐 Protractor — click the corner of the angle (e.g. where the panel meets the roof)${snapName ? ` · ${snapName}` : ""} · drag turns the view`); return; }
       if (!armB) { onInfo(`📐 Click along the first side (e.g. along the roof)${snapName ? ` · ${snapName}` : ""}`); return; }
       onInfo(ang ? `📐 ${ang.deg}°  ·  second side is ${ang.tilt}° from level${done ? " — click to measure again · Esc clears" : ` — click along the second side (e.g. up the panel)${snapName ? ` · ${snapName}` : ""}`}` : "📐 Click along the second side");
+      return;
+    }
+    if (onSave) {
+      if (!a) { onInfo(`📏 Dimension — click a point (a pillar top, a corner, the roof, the ground) then the other end, or press and drag from one end to the other${snapName ? ` · ${snapName}` : ""} · it is kept on the drawing; ✕ on its label deletes it · turn the view: wheel-button drag, or Alt + drag`); return; }
+      if (!parts) return;
+      onInfo(`📏 ${f(parts.all)}  ·  ↕ upright ${parts.up >= 0 ? "+" : "−"}${f(parts.up)}  ·  ↔ level ${f(parts.flat)} — click (or let go at) the other end${snapName ? ` · ${snapName}` : ""} · Esc cancels`);
       return;
     }
     if (!a) { onInfo(`📏 Measure — click the first point (roof, parapet, block, structure, ground)${snapName ? ` · ${snapName}` : ""} · drag turns the view`); return; }
@@ -192,6 +228,53 @@ function MeasureTool({ units, onInfo, angle = false }: { units: Units; onInfo: (
           {Math.abs(parts.up) > 0.01 && parts.flat <= 0.01 && <span className="font-normal text-white/75"> upright</span>}
         </div>
       </Html>
+    </>
+  );
+}
+
+/**
+ * The saved dimensions in the 3D: a pink line with its ends and the length on a label. Drawn in the 3D they keep their
+ * heights (up a pillar, along a parapet top); from the plan they lie on what is under them. ✕ deletes one.
+ */
+function Dims3D({ dims, d, units, onDelete }: { dims: SketchDim[]; d: Design; units: Units; onDelete?: (id: string) => void }) {
+  const items = useMemo(() => dims.map((x) => {
+    const a = new THREE.Vector3(x.a[0], x.ya ?? surfaceAt(d, x.a) + 0.05, x.a[1]), b = new THREE.Vector3(x.b[0], x.yb ?? surfaceAt(d, x.b) + 0.05, x.b[1]);
+    return { id: x.id, a, b, mid: a.clone().add(b).multiplyScalar(0.5), len: dimLen({ ...x, ya: a.y, yb: b.y }) };
+  }), [dims, d]);
+  const obj = useMemo(() => {
+    const g = new THREE.Group();
+    const mat = new THREE.LineBasicMaterial({ color: "#be185d", depthTest: false });
+    const dot = new THREE.MeshBasicMaterial({ color: "#be185d", depthTest: false });
+    const ball = new THREE.SphereGeometry(0.045, 10, 6);
+    for (const it of items) {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([it.a, it.b]), mat);
+      l.renderOrder = 19; g.add(l);
+      for (const p of [it.a, it.b]) { const m = new THREE.Mesh(ball, dot); m.position.copy(p); m.renderOrder = 19; g.add(m); }
+    }
+    g.name = "Dimensions";
+    g.traverse((o) => { o.userData.measure = true; o.raycast = () => {}; });
+    return g;
+  }, [items]);
+  // the labels (HTML over the canvas) wait until the canvas is on the page: made before that, they never show
+  const gl = useThree((st) => st.gl);
+  const [ready, setReady] = useState(false);
+  useFrame(() => { if (!ready && gl.domElement.isConnected && gl.domElement.parentNode) setReady(true); });
+  if (!items.length) return null;
+  return (
+    <>
+      <primitive object={obj} />
+      {ready && items.map((it) => (
+        <Html key={it.id} position={it.mid} center zIndexRange={[18, 0]} style={{ pointerEvents: "none" }}>
+          <div className="flex items-center gap-1 whitespace-nowrap rounded-md bg-pink-700/90 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow" data-dim3d={it.id}>
+            {fmtLen(it.len, units)}
+            {onDelete && (
+              <button type="button" aria-label="Delete this dimension" title="Delete this dimension" data-dim-del
+                className="pointer-events-auto -mr-0.5 rounded bg-white/20 px-1 leading-4 hover:bg-white/40"
+                onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onDelete(it.id); }}>✕</button>
+            )}
+          </div>
+        </Html>
+      ))}
     </>
   );
 }
@@ -563,10 +646,12 @@ function PullTool({ active, raise = false, moving = false, root, units, h, onInf
         return;
       }
       if (op && !op.armed) {
-        // like SketchUp: letting go does not fix the height. The pull keeps following the mouse up and down until
-        // the next left click (or a typed height + Enter); Esc puts it back.
-        // the middle button still turns the view meanwhile (as in SketchUp)
-        if (op.moved || typed) { op.free = true; if (controls) controls.enabled = true; show(); return; }
+        // a drag: the height stays exactly where the mouse let go (no following afterwards). A typed height waits for
+        // Enter; a click with the Push/Pull tool starts a pull that follows the mouse until the next click (as in SketchUp).
+        // the middle button still turns the view meanwhile
+        if (typed) { op.free = true; if (controls) controls.enabled = true; show(); return; }
+        if (op.moved && !op.free) { finish(true); return; }
+        if (op.moved) { op.free = true; if (controls) controls.enabled = true; show(); return; }
         if (click && raiseRef.current) { op.free = true; if (controls) controls.enabled = true; show(); return; } // Push/Pull tool: a click starts the pull
         if (click) { const t = op.t; finish(false); selRef.current?.(t); } // otherwise a click selects it
         return;
@@ -660,7 +745,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [], wallPlane = null }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [], wallPlane = null, dimTool = false, onDim, onDimDelete, onHideSide, putBack = null }: {
   /** Drawing upright on a wall: the plane the mouse may go up on. */
   wallPlane?: WallPlane | null;
   /** Everything picked (Ctrl + click for more): tinted orange so it is plain what the next tool works on. */
@@ -679,6 +764,11 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   placeHint?: string;
   /** A thing to put down is chosen (tank, tree, structure …): a click in the 3D puts it there. */
   onPlace?: (p: Pt, h?: Hit3) => void;
+  /** Dimension tool (D) in the 3D: click / drag two points anywhere on the model; each is kept. */
+  dimTool?: boolean;
+  onDim?: (a: [number, number, number], b: [number, number, number]) => void;
+  /** Delete a saved dimension (its ✕), shown while the Dimension tool or the Eraser is picked. */
+  onDimDelete?: (id: string) => void;
   /** Something dragged from the list (its "place:…" tool) and let go over the 3D, at the spot it fell on. */
   onDropPlace?: (tool: string, p: Pt) => void;
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
@@ -690,6 +780,10 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   base?: THREE.Object3D | null;
   /** Remove a part of the uploaded model (its address in the file). */
   onHide?: (path: string) => void;
+  /** Hide only the side of the part that was clicked (e.g. one side of a pedestal). */
+  onHideSide?: (s: HiddenSide) => void;
+  /** Sides / parts of the uploaded model hidden now, and putting them back. */
+  putBack?: { sides: number; parts: number; sidesBack: () => void; lastBack: () => void; allBack: () => void } | null;
   /** Push/Pull tool on: grab blocks, the roof or drawn faces and drag them up or down. */
   pulling?: boolean;
   /** The Push/Pull tool (P) is chosen: a structure grabbed goes up / down instead of sliding. */
@@ -719,6 +813,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const sceneRef = useRef<THREE.Object3D | null>(null);
   const rootOf = useMemo(() => () => sceneRef.current, []);
   const [part, setPart] = useState<THREE.Object3D | null>(null);
+  const [partSide, setPartSide] = useState<HiddenSide | null>(null); // the side of the part that was clicked
   useEffect(() => setPart(null), [base]);
   const helper = useMemo(() => (part ? new THREE.BoxHelper(part, "#f97316") : null), [part]);
   const d = useDeferredValue(live); // keeps dragging in the plan smooth while the 3D catches up
@@ -1011,10 +1106,17 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           <SatelliteGround lat={d.site.lat} lng={d.site.lng} tileUrl={tileUrl} opacity={satellite} />
           <primitive object={scene} />
           {base && (
-            <primitive object={base} onClick={(e: { stopPropagation: () => void; object: THREE.Object3D; delta: number }) => {
+            <primitive object={base} onClick={(e: { stopPropagation: () => void; object: THREE.Object3D; delta: number; point: THREE.Vector3; face?: THREE.Face | null }) => {
               if (!onHide || Date.now() - grabbedAt.current < 500 || e.delta > 4) return; // a drag to orbit (or a pull) is not a click
               e.stopPropagation();
               setPart(e.object);
+              // the side clicked, in the part's own coordinates (so it is found again when the model is loaded)
+              const pth = e.object.userData.basePath;
+              if (e.face && typeof pth === "string" && pth) {
+                const lp = e.object.worldToLocal(e.point.clone()), n = e.face.normal;
+                const r = (v: number) => Math.round(v * 1e5) / 1e5;
+                setPartSide({ path: pth, n: [r(n.x), r(n.y), r(n.z)], p: [r(lp.x), r(lp.y), r(lp.z)] });
+              } else setPartSide(null);
             }} />
           )}
           {helper && <primitive object={helper} />}
@@ -1026,8 +1128,10 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         </Suspense>
         <ViewSetter cmd={viewCmd} c={c} r={r} />
         {(measure || angle) && <MeasureTool units={d.units} onInfo={setMeasureInfo} angle={angle} />}
+        {dimTool && !measure && !angle && <MeasureTool units={d.units} onInfo={setMeasureInfo} onSave={onDim} />}
+        <Dims3D dims={live.sketch?.dims ?? []} d={d} units={d.units} onDelete={onDimDelete} />
         {sketchLabels.map((x) => <LabelSprite key={x.id} text={x.text} at={[x.at[0], surfaceAt(d, x.at) + 0.4, x.at[1]]} />)}
-        {pull && !measure && !angle && !onPick && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} wallPlane={wallPlane} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
+        {pull && !measure && !angle && !dimTool && !onPick && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} wallPlane={wallPlane} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         {onPick && !measure && !angle && <PickTool root={rootOf} onPick={onPick} />}
         <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
       </Canvas>
@@ -1036,6 +1140,10 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         <div className="absolute left-2 top-14 z-10 max-w-[90%] rounded-xl bg-white/95 p-2 text-xs shadow ring-1 ring-black/10">
           <div className="font-semibold text-slate-800">Part of the uploaded model: {part.name || part.parent?.name || "unnamed"}</div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {onHideSide && partSide && partSide.path === part.userData.basePath && (
+              <button className="rounded-lg bg-amber-500 px-2 py-1 font-semibold text-white" data-hide-side title="Hide only the flat side you clicked (e.g. one side of a pedestal) to measure inside; put it back any time"
+                onClick={() => { onHideSide(partSide); setPart(null); setPartSide(null); }}>Hide this side only</button>
+            )}
             <button className="rounded-lg bg-red-600 px-2 py-1 font-semibold text-white" onClick={() => { const pth = part.userData.basePath; if (typeof pth === "string" && pth) onHide(pth); setPart(null); }}>Remove this part</button>
             {part.parent && typeof part.parent.userData.basePath === "string" && part.parent.userData.basePath !== "" && (
               <button className="rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-700" onClick={() => setPart(part.parent)}>Select the group it is in</button>
@@ -1044,19 +1152,27 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           </div>
         </div>
       )}
-      {(measure || angle) && measureInfo && (
+      {putBack && !part && (
+        <div className="absolute bottom-16 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-xl bg-white/95 px-2 py-1.5 text-xs shadow ring-1 ring-black/10" data-put-back>
+          <span className="font-semibold text-slate-700">🙈 {[putBack.sides ? `${putBack.sides} side${putBack.sides > 1 ? "s" : ""} hidden` : "", putBack.parts ? `${putBack.parts} part${putBack.parts > 1 ? "s" : ""} removed` : ""].filter(Boolean).join(" · ")}</span>
+          <button className="rounded-lg bg-brand-600 px-2 py-1 font-semibold text-white" onClick={putBack.lastBack} title="Put back the last side or part hidden">↶ Put back the last</button>
+          {putBack.sides > 0 && putBack.parts > 0 && <button className="rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-700" onClick={putBack.sidesBack}>Put back the sides</button>}
+          <button className="rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-700" onClick={putBack.allBack}>Put all back</button>
+        </div>
+      )}
+      {(measure || angle || dimTool) && measureInfo && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className="max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-white shadow">{measureInfo}</div>
         </div>
       )}
-      {!measure && !angle && (pulling || onPlace || moving) && (
+      {!measure && !angle && !dimTool && (pulling || onPlace || moving) && (
         <div className="pointer-events-none absolute inset-x-2 top-[76px] z-10 flex justify-center">
           <div className={`max-w-[95%] rounded-xl px-3 py-1.5 text-white shadow ${pullInfo ? "bg-slate-900/90 text-xs" : "bg-slate-900/70 text-[11px]"}`}>
             {pullInfo ?? (onPlace && placeHint ? placeHint : onPlace ? "✚ Click where it goes — on the roof of the model, a block or the ground (drag to turn the view)" : moving
               ? "✥ Move: drag a solar structure or an object (tank, tree …) to its new place · drag elsewhere to turn the view"
               : pull?.slide && !raise
               ? "✥ Drag a solar structure to move it (onto the roof too) · ⇕ pull the building, a block or a blue face up / down, let go, click to fix (or type a height + Enter) · Shift + drag a structure raises it · middle button / Alt + drag orbits"
-              : "⇕ Pull the building, a block or a blue face up / down — it keeps following the mouse after you let go; click to fix it, or type 5m + Enter · middle button, Alt + drag or drag elsewhere orbits")}
+              : "⇕ Pull the building, a block or a blue face up / down — drag and let go where it should stop (or click it, move, click again), or type 5m + Enter · middle button, Alt + drag or drag elsewhere orbits")}
           </div>
         </div>
       )}

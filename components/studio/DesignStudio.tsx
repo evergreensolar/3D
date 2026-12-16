@@ -19,7 +19,7 @@ import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } fr
 import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SKETCH_TOOLBAR, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
 import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
-import { addLoop, BLOCK_COLORS, deleteShape, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
+import { addLoop, BLOCK_COLORS, deleteShape, dimId, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
 import { buildHeatMap, heatAt, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
 import { inFace, interiorPoint } from "@/lib/design/sketch";
@@ -84,7 +84,7 @@ export function DesignStudio(p: {
     loadBase(p.base).then((o) => on && setBaseRaw(o)).catch((e) => on && setBaseError(e instanceof Error ? e.message : String(e)));
     return () => { on = false; };
   }, [p.base]);
-  const hiddenKey = (d.base?.hidden ?? []).join("|");
+  const hiddenKey = JSON.stringify([d.base?.hidden ?? [], d.base?.hiddenSides ?? []]);
   const placed = useMemo(() => (baseRaw && d.base ? placeBase(baseRaw, d.base, p.base?.tags ?? null, d.array.wp) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [baseRaw, d.base?.versionId, d.base?.northOffsetDeg, hiddenKey, d.array.wp]);
@@ -393,7 +393,7 @@ export function DesignStudio(p: {
   const heatWanted = heatAll || (heatOn && tab === "structures");
   const [heat, setHeat] = useState<HeatMap | null>(null);
   const [heatBusy, setHeatBusy] = useState(false);
-  const heatKey = JSON.stringify([d.building, d.obstacles, d.sketch?.solids, d.array.structureHeight, d.base?.hidden, d.site]);
+  const heatKey = JSON.stringify([d.building, d.obstacles, d.sketch?.solids, d.array.structureHeight, d.base?.hidden, d.base?.hiddenSides, d.site]);
   /** The shade map of the roof (or, with no roof outline, of the tops of the blocks pulled up) at a height above it. */
   const heatFor = async (dd: Design, at: number, cancelled: () => boolean): Promise<HeatMap | null> => {
     const ol = dd.building.outline;
@@ -787,6 +787,9 @@ export function DesignStudio(p: {
               onPlace={draw3.onPlace ?? (!lock3d && tool.startsWith("place:") && tool !== "place:block:auto" ? (at) => { placeWithTool(tool, at, update, setSel, place); setTool("select"); } : undefined)}
               onHover={draw3.onHover} ghost={draw3.ghost} placeHint={draw3.hint} wallPlane={draw3.wallPlane}
               measure={tool === "measure" && surveyAt !== "3d"} angle={tool === "protractor" && surveyAt !== "3d"}
+              dimTool={tool === "dim" && surveyAt !== "3d"}
+              onDim={(a, b) => update((x) => { x.sketch = x.sketch ?? { lines: [], solids: [] }; x.sketch.dims = [...(x.sketch.dims ?? []), { id: dimId(), a: [a[0], a[2]], b: [b[0], b[2]], ya: a[1], yb: b[1] }]; return x; })}
+              onDimDelete={tool === "dim" || tool === "erase" ? (id) => update((x) => { if (x.sketch) x.sketch.dims = (x.sketch.dims ?? []).filter((q) => q.id !== id); return x; }) : undefined}
               onPick={picking && surveyAt !== "3d" ? (t) => onPick(t) : undefined} highlight={picks}
               onSelect={lock3d ? undefined : (t) => {
                 if (!t && sel) { setSel(null); return; } // a click on empty space lets everything go (Ctrl + click keeps it)
@@ -806,7 +809,14 @@ export function DesignStudio(p: {
                 if (x.base && basePaths.length) x.base.hidden = [...new Set([...x.base.hidden, ...basePaths])];
                 return x;
               })}
-              base={placed?.group ?? null} onHide={d.base && !lock3d ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined} />
+              base={placed?.group ?? null} onHide={d.base && !lock3d ? (path) => update((x) => { x.base!.hidden = [...new Set([...x.base!.hidden, path])]; return x; }) : undefined}
+              onHideSide={d.base && !lock3d ? (s) => update((x) => { x.base!.hiddenSides = [...(x.base!.hiddenSides ?? []), s]; return x; }) : undefined}
+              putBack={d.base && !lock3d && ((d.base.hiddenSides?.length ?? 0) + d.base.hidden.length) ? {
+                sides: d.base.hiddenSides?.length ?? 0, parts: d.base.hidden.length,
+                sidesBack: () => update((x) => { x.base!.hiddenSides = []; return x; }),
+                lastBack: () => update((x) => { if (x.base!.hiddenSides?.length) x.base!.hiddenSides = x.base!.hiddenSides.slice(0, -1); else x.base!.hidden = x.base!.hidden.slice(0, -1); return x; }),
+                allBack: () => update((x) => { x.base!.hiddenSides = []; x.base!.hidden = []; return x; }),
+              } : null} />
             {/* the plan hidden (3D only, locked, or the survey on its side): the drawing tools work right in the 3D */}
             {lock3d && <LockBadge what="3D" onUnlock={() => setLock3d(false)} />}
             {planHidden && !lock3d && surveyAt !== "3d" && (

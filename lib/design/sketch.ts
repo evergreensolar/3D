@@ -15,7 +15,11 @@ export interface Solid {
   roof?: { slopeDeg: number; downBearing: number } | null;
 }
 /** A dimension kept on the drawing (SketchUp's Dimension tool): the distance between two points. */
-export interface SketchDim { id: string; a: Pt; b: Pt }
+/** A saved dimension. `ya` / `yb`: the heights of its ends (m) when it was drawn on the 3D model (e.g. up a pillar);
+ *  without them it lies on the plan (on the roof / ground under it). */
+export interface SketchDim { id: string; a: Pt; b: Pt; ya?: number; yb?: number }
+/** The true length of a dimension: with its heights when it has them. */
+export const dimLen = (x: SketchDim): number => Math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1], (x.yb ?? 0) - (x.ya ?? 0));
 /** A guide line (Protractor / Tape measure): dashed, endless, not part of the model; points snap to it. Through a, towards b. */
 export interface SketchGuide { id: string; a: Pt; b: Pt }
 /** A text label on the drawing (SketchUp's Text tool): a note pinned to a point. */

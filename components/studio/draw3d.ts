@@ -57,7 +57,7 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
   const [face3, setFace3] = useState<WallPlane | null>(null); // a rectangle started on an upright face: drawn on it
   const sk = d.sketch ?? emptySketch();
   const fs = useMemo(() => sketchFaces(sk.lines), [sk.lines]);
-  const active = on && isDraw3d(tool);
+  const active = on && isDraw3d(tool) && tool !== "dim"; // the Dimension tool picks true 3D points itself (Scene3D)
   useEffect(() => { setChain(null); setFace(null); setTyped(""); setPt2(null); setFace3(null); }, [tool, on]);
   const setSketch = (fn: (s: NonNullable<Design["sketch"]>) => void) => update((q) => { q.sketch = q.sketch ?? emptySketch(); fn(q.sketch); return q; });
 
@@ -113,7 +113,7 @@ export function useDraw3d({ d, tool, on, update, setTool }: { d: Design; tool: T
   };
   // ---------- upright drawing (a panel on / in a wall)
   /** The upright plane the drawing can go up on now: the rotated rectangle's first side, or the wall a rectangle started on. */
-  const wallPlane: WallPlane | null = !(on && isDraw3d(tool)) ? null
+  const wallPlane: WallPlane | null = !active ? null
     : tool === "rrect" && chain && pt2 ? (() => { const dx = pt2[0] - chain[0], dz = pt2[1] - chain[1], l = Math.hypot(dx, dz) || 1; return { point: [chain[0], y0, chain[1]] as [number, number, number], normal: [-dz / l, 0, dx / l] as [number, number, number] }; })()
     : tool === "rect" && chain && face3 ? face3 : null;
   /** The upright panel being drawn: its bottom edge on the plan and its two heights, or null while it lies level. */
