@@ -250,6 +250,17 @@ function FormScreen({ form, initialStep, engineer, units, setUnits, set, onBack,
 
   if (sketching) {
     return <RoofSketch who={`${form.customer.name || t("সার্ভে", "Survey")} · ${form.request.enquiryNo}`} initial={form.sketch} onBack={() => setSketching(false)}
+      guideKey={form.id} saveTapePhoto={async (k, blob) => {
+        const slot = F.tapeSlot(k);
+        if (!blob) {
+          await delFile(fileKey(form.id, slot)).catch(() => {});
+          edit((x) => { const files = { ...x.files }; delete files[slot]; return { ...x, files }; });
+          return null;
+        }
+        await putFile(fileKey(form.id, slot), blob);
+        edit((x) => ({ ...x, files: { ...x.files, [slot]: { name: `tape-${k + 1}.jpg`, type: blob.type || "image/jpeg", size: blob.size, at: new Date().toISOString() } } }));
+        return slot;
+      }}
       onChange={(s) => edit((x) => (x.sketch === s ? x : { ...x, sketch: s }))} />;
   }
 

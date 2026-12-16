@@ -2,7 +2,7 @@
 // Holds what PVERP already knows about the request (shown, mostly read-only), every field PVERP's own survey report
 // has (Technical Details, Site Photos, Documents & Files), and the extra questions from the plan. Lengths are
 // metres. `toPayload` turns it into the API 1 body (lib/erp/schema.ts) with the rest under `additional`.
-import { closure, emptyRoof, toSurvey, type RoofSketch } from "./roof-sketch";
+import { closure, emptyRoof, letter, toSurvey, type RoofSketch } from "./roof-sketch";
 
 export interface Person { name: string; email?: string; mobile?: string }
 /** What the sales person / project coordinator entered in PVERP before the visit. */
@@ -141,8 +141,17 @@ export function slotsFor(f: SurveyForm): SlotDef[] {
   const ob = active.obstaclePhoto === "off" ? [] : f.sketch.obstacles.map((o, i): SlotDef => ({ slot: `OBSTACLE_${i + 1}`, label: `বাধা ${i + 1}: ${OB_BN[o.kind] ?? o.kind}`, en: `Obstacle ${i + 1}: ${OB_NAME[o.kind] ?? o.kind}`, accept: "photo", required: active.obstaclePhoto === "required", group: "obstacle" }));
   // a file already taken for a slot the admin has since switched off still goes with the survey
   const gone = Object.keys(f.files).filter((k) => !active.slots.some((s) => s.slot === k) && !ob.some((s) => s.slot === k)).map((k) => SLOTS.find((s) => s.slot === k)).filter((s): s is SlotDef => !!s).map((s) => ({ ...s, required: false }));
-  return [...active.slots, ...gone, ...ob];
+  // tape photos from the guided measuring: kept with the survey as proof of each wall's length
+  const tape = Object.keys(f.files).filter((k) => TAPE_RE.test(k)).sort((a, b) => Number(a.slice(11)) - Number(b.slice(11))).map((k): SlotDef => {
+    const i = Number(k.slice(11)) - 1, last = f.sketch.closed && i === f.sketch.legs.length;
+    const wall = `${letter(i)}–${last ? "A" : letter(i + 1)}`;
+    return { slot: k, label: `ফিতের ছবি: দেওয়াল ${wall}`, en: `Tape photo: wall ${wall}`, accept: "photo", required: false, group: "roof" };
+  });
+  return [...active.slots, ...gone, ...ob, ...tape];
 }
+/** File slot of the tape photo of wall k (0 = A–B). */
+export const tapeSlot = (k: number) => `EXTRA_TAPE_${k + 1}`;
+const TAPE_RE = /^EXTRA_TAPE_\d{1,2}$/;
 
 // ------------------------------------------------------------------ checks
 

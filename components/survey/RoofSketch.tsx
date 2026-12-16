@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as R from "@/lib/survey/roof-sketch";
 import { fmtLen, parseLen } from "@/lib/design/units";
 import { LangSwitch, useLang, useT } from "./lang";
+import GuidedMeasure from "./GuidedMeasure";
 
 type T = (bn: string, en: string) => string;
 
@@ -43,8 +44,12 @@ function load(): R.RoofSketch {
   return R.emptyRoof();
 }
 
-export default function RoofSketch({ who, initial, onChange, onBack, backHref = "/" }: {
+export default function RoofSketch({ who, initial, onChange, onBack, backHref = "/", guideKey = "trial", saveTapePhoto }: {
   who: string; initial?: R.RoofSketch; onChange?: (s: R.RoofSketch) => void; onBack?: () => void; backHref?: string;
+  /** Where the guided measuring keeps its place (the survey's id). */
+  guideKey?: string;
+  /** Keep the tape photo of wall k with the survey (null removes it); returns the file slot. */
+  saveTapePhoto?: (k: number, blob: Blob | null) => Promise<string | null>;
 }) {
   const [sk, setSk] = useState<R.RoofSketch>(R.emptyRoof);
   const [hist, setHist] = useState<R.RoofSketch[]>([]);
@@ -60,6 +65,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
   const [obSize, setObSize] = useState<[string, string, string]>(["1.5", "1.5", "1.8"]);
   const [selOb, setSelOb] = useState<string | null>(null);
   const [showOut, setShowOut] = useState(false);
+  const [guide, setGuide] = useState(false);
   const t = useT();
   const lang = useLang();
   useEffect(() => { setNote(null); }, [lang]); // a hint already on screen was written in the other language
@@ -428,6 +434,7 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
         ) : null}
 
         <div className="flex gap-1.5 overflow-x-auto px-3 pt-2 pb-2.5 text-[12px] font-semibold [scrollbar-width:none]">
+          <Act onClick={() => setGuide(true)} tone={sk.legs.length ? undefined : "brand"}>📏 {t("গাইডেড মাপ", "Guided measure")}</Act>
           <Act onClick={undo} disabled={!hist.length}>↶ {t("ফেরাও", "Undo")}</Act>
           {!sk.closed && <Act onClick={doClose} disabled={!R.canClose(sk)} tone="brand">⬡ {t("বন্ধ করো", "Close shape")}</Act>}
           <Act onClick={() => startLink("diagonal")} disabled={n < 3} active={mode.k === "link"}>⤢ {t("কর্ণ / যোগ", "Diagonal / link")}</Act>
@@ -439,6 +446,16 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
         </div>
       </div>
 
+      {guide && (
+        <GuidedMeasure storeKey={guideKey} units={units} savePhoto={saveTapePhoto} onClose={() => setGuide(false)}
+          onDone={(g, notes) => {
+            if (sk.legs.length && !confirm(t("এখনকার নকশার জায়গায় মাপা আকারটা বসবে (বাধাগুলো থাকবে)। ঠিক আছে?", "The measured shape replaces the current drawing (obstacles stay). OK?"))) return;
+            commit({ ...g, obstacles: sk.obstacles });
+            setGuide(false);
+            setMode({ k: "done" });
+            say(t("গাইডেড মাপ নকশায় বসানো হলো ✓", "Guided measurements put in the sketch ✓") + (notes.length ? " · " + notes.join(" · ") : ""), "ok");
+          }} />
+      )}
       {showOut && <OutputSheet sk={sk} units={units} onClose={() => setShowOut(false)} onClear={clearAll} />}
     </div>
   );

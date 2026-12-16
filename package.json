@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "concurrently -k -n web,worker -c green,cyan \"next dev -p 3000\" \"npm run worker\"",
     "dev:web": "next dev -p 3000",
+    "prebuild": "node scripts/copy-ocr.mjs",
     "build": "prisma generate && next build",
     "start": "next start",
     "worker": "tsx --env-file-if-exists=.env worker/index.ts",
@@ -29,6 +30,7 @@
     "@prisma/client": "^6.19.3",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
+    "@tesseract.js-data/eng": "^1.0.0",
     "bcryptjs": "^3.0.3",
     "fflate": "^0.8.3",
     "jose": "^6.2.18",
@@ -42,6 +44,7 @@
     "react-dom": "^19.2.0",
     "server-only": "^0.0.1",
     "suncalc": "^2.1.4",
+    "tesseract.js": "^7.0.0",
     "three": "^0.181.0",
     "three-mesh-bvh": "^0.10.0",
     "zod": "^4.6.7"

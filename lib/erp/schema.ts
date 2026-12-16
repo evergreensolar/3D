@@ -47,6 +47,8 @@ export function slotLabel(slot: string): string {
   if (named) return named;
   const o = slot.match(/^OBSTACLE_(\d+)(?:_(\w+))?$/);
   if (o) return `Obstacle ${o[1]}${o[2] ? ` (${o[2]})` : ""}`;
+  const tape = slot.match(/^EXTRA_TAPE_(\d+)$/);
+  if (tape) return `Tape photo, wall ${tape[1]}`;
   return slot.replace(/^EXTRA_/, "Extra: ").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 }
 

@@ -353,3 +353,26 @@ time. In a browser (no app) the page itself does the one-at-a-time and broken-ph
 - **Photos optional by default.** Every photo/video slot and obstacle photos start as not required. A form the
   admin saved before this change is read with nothing required (once; stored forms now carry `v: 2`). The admin
   can tick "Required" again on Team → Survey form.
+
+## 17. Guided measuring: the phone leads, the system checks (Dec 2026)
+
+"📏 Guided measure" in the sketch. The phone says what to do, step by step, and nothing goes into the sketch
+until every question it raises is answered (lib/survey/guided.ts, components/survey/GuidedMeasure.tsx).
+
+1. **Direction of each wall from the sensors.** The engineer lays the phone flat on the parapet, its long edge
+   against the wall, its top towards the next corner, and presses once. A level bubble shows when it is flat; the
+   reading is taken by itself after 1.5 s without movement. The turn at each corner comes from the gyroscope (not
+   upset by steel in the roof); the compass gives north and is the fallback if the app was closed in between.
+2. **Length from the tape.** A photo of the tape at the far corner, the finger on the mark. The engineer taps the
+   spot; the phone reads the numbers there (tesseract.js, served from our own `/ocr`, copied in by
+   `scripts/copy-ocr.mjs` before every build: no outside service, no cost) and offers them to pick. "804" is
+   804 cm; a small number like "4" asks how many whole metres came before. The result is always shown for a ✓.
+   Typing is always possible. The photo stays with the survey as `EXTRA_TAPE_<n>` (proof of the length).
+3. **Final check.** The phone goes back on wall A–B: the difference is the gyroscope's drift, which is taken out
+   of every corner in proportion to time.
+4. **Cross-questions.** A "corner" that barely turns (< 8°), a turn of almost 180° (phone the wrong way round),
+   compass and gyroscope disagreeing by > 15°, a wall under 30 cm or over 80 m, drift over 10°, a shape that does
+   not close or needs a corner changed by more than 4°, the last wall pointing > 6° away from the drawing, walls
+   crossing. Each one: "Measure again" (goes straight to that step) or "Yes, it is right" (kept in the record).
+
+Lengths are never taken from the sensors: a phone's motion sensors cannot measure distance well enough.
