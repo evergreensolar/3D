@@ -137,3 +137,28 @@ test("Select + Delete: a block and its own edges go, a shared edge stays", () =>
   assert.ok(out.lines.some((l) => l.a[0] === 4 && l.b[0] === 4), "the shared edge stays");
   assert.ok(!out.lines.some((l) => l.a[0] === 0 && l.b[0] === 0), "the left edge is gone");
 });
+
+test("rotate a whole drawn shape: a face clicked inside a bigger shape takes all of it", async () => {
+  const { connectedShape } = await import("@/lib/design/sketch");
+  // a 6 × 6 room with a narrow 1 × 4 part under its right side (they share part of the room's bottom edge)
+  let lines: SketchLine[] = [];
+  lines = addLoop(lines, rectLoop([0, 0], [6, 6]));
+  lines = addLoop(lines, rectLoop([5, 6], [6, 10]));
+  // a separate shed elsewhere stays where it is
+  lines = addLoop(lines, rectLoop([20, 0], [22, 2]));
+  const fs = faces(lines);
+  const narrow = faceAt(fs, [5.5, 8])!;
+  const own = [...narrow.outline, ...narrow.holes.flat()];
+  const all = connectedShape(lines, own);
+  assert.equal(all.lineIds.length, lines.length - 4, "the whole room + narrow part, not the shed");
+  const s: Sketch = { lines, solids: [] } as unknown as Sketch;
+  const turned = moveCorners(s, all.corners, (p) => rotateAbout(p, [6, 10], -45));
+  // every line of the shape keeps its length (it turned as one piece; nothing stretched)
+  const len = (l: SketchLine) => Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]);
+  const before = lines.map(len).sort((a, b) => a - b), after = turned.lines.map(len).sort((a, b) => a - b);
+  assert.equal(after.length, before.length);
+  after.forEach((v, i) => assert.ok(Math.abs(v - before[i]) < 0.01, `line ${i}: ${before[i]} → ${v}`));
+  // only the narrow face's corners: its neighbours stretch (the old behaviour)
+  const part = moveCorners(s, own, (p) => rotateAbout(p, [6, 10], -45)).lines.map(len).sort((a, b) => a - b);
+  assert.ok(part.some((v, i) => Math.abs(v - before[i]) > 0.1), "face only: some lines stretch");
+});

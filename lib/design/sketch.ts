@@ -368,6 +368,28 @@ export function moveCorners(s: Sketch, corners: Pt[], to: (p: Pt) => Pt): Sketch
   return { ...s, lines, solids };
 }
 
+/**
+ * Everything joined to these points: the lines reachable through shared ends (the whole drawn shape — e.g. a
+ * room with a rounded top and a narrow part under it), with all their corners. Move / Rotate pick this when a
+ * face is clicked, so the shape turns as one piece instead of one face turning while its neighbours stretch.
+ */
+export function connectedShape(lines: SketchLine[], start: Pt[]): { corners: Pt[]; lineIds: string[] } {
+  const adj = new Map<string, SketchLine[]>();
+  for (const l of lines) for (const p of [l.a, l.b]) { const k = key(p); if (!adj.has(k)) adj.set(k, []); adj.get(k)!.push(l); }
+  const seen = new Set<string>(), used = new Set<string>(), corners: Pt[] = [];
+  const todo = start.map((p) => p);
+  while (todo.length) {
+    const p = todo.pop()!, k = key(p);
+    if (seen.has(k)) continue;
+    seen.add(k); corners.push(p);
+    for (const l of adj.get(k) ?? []) {
+      used.add(l.id);
+      for (const q of [l.a, l.b]) if (!seen.has(key(q))) todo.push(q);
+    }
+  }
+  return { corners, lineIds: lines.filter((l) => used.has(l.id)).map((l) => l.id) };
+}
+
 /** Turns p about c by `deg` degrees (positive = clockwise as seen on the plan, north up). */
 export function rotateAbout(p: Pt, c: Pt, deg: number): Pt {
   const a = (deg * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a), x = p[0] - c[0], z = p[1] - c[1];

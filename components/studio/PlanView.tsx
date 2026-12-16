@@ -12,7 +12,7 @@ import type { EditTarget } from "@/lib/design/tools3";
 import { heatColor, type HeatMap } from "@/lib/scene/heatmap";
 import { speciesOf } from "@/lib/design/trees";
 import { addPolyline, angleAt, arcPoints, guideId, onGuide, polygonLoop, protractorPoint, rotRectLoop, sideOf } from "@/lib/design/sketch";
-import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, dimLen, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, type Face, type SketchLine } from "@/lib/design/sketch";
+import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, dimLen, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, connectedShape, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
 import { maxImageryZoom } from "@/lib/design/imagery";
 
@@ -61,7 +61,11 @@ export const keyLetter = (e: KeyboardEvent) => (e.code?.startsWith("Key") ? e.co
 type Pick = { p: Pt; kind: "end" | "mid" | "centre" | "edge" | "axis" | "free"; label?: string };
 type Op = { face: Face; sy: number; h0: number; fromOutline?: boolean } | null;
 /** Move / Rotate in progress: the corners that go, the base point (move) or pivot and reference (rotate). */
-type Xf = { corners: Pt[]; lines: string[]; base: Pt | null; ref: Pt | null } | null;
+type Xf = {
+  corners: Pt[]; lines: string[]; base: Pt | null; ref: Pt | null;
+  /** A face was clicked inside a bigger drawn shape: the other choice (just that face, or the whole shape) and which is in use. */
+  other?: { corners: Pt[]; lines: string[] }; whole?: boolean;
+} | null;
 export type Selection = { kind: "block" | "obstacle"; id: string } | null;
 
 const R = 6378137;
@@ -185,7 +189,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         else if (selFace) nextOp = { face: selFace, sy: clientY, h0: 0 };
       } else if (tool === "move" || tool === "rotate") {
         if (selLine) nextXf = { corners: [selLine.a, selLine.b], lines: [selLine.id], base: null, ref: null };
-        else if (selFace) { const corners = [...selFace.outline, ...selFace.holes.flat()]; nextXf = { corners, lines: linesOn(corners), base: null, ref: null }; }
+        else if (selFace) nextXf = { ...pickFace(selFace), base: null, ref: null };
       }
     }
     setChain(null); setOp(nextOp); pendingOp.current = null; setLock(null); setPick(null); setXf(nextXf); setCopyMode(false); setRectCentre(false); setDimA(null); lastCopy.current = null;
@@ -208,6 +212,14 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     }
     if (roofFace && pointInPolygon(p, roofFace.outline)) return { from: "plan", t: { kind: "roof" } };
     return null;
+  };
+  /** Move / Rotate: a face clicked → the whole shape it is part of (so it turns / moves as one piece); "Only this face" is one click away. */
+  const pickFace = (face: { outline: Pt[]; holes: Pt[][] }): { corners: Pt[]; lines: string[]; other?: { corners: Pt[]; lines: string[] }; whole?: boolean } => {
+    const own = [...face.outline, ...face.holes.flat()];
+    const part = { corners: own, lines: linesOn(own) };
+    const all = connectedShape(sk.lines, own);
+    if (all.lineIds.length <= part.lines.length) return part;
+    return { corners: all.corners, lines: all.lineIds, other: part, whole: true };
   };
   const linesOn = (corners: Pt[]) => { const k = new Set(corners.map((q) => `${q[0]},${q[1]}`)); return sk.lines.filter((l) => k.has(`${l.a[0]},${l.a[1]}`) || k.has(`${l.b[0]},${l.b[1]}`)).map((l) => l.id); };
   /** Move: where the base point goes — the snapped point, or the typed distance along the mouse direction. */
@@ -679,8 +691,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
             setXf({ corners: [end], lines: [g.line.id], base: pivot, ref: end });
           } else setXf({ corners: [a, b], lines: [g.line.id], base: snapPoint(p, null).p, ref: null });
         } else if (g.face) {
-          const corners = [...g.face.outline, ...g.face.holes.flat()];
-          setXf({ corners, lines: linesOn(corners), base: tool === "move" ? snapPoint(p, null).p : null, ref: null });
+          setXf({ ...pickFace(g.face), base: tool === "move" ? snapPoint(p, null).p : null, ref: null });
         }
         setTyped("");
         return;
@@ -899,7 +910,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           })()}
           {(tool === "move" || tool === "rotate") && (() => {
             // what is picked (orange), and where it goes (dashed blue)
-            const ids = new Set(xf ? xf.lines : (() => { if (!hover) return []; const g = grabAt(hover); return g.line ? [g.line.id] : g.face ? linesOn([...g.face.outline, ...g.face.holes.flat()]) : []; })());
+            const ids = new Set(xf ? xf.lines : (() => { if (!hover) return []; const g = grabAt(hover); return g.line ? [g.line.id] : g.face ? pickFace(g.face).lines : []; })());
             const f = xfMap(), set = new Set((xf?.corners ?? []).map((q) => `${q[0]},${q[1]}`));
             const m = (q: Pt): Pt => (f && set.has(`${q[0]},${q[1]}`) ? f(q) : q);
             const R0 = 34 / cam.scale;
@@ -1128,6 +1139,15 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           <span className="text-white/60">({tool === "rotate" ? "degrees" : d.units === "ft" ? "feet" : d.units === "mm" ? "mm" : "metres"}) ↵</span>
           {lock && <span className="ml-2 rounded bg-white/15 px-1.5">{lock === "ew" ? "Locked east–west (→)" : "Locked north–south (←)"}</span>}
           {(tool === "move" || tool === "rotate") && copyMode && <span className="ml-2 rounded bg-emerald-500/90 px-1.5 font-semibold">＋ Copy</span>}
+          {(tool === "move" || tool === "rotate") && xf?.other && (
+            <span className="pointer-events-auto ml-2 inline-flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()}>
+              <span className="rounded bg-orange-500/90 px-1.5 font-semibold" data-xf-what>{xf.whole ? "Whole shape" : "Only this face"}</span>
+              <button type="button" className="rounded bg-white/20 px-1.5 font-semibold hover:bg-white/30" data-xf-toggle
+                onClick={() => setXf((x) => (x?.other ? { ...x, corners: x.other.corners, lines: x.other.lines, other: { corners: x.corners, lines: x.lines }, whole: !x.whole } : x))}>
+                {xf.whole ? "Only this face" : "Whole shape"}
+              </button>
+            </span>
+          )}
           {tool === "rect" && rectCentre && <span className="ml-2 rounded bg-violet-500/90 px-1.5 font-semibold">From centre</span>}
           <div className="mt-0.5 text-[11px] text-white/60">{tool === "line" ? "→ / ← lock an axis · Esc = stop" : tool === "rect" ? "Tap Ctrl to draw from the centre · Esc = cancel" : tool === "pushpull" ? (op ? "Move up or down, or type how far in that direction · point at another block to take its height · click / Enter to finish · Esc cancels" : "Click a face or the roof first (in 3D: grab it and drag)") : tool === "offset" ? (op ? "Mouse inside = offset inward, outside = outward; type a distance · click / Enter" : "Click a face (or the roof) first") : tool === "rotate" ? (!xf ? "Grab a line near the end that should turn (it turns about the other end), or click inside a face · Shift + click to pick several" : !xf.base ? "Click the point to turn about (Shift + click adds more)" : !xf.ref ? "Click where the angle starts from" : "Move round, or type degrees (e.g. 45) + Enter · snaps every 15° · tap Ctrl to copy") : tool === "move" ? (itemMv ? "Moving it — click where it goes, or type a distance + Enter · → / ← lock an axis · Esc puts it back" : !xf ? (lastCopy.current ? "Copied — type 3x + Enter for 3 in a row, or pick the next thing" : "Click a structure, an object, a line or inside a face to pick it up · drag a roof corner (or a yellow side-middle for a new corner) · Shift + click to pick several · tap Ctrl to copy") : !xf.base ? "Shift + click more, then click the point to move from" : "Move and click, or type a distance + Enter · → / ← lock an axis · tap Ctrl to copy") : "Esc = cancel"} · a unit typed with the number (m, mm, cm, ', ") wins</div>
         </div>
@@ -1159,7 +1179,12 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         </div>
       )}
       <SketchToolbar tool={tool} setTool={setTool} units={d.units} setUnits={(u) => update((q) => { q.units = u; return q; })} />
-      <div className="pointer-events-none absolute right-3 top-3 flex h-11 w-11 flex-col items-center justify-center rounded-full bg-white/95 text-[10px] font-bold text-red-600 shadow">▲<span className="-mt-0.5">N</span></div>
+      {/* north–south: the plan is always north-up (kept low, clear of the toolbars above) */}
+      <div className="pointer-events-none absolute bottom-3 right-14 z-20 flex h-[4.5rem] w-9 flex-col items-center justify-between rounded-full bg-white/95 py-1 text-[11px] font-bold shadow ring-1 ring-black/10" data-north title="North is up on the plan">
+        <span className="leading-none text-red-600">N</span>
+        <svg viewBox="0 0 10 30" className="h-7 w-2.5" aria-hidden><path d="M5 0 L9 13 L5 11 L1 13 Z" fill="#dc2626" /><path d="M5 30 L1 17 L5 19 L9 17 Z" fill="#475569" /></svg>
+        <span className="leading-none text-slate-600">S</span>
+      </div>
       <ScaleBar scale={cam.scale} units={d.units} />
       <div className="absolute bottom-3 right-3 flex flex-col gap-1" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
         <button className="btn-secondary h-9 w-9 p-0" onClick={() => setCam((c) => ({ ...c, scale: Math.min(120, c.scale * 1.4) }))}>+</button>

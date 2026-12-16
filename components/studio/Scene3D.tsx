@@ -806,6 +806,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   const [measureInfo, setMeasureInfo] = useState<string | null>(null);
   const sketchLabels = live.sketch?.labels ?? [];
   const boxRef = useRef<HTMLDivElement>(null);
+  const northRef = useRef<HTMLDivElement>(null);
   const [viewCmd, setViewCmd] = useState<{ v: "top" | "front" | "iso"; n: number } | null>(null);
   const [shadeOn, setShadeOn] = useState(false);
   const pickRef = useRef<((cx: number, cy: number) => Pt | null) | null>(null);
@@ -1096,6 +1097,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
       } : undefined}>
       <Canvas gl={{ preserveDrawingBuffer: true }} key={`${frame.current.c.x.toFixed(1)},${frame.current.c.z.toFixed(1)},${frame.current.r.toFixed(1)},${fitN}`} shadows camera={{ fov: 45, position: [c.x + r * 1.6, c.y + r * 1.5, c.z + r * 2.3], near: 0.1, far: 5000 }} style={{ touchAction: "none" }}>
         <color attach="background" args={[sun.up ? "#a5c8ec" : "#1e293b"]} />
+        <NorthDial target={northRef} />
         <fog attach="fog" args={[sun.up ? "#cfe0f2" : "#1e293b", r * 20, 4000]} />
         <hemisphereLight args={["#dbeafe", "#7c705a", (sun.up ? 0.75 : 0.25) * light.fill]} />
         <Exposure value={light.exposure} />
@@ -1187,6 +1189,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
           className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-sm ring-1 ring-black/5 ${structureOnly ? "bg-slate-900 text-white" : "bg-white/95 text-slate-700"}`}>
           {structureOnly ? "▦ Show panels" : "⌗ Structure only"}
         </button>
+      </div>
+      {/* north–south dial: turns with the camera (north = −z) */}
+      <div className="pointer-events-none absolute bottom-16 right-2 z-10 flex h-14 w-14 items-center justify-center rounded-full bg-white/90 shadow ring-1 ring-black/10" data-north3d title="North / south">
+        <div ref={northRef} className="relative flex h-12 w-12 flex-col items-center justify-between py-0.5 text-[10px] font-bold">
+          <span className="leading-none text-red-600">N</span>
+          <svg viewBox="0 0 10 30" className="h-5 w-2" aria-hidden><path d="M5 0 L9 13 L5 11 L1 13 Z" fill="#dc2626" /><path d="M5 30 L1 17 L5 19 L9 17 Z" fill="#475569" /></svg>
+          <span className="leading-none text-slate-600">S</span>
+        </div>
       </div>
       {/* second row: standard views, picture, shade check */}
       <div className="absolute right-2 top-11 z-10 flex flex-wrap justify-end gap-1">
@@ -1334,5 +1344,21 @@ function PlainColours({ root }: { root: THREE.Object3D }) {
     });
     return () => { for (const [m, mat] of swapped) m.material = mat; plain.dispose(); };
   }, [root]);
+  return null;
+}
+
+/** Turns the north–south dial (a DOM element outside the canvas) so N points where north (−z) is on screen. */
+function NorthDial({ target }: { target: React.RefObject<HTMLDivElement | null> }) {
+  const last = useRef(NaN);
+  const dir = useMemo(() => new THREE.Vector3(), []);
+  useFrame(({ camera }) => {
+    camera.getWorldDirection(dir);
+    // looking straight down: use the camera's up direction on screen instead
+    let x = dir.x, z = dir.z;
+    if (Math.hypot(x, z) < 1e-4) { const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion); x = up.x; z = up.z; }
+    const heading = (Math.atan2(x, -z) * 180) / Math.PI; // where the camera faces, clockwise from north
+    const deg = Math.round(-heading * 2) / 2;
+    if (deg !== last.current && target.current) { last.current = deg; target.current.style.transform = `rotate(${deg}deg)`; }
+  });
   return null;
 }

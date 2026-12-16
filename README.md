@@ -147,6 +147,12 @@ When creating a project, choose **Design in the portal**.
   - **Rotate (Q):** grab a line near the end that should turn. It turns about its other end. Move round, or type
     the degrees (`45`, `20`, `6`) + Enter; the protractor snaps every 15°. For a face: click inside it, click the
     point to turn about, click where the angle starts, then turn.
+  - **Whole shape or one face (Move / Rotate):** clicking inside a face that is part of a bigger drawn shape (a room
+    with a rounded top and a narrow part under it …) picks the **whole shape**, so it moves / turns as one piece.
+    The hint shows "Whole shape" with an **Only this face** button (and back), for when one face should move and
+    the lines joined to it stretch.
+  - **North–south:** the plan is always north-up; its N–S dial sits at the bottom right. The 3D view has a dial
+    too, which turns with the camera.
   - **Offset (F):** click a face (or the roof). Mouse inside = inward offset, outside = outward. Type a distance,
     e.g. `230mm`.
   - **Push/Pull (P):** in the **3D view**, press on a block, the roof or a blue drawn face and drag up or down. Or
