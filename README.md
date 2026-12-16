@@ -273,6 +273,12 @@ Studio — each creates Version N+1; the customer link shows the newest version.
   page re-checks both hashes every time it is opened.
 - **Team:** admins add designers/sales under **Team** (designers start with Mon–Sat 11:00–19:00).
 
+### Tag panels: what is saved
+
+- With no saved tags the page shows the **automatic guess**. It can include a part that is not a panel (or one panel split in two), so check the **Tagged parts** list under the count.
+- **Marking panels yourself replaces the automatic guess**: only what you mark is counted and saved (8 marked = 8 saved). **Bring back the automatic N** restores the guess; **✕** removes one row; **Clear all** starts empty.
+- The Wp comes from the part's own name when it has one ("Premier Energies:620 Wp" → 620); otherwise the project default. When the name and the Wp box differ, a hint offers "Use 620 Wp".
+
 ## 3d. Electrical design (inverter, strings, SLD, earthing, BOM)
 
 Open a project → **Electrical design** (available once a version is processed).

@@ -9,7 +9,7 @@ import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { loadModel, type ModelFormat } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
-import { collectMeshes, detectPanels, nodeAtPath, nodePath, nodeTriangles, shapeOf, type PanelTag } from "@/lib/scene/panels";
+import { collectMeshes, detectPanels, nodeAtPath, nodePath, nodeTriangles, shapeOf, wpFromName, type PanelTag } from "@/lib/scene/panels";
 
 const TAG_COLOR = new THREE.Color("#16a34a");
 const SEL_COLOR = new THREE.Color("#2563eb");
@@ -80,6 +80,7 @@ export function PanelEditor(p: {
   const [progress, setProgress] = useState(0);
   const [tags, setTags] = useState<Tags>(new Map());
   const [auto, setAuto] = useState(false);
+  const [autoGuess, setAutoGuess] = useState<Tags | null>(null); // kept so a replaced guess can be brought back
   const [unaddressable, setUnaddressable] = useState(0);
   const [sel, setSel] = useState<string[]>([]);
   const [chain, setChain] = useState<{ nodes: THREE.Object3D[]; level: number } | null>(null);
@@ -104,9 +105,11 @@ export function PanelEditor(p: {
           p.initialTags.forEach((x) => nodeAtPath(r, x.path) && t.set(x.path, { wp: x.wp, name: x.name ?? "" }));
         } else {
           const found = detectPanels(r);
-          found.forEach((x) => x.path !== undefined && t.set(x.path, { wp: p.defaultWp, name: x.name }));
+          // the part's own name wins ("Premier Energies:620 Wp" → 620), else the project default
+          found.forEach((x) => x.path !== undefined && t.set(x.path, { wp: wpFromName(x.name) ?? p.defaultWp, name: x.name }));
           setUnaddressable(found.filter((x) => x.path === undefined).length);
           setAuto(true);
+          setAutoGuess(new Map(t));
         }
         setTags(t);
         setRoot(r);
@@ -134,8 +137,11 @@ export function PanelEditor(p: {
     for (let i = 0; i < nodes.length; i++) if (maxDim(nodes[i]) <= PICK_MAX) level = i;
     const path = nodePath(root, nodes[level]);
     setChain({ nodes, level });
+    // "Premier Energies:620 Wp" → put 620 in the Wp box (unless a module from the list is picked)
+    const named = wpFromName(label(nodes[level]));
+    if (named && !moduleId) setWp(String(named));
     setSel((s) => (multi || e.shiftKey || e.ctrlKey || e.metaKey ? (s.includes(path) ? s.filter((x) => x !== path) : [...s, path]) : [path]));
-  }, [root, multi]);
+  }, [root, multi, moduleId]);
 
   const moveLevel = (d: number) => {
     if (!root || !chain) return;
@@ -177,8 +183,12 @@ export function PanelEditor(p: {
     const w = Math.round(Number(wp));
     if (!(w >= 50 && w <= 1000)) { setMsg({ ok: false, text: "Enter the panel rating in Wp (50–1000)" }); return; }
     if (!root) return;
+    // While the list is still the automatic guess, marking starts a fresh list: only what the
+    // designer marks counts. (Before, a wrong 9th auto part stayed tagged next to the 8 marked.)
+    const fresh = auto;
+    const before = tags.size;
     setTags((t) => {
-      const next = new Map(t);
+      const next = fresh ? new Map<string, { wp: number; name: string }>() : new Map(t);
       for (const path of sel) {
         // a part can't be counted twice: drop tags above or below it
         for (const k of [...next.keys()]) if (isAncestor(k, path) || isAncestor(path, k)) next.delete(k);
@@ -187,11 +197,22 @@ export function PanelEditor(p: {
       return next;
     });
     setDirty(true); setAuto(false);
-    setMsg({ ok: true, text: `${sel.length} marked as ${w} Wp panel${sel.length === 1 ? "" : "s"}` });
+    setMsg({ ok: true, text: `${sel.length} marked as ${w} Wp panel${sel.length === 1 ? "" : "s"}` + (fresh && before ? ` — the automatic guess (${before}) was replaced by your marking` : "") });
   }
 
   function unmark() {
     setTags((t) => { const next = new Map(t); sel.forEach((s) => next.delete(s)); return next; });
+    setDirty(true); setAuto(false);
+  }
+
+  function clearAll() {
+    setTags(new Map()); setSel([]); setDirty(true); setAuto(false);
+    setMsg({ ok: true, text: "All tags cleared — mark the panels again" });
+  }
+
+  function removeTag(path: string) {
+    setTags((t) => { const next = new Map(t); next.delete(path); return next; });
+    setSel((s) => s.filter((x) => x !== path));
     setDirty(true); setAuto(false);
   }
 
@@ -242,7 +263,7 @@ export function PanelEditor(p: {
         <div className="mt-4 rounded-xl bg-brand-50 p-3">
           <div className="text-2xl font-semibold tabular-nums">{tags.size} <span className="text-sm font-normal text-slate-600">panels</span> · {(totalWp / 1000).toFixed(2)} <span className="text-sm font-normal text-slate-600">kWp</span></div>
           {byWp.size > 0 && <div className="mt-1 text-xs text-slate-600">{[...byWp].sort((a, b) => b[0] - a[0]).map(([w, c]) => `${c} × ${w} Wp`).join(" · ")}</div>}
-          {auto && <div className="mt-1 text-xs text-slate-600">Found automatically — check and correct, then save.</div>}
+          {auto && <div className="mt-1 text-xs text-slate-600" data-auto-note>Found automatically — check the list below. Marking panels yourself replaces this guess.</div>}
           {unaddressable > 0 && <div className="mt-1 text-xs text-amber-800">{unaddressable} more panel(s) were found by material only; tag them by clicking if you switch to manual tags.</div>}
         </div>
 
@@ -261,6 +282,7 @@ export function PanelEditor(p: {
               <div className="font-medium break-all">{label(selected)}</div>
               {shape && <div className="text-xs text-slate-500">{(shape.long * 1000).toFixed(0)} × {(shape.short * 1000).toFixed(0)} × {(shape.thick * 1000).toFixed(0)} mm</div>}
               <div className="text-xs text-slate-500">{selectedTag ? `Tagged: ${selectedTag.wp} Wp panel` : "Not a panel"}</div>
+              {(() => { const n = wpFromName(label(selected)); return n && n !== Math.round(Number(wp)) ? <div className="mt-1 text-xs text-amber-800" data-wp-hint>The name says {n} Wp, but the Wp box has {wp}. <button className="underline" onClick={() => setWp(String(n))}>Use {n} Wp</button>{pickedModule ? " (or pick the matching module above)" : ""}</div> : null; })()}
               {chain && (
                 <div className="mt-2 flex gap-2">
                   <button className="btn-secondary px-3 py-1.5 text-xs" disabled={chain.level >= chain.nodes.length - 1} onClick={() => moveLevel(1)}>Up one level (bigger)</button>
@@ -291,6 +313,30 @@ export function PanelEditor(p: {
           </div>
           <button className="btn-ghost w-full text-red-700" disabled={!sel.some((s) => tags.has(s)) || p.locked} onClick={unmark}>Remove from panels</button>
         </section>
+
+        {(tags.size > 0 || !!autoGuess?.size) && (
+          <section className="mt-4" data-tag-list>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Tagged parts ({tags.size})</h2>
+              <span className="flex gap-3">
+                {!p.locked && !auto && !!autoGuess?.size && <button className="text-xs text-slate-600 hover:underline" data-restore-auto onClick={() => { setTags(new Map(autoGuess)); setAuto(true); setDirty(true); setMsg(null); }}>Bring back the automatic {autoGuess.size}</button>}
+                {!p.locked && <button className="text-xs text-red-700 hover:underline" data-clear-tags onClick={clearAll}>Clear all</button>}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">Click a row to see it in the model; ✕ removes it.</p>
+            <ul className="mt-1 max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-lg ring-1 ring-slate-200 text-xs">
+              {[...tags].slice(0, 300).map(([path, t], i) => (
+                <li key={path} className={`flex items-center gap-2 px-2 py-1.5 ${sel.includes(path) ? "bg-blue-50" : ""}`}>
+                  <span className="w-6 text-right tabular-nums text-slate-400">{i + 1}</span>
+                  <button className="flex-1 truncate text-left hover:underline" title={t.name} onClick={() => { setSel([path]); setChain(null); }}>{t.name || `Part ${path}`}</button>
+                  <span className="tabular-nums text-slate-600">{t.wp} Wp</span>
+                  {!p.locked && <button className="px-1 text-red-700" aria-label="Remove" data-tag-del onClick={() => removeTag(path)}>✕</button>}
+                </li>
+              ))}
+              {tags.size > 300 && <li className="px-2 py-1.5 text-slate-500">…and {tags.size - 300} more</li>}
+            </ul>
+          </section>
+        )}
 
         {msg && <p className={`mt-3 rounded-lg p-2 text-xs ${msg.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>{msg.text}</p>}
 
