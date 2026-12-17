@@ -5,7 +5,7 @@
 // Saved through the price-editor admin API; quotes are priced and the earnings computed on the server.
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
-import { DEFAULT_CP_PLAN, ZERO_RULE, cpAmount, type CpAmt, type CpPlan, type CpRule } from "../engine/cp";
+import { DEFAULT_CP_PLAN, FLAT_CP_PLAN, ZERO_RULE, cpAmount, type CpAmt, type CpPlan, type CpRule } from "../engine/cp";
 
 type Msg = (m: { ok: boolean; text: string } | null) => void;
 type T2 = { en: string; bn: string };
@@ -110,7 +110,10 @@ export function CpAdmin({ onMsg }: { onMsg: Msg }) {
             {pv.packages.map((p) => <option key={p.key} value={p.key}>{p.name.en} · {inr(p.basePrice)}</option>)}
           </select>
         </label>
-        <button type="button" onClick={save} disabled={busy || !dirty} className="btn btn-primary ml-auto px-5 disabled:opacity-50">{busy ? "Saving…" : dirty ? "Save CP plan" : "Saved"}</button>
+        <button type="button" className="btn ml-auto bg-white px-4 ring-1 ring-slate-200" data-cp-flat
+          title="5% of every kit (installation and everything included), 5% on panels, 15% on every other upgrade, own profit + GST on top"
+          onClick={() => { setPlan(structuredClone(FLAT_CP_PLAN)); setDirty(true); }}>Use the flat plan (5% · 5% · 15%)</button>
+        <button type="button" onClick={save} disabled={busy || !dirty} className="btn btn-primary px-5 disabled:opacity-50">{busy ? "Saving…" : dirty ? "Save CP plan" : "Saved"}</button>
         <p className="w-full text-sm text-muted">
           Type each amount as a <b>%</b> or a <b>₹</b> — the other is worked out next to it for the package above. A channel partner is a sales user marked
           &ldquo;Channel partner&rdquo; (Users, or from PVERP). They see their earnings live on their own quotations; customers never do.
@@ -217,10 +220,27 @@ export function CpAdmin({ onMsg }: { onMsg: Msg }) {
         </table>
       </section>
 
+      <section className="card p-5">
+        <h3 className="font-bold text-ink">5 · Everything else (no amount of its own above)</h3>
+        <p className="text-sm text-muted">An answer or a floor with nothing set above uses these. Panels: a better panel brand / wattage, and lines that grow
+          only with the panel count. Other upgrades: G+2 and higher, lightning arrester, structure, inverter, walkway, earthing … A % is of what it adds to the price.</p>
+        <table className="mt-2 w-full text-sm">
+          <Head first="" base="Example extra" />
+          <tbody>
+            <tr className="border-t border-slate-100"><td className="py-2 pr-3">Panels</td><td className="num py-2 pr-3 text-right text-muted">{inr(10000)}</td>
+              <RuleCells name="Panels" rule={plan.panelUpsell ?? ZERO_RULE} base={10000} onChange={(r) => set({ panelUpsell: r })} /></tr>
+            <tr className="border-t border-slate-100"><td className="py-2 pr-3">Other upgrades</td><td className="num py-2 pr-3 text-right text-muted">{inr(10000)}</td>
+              <RuleCells name="Other upgrades" rule={plan.upsell ?? ZERO_RULE} base={10000} onChange={(r) => set({ upsell: r })} /></tr>
+          </tbody>
+        </table>
+      </section>
+
       <section className="card space-y-3 p-5">
-        <h3 className="font-bold text-ink">5 · Top-up and discounts</h3>
+        <h3 className="font-bold text-ink">6 · Own profit (top-up) and discounts</h3>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5" checked={plan.topUp.allowed} onChange={(e) => set({ topUp: { ...plan.topUp, allowed: e.target.checked } })} />
-          The CP may add a top-up to the customer&apos;s price (all of it is theirs; the customer sees it inside the package price)</label>
+          The CP may add their own profit to the customer&apos;s price (all of it is theirs; the customer sees it inside the package price)</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5" checked={!!plan.topUp.plusGst} onChange={(e) => set({ topUp: { ...plan.topUp, plusGst: e.target.checked } })} />
+          The customer pays GST on the CP&apos;s own profit (the CP types ₹20,000 → the price grows by ₹20,000 + GST). The limits below are on the profit.</label>
         <div className="flex flex-wrap gap-4 text-sm">
           <label>At most <input inputMode="decimal" className="input mx-1 h-9 w-20 text-right" value={plan.topUp.maxPct || ""} placeholder="0" onChange={(e) => set({ topUp: { ...plan.topUp, maxPct: Math.max(0, Math.min(100, num(e.target.value) || 0)) } })} />% of the price</label>
           <label>and at most ₹<input inputMode="numeric" className="input mx-1 h-9 w-28 text-right" value={plan.topUp.maxInr || ""} placeholder="no limit" onChange={(e) => set({ topUp: { ...plan.topUp, maxInr: Math.max(0, Math.round(num(e.target.value) || 0)) } })} /></label>

@@ -13,6 +13,8 @@ import { QUOTE_STATUS_LABEL, QUOTE_STATUS_STYLE } from "@/modules/configurator-q
 import { MyLinkCard } from "@/components/sales/MyLinkCard";
 import { Chip } from "@/components/ui/kit";
 import { SOURCE_LABEL, myLink } from "../SalesHome";
+import { getCpPlan } from "@/modules/configurator-quote/server/cp";
+import type { CpAmt } from "@/modules/configurator-quote/engine";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "3D quotations" };
@@ -32,6 +34,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
   const count = (s: string) => counts.find((c) => c.status === s)?._count._all ?? 0;
   // salespeople and channel partners: their own customer link (enquiries from it are theirs)
   const link = user.role === "SALES" ? await myLink(user.id) : null;
+  const plan = user.channelPartner ? await getCpPlan() : null;
   return (
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <PageHeader
@@ -44,6 +47,7 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
           <Link href="/team/quotes/new" className="btn btn-primary">+ New 3D quote</Link>
         </div>}
       />
+      {plan?.enabled && <CpPlanCard plan={plan} />}
       {link && (
         <div className="card mt-6 p-4">
           <div className="mb-2 text-sm font-semibold text-ink">Your customer link <span className="font-normal text-muted">— enquiries made from it come straight to you</span></div>
@@ -82,5 +86,25 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
         </table>
       </div>
     </main>
+  );
+}
+
+/** A channel partner's plan in plain words (the admin's CP plan): what they earn on every quotation. */
+function CpPlanCard({ plan }: { plan: Awaited<ReturnType<typeof getCpPlan>> }) {
+  const amt = (a: CpAmt | undefined, of: string) => (!a || !a.value ? null : a.mode === "PCT" ? <><b className="text-money-600">{a.value}%</b> {of}</> : <><b className="text-money-600">{inr(a.value)}</b> {of}</>);
+  const kit = plan.package;
+  const items = [
+    { t: "Every kit / package", v: amt(kit.profit, "of the package price"), note: kit.install.value ? <> + installation {amt(kit.install, "")}</> : <> — installation and everything else included</> },
+    { t: "Panels (more panels or a better panel)", v: amt(plan.panelUpsell?.profit ?? plan.extraPanels.profit, "of what they add") },
+    { t: "Every other upgrade", v: amt(plan.upsell?.profit, "of what it adds"), note: <> — G+1 → G+2, lightning arrester, structure, inverter, walkway …</> },
+  ].filter((x) => x.v);
+  return (
+    <section className="card mt-6 p-4 ring-1 ring-amber-300/60" data-cp-plan>
+      <div className="text-sm font-semibold text-ink">Your earning on every quotation</div>
+      <ul className="mt-2 grid gap-2 text-sm sm:grid-cols-3">
+        {items.map((x) => <li key={x.t} className="rounded-xl bg-money-50 p-3"><div className="text-xs text-muted">{x.t}</div><div className="mt-0.5">{x.v}{x.note}</div></li>)}
+      </ul>
+      {plan.topUp.allowed && <p className="mt-2 text-sm text-muted">On top of that you can add <b className="text-ink">your own profit</b>{plan.topUp.plusGst ? " (the customer pays it plus GST)" : ""} at the end of each quotation — it shows you what to pay Evergreen and what the customer pays, then makes the PDF for your customer.</p>}
+    </section>
   );
 }

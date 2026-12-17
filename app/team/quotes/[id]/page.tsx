@@ -42,7 +42,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
         data={clientCatalog(full, "sales")}
         quote={quoteInfo(q, q.currentVersion)}
         initial={initial}
-        cp={cp ? { plan: cp.plan, topUp: cp.topUp, maxTopUp: cp.maxTopUp, canTopUp: cp.canTopUp, topUpApi: `/api/cq/quotes/${id}/topup` } : null}
+        cp={cp ? { plan: cp.plan, topUp: cp.topUp, maxTopUp: cp.maxTopUp, canTopUp: cp.canTopUp, topUpApi: `/api/cq/quotes/${id}/topup`, gst: cp.gst, pdfApi: `/api/cq/quotes/${id}/pdf` } : null}
         baseline={await baselineResult(id)}
         discountMaxPct={discountLimit(full.settings, user.role)}
         discountNeedsApproval={!canEditPrices(full.settings, user.role)}

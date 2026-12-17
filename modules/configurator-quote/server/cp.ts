@@ -4,7 +4,7 @@ import "server-only";
 import { z } from "zod";
 import { Prisma, type User } from "@prisma/client";
 import { db } from "@/lib/db";
-import { DEFAULT_CP_PLAN, cpEarning, floorPart, maxTopUp, optionsOf, price, type CpEarning, type CpPlan, type PriceResult, type Text2 } from "../engine";
+import { DEFAULT_CP_PLAN, FLAT_CP_PLAN, cpEarning, floorPart, maxTopUp, optionsOf, price, topUpGross, topUpProfit, type CpEarning, type CpGst, type CpPlan, type PriceResult, type Text2 } from "../engine";
 import { loadCatalog, type FullCatalog } from "./catalog";
 import { canEditPrices } from "./settings";
 import { QuoteError, logQuoteEvent, priceOnServer, saveVersion, type Actor } from "./quotes";
@@ -22,15 +22,30 @@ export const cpPlanSchema = z.object({
   options: z.record(ruleKey, rule).refine((r) => Object.keys(r).length <= 1000, "Too many answers"),
   floors: z.array(rule).max(20),
   extraPanels: rule,
-  topUp: z.object({ allowed: z.boolean(), maxPct: z.coerce.number().min(0).max(100), maxInr: z.coerce.number().int().min(0).max(10_000_000) }),
+  upsell: rule,
+  panelUpsell: rule,
+  topUp: z.object({ allowed: z.boolean(), maxPct: z.coerce.number().min(0).max(100), maxInr: z.coerce.number().int().min(0).max(10_000_000), plusGst: z.boolean().default(true) }),
   discountFromProfit: z.boolean(),
 });
 
 export async function getCpPlan(): Promise<CpPlan> {
   const row = await db.appSetting.findUnique({ where: { key: KEY } });
-  const p = cpPlanSchema.safeParse({ ...DEFAULT_CP_PLAN, ...((row?.value as object) ?? {}) });
+  let stored = (row?.value as Record<string, unknown> | null) ?? null;
+  // Dec 2026: the company moved channel partners to the flat plan (5% kits incl. installation, 5% panels, 15% other
+  // upgrades, own profit + GST on top). A plan saved before that is replaced once; the old one is kept as cpPlanBefore.
+  if (stored && !("upsell" in stored)) {
+    await db.appSetting.upsert({ where: { key: `${KEY}Before` }, create: { key: `${KEY}Before`, value: stored as Prisma.InputJsonValue }, update: {} });
+    const flat = { ...FLAT_CP_PLAN, topUp: { ...FLAT_CP_PLAN.topUp } };
+    await db.appSetting.update({ where: { key: KEY }, data: { value: flat as unknown as Prisma.InputJsonValue } });
+    stored = flat as unknown as Record<string, unknown>;
+  }
+  if (!stored) return FLAT_CP_PLAN; // never set: the flat plan
+  const p = cpPlanSchema.safeParse({ ...DEFAULT_CP_PLAN, ...stored });
   return p.success ? (p.data as CpPlan) : DEFAULT_CP_PLAN;
 }
+
+/** GST the customer pays on a CP's own profit, from the catalogue's settings. */
+export const cpGst = (full: FullCatalog): CpGst => ({ pct: full.catalog.settings.gstPct, pricesIncludeGst: full.catalog.settings.pricesIncludeGst });
 
 export async function saveCpPlan(raw: unknown): Promise<CpPlan> {
   const plan = cpPlanSchema.parse(raw) as CpPlan;
@@ -93,7 +108,7 @@ export async function canSeeCp(viewer: Viewer, owner: Owner) {
   return canEditPrices((await loadCatalog()).settings, viewer.role);
 }
 
-export interface CpQuoteView { plan: CpPlan; topUp: number; maxTopUp: number; earning: CpEarning; canTopUp: boolean }
+export interface CpQuoteView { plan: CpPlan; topUp: number; maxTopUp: number; earning: CpEarning; canTopUp: boolean; gst: CpGst }
 
 /** The CP block for the staff quote page (null when the viewer may not see it or the plan is off). */
 export async function cpQuoteView(viewer: Viewer, q: { cpTopUp: number; createdBy: Owner; status: string }, r: PriceResult, full: FullCatalog): Promise<CpQuoteView | null> {
@@ -103,14 +118,15 @@ export async function cpQuoteView(viewer: Viewer, q: { cpTopUp: number; createdB
   const locked = ["FINALIZED", "CONVERTED_TO_PROJECT", "CANCELLED"].includes(q.status);
   return {
     plan, topUp: q.cpTopUp, maxTopUp: maxTopUp(plan, r.total - q.cpTopUp),
-    earning: cpEarning(full.catalog, r, plan, q.cpTopUp), canTopUp: !locked && plan.topUp.allowed,
+    earning: cpEarning(full.catalog, r, plan, q.cpTopUp), canTopUp: !locked && plan.topUp.allowed, gst: cpGst(full),
   };
 }
 
 export const topUpSchema = z.object({ amount: z.coerce.number().int().min(0).max(10_000_000), selection: z.unknown().optional() });
 
-/** The CP (or a price editor) sets the top-up; the quote is re-priced on the server as a new version. */
-/** `selection` (optional) is the configuration on screen, so unsaved changes are kept in the new version. */
+/** The CP (or a price editor) sets the top-up; the quote is re-priced on the server as a new version.
+ *  `amount` is the CP's own profit; with the plan's `plusGst` the customer's price grows by it plus GST.
+ *  `selection` (optional) is the configuration on screen, so unsaved changes are kept in the new version. */
 export async function setTopUp(quoteId: string, amount: number, actor: Actor & { type: "SALES" }, req?: { ip?: string; userAgent?: string }, selection?: unknown) {
   const q = await db.quote3D.findUnique({ where: { id: quoteId }, include: { createdBy: { select: { id: true, channelPartner: true } }, currentVersion: true } });
   if (!q?.currentVersion) throw new QuoteError(404, "Quote not found");
@@ -120,15 +136,19 @@ export async function setTopUp(quoteId: string, amount: number, actor: Actor & {
   const plan = await getCpPlan();
   if (!plan.enabled || !plan.topUp.allowed) throw new QuoteError(403, "Top-ups are switched off.", "TOPUP_OFF");
   const cur = q.currentVersion;
+  const full = await loadCatalog();
   // The total without any top-up, for the configuration being saved.
-  const before = priceOnServer(await loadCatalog(), selection ?? cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null).result.total;
+  const before = priceOnServer(full, selection ?? cur.selection, cur.discount > 0 ? { amount: cur.discount, reason: cur.discountReason ?? "" } : null).result.total;
   const max = maxTopUp(plan, before);
-  if (amount > max) throw new QuoteError(403, `The top-up can be at most ₹${max.toLocaleString("en-IN")} on this quotation.`, "TOPUP_LIMIT");
-  if (amount === q.cpTopUp && selection === undefined) return { unchanged: true as const };
-  await db.quote3D.update({ where: { id: quoteId }, data: { cpTopUp: amount } });
-  await logQuoteEvent(quoteId, "CP_TOP_UP", actor, { from: q.cpTopUp, to: amount }, req);
+  if (amount > max) throw new QuoteError(403, `Your extra profit can be at most ₹${max.toLocaleString("en-IN")} on this quotation.`, "TOPUP_LIMIT");
+  const gst = cpGst(full);
+  const gross = topUpGross(plan, gst, amount); // what the customer's price grows by
+  if (gross === q.cpTopUp && selection === undefined) return { unchanged: true as const };
+  await db.quote3D.update({ where: { id: quoteId }, data: { cpTopUp: gross } });
+  await logQuoteEvent(quoteId, "CP_TOP_UP", actor, { from: q.cpTopUp, to: gross, profit: amount, fromProfit: topUpProfit(plan, gst, q.cpTopUp) }, req);
+  const note = gross !== amount ? `Own profit ₹${amount.toLocaleString("en-IN")} + GST = ₹${gross.toLocaleString("en-IN")}` : `Top-up ₹${amount.toLocaleString("en-IN")}`;
   try {
-    await saveVersion(quoteId, selection ?? q.currentVersion.selection, actor, { note: `Top-up ₹${amount.toLocaleString("en-IN")}`, req });
+    await saveVersion(quoteId, selection ?? q.currentVersion.selection, actor, { note, req });
   } catch (e) {
     await db.quote3D.update({ where: { id: quoteId }, data: { cpTopUp: q.cpTopUp } });
     throw e;
