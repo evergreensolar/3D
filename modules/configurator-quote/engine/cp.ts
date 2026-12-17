@@ -10,7 +10,8 @@
 //    over the package (negative when the answer is cheaper, so the CP earns less), or a flat ± ₹ that applies
 //    when the answer differs from what the package includes.
 //  - Extra panels above the package: a % of their price or ₹ per extra panel.
-//  - Answers and floors without a rule of their own: the "upsell" rule (panel answers: the "panel" rule). The
+//  - Answers and floors without a rule of their own: the "upsell" rule (panel answers, and an inverter made bigger
+//    by itself for more panels with the same brand: the "panel" rule). The
 //    flat plan (FLAT_CP_PLAN) is 5% of every kit with installation and everything in it, 5% on panels, and 15% on
 //    every other upgrade (G+1 → G+2, lightning arrester, walkway …).
 //  - Top-up: the CP may add their own profit to the customer's price (within the admin's cap); all of it is theirs.
@@ -175,7 +176,13 @@ export function cpEarning(cat: Pick<Catalog, "packages" | "options"> & Partial<P
     // No rule of its own: a panel answer, or a line that only grew with the panel count (same answer as the package,
     // e.g. more structure for more panels), takes the panel rule; any other upgrade (incl. the lightning arrester's
     // extra length) the upsell rule.
-    const panel = cat.slots?.find((s) => s.key === l.slotKey)?.kind === "PANEL" || (!changed && l.slotKey !== "la");
+    // An inverter made bigger by itself because of more panels (same brand / family as the package's) counts as
+    // part of the panels too; choosing another inverter brand is an upgrade.
+    const kind = cat.slots?.find((s) => s.key === l.slotKey)?.kind;
+    const famOf = (key: string | null | undefined) => cat.options.find((x) => x.slotKey === l.slotKey && x.key === key)?.spec?.family;
+    const autoInverter = kind === "INVERTER" && !!r.inverter?.auto && r.inverter.optionKey === l.optionKey
+      && (famOf(l.optionKey) ?? null) === (famOf(l.baselineOptionKey) ?? null);
+    const panel = kind === "PANEL" || autoInverter || (!changed && l.slotKey !== "la");
     const rule = plan.options[`${l.slotKey}:${l.optionKey}`] ?? (panel ? plan.panelUpsell : plan.upsell);
     if (!rule) continue;
     const flat = (a: CpAmt) => (a.mode === "PCT" ? cpAmount(a, base) : changed ? a.value : 0);

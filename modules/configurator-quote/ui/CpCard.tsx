@@ -14,8 +14,8 @@ export interface CpProps { plan: CpPlan; topUp: number; maxTopUp: number; canTop
 
 const GROUPS = [
   { key: "kit", label: "Kit (installation and everything included)" },
-  { key: "panels", label: "Panels (more or better panels)" },
-  { key: "upsell", label: "Other upgrades (floors, lightning arrester, structure, inverter …)" },
+  { key: "panels", label: "Panels (more or better panels, and the bigger inverter they need)" },
+  { key: "upsell", label: "Other upgrades (floors, lightning arrester, structure, another inverter brand …)" },
 ] as const;
 
 export function CpCard({ cp, cat, result, selection }: { cp: CpProps; cat: Pick<Catalog, "packages" | "options" | "slots">; result: PriceResult; selection: Selection }) {

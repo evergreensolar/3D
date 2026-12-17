@@ -375,8 +375,8 @@ check each against the datasheet of the model you buy and edit it.
 A channel partner (a sales user marked "Channel partner", in Users or from PVERP) sees only their own quotations. The plan is set by price editors in **Prices & rules → Channel partner** (`modules/configurator-quote/engine/cp.ts`, `FLAT_CP_PLAN`):
 
 - **Every kit / package: 5%** of the package price — installation and everything else included in it.
-- **Panels: 5%** of what a better panel or more panels add (also lines that grow only with the panel count, such as more structure).
-- **Every other upgrade: 15%** of what it adds — G+1 → G+2 and higher, lightning arrester (and its extra length), structure, inverter, walkway, earthing …
+- **Panels: 5%** of what a better panel or more panels add (also lines that grow only with the panel count, such as more structure, and an inverter made bigger by itself for more panels in the same brand).
+- **Every other upgrade: 15%** of what it adds — G+1 → G+2 and higher, lightning arrester (and its extra length), structure, an inverter chosen by hand or of another brand, walkway, earthing … The 5% and 15% are of the prices the customer pays (GST included).
 - An answer or a package with an amount of its own still uses that amount. "Use the flat plan (5% · 5% · 15%)" puts the plan back to these numbers.
 - A plan saved before the flat plan was replaced by it once (the old one is kept in the `cpPlanBefore` setting).
 

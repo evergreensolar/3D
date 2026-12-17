@@ -222,8 +222,8 @@ export function CpAdmin({ onMsg }: { onMsg: Msg }) {
 
       <section className="card p-5">
         <h3 className="font-bold text-ink">5 · Everything else (no amount of its own above)</h3>
-        <p className="text-sm text-muted">An answer or a floor with nothing set above uses these. Panels: a better panel brand / wattage, and lines that grow
-          only with the panel count. Other upgrades: G+2 and higher, lightning arrester, structure, inverter, walkway, earthing … A % is of what it adds to the price.</p>
+        <p className="text-sm text-muted">An answer or a floor with nothing set above uses these. Panels: a better panel brand / wattage, lines that grow
+          only with the panel count, and an inverter made bigger by itself for more panels (same brand). Other upgrades: G+2 and higher, lightning arrester, structure, inverter, walkway, earthing … A % is of what it adds to the price.</p>
         <table className="mt-2 w-full text-sm">
           <Head first="" base="Example extra" />
           <tbody>

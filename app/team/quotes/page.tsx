@@ -95,8 +95,8 @@ function CpPlanCard({ plan }: { plan: Awaited<ReturnType<typeof getCpPlan>> }) {
   const kit = plan.package;
   const items = [
     { t: "Every kit / package", v: amt(kit.profit, "of the package price"), note: kit.install.value ? <> + installation {amt(kit.install, "")}</> : <> — installation and everything else included</> },
-    { t: "Panels (more panels or a better panel)", v: amt(plan.panelUpsell?.profit ?? plan.extraPanels.profit, "of what they add") },
-    { t: "Every other upgrade", v: amt(plan.upsell?.profit, "of what it adds"), note: <> — G+1 → G+2, lightning arrester, structure, inverter, walkway …</> },
+    { t: "Panels (more panels, a better panel, and the bigger inverter they need)", v: amt(plan.panelUpsell?.profit ?? plan.extraPanels.profit, "of what they add") },
+    { t: "Every other upgrade", v: amt(plan.upsell?.profit, "of what it adds"), note: <> — G+1 → G+2, lightning arrester, structure, another inverter brand, walkway …</> },
   ].filter((x) => x.v);
   return (
     <section className="card mt-6 p-4 ring-1 ring-amber-300/60" data-cp-plan>

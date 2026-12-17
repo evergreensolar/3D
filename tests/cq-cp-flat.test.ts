@@ -70,3 +70,26 @@ test("rounding: the CP's own profit comes back exactly for any whole amount", ()
   const g = { pct: 8.9, pricesIncludeGst: true };
   for (const n of [1, 7, 999, 12345, 20000, 33333, 99999]) assert.equal(topUpProfit(plan, g, topUpGross(plan, g, n)), n);
 });
+
+test("an inverter made bigger by itself (same brand) counts as panels (5%); another inverter brand is an upgrade (15%)", () => {
+  // With this price list more panels move to a bigger package (its inverter is inside the kit's 5%). Where an
+  // automatic step-up does cost extra (e.g. a kit with its panel count fixed), the line looks like this:
+  const r = price(cat, { requestedKw: 3, choices: {} });
+  const inv = r.lines.find((l) => l.slotKey === "inverter")!;
+  const auto = structuredClone(r);
+  const line = auto.lines.find((l) => l.slotKey === "inverter")!;
+  Object.assign(line, { optionKey: "std-5k", baselineOptionKey: inv.optionKey, amount: 10000, parts: [] });
+  auto.inverter = { ...auto.inverter!, optionKey: "std-5k", auto: true };
+  const row = cpEarning(cat, auto, plan).rows.find((x) => x.key === "inverter:std-5k")!;
+  assert.equal(row.profit, 500);
+  assert.equal(cpGroupOf(row), "panels");
+  // the same step-up chosen by hand, or a bigger inverter of another brand: an upgrade
+  const manual = structuredClone(auto); manual.inverter = { ...manual.inverter!, auto: false };
+  assert.equal(cpEarning(cat, manual, plan).rows.find((x) => x.key === "inverter:std-5k")!.profit, 1500);
+  const other = structuredClone(auto);
+  Object.assign(other.lines.find((l) => l.slotKey === "inverter")!, { optionKey: "prem-5k" });
+  other.inverter = { ...other.inverter!, optionKey: "prem-5k" };
+  const ro = cpEarning(cat, other, plan).rows.find((x) => x.key === "inverter:prem-5k")!;
+  assert.equal(ro.profit, 1500);
+  assert.equal(cpGroupOf(ro), "upsell");
+});
