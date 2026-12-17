@@ -2,8 +2,9 @@
 // Channel partner's selling price on this quotation, live as the configuration changes. Laid out the way the
 // partner works it out: the package price (the company's price, the least the customer may be asked), what is
 // theirs inside it (5% of the kit with installation and everything in it, 5% on panels, 15% on every other
-// upgrade, per the admin's plan), what they pay the company, then their own extra profit plus GST → the
-// customer's price → the PDF for the customer. Staff only (the CP who owns the quote and admins); every figure is
+// upgrade, per the admin's plan), then their own extra profit plus GST → the customer's price → the PDF for the
+// customer. The customer pays the company the whole amount; the company pays the partner their share and their
+// own profit (the customer's amount less the company's part and the GST). Staff only (the CP who owns the quote and admins); every figure is
 // worked out again on the server when saved, and the customer never sees any of it.
 import { useState } from "react";
 import { cpEarning, cpGroupOf, ruleForPackage, topUpGross, type Catalog, type CpGst, type CpPlan, type PriceResult, type Selection } from "../engine";
@@ -28,7 +29,7 @@ export function CpCard({ cp, cat, result, selection }: { cp: CpProps; cat: Pick<
   const gstOnOwn = gross - own;
   const customer = e.companyPrice + gross;
   const built = e.profit + e.install - e.discount; // theirs inside the company's price
-  const payCompany = e.companyPrice - built;
+  const companyKeeps = e.companyPrice - built; // the company's part of the package price
   const tooMuch = own > cp.maxTopUp;
   const changed = gross !== cp.topUp;
   const sum = (g: string) => e.rows.filter((r) => cpGroupOf(r) === g).reduce((n, r) => n + r.profit + r.install, 0);
@@ -74,8 +75,7 @@ export function CpCard({ cp, cat, result, selection }: { cp: CpProps; cat: Pick<
       </div>
 
       <dl className="mt-2 space-y-1 text-sm">
-        <Row label="You pay Evergreen" value={inr(payCompany)} />
-        <Row label="Least you must take from the customer" value={inr(e.companyPrice)} />
+        <Row label="Least the customer must be asked" value={inr(e.companyPrice)} />
       </dl>
 
       {cp.canTopUp ? (
@@ -84,9 +84,17 @@ export function CpCard({ cp, cat, result, selection }: { cp: CpProps; cat: Pick<
           <input id="cp-topup" inputMode="numeric" value={val} onChange={(x) => setVal(x.target.value)} placeholder="e.g. 20000" className="input mt-1 h-10 w-full" />
           <dl className="mt-2 space-y-1 text-sm">
             {gstOnOwn > 0 && <Row label={`GST on it (${cp.gst.pct}%)`} value={inr(gstOnOwn)} />}
-            <Row label="Customer pays (all included)" value={inr(customer)} strong big />
-            <Row label="Your total earning" value={inr(built + own)} money />
+            <Row label="Customer pays Evergreen directly (all included)" value={inr(customer)} strong big />
           </dl>
+          <div className="mt-2 rounded-xl bg-canvas p-2.5 text-xs ring-1 ring-slate-200" data-cp-payout>
+            <dl className="space-y-0.5">
+              <Row label="Customer pays Evergreen" value={inr(customer)} />
+              <Row label="− Evergreen's part" value={`−${inr(companyKeeps)}`} />
+              {gstOnOwn > 0 && <Row label="− GST on your profit (paid to the government)" value={`−${inr(gstOnOwn)}`} />}
+              <Row label="Evergreen pays you" value={inr(built + own)} money strong />
+            </dl>
+            <p className="mt-1 text-[11px] text-muted">You do not pay Evergreen anything: your share ({inr(built)}) and your extra profit ({inr(own)}) come to you from Evergreen.</p>
+          </div>
           {tooMuch && <p className="mt-1 text-xs font-semibold text-alert-600" role="alert">Your extra profit can be at most {inr(cp.maxTopUp)} on this quotation.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             {cp.pdfApi && <button type="button" onClick={() => save(true)} disabled={busy || tooMuch} className="btn btn-primary h-10 flex-1 px-4 disabled:opacity-50" data-cp-pdf>{busy ? "Saving…" : "Save and make the PDF"}</button>}
@@ -98,8 +106,8 @@ export function CpCard({ cp, cat, result, selection }: { cp: CpProps; cat: Pick<
       ) : e.topUpProfit > 0 ? (
         <dl className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-sm">
           <Row label="Your extra profit" value={inr(e.topUpProfit)} />
-          <Row label="Customer pays (all included)" value={inr(result.total)} strong />
-          <Row label="Your total earning" value={inr(e.total)} money />
+          <Row label="Customer pays Evergreen directly (all included)" value={inr(result.total)} strong />
+          <Row label="Evergreen pays you" value={inr(e.total)} money />
         </dl>
       ) : null}
 

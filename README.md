@@ -371,7 +371,9 @@ A channel partner (a sales user marked "Channel partner", in Users or from PVERP
 - An answer or a package with an amount of its own still uses that amount. "Use the flat plan (5% · 5% · 15%)" puts the plan back to these numbers.
 - A plan saved before the flat plan was replaced by it once (the old one is kept in the `cpPlanBefore` setting).
 
-On each of their quotations the partner sees **Your selling price**: the package price (Evergreen's price, the least the customer may be asked), what is theirs inside it, what they pay Evergreen, then **Your extra profit on top**. They type e.g. ₹20,000; the customer pays it plus GST (₹20,000 + 8.9% = ₹21,780 at the catalogue's GST), and "Save and make the PDF" saves a new version and opens the customer's PDF with one price — the partner's share and profit are never shown as lines. Every figure is worked out again on the server; the admin's limits on the extra profit still apply. The quotations page shows the partner the plan in plain words.
+**Money flow:** the customer pays Evergreen the whole amount directly; the partner never pays Evergreen. Evergreen pays the partner their share plus their own profit — the customer's amount less Evergreen's part and the GST on the partner's profit.
+
+On each of their quotations the partner sees **Your selling price**: the package price (Evergreen's price, the least the customer may be asked), what is theirs inside it, then **Your extra profit on top** and **Evergreen pays you**. They type e.g. ₹20,000; the customer pays it plus GST (₹20,000 + 8.9% = ₹21,780 at the catalogue's GST), and "Save and make the PDF" saves a new version and opens the customer's PDF with one price — the partner's share and profit are never shown as lines. Every figure is worked out again on the server; the admin's limits on the extra profit still apply. The quotations page shows the partner the plan in plain words.
 
 ## 3b. Guide for the design team (SketchUp)
 

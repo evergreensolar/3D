@@ -104,7 +104,8 @@ function CpPlanCard({ plan }: { plan: Awaited<ReturnType<typeof getCpPlan>> }) {
       <ul className="mt-2 grid gap-2 text-sm sm:grid-cols-3">
         {items.map((x) => <li key={x.t} className="rounded-xl bg-money-50 p-3"><div className="text-xs text-muted">{x.t}</div><div className="mt-0.5">{x.v}{x.note}</div></li>)}
       </ul>
-      {plan.topUp.allowed && <p className="mt-2 text-sm text-muted">On top of that you can add <b className="text-ink">your own profit</b>{plan.topUp.plusGst ? " (the customer pays it plus GST)" : ""} at the end of each quotation — it shows you what to pay Evergreen and what the customer pays, then makes the PDF for your customer.</p>}
+      {plan.topUp.allowed && <p className="mt-2 text-sm text-muted">On top of that you can add <b className="text-ink">your own profit</b>{plan.topUp.plusGst ? " (the customer pays it plus GST)" : ""} at the end of each quotation — it shows what the customer pays and makes the PDF for your customer.</p>}
+      <p className="mt-1 text-sm text-muted">The customer pays Evergreen directly. Evergreen pays you your share and your extra profit (the customer&apos;s amount less Evergreen&apos;s part and the GST) — you never pay Evergreen.</p>
     </section>
   );
 }
