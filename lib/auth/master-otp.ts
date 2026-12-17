@@ -1,13 +1,13 @@
-// A master one-time code (000000 by default) that signs in any active site engineer and confirms a survey on the
+// A master one-time code (111111 by default) that signs in any active site engineer and confirms a survey on the
 // phone app, for testing while WhatsApp is not connected. It is never accepted for customers' design links,
 // approvals, quotations or the team's password reset.
 //
 // Turned on or off by an admin on the Team page (AppSetting "otpMaster"); on when that was never set.
-// OTP_MASTER_CODE=off switches it off whatever the setting says; another 6-digit value replaces 000000.
+// OTP_MASTER_CODE=off switches it off whatever the setting says; another 6-digit value replaces 111111.
 import { db } from "@/lib/db";
 
 export const MASTER_KEY = "otpMaster";
-const DEFAULT_CODE = "000000";
+const DEFAULT_CODE = "111111";
 let cache: { on: boolean; at: number } | null = null;
 
 /** What the env allows: null when OTP_MASTER_CODE=off, else the code. */

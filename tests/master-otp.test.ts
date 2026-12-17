@@ -1,4 +1,4 @@
-// The master test code (lib/auth/master-otp.ts): 000000 by default, switched by an admin, off with OTP_MASTER_CODE=off,
+// The master test code (lib/auth/master-otp.ts): 111111 by default, switched by an admin, off with OTP_MASTER_CODE=off,
 // and on a phone-app survey it confirms without a code being sent (and the survey says so).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -28,19 +28,20 @@ after(async () => {
   if (prevRow) await db.appSetting.create({ data: { key: MASTER_KEY, value: prevRow.value as never } });
 });
 
-test("master code: 000000 when never set, off by the admin switch or OTP_MASTER_CODE=off", async () => {
+test("master code: 111111 when never set, off by the admin switch or OTP_MASTER_CODE=off", async () => {
   await setMasterSwitch(true, "test");
-  assert.equal(await masterOtpCode(), "000000");
-  assert.ok(await isMasterCode(" 000000 "));
+  assert.equal(await masterOtpCode(), "111111");
+  assert.ok(await isMasterCode(" 111111 "));
+  assert.ok(!(await isMasterCode("000000")), "the old code no longer works");
   assert.ok(!(await isMasterCode("123456")));
   process.env.OTP_MASTER_CODE = "424242";
-  assert.ok(await isMasterCode("424242") && !(await isMasterCode("000000")), "another 6-digit value replaces it");
+  assert.ok(await isMasterCode("424242") && !(await isMasterCode("111111")), "another 6-digit value replaces it");
   process.env.OTP_MASTER_CODE = "off";
   assert.equal(await masterOtpCode(), null);
   delete process.env.OTP_MASTER_CODE;
   await setMasterSwitch(false, "test");
   assert.equal(await masterOtpCode(), null);
-  assert.ok(!(await isMasterCode("000000")));
+  assert.ok(!(await isMasterCode("111111")));
 });
 
 test("master code: confirms a phone-app survey with no code sent, and only while on", async () => {
@@ -60,10 +61,10 @@ test("master code: confirms a phone-app survey with no code sent, and only while
   assert.ok(r.ok, JSON.stringify(r));
   subs.push(r.sub.id);
   await setMasterSwitch(false, "test");
-  const off = await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, "000000");
-  assert.ok(!off.ok, "switched off: 000000 is just a wrong code");
+  const off = await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, "111111");
+  assert.ok(!off.ok, "switched off: 111111 is just a wrong code");
   await setMasterSwitch(true, "test");
-  const on = await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, "000000");
+  const on = await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, "111111");
   assert.ok(on.ok, JSON.stringify(on));
   const s = (await ownSubmission(engId, r.sub.id))!;
   assert.notEqual(s.status, "DRAFT");
