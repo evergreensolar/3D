@@ -1,4 +1,5 @@
 "use client";
+import { browserLabel } from "@/lib/scene/gpu";
 // Robust upload of a model file through /api/team/uploads: gzipped in the browser first where possible (a SketchUp GLB
 // or DAE shrinks many times; the server unpacks it), sent in parts with byte progress, and a part that makes no
 // progress for 45 s is sent again (5 tries). A slow office line used to sit on "Uploading 0%" with no end.
@@ -60,6 +61,20 @@ function putPart(url: string, body: Blob, onBytes: (n: number) => void): Promise
   });
 }
 
+const sz = (b: number) => (b < 1048576 ? `${b ? Math.max(1, Math.round(b / 1024)) : 0} KB` : `${(b / 1048576).toFixed(1)} MB`);
+
+/** A model upload that gave up: one line on admin Logs → 3D loading, so a failing office PC shows up with its cause. */
+function reportFailure(summary: string) {
+  void fetch("/api/team/speedtest", {
+    method: "POST", headers: { "content-type": "application/json" }, keepalive: true,
+    body: JSON.stringify({
+      kind: "upload", ok: false, summary: summary.slice(0, 500), totalMs: 0,
+      browser: browserLabel(), cores: navigator.hardwareConcurrency || null,
+      memoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
+    }),
+  }).catch(() => {});
+}
+
 export async function uploadFile(file: Blob, onProgress: (p: UploadProgress) => void, name = (file as File).name ?? ""): Promise<UploadedFile> {
   onProgress({ sent: 0, total: file.size, original: file.size, gzipped: false, phase: "compressing" });
   const { blob, gzipped } = await maybeGzip(file, name);
@@ -79,7 +94,11 @@ export async function uploadFile(file: Blob, onProgress: (p: UploadProgress) => 
         break;
       } catch (e) {
         sent = before;
-        if ((e as { fatal?: boolean }).fatal || attempt >= TRIES) throw new Error(`Upload stopped at ${Math.round((before / blob.size) * 100)}% (${(e as Error).message}) — check the connection and try again.`);
+        if ((e as { fatal?: boolean }).fatal || attempt >= TRIES) {
+          const msg = (e as Error).message;
+          if (!(e as { fatal?: boolean }).fatal) reportFailure(`${name || "model"}: part ${i + 1} of ${n} (${sz(part.size)}${gzipped ? `, packed from ${sz(file.size)}` : ""}) — ${msg} after ${TRIES} tries; ${sz(before)} of ${sz(blob.size)} sent`);
+          throw new Error(`Upload stopped at ${Math.round((before / blob.size) * 100)}% (${msg}) — check the connection and try again.`);
+        }
         report({ retry: { attempt: attempt + 1, of: TRIES, reason: (e as Error).message } });
         await new Promise((r) => setTimeout(r, 1500 * attempt));
       }

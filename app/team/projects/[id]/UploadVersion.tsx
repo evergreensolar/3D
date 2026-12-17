@@ -40,7 +40,7 @@ export function UploadVersion({ projectId, label = "Upload revised model" }: { p
       {file && <input className="input text-xs" placeholder="What changed? (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />}
       <button className="btn-secondary w-full" disabled={!file || !!progress} onClick={send} data-upload-version>{progress ? "Uploading…" : label}</button>
       {progress && <p className="text-xs text-slate-600 num" data-upload-progress>{progress}</p>}
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <p className="text-xs text-red-600">{error}{/^Upload stopped/.test(error) && <> <a href="/team/network" target="_blank" className="font-semibold underline">Test this computer&apos;s connection</a></>}</p>}
     </div>
   );
 }

@@ -48,6 +48,7 @@ export async function PUT(req: Request) {
 }
 
 const result = z.object({
+  kind: z.enum(["network", "upload"]).default("network"),
   ok: z.boolean(),
   summary: z.string().min(1).max(500),
   totalMs: z.number().int().min(0).max(3600_000),
@@ -56,7 +57,7 @@ const result = z.object({
   memoryGb: z.number().min(0).max(1024).nullable(),
 });
 
-/** The result, as a line in admin Logs → 3D loading (no project). */
+/** The result (or a model upload that gave up), as a line in admin Logs → 3D loading (no project). */
 export async function POST(req: Request) {
   const user = await getTeamUser({ channelPartnerOk: true });
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
@@ -66,7 +67,7 @@ export async function POST(req: Request) {
   const d = p.data, ip = ipOf(req);
   await db.viewerLoadLog.create({
     data: {
-      userId: user.id, who: user.name.slice(0, 180), ok: d.ok, error: `Network test: ${d.summary}`, totalMs: d.totalMs,
+      userId: user.id, who: user.name.slice(0, 180), ok: d.ok, error: `${d.kind === "upload" ? "Upload failed" : "Network test"}: ${d.summary}`, totalMs: d.totalMs,
       browser: d.browser, cores: d.cores, memoryGb: d.memoryGb, ip: ip && ip !== "unknown" ? ip.slice(0, 64) : null,
     },
   });

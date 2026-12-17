@@ -4,8 +4,9 @@ import { browserLabel } from "@/lib/scene/gpu";
 
 type Row = { name: string; state: "waiting" | "running" | "ok" | "failed"; text?: string };
 const KB = 1024, MB = 1024 * 1024;
-const DOWN = [256 * KB, 2 * MB, 8 * MB];
-const UP = [512 * KB, 2 * MB];
+// small sizes first: when they pass and big ones stall, the line drops full-size packets (an MTU "black hole")
+const DOWN = [16 * KB, 256 * KB, 2 * MB, 8 * MB];
+const UP = [1 * KB, 16 * KB, 512 * KB, 2 * MB];
 const LIMIT_MS = 40_000;
 
 const mbit = (bytes: number, ms: number) => (bytes * 8) / 1e6 / (ms / 1000);
@@ -63,7 +64,7 @@ const why = (e: unknown) => e instanceof Stalled && e.bytes > 0 ? `stopped after
 /** Measures this computer's line to the portal server: answer time, download and upload speed. */
 export function NetworkTest() {
   const [rows, setRows] = useState<Row[]>([]);
-  const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verdict, setVerdict] = useState<{ ok: boolean; text: string; mtu?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [route, setRoute] = useState<string | null>(null);
 
@@ -83,6 +84,7 @@ export function NetworkTest() {
     let via = info?.ip ? `${info.v6 ? "IPv6" : "IPv4"} ${info.ip}` : "address unknown";
     setRoute(via);
     let failed = 0, downBest = 0, upBest = 0;
+    let smallOk = 0, bigFailed = false; // small = up to 16 KB
 
     set(0, { state: "running" });
     try {
@@ -99,9 +101,10 @@ export function NetworkTest() {
       set(i, { state: "running" });
       try {
         const r = await timed(`/api/team/speedtest?bytes=${DOWN[k]}&n=${Date.now()}`);
-        const s = mbit(r.bytes, r.ms); downBest = Math.max(downBest, s);
-        set(i, { state: "ok", text: `${(r.ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
-      } catch (e) { failed++; set(i, { state: "failed", text: why(e) }); parts.push(`download ${size(DOWN[k])} failed (${why(e)})`); break; }
+        const s = mbit(r.bytes, r.ms); if (DOWN[k] >= 256 * KB) downBest = Math.max(downBest, s);
+        if (DOWN[k] <= 16 * KB) smallOk++;
+        set(i, { state: "ok", text: DOWN[k] <= 16 * KB ? `${Math.round(r.ms)} ms` : `${(r.ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
+      } catch (e) { failed++; if (DOWN[k] > 16 * KB) bigFailed = true; set(i, { state: "failed", text: why(e) }); parts.push(`download ${size(DOWN[k])} failed (${why(e)})`); break; }
     }
     for (let k = 0; k < UP.length; k++) {
       const i = 1 + DOWN.length + k;
@@ -111,9 +114,10 @@ export function NetworkTest() {
         crypto.getRandomValues(body.subarray(0, 65536)); // random start, so nothing on the way can shrink it much
         for (let o = 65536; o < body.length; o += 65536) body.set(body.subarray(0, Math.min(65536, body.length - o)), o);
         const { ms } = await sendUp(new Blob([body]));
-        const s = mbit(UP[k], ms); upBest = Math.max(upBest, s);
-        set(i, { state: "ok", text: `${(ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
-      } catch (e) { failed++; set(i, { state: "failed", text: why(e) }); parts.push(`upload ${size(UP[k])} failed (${why(e)})`); break; }
+        const s = mbit(UP[k], ms); if (UP[k] >= 512 * KB) upBest = Math.max(upBest, s);
+        if (UP[k] <= 16 * KB) smallOk++;
+        set(i, { state: "ok", text: UP[k] <= 16 * KB ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s · ${s.toFixed(1)} Mbit/s` });
+      } catch (e) { failed++; if (UP[k] > 16 * KB) bigFailed = true; set(i, { state: "failed", text: why(e) }); parts.push(`upload ${size(UP[k])} failed (${why(e)})`); break; }
     }
     const proto = performance.getEntriesByType("resource").map((e) => e as PerformanceResourceTiming)
       .filter((e) => e.name.includes("/api/team/speedtest?bytes=") && e.nextHopProtocol).pop()?.nextHopProtocol;
@@ -123,8 +127,12 @@ export function NetworkTest() {
     if (downBest) parts.push(`download ${downBest.toFixed(1)} Mbit/s`);
     if (upBest) parts.push(`upload ${upBest.toFixed(1)} Mbit/s`);
 
-    const v = failed
-      ? { ok: false, text: "Some transfers stopped with no data. On this computer or this network something holds them up: most often an antivirus that scans web pages (HTTPS / web protection), a firewall, or the office line. Try the same test on this computer through a phone hotspot: if it passes there, the office network is the cause; if it fails there too, it is this computer (antivirus)." }
+    const mtu = failed > 0 && bigFailed && smallOk >= 2;
+    if (mtu) parts.push("small transfers pass, big ones stall: full-size packets are dropped (MTU)");
+    const v = mtu
+      ? { ok: false, mtu: true, text: "Small transfers pass but big ones stall. The network on the way drops full-size packets (an MTU \"black hole\", usually the office router or line). A Mac finds a way round this by itself; Windows does not. Fix it once on the router (MTU / MSS clamping), or on this PC — see the steps below." }
+      : failed
+      ? { ok: false, text: "Some transfers stopped with no data. On this computer or this network something holds them up: an antivirus that scans web pages, a firewall, or the office line. Try the same test on this computer through a phone hotspot: if it passes there, the office network is the cause; if it fails there too, it is this computer." }
       : downBest < 2 || upBest < 1
         ? { ok: false, text: "The line to the server is slow from here. A large 3D design will take a long time. Compare with another computer or a phone hotspot to see whether it is this computer or the office line." }
         : { ok: true, text: "The line to the server is fine from this computer. If the 3D is still slow here, it is the computer itself (graphics) — the 3D page says so when that is the case." };
@@ -159,6 +167,21 @@ export function NetworkTest() {
         </table>
       )}
       {verdict && <p className={`mt-4 rounded-lg p-3 text-sm ${verdict.ok ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900"}`} data-network-verdict>{verdict.text}</p>}
+      {verdict?.mtu && <MtuSteps />}
+    </div>
+  );
+}
+
+/** What to do on a Windows PC when full-size packets are dropped. */
+function MtuSteps() {
+  return (
+    <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700" data-network-mtu>
+      <p className="font-semibold">Check (Windows): open Command Prompt and run</p>
+      <pre className="overflow-x-auto rounded bg-white p-2">ping -f -l 1472 design.evergreensolar.co.in</pre>
+      <p>&ldquo;Packet needs to be fragmented&rdquo; or no reply means the line is smaller than normal. Lower the number (1464, 1452, 1440 …) until replies come; add 28 to that number: that is the line&apos;s MTU.</p>
+      <p className="font-semibold">Fix on this PC (Command Prompt &rarr; Run as administrator):</p>
+      <pre className="overflow-x-auto rounded bg-white p-2">netsh interface ipv4 show subinterfaces{"\n"}netsh interface ipv4 set subinterface &quot;Ethernet&quot; mtu=1452 store=persistent</pre>
+      <p>Use the adapter name from the first line (e.g. &ldquo;Wi-Fi&rdquo;) and the MTU found above. Better, once for every PC: on the office router set the WAN MTU / &ldquo;MSS clamping&rdquo; (the internet provider can do it).</p>
     </div>
   );
 }

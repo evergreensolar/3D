@@ -217,7 +217,7 @@ export function ProjectForm({ mode, projectId, initial, designers }: {
         </section>
       )}
 
-      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
+      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{error}{/^Upload stopped/.test(error) && <> <a href="/team/network" target="_blank" className="font-semibold underline">Test this computer&apos;s connection</a></>}</p>}
       <div className="flex items-center gap-3">
         <button className="btn-primary" disabled={progress !== null}>
           {progress !== null ? (mode === "create" ? (progress < 100 ? `Uploading ${progress}%` : "Saving…") : "Saving…") : mode === "create" ? (designHere ? "Create & open Design Studio" : "Upload & process") : "Save changes"}
