@@ -1,0 +1,202 @@
+"use client";
+// One loading signal for the whole app: a thin animated bar at the top while something the person asked for is on its
+// way from the server (a page, the back button, a save, a button that calls the server), and after a moment a small
+// "Loading from the server…" badge with a turning sun. Requests the page makes on its own (autosave, status polling,
+// logs, prefetching, the 3D download with its own progress) do not count: only requests that start shortly after a
+// click, Enter, a form submit or the back button do — and requests that follow on from those (save, then open the page).
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+
+/**
+ * Requests that never show the loader: they run by themselves (autosave, polling, background queues) or have their own
+ * progress display. Found by going through every automatic request in the app; `methods` limits a rule to those.
+ */
+export const QUIET_REQUESTS: { re: RegExp; methods?: string[] }[] = [
+  { re: /^\/_next\// },
+  { re: /^\/draco\// },
+  { re: /^\/api\/health$/ },
+  { re: /^\/api\/files\// }, // 3D model / file downloads: the viewer shows MB and time itself
+  { re: /^\/api\/team\/objects\/[^/]+\/model$/ }, // studio object models (download)
+  { re: /^\/api\/cq\/(structure-model|scene-model)$/ }, // quote 3D models (download)
+  { re: /^\/api\/team\/viewer-log$/ },
+  { re: /^\/api\/team\/speedtest/ }, // the network test shows each step itself
+  { re: /^\/api\/team\/uploads\// }, // model upload parts: the upload shows its own progress
+  { re: /^\/api\/team\/projects\/[^/]+\/draft$/, methods: ["PUT"] }, // Design Studio autosave
+  { re: /^\/api\/team\/versions\/[^/]+$/, methods: ["GET"] }, // processing status poll
+  { re: /^\/api\/team\/versions\/[^/]+\/process(\/(complete|fail))?$/ }, // in-browser processing: claim, heartbeat, result
+  { re: /^\/api\/team\/library\/[^/]+$/, methods: ["PATCH"] }, // steel list worked out in the background
+  { re: /^\/api\/survey-app\/drafts$/ }, // survey app draft autosave
+  { re: /^\/api\/survey-app\/submissions\/[^/]+$/, methods: ["GET"] }, // survey send loop: status poll
+  { re: /^\/api\/survey-app\/submissions\/[^/]+\/files\// }, // survey photo / video upload queue
+  { re: /^\/api\/q\/[^/]+\/(price|preview)$/ }, // quote re-price while choosing (own "checking" display)
+  { re: /^\/api\/cq\/quotes\/[^/]+\/price$/ },
+];
+
+const INTENT_MS = 1500; // a request this soon after a click / key / back counts as asked for
+const FOLLOW_MS = 600; // …and so does one that starts this soon after a counted one ends (save → open page)
+const BAR_AFTER_MS = 120; // quick answers show nothing at all
+const BADGE_AFTER_MS = 900;
+
+type Listener = (busy: number) => void;
+const g = globalThis as unknown as {
+  __evgActivity?: { busy: number; lastIntent: number; lastEnd: number; listeners: Set<Listener>; extra: RegExp[] };
+};
+
+function state() {
+  g.__evgActivity ??= { busy: 0, lastIntent: 0, lastEnd: 0, listeners: new Set(), extra: [] };
+  return g.__evgActivity;
+}
+function emit() { const s = state(); s.listeners.forEach((l) => l(s.busy)); }
+function begin() { state().busy++; emit(); }
+function end() { const s = state(); s.busy = Math.max(0, s.busy - 1); s.lastEnd = performance.now(); emit(); }
+
+/** Marks a moment the person asked for something (used by the click / key / back listeners). */
+function intent() { state().lastIntent = performance.now(); }
+
+/** Keeps the loader away from more request paths (a page with its own background calls can add them). */
+export function quietRequests(...patterns: RegExp[]) { state().extra.push(...patterns); }
+
+/** Shows the loader around any promise the page wants to mark as waiting on the server (e.g. a long calculation). */
+export async function withLoader<T>(p: Promise<T>): Promise<T> {
+  begin();
+  try { return await p; } finally { end(); }
+}
+
+function headerOf(h: HeadersInit | undefined, name: string): string | null {
+  if (!h) return null;
+  if (h instanceof Headers) return h.get(name);
+  if (Array.isArray(h)) return h.find(([k]) => k.toLowerCase() === name)?.[1] ?? null;
+  const k = Object.keys(h).find((x) => x.toLowerCase() === name);
+  return k ? (h as Record<string, string>)[k] : null;
+}
+
+/** Whether a request is one the person is waiting for. */
+function counts(input: RequestInfo | URL, init?: RequestInit): boolean {
+  try {
+    const req = input instanceof Request ? input : null;
+    const url = new URL(req ? req.url : String(input), location.href);
+    // blob: URLs report this site as their origin but are read from memory
+    if (url.origin !== location.origin || (url.protocol !== "http:" && url.protocol !== "https:")) return false;
+    const headers = init?.headers ?? req?.headers;
+    if (headerOf(headers, "next-router-prefetch") || headerOf(headers, "next-router-segment-prefetch")) return false; // Next.js prefetch
+    if (init?.keepalive || req?.keepalive) return false; // logs sent on the way out
+    const s = state();
+    const method = (init?.method ?? req?.method ?? "GET").toUpperCase();
+    if (QUIET_REQUESTS.some((q) => q.re.test(url.pathname) && (!q.methods || q.methods.includes(method)))) return false;
+    if (s.extra.some((re) => re.test(url.pathname))) return false;
+    const now = performance.now();
+    return now - s.lastIntent < INTENT_MS || s.busy > 0 || now - s.lastEnd < FOLLOW_MS;
+  } catch {
+    return false;
+  }
+}
+
+function install() {
+  const w = window as unknown as { __evgFetchWrapped?: boolean };
+  if (w.__evgFetchWrapped) return;
+  w.__evgFetchWrapped = true;
+  const original = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!counts(input, init)) return original(input, init);
+    begin();
+    let p: Promise<Response>;
+    try { p = original(input, init); } catch (e) { end(); throw e; }
+    p.then(end, end);
+    return p;
+  };
+  // Enter / Space on a button or link; typing in a text box is not asking the server (Enter there submits the form)
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.isContentEditable || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/^(button|submit|checkbox|radio)$/.test((t as HTMLInputElement).type)))) return;
+    intent();
+  };
+  addEventListener("pointerdown", intent, true);
+  addEventListener("click", intent, true);
+  addEventListener("submit", intent, true);
+  addEventListener("keydown", onKey, true);
+  addEventListener("popstate", intent);
+}
+
+/** A same-site link that opens another page here (not a new tab, a download, or only a jump on this page). */
+function navigatingLink(e: MouseEvent): boolean {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+  const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+  if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return false;
+  const to = new URL(a.href, location.href);
+  if (to.origin !== location.origin) return false;
+  return to.pathname !== location.pathname || to.search !== location.search;
+}
+
+export function ActivityIndicator() {
+  const pathname = usePathname();
+  const [busy, setBusy] = useState(0);
+  const [nav, setNav] = useState(false); // a link was clicked: waiting for the new page
+  const [phase, setPhase] = useState<"idle" | "bar" | "badge" | "slow" | "done">("idle");
+  const since = useRef(0);
+
+  useEffect(() => {
+    install();
+    const s = state();
+    const l: Listener = (n) => setBusy(n);
+    s.listeners.add(l);
+    setBusy(s.busy);
+    const onClick = (e: MouseEvent) => { if (navigatingLink(e)) setNav(true); };
+    // bubbling phase: a link whose click a component stopped or prevented is not followed
+    document.addEventListener("click", onClick);
+    return () => { s.listeners.delete(l); document.removeEventListener("click", onClick); };
+  }, []);
+
+  // the new page is here
+  useEffect(() => { setNav(false); }, [pathname]);
+  // a link that leads nowhere new (or a page that never answers) must not leave the bar running
+  useEffect(() => {
+    if (!nav) return;
+    const t = setTimeout(() => setNav(false), 20_000);
+    return () => clearTimeout(t);
+  }, [nav]);
+
+  const active = busy > 0 || nav;
+  useEffect(() => {
+    if (active) {
+      since.current = performance.now();
+      const timers = [
+        setTimeout(() => setPhase("bar"), BAR_AFTER_MS),
+        setTimeout(() => setPhase("badge"), BADGE_AFTER_MS),
+        setTimeout(() => setPhase("slow"), 8000),
+      ];
+      return () => timers.forEach(clearTimeout);
+    }
+    // finished: run the bar to the end, then fade (only if it was showing)
+    setPhase((p) => (p === "idle" ? "idle" : "done"));
+    const t = setTimeout(() => setPhase("idle"), 380);
+    return () => clearTimeout(t);
+  }, [active]);
+
+  useEffect(() => {
+    const el = document.documentElement;
+    el.classList.toggle("evg-busy", phase === "bar" || phase === "badge" || phase === "slow");
+    if (phase === "idle") el.removeAttribute("aria-busy"); else el.setAttribute("aria-busy", "true");
+  }, [phase]);
+
+  if (phase === "idle") return null;
+  const showBadge = phase === "badge" || phase === "slow";
+  return (
+    <>
+      <div className={`evg-activity-bar ${phase === "done" ? "is-done" : ""}`} role="progressbar" aria-label="Loading" data-activity-bar>
+        <div className="evg-activity-glow" />
+      </div>
+      {showBadge && (
+        <div className="evg-activity-badge" role="status" aria-live="polite" data-activity-badge>
+          <svg viewBox="0 0 24 24" className="evg-activity-sun" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2" fill="currentColor" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <rect key={i} x="11.2" y="1.6" width="1.6" height="4" rx="0.8" fill="currentColor" transform={`rotate(${i * 45} 12 12)`} opacity={0.35 + (i % 4) * 0.2} />
+            ))}
+          </svg>
+          <span>{phase === "slow" ? "Still loading — the server is slow to answer…" : "Loading from the server…"}</span>
+        </div>
+      )}
+    </>
+  );
+}
