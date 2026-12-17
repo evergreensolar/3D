@@ -4,7 +4,8 @@ import { gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
-import { isOptimized, optimizeGlb } from "./optimize";
+import { isOptimized } from "./optimize";
+import { optimizeGlbIsolated as optimizeGlb } from "./optimize-child";
 
 export const gzKeyOf = (modelKey: string) => `${modelKey}.gz`;
 const tryKeyOf = (modelKey: string) => `${modelKey}.upgrading`;

@@ -38,6 +38,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   // a late request never overwrites a newer save (two tabs, or a slow network)
   const at = new Date(Math.min(parsed.data.at, Date.now() + 60_000));
   if (project.designDraftAt && project.designDraftAt > at) return NextResponse.json({ ok: true, stale: true, savedAt: project.designDraftAt.toISOString() });
-  await db.project.update({ where: { id }, data: { designDraft: parsed.data.design as Prisma.InputJsonValue, designDraftAt: at } });
+  // select only the id: without it Prisma reads the whole row back, including the multi-MB draft just written
+  await db.project.update({ where: { id }, data: { designDraft: parsed.data.design as Prisma.InputJsonValue, designDraftAt: at }, select: { id: true } });
   return NextResponse.json({ ok: true, savedAt: at.toISOString() });
 }

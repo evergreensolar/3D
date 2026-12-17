@@ -7,6 +7,7 @@ import { assembleUpload } from "@/lib/chunked-upload";
 import { storage } from "@/lib/storage";
 import { sniffModelFormat } from "@/lib/upload";
 import { listTemplates } from "@/lib/library";
+import { invalidateCatalog } from "@/modules/configurator-quote/server/catalog";
 
 export const runtime = "nodejs";
 
@@ -55,5 +56,6 @@ export async function POST(req: Request) {
     await storage().put(thumbKey, Buffer.from(d.thumb.split(",")[1], "base64"), { contentType: "image/png" });
   }
   await db.structureTemplate.update({ where: { id: t.id }, data: { modelKey, thumbKey } });
+  invalidateCatalog(); // quotation structure designs read the Library (name, panels, on/off)
   return NextResponse.json({ ok: true, id: t.id });
 }

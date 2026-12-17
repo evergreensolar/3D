@@ -4,6 +4,7 @@
 // our work, terms, the 3D link + QR code). The company logo heads every section. Bengali and Hindi are set in Noto
 // Sans Bengali / Noto Sans Devanagari (SIL OFL, server/fonts), shaped by fontkit; a language whose font file is
 // missing is left out. Fixed texts: pdf-text.ts.
+import { createHash } from "node:crypto";
 import "server-only";
 import fs from "node:fs";
 import path from "node:path";
@@ -63,6 +64,28 @@ function financeOf(r: PriceResult & { finance?: FinanceView }, s: CqSettings, se
     yearlyReturnPct: net > 0 && again.yearlySaving > 0 ? Math.round((again.yearlySaving / net) * 1000) / 10 : null,
     paybackYearsNoSubsidy: f.subsidy > 0 ? again.paybackYearsNoSubsidy : at >= 0 ? f.paybackYears : null,
   };
+}
+
+/** Recently built PDFs: building one (three languages, font shaping) blocks the server for about half a second, and the
+ *  same quotation is often opened again and again (the customer, the salesperson, a reload). Kept for 10 minutes,
+ *  keyed by everything that goes into the PDF; the portfolio photos are not in the key, so a new photo shows within
+ *  10 minutes. */
+const PDF_CACHE_MS = 10 * 60_000;
+const PDF_CACHE_MAX = 24;
+const pdfCache = ((globalThis as unknown as { __evgQuotePdf?: Map<string, { at: number; pdf: Buffer }> }).__evgQuotePdf ??= new Map());
+
+export async function cachedQuotePdf(o: Parameters<typeof buildQuotePdf>[0]): Promise<Buffer> {
+  // fields that change on every visit and are not printed
+  const { viewCount: _v, lastViewedAt: _l, updatedAt: _u, ...quote } = o.quote as Quote3D & Record<string, unknown>;
+  const key = createHash("sha256").update(JSON.stringify({ quote, version: o.version.id, finalizedAt: o.version.finalizedAt, settings: o.settings, link: o.link, brands: o.brands, languages: o.languages ?? null })).digest("hex");
+  const now = Date.now();
+  for (const [k, e] of pdfCache) if (now - e.at > PDF_CACHE_MS) pdfCache.delete(k);
+  const hit = pdfCache.get(key);
+  if (hit) return hit.pdf;
+  const pdf = await buildQuotePdf(o);
+  pdfCache.set(key, { at: now, pdf });
+  while (pdfCache.size > PDF_CACHE_MAX) pdfCache.delete(pdfCache.keys().next().value!);
+  return pdf;
 }
 
 export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion; settings: CqSettings; link: string | null; brands: { key: string; name: string }[]; portfolio?: PdfPhoto[]; languages?: PdfLang[] }): Promise<Buffer> {

@@ -231,6 +231,7 @@ model ProjectEvent {
   createdAt DateTime @default(now())
 
   @@index([projectId, createdAt])
+  @@index([createdAt]) // the activity feed across all projects, newest first
 }
 
 // ---------------------------------------------------------------- background jobs
@@ -256,6 +257,7 @@ model Job {
   updatedAt   DateTime  @updatedAt
 
   @@index([status, runAfter])
+  @@index([type, createdAt]) // the AI scheduler looks jobs up by type
 }
 
 // ---------------------------------------------------------------- customer OTP
@@ -365,6 +367,7 @@ model Meeting {
 
   // Double-booking is prevented in P2 by locking the designer row (SELECT … FOR UPDATE) inside the booking transaction.
   @@index([designerId, startsAt])
+  @@index([status, startsAt]) // upcoming booked meetings
 }
 
 // ---------------------------------------------------------------- notifications
@@ -643,6 +646,7 @@ model SurveyRequest {
   @@index([updatedAt])
   @@index([engineerId])
   @@index([assigneeId, status])
+  @@index([status, createdAt])
 }
 
 enum SurveyFileStatus {
@@ -991,6 +995,9 @@ model Quote3D {
   @@index([status, updatedAt])
   @@index([erpInquiryId])
   @@index([createdById])
+  @@index([updatedAt]) // quote lists, newest change first
+  @@index([createdById, updatedAt]) // a salesperson's own quotes, newest first
+  @@index([createdById, assignedAt])
 }
 
 /**

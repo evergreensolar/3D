@@ -28,12 +28,22 @@ function ago(d: Date, now: number) {
   return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
+// QR images by link. A link never changes its QR, so each one is drawn once per process, not on every page view.
+const qrCache = new Map<string, Promise<string>>();
+
 /** Link + QR for a salesperson (made the first time). */
 export async function myLink(userId: string) {
   const ref = await salesRefFor(userId);
   if (!ref) return null;
   const link = `${env.appUrl}/quote/${ref}`;
-  return { link, qr: await QRCode.toDataURL(link, { margin: 1, width: 320 }) };
+  let qr = qrCache.get(link);
+  if (!qr) {
+    if (qrCache.size > 1000) qrCache.clear(); // a simple cap; there are far fewer salespeople than this
+    qr = QRCode.toDataURL(link, { margin: 1, width: 320 });
+    qrCache.set(link, qr);
+    qr.catch(() => qrCache.delete(link)); // a failure is not kept: the next view tries again
+  }
+  return { link, qr: await qr };
 }
 
 export async function SalesHome({ user }: { user: User }) {

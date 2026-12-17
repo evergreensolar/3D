@@ -30,8 +30,10 @@ export const metadata: Metadata = { title: "Your solar design", referrer: "no-re
 export default async function CustomerPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   if (!isConfigured()) notFound();
-  const project = await db.project.findUnique({ where: { shareToken: token } });
-  if (!project) notFound();
+  // The Design Studio draft (it can be MBs) is not shown here, so it is not loaded.
+  const row = await db.project.findUnique({ where: { shareToken: token }, omit: { designDraft: true } });
+  if (!row) notFound();
+  const project = { ...row, designDraft: null }; // whole-Project type for projectDetails()
 
   if (!(await hasCustomerSession(project))) {
     return <OtpGate token={token} maskedMobile={maskMobile(project.customerMobile)} />;

@@ -19,7 +19,8 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   const scope = await projectScope(user);
   const [byStatus, events, quoteSettings] = await Promise.all([
     db.project.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
-    db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
+    // Admin and sales see everything (scope {}): no project filter, so the newest events come straight from the createdAt index.
+    db.projectEvent.findMany({ where: Object.keys(scope).length ? { project: scope } : {}, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
     getQuoteSettings().catch(() => null),
   ]);
   // Salespeople see only what they need: their leads (home) and their quotations. Other pages stay reachable by link

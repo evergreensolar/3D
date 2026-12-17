@@ -81,8 +81,43 @@ async function withLibrary(designs: StructureDesign[]): Promise<StructureDesign[
   return out;
 }
 
-/** The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot). */
-export async function loadCatalog(): Promise<FullCatalog> {
+// The catalogue is read on every price check (every ~0.5 s while a customer configures), so it is kept in
+// memory for a short while. Every write that changes it calls invalidateCatalog(); the TTL only covers changes
+// made outside this process (another server, a script, a direct SQL edit).
+const CATALOG_TTL_MS = 30_000;
+type CatalogCache = { gen: number; at: number; value?: FullCatalog; pending?: Promise<FullCatalog> };
+const gc = globalThis as unknown as { __cqCatalog?: CatalogCache };
+const catalogCache = () => (gc.__cqCatalog ??= { gen: 0, at: 0 });
+
+/** Drops the cached catalogue. Call after any write to slots, options, packages, rules, brands, the module
+ *  settings or the Library structures that designs link to. */
+export function invalidateCatalog() {
+  const c = catalogCache();
+  c.gen++; // a read already under way does not put its (older) result back
+  c.value = undefined;
+  c.pending = undefined;
+}
+
+/**
+ * The active catalogue. Inactive slots/options/packages are left out (old versions keep their own snapshot).
+ * Served from memory for up to 30 s; `fresh` reads the database (admin screens that edit the catalogue).
+ * Each caller gets its own copy, so a caller that changes the object never changes the cached one.
+ */
+export async function loadCatalog(opts: { fresh?: boolean } = {}): Promise<FullCatalog> {
+  const c = catalogCache();
+  if (!opts.fresh && c.value && Date.now() - c.at < CATALOG_TTL_MS) return structuredClone(c.value);
+  if (opts.fresh || !c.pending) {
+    // one database read at a time is shared by everyone who asks while it runs
+    const gen = c.gen, at = Date.now();
+    const p = readCatalog().then((v) => { if (c.gen === gen) { c.value = v; c.at = at; } return v; })
+      .finally(() => { if (c.pending === p) c.pending = undefined; });
+    if (opts.fresh) return structuredClone(await p);
+    c.pending = p;
+  }
+  return structuredClone(await c.pending!);
+}
+
+async function readCatalog(): Promise<FullCatalog> {
   await ensureSeeded();
   const [settings, slots, allOptions, packages, rules, allBrands] = await Promise.all([
     getSettings(),

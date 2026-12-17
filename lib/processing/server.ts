@@ -1,6 +1,6 @@
 // Server side of processing: claiming a version, and turning the processor's output into the
 // stored model, snapshots and PDF report. Used by the browser-processing API and by the worker.
-import { optimizeGlb } from "./optimize";
+import { optimizeGlbIsolated as optimizeGlb } from "./optimize-child";
 import { storeModel } from "./modelfiles";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";

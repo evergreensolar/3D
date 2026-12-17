@@ -142,6 +142,8 @@ export async function saveSettings(input: unknown): Promise<{ ok: true } | { ok:
   const p = settingsSchema.safeParse(input);
   if (!p.success) return { ok: false, error: `${p.error.issues[0]?.path.join(".")}: ${p.error.issues[0]?.message}` };
   await db.appSetting.upsert({ where: { key: SETTINGS_KEY }, create: { key: SETTINGS_KEY, value: p.data }, update: { value: p.data } });
+  // the cached catalogue carries these settings (imported here, not at the top: catalog.ts imports this file)
+  (await import("./catalog")).invalidateCatalog();
   return { ok: true };
 }
 

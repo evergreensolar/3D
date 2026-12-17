@@ -117,14 +117,24 @@ export async function runAiDraft(surveyId: string, by = "system"): Promise<{ ok:
 
 /** Scheduler: queue an ai_draft job for AI-route surveys whose photos are in. Once per survey. */
 export async function queueAiDrafts() {
-  const waiting = await db.surveyRequest.findMany({ where: { status: "AI_DRAFTING", aiDraft: { equals: Prisma.DbNull } }, select: { id: true, payload: true }, take: 50 });
+  // Runs every minute: ids first, the (large) survey payload only for surveys that still need a job.
+  const waiting = await db.surveyRequest.findMany({ where: { status: "AI_DRAFTING", aiDraft: { equals: Prisma.DbNull } }, select: { id: true }, take: 50 });
   if (!waiting.length) return;
-  const jobs = await db.job.findMany({ where: { type: "ai_draft" }, select: { payload: true }, orderBy: { createdAt: "desc" }, take: 500 });
+  // Jobs of any status count (done or failed too): a survey is queued once. Only the jobs of these surveys are read.
+  const jobs = await db.job.findMany({
+    where: { type: "ai_draft", OR: waiting.map((s) => ({ payload: { path: "$.surveyId", equals: s.id } })) },
+    select: { payload: true },
+  });
   const queued = new Set(jobs.map((j) => (j.payload as { surveyId?: string }).surveyId));
-  for (const s of waiting) {
-    if (queued.has(s.id)) continue;
+  const todo = waiting.filter((s) => !queued.has(s.id));
+  if (!todo.length) return;
+  const rows = await db.surveyRequest.findMany({ where: { id: { in: todo.map((s) => s.id) } }, select: { id: true, payload: true } });
+  const payloadOf = new Map(rows.map((r) => [r.id, r.payload]));
+  for (const { id } of todo) {
+    if (!payloadOf.has(id)) continue; // deleted meanwhile
+    const payload = payloadOf.get(id);
     // design requests: the photos are in the ERP, read when the draft runs
-    if (s.payload && !(await filesReady(s.id, s.payload as unknown as SurveyPayload))) continue;
-    await db.job.create({ data: { type: "ai_draft", payload: { surveyId: s.id }, maxAttempts: 2 } });
+    if (payload && !(await filesReady(id, payload as unknown as SurveyPayload))) continue;
+    await db.job.create({ data: { type: "ai_draft", payload: { surveyId: id }, maxAttempts: 2 } });
   }
 }

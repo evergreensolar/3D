@@ -14,6 +14,7 @@ import { PageHeader, StatStrip, CardHead, Chip, Progress, rv } from "@/component
 import { IconTile, Icon } from "@/components/ui/Icon";
 import { Bars, Ring, AreaNow } from "@/components/ui/charts";
 import { SalesHome } from "./SalesHome";
+import { memo } from "@/lib/memo";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Home" };
@@ -30,6 +31,21 @@ function ago(d: Date, now: number) {
   return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
+/** Expected generation by month (kWh) over every project in scope: each project's latest READY estimate × its kWp.
+ *  Reading every estimate's JSON is slow, and the page refreshes every 45 s, so the sum is kept for 5 minutes. */
+function expectedMonthly(scope: Prisma.ProjectWhereInput) {
+  return memo(`home:gen:${JSON.stringify(scope)}`, 5 * 60000, async () => {
+    const rows = await db.project.findMany({ where: { ...scope, systemSizeKw: { gt: 0 } }, select: { systemSizeKw: true,
+      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { energyEstimate: true } } } });
+    const monthly = Array(12).fill(0) as number[];
+    for (const p of rows) {
+      const e = readEstimate(p.versions[0]?.energyEstimate);
+      if (e && p.systemSizeKw) e.months.forEach((m, i) => { monthly[i] += m.clean * p.systemSizeKw!; });
+    }
+    return monthly;
+  });
+}
+
 const istYm = (d: Date) => { const s = new Date(d.getTime() + IST_OFFSET_MIN * 60000); return { y: s.getUTCFullYear(), m: s.getUTCMonth() }; };
 
 export default async function HomePage() {
@@ -41,17 +57,27 @@ export default async function HomePage() {
   const weekEnd = new Date(nowMs + 7 * 86400000);
   const scope = await projectScope(user);
   const mine = { project: scope };
-  const [projects, upcoming, meetingsWeek, events, openComments, failed] = await Promise.all([
-    db.project.findMany({ where: scope, select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, panelCount: true, createdAt: true, updatedAt: true, sentToCustomerAt: true,
-      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { number: true, energyEstimate: true } } } }),
+  // Admin and sales see everything (scope {}): no project filter, so the newest events come straight from the createdAt index.
+  const allProjects = Object.keys(scope).length === 0;
+  const cur = istYm(now);
+  // This IST month as a UTC range, so the database counts the approvals instead of sending every row.
+  const monthFrom = new Date(Date.UTC(cur.y, cur.m, 1) - IST_OFFSET_MIN * 60000);
+  const monthTo = new Date(Date.UTC(cur.y, cur.m + 1, 1) - IST_OFFSET_MIN * 60000);
+  const [projects, upcoming, meetingsWeek, events, openComments, failed, monthly, approvedThisMonth] = await Promise.all([
+    // Only the small columns the page shows; the big estimate JSON is read by expectedMonthly (cached).
+    db.project.findMany({ where: scope, select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, createdAt: true, updatedAt: true,
+      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { number: true } } } }),
     db.meeting.findMany({
       where: { status: "BOOKED", endsAt: { gt: now }, ...mine }, orderBy: { startsAt: "asc" }, take: 4,
       include: { project: { select: { id: true, code: true, customerName: true } }, designer: { select: { name: true } } },
     }),
     db.meeting.count({ where: { status: "BOOKED", startsAt: { gte: now, lt: weekEnd }, project: scope } }),
-    db.projectEvent.findMany({ where: { project: scope }, orderBy: { createdAt: "desc" }, take: 6, include: { project: { select: { id: true, customerName: true, code: true } } } }),
+    db.projectEvent.findMany({ where: allProjects ? {} : { project: scope }, orderBy: { createdAt: "desc" }, take: 6, include: { project: { select: { id: true, customerName: true, code: true } } } }),
     db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER", project: scope }, _count: { _all: true } }),
     db.designVersion.findMany({ where: { status: "FAILED", project: scope }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
+    expectedMonthly(scope),
+    // Company-wide, as before.
+    db.approval.count({ where: { approvedAt: { gte: monthFrom, lt: monthTo } } }),
   ]);
   // Design requests from PVERP waiting for a designer (oldest first) — the first thing the design team sees.
   const QUEUE = ["RECEIVED", "ROUTED_TO_HUMAN", "AI_DRAFT_READY"] as const;
@@ -66,18 +92,11 @@ export default async function HomePage() {
   const total = projects.length;
   const kwp = projects.reduce((s, p) => s + (p.systemSizeKw ?? 0), 0);
   // Expected generation from each design's own estimate (per kWp × kWp, cleaned regularly).
-  const monthly = Array(12).fill(0) as number[];
-  for (const p of projects) {
-    const e = readEstimate(p.versions[0]?.energyEstimate);
-    if (e && p.systemSizeKw) e.months.forEach((m, i) => { monthly[i] += m.clean * p.systemSizeKw!; });
-  }
   const unitsYear = monthly.reduce((a, b) => a + b, 0);
   const bestM = monthly.indexOf(Math.max(...monthly)), worstM = monthly.indexOf(Math.min(...monthly));
   const approved = count("APPROVED");
   const sent = projects.filter((p) => p.status !== "UPLOADED").length;
   const awaiting = count("SENT_TO_CUSTOMER") + count("COMMENTS_PENDING") + count("MEETING_BOOKED");
-  const cur = istYm(now);
-  const approvedThisMonth = (await db.approval.findMany({ select: { approvedAt: true } })).filter((a) => { const t = istYm(a.approvedAt); return t.y === cur.y && t.m === cur.m; }).length;
 
   // kWp designed per month, last 6 months (current month is still in progress → striped).
   const months = Array.from({ length: 6 }, (_, i) => { const k = cur.y * 12 + cur.m - 5 + i; return { y: Math.floor(k / 12), m: k % 12 }; });

@@ -1,6 +1,6 @@
 // Design requests from the ERP (and older full surveys): the designer queue, and where every request stands.
 import Link from "next/link";
-import type { Prisma, SurveyStatus } from "@prisma/client";
+import { Prisma, type SurveyStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { PageHeader, StatStrip, Chip, rv } from "@/components/ui/kit";
@@ -21,6 +21,26 @@ const GROUPS: { key: string; label: string; statuses: SurveyStatus[] }[] = [
   { key: "cancelled", label: "Cancelled", statuses: ["CANCELLED"] },
 ];
 
+/**
+ * For each request id: how many roof edges and obstacles its stored survey has. That is all the list needs from the
+ * payload (to work out the expected photos), so the database counts them and the big JSON never reaches the app.
+ * Requests without a stored survey are left out (same as `s.payload ? ... : []`).
+ */
+async function payloadCounts(ids: string[]) {
+  const out = new Map<string, Pick<SurveyPayload, "roof" | "obstacles">>();
+  if (!ids.length) return out;
+  const rows = await db.$queryRaw<{ id: string; edges: bigint | number | null; obstacles: bigint | number | null }[]>`
+    SELECT id,
+      CASE WHEN JSON_TYPE(JSON_EXTRACT(payload, '$.roof.edges')) = 'ARRAY' THEN JSON_LENGTH(payload, '$.roof.edges') ELSE 0 END AS edges,
+      COALESCE(JSON_LENGTH(payload, '$.obstacles'), 0) AS obstacles
+    FROM \`SurveyRequest\` WHERE id IN (${Prisma.join(ids)}) AND payload IS NOT NULL AND JSON_TYPE(payload) <> 'NULL'`;
+  for (const r of rows) {
+    // expectedSlots reads only roof.edges.length and walks obstacles; Array.from gives real entries (Array(n) has holes that forEach skips).
+    out.set(r.id, { roof: { edges: Array.from({ length: Number(r.edges ?? 0) }) }, obstacles: Array.from({ length: Number(r.obstacles ?? 0) }) } as unknown as Pick<SurveyPayload, "roof" | "obstacles">);
+  }
+  return out;
+}
+
 export default async function SurveysPage({ searchParams }: { searchParams: Promise<{ g?: string; q?: string; who?: string }> }) {
   const user = await requireTeamUser();
   const { g = "queue", q, who } = await searchParams;
@@ -33,13 +53,15 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
   const [rows, counts, load, designers] = await Promise.all([
     db.surveyRequest.findMany({
       where: { ...search, status: { in: group.statuses } }, orderBy: { createdAt: group.key === "queue" ? "asc" : "desc" }, take: 200,
-      omit: { aiDraft: true, deliverables: true }, // not shown in the list (large)
+      omit: { aiDraft: true, deliverables: true, payload: true }, // not shown in the list (large); payload counts come from payloadCounts
       include: { engineer: { select: { name: true } }, erpClient: { select: { name: true } }, project: { select: { code: true, designer: { select: { name: true } } } }, files: { select: { slot: true, status: true } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } } },
     }),
     db.surveyRequest.groupBy({ by: ["status"], where: search, _count: { _all: true } }),
     head ? designWorkload() : Promise.resolve(null),
     head ? db.user.findMany({ where: { active: true, role: { in: [...DESIGN_ROLES] } }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
   ]);
+  // Only requests with a full survey show the photo count (ERP live surveys open in the ERP).
+  const shapes = await payloadCounts(rows.filter((s) => !s.liveDetails).map((s) => s.id));
   const whoName = who === "none" ? "Not assigned" : load?.people.find((x) => x.id === who)?.name;
   const qs = (o: { g?: string; who?: string | null }) => {
     const m = { g: o.g ?? group.key, q, who: o.who === null ? undefined : (o.who ?? who) };
@@ -111,7 +133,8 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           <tbody className="divide-y divide-slate-100">
             {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-muted">No design requests here.</td></tr>}
             {rows.map((s) => {
-              const exp = s.payload ? expectedSlots(s.payload as unknown as SurveyPayload, s.files.map((f) => f.slot)).filter((e) => e.required) : [];
+              const shape = shapes.get(s.id);
+              const exp = shape ? expectedSlots(shape, s.files.map((f) => f.slot)).filter((e) => e.required) : [];
               const have = exp.filter((e) => s.files.some((f) => f.slot === e.slot && f.status === "STORED")).length;
               const failed = s.files.filter((f) => f.status === "FAILED").length;
               return (

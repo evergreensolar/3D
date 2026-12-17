@@ -6,6 +6,7 @@ import { storage } from "@/lib/storage";
 import type { Prisma } from "@prisma/client";
 import { assembleUpload } from "@/lib/chunked-upload";
 import { sniffModelFormat } from "@/lib/upload";
+import { invalidateCatalog } from "@/modules/configurator-quote/server/catalog";
 
 export const runtime = "nodejs";
 const num = z.number().finite();
@@ -40,6 +41,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tid: s
     const t = await db.structureTemplate.findUnique({ where: { id }, select: { meta: true } });
     if (!t) return NextResponse.json({ error: "Not found" }, { status: 404 });
     await db.structureTemplate.update({ where: { id }, data: { meta: { ...(t.meta as object), bom } as Prisma.InputJsonValue } });
+    invalidateCatalog();
     return NextResponse.json({ ok: true });
   }
   if (uploadId) {
@@ -59,6 +61,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tid: s
     }
     await db.structureTemplate.update({ where: { id }, data: { modelKey, thumbKey, meta: meta as Prisma.InputJsonValue, panelCount: meta.panelCount } });
     await storage().delete(t.modelKey).catch(() => {});
+    invalidateCatalog();
     return NextResponse.json({ ok: true });
   }
   if (thumb) {
@@ -69,9 +72,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ tid: s
     const thumbKey = `library/${id}/thumb-${Date.now()}.png`;
     await storage().put(thumbKey, png, { contentType: "image/png" });
     await db.structureTemplate.update({ where: { id }, data: { ...data, thumbKey } });
+    invalidateCatalog();
     return NextResponse.json({ ok: true });
   }
   await db.structureTemplate.update({ where: { id }, data });
+  invalidateCatalog(); // a quotation structure design takes its name, panels and on/off from here
   return NextResponse.json({ ok: true });
 }
 
@@ -87,15 +92,18 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ tid: 
   if (!/^[a-z0-9]{10,40}$/i.test(id)) return NextResponse.json({ error: "Invalid" }, { status: 400 });
   const t = await db.structureTemplate.findUnique({ where: { id } });
   if (!t) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  // Saved Design Studio drawings that place this structure (read in the app, so it works on every database).
-  const drawings = await db.designVersion.findMany({ select: { designJson: true } });
-  const n = drawings.filter((v) => v.designJson && JSON.stringify(v.designJson).includes(id)).length;
+  // Saved Design Studio drawings that place this structure. The database searches the stored JSON text, so the
+  // drawings are not read into the app. The id is letters and digits only (checked above), so LIKE needs no escaping;
+  // the column is case-sensitive (utf8mb4_bin), the same as the old text search.
+  const [{ n: used }] = await db.$queryRaw<{ n: bigint | number }[]>`SELECT COUNT(*) AS n FROM \`DesignVersion\` WHERE \`designJson\` LIKE CONCAT('%', ${id}, '%')`;
+  const n = Number(used);
   if (n > 0 && new URL(req.url).searchParams.get("force") !== "1") {
     return NextResponse.json({ used: n, error: `“${t.name}” is placed in ${n} saved design${n === 1 ? "" : "s"}.` }, { status: 409 });
   }
   const rules = await db.configuratorRule.findMany({ where: { type: "STRUCTURE_DESIGN" } });
   for (const r of rules) if ((r.data as { libraryId?: string } | null)?.libraryId === id) await db.configuratorRule.update({ where: { id: r.id }, data: { active: false } });
   await db.structureTemplate.delete({ where: { id } });
+  invalidateCatalog(); // linked quotation designs are now unavailable
   await storage().delete(t.modelKey).catch(() => {});
   if (t.thumbKey) await storage().delete(t.thumbKey).catch(() => {});
   return NextResponse.json({ ok: true });

@@ -35,8 +35,38 @@ import { eventText } from "@/lib/projects";
 import { electricalView, savedEngineering } from "@/lib/engineering/store";
 import { financeInputs, monthlyKwh, projectFinance } from "@/lib/finance/view";
 import { SavingsCard } from "./SavingsCard";
+import type { StorageProvider } from "@/lib/storage/types";
+import { createHash } from "node:crypto";
 
 export const dynamic = "force-dynamic";
+
+// The approval video check, by approval id + expected hash. Reading and hashing the whole video on every view
+// is slow, so the result is kept: a pass for 12 hours, a fail (changed or missing file) for 10 minutes.
+const videoChecks = new Map<string, { ok: boolean; at: number }>();
+
+/** SHA-256 of a stored file. Local storage is read as a stream (no whole video in memory); others give a Buffer. */
+async function storedSha256(key: string) {
+  const s = storage() as StorageProvider & { stream?: (key: string) => ReadableStream<Uint8Array> };
+  if (!s.stream) return sha256(await s.get(key));
+  const h = createHash("sha256");
+  const reader = s.stream(key).getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    h.update(value);
+  }
+  return h.digest("hex");
+}
+
+async function videoMatches(approval: { id: string; videoKey: string; videoSha256: string }) {
+  const k = `${approval.id}|${approval.videoSha256}`;
+  const hit = videoChecks.get(k);
+  if (hit && Date.now() - hit.at < (hit.ok ? 12 * 3600000 : 10 * 60000)) return hit.ok;
+  const ok = await storedSha256(approval.videoKey).then((h) => h === approval.videoSha256, () => false);
+  if (videoChecks.size > 1000) videoChecks.clear(); // a simple cap
+  videoChecks.set(k, { ok, at: Date.now() });
+  return ok;
+}
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireTeamUser();
@@ -44,9 +74,15 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   if (!(await canAccessProject(user, id))) notFound();
   const p = await db.project.findUnique({
     where: { id },
+    // The Design Studio's autosaved drawing is big and not used here.
+    omit: { designDraft: true },
     include: {
       designer: { select: { name: true } },
-      versions: { orderBy: { number: "desc" }, include: { uploadedBy: { select: { name: true } } } },
+      // Only the small columns the version list needs. The big JSON of the one shown version is read below.
+      versions: { orderBy: { number: "desc" }, select: {
+        id: true, number: true, status: true, source: true, originalFilename: true, createdAt: true, lockedAt: true,
+        pipelineVersion: true, processingError: true, uploadedBy: { select: { name: true } },
+      } },
       events: { orderBy: { createdAt: "desc" }, take: 12 },
       notifications: { orderBy: { createdAt: "desc" }, take: 10 },
       surveys: { select: { id: true, code: true } },
@@ -54,7 +90,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   });
   if (!p) notFound();
   const latest = p.versions[0];
-  const ready = p.versions.find((v) => v.status === "READY");
+  // The newest processed version, read in full (model, shading, estimate, engineering...).
+  const readyId = p.versions.find((v) => v.status === "READY")?.id;
+  const ready = readyId ? await db.designVersion.findUnique({ where: { id: readyId } }) : null;
   // Made by an older version of the processing code? Refresh it now (new pictures, PDF, figures).
   let refreshing = false;
   if (latest && ready && latest.id === ready.id && !ready.lockedAt && ready.pipelineVersion < PIPELINE_VERSION && user.role !== "SALES") {
@@ -71,9 +109,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const approval = await db.approval.findFirst({ where: { projectId: p.id }, orderBy: { approvedAt: "desc" } });
   let approvalCheck: { videoOk: boolean; recordOk: boolean; url: string } | null = null;
   if (approval) {
-    const file = await storage().get(approval.videoKey).catch(() => null);
     approvalCheck = {
-      videoOk: !!file && sha256(file) === approval.videoSha256,
+      videoOk: await videoMatches(approval),
       recordOk: verifyRecord(approval),
       url: await storage().getUrl(approval.videoKey, { expiresInSec: 3600 }),
     };
@@ -149,7 +186,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               summary={ready.shadingSummary as unknown as ShadingSummary | null}
               energy={readEstimate(ready.energyEstimate)}
               kwp={p.systemSizeKw}
-              details={projectDetails(p, ready)}
+              details={projectDetails({ ...p, designDraft: null }, ready)}
               electrical={electricalView(p, ready, addressCustomer(p))}
               savings={savings}
               heightMarks={(ready.layout as unknown as Layout | null)?.heightMarks ?? null}

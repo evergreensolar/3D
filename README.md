@@ -105,6 +105,15 @@ library) go through `lib/net/uploadFile.ts`: a GLB / DAE is gzipped in the brows
 shrinks 5–10×; the server unpacks it in `assembleUpload`, at most 1 GB), sent in 2 MB parts with byte progress
 ("Uploading 40% · 1.2 of 3.0 MB (packed from 28.4)"), and a part with no progress for 45 s is sent again (5 tries).
 
+**Server speed (one Node process for everyone).** Anything heavy on the main thread freezes every page and download for every user, so:
+- 3D model compression (after processing, and the one-time upgrade of old models) runs in its own process, `scripts/optimize-glb.mjs`, started by `lib/processing/optimize-child.ts` (low priority, one at a time, 1.5 GB limit, 10-minute limit). If it runs out of memory only that process stops and the model is kept uncompressed.
+- Quote PDFs are kept for 10 minutes (`cachedQuotePdf`): opening the same quotation again is instant.
+- The configurator catalogue is kept in memory for 30 s and dropped on every admin change (`invalidateCatalog`).
+- Pages read only the columns they show (no design drafts, model JSON or quote snapshots on list pages); the home page's expected-generation figure is kept for 5 minutes; new indexes for the activity bell, quote lists, meetings, surveys and jobs.
+- `/api/health` shows `longestPauseMs`: the longest freeze in the last 5–10 minutes. Under a few hundred ms is healthy.
+
+The voice guide on the quote page is pre-recorded mp3 files (no text-to-speech runs anywhere), and the tape-photo reader loads only when the camera step is used: neither slows other pages.
+
 **Loading indicator (`components/ui/ActivityIndicator.tsx`).** Whenever something the person asked for is on its way from the server — a page from a menu or link, the back button, a save, a button that calls the server — a thin animated bar runs along the top (after 0.12 s), and after about a second a small "Loading from the server…" badge with a turning sun appears at the bottom ("Still loading — the server is slow to answer…" after 8 s). Only requests that start within 1.5 s of a click, Enter / Space on a button, a form submit or the back button count, plus requests that follow straight on from those; automatic calls (autosave, status polls, background processing, upload parts, 3D downloads with their own progress, prefetching, logs) never show it — the list is `QUIET_REQUESTS`, and a page can add more with `quietRequests()`. `withLoader(promise)` marks any other wait.
 
 **Network test (`/team/network`).** Measures this computer's line to the portal — answer time, downloads of 256 KB /

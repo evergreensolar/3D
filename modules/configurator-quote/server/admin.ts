@@ -10,7 +10,7 @@ import { storage } from "@/lib/storage";
 import { ADJUSTMENT_TYPES } from "../engine/types";
 import { price } from "../engine/pricing";
 import { checkDesigns } from "../engine/structure";
-import { loadCatalog } from "./catalog";
+import { invalidateCatalog, loadCatalog } from "./catalog";
 
 const key = z.string().trim().regex(/^[A-Za-z0-9_.\-]{1,64}$/, "Use letters, digits, - _ . only");
 const text2 = z.object({ en: z.string().max(1000), bn: z.string().max(1000) });
@@ -76,7 +76,7 @@ const j = (v: unknown) => (v === null || v === undefined ? undefined : (v as Pri
 
 /** After any catalogue change: the base package must still price without errors (catches broken defaults). */
 async function smokeTest() {
-  const { catalog } = await loadCatalog();
+  const { catalog } = await loadCatalog({ fresh: true });
   const gaps = checkDesigns(catalog.structureDesigns ?? []);
   if (gaps.length) return `Structure designs: ${gaps.join("; ")}`;
   for (const p of catalog.packages) {
@@ -137,6 +137,7 @@ export async function upsert(entity: string, input: unknown): Promise<{ ok: true
       const d = brandInput.parse(input);
       await db.configuratorBrand.upsert({ where: { key: d.key }, create: d, update: d });
     } else return { ok: false, error: "Unknown entity" };
+    invalidateCatalog(); // customers see the change at once
     return { ok: true, warning: await smokeTest() };
   } catch (e) {
     if (e instanceof z.ZodError) return { ok: false, error: `${e.issues[0]?.path.join(".")}: ${e.issues[0]?.message}` };
@@ -175,6 +176,11 @@ export async function bulk(entity: string, input: unknown): Promise<{ ok: true; 
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid request" };
   const { action, rows } = parsed.data;
   if (action === "delete" && entity === "slots") return { ok: false, error: "Component slots can only be deactivated" };
+  // rows may change on the way even when one fails, so the cached catalogue is dropped in every case
+  try { return await bulkRows(entity, action, rows); } finally { invalidateCatalog(); }
+}
+
+async function bulkRows(entity: string, action: z.infer<typeof bulkSchema>["action"], rows: z.infer<typeof bulkSchema>["rows"]): Promise<{ ok: true; done: number; skipped: string[] } | { ok: false; error: string }> {
   const skipped: string[] = [];
   let done = 0;
   const pkgs = entity === "options" || entity === "brands" ? await db.configuratorPackage.findMany({ select: { key: true, defaults: true } }) : [];
@@ -284,6 +290,7 @@ export async function attachDesignFile(designKey: string, fileName: string, body
   const data = rule.data as Record<string, unknown>;
   const files = [...((data.files as unknown[]) ?? []), { name, key: storageKey, size: body.length, uploadedAt: new Date().toISOString() }];
   await db.configuratorRule.update({ where: { id: rule.id }, data: { data: { ...data, files } as Prisma.InputJsonValue } });
+  invalidateCatalog(); // the design's file list is part of the catalogue
   return { ok: true as const, files };
 }
 
@@ -293,6 +300,7 @@ export async function removeDesignFile(designKey: string, storageKey: string) {
   const data = rule.data as { files?: { key: string }[] };
   const files = (data.files ?? []).filter((f) => f.key !== storageKey);
   await db.configuratorRule.update({ where: { id: rule.id }, data: { data: { ...data, files } as Prisma.InputJsonValue } });
+  invalidateCatalog();
   await storage().delete(storageKey).catch(() => {});
   return { ok: true as const, files };
 }

@@ -32,12 +32,12 @@ export async function GET(req: Request, ctx: Ctx) {
   }
   if (entity === "catalog") { // the priced catalogue, so the price screens can show exactly what a customer would see
     const { loadCatalog } = await import("@/modules/configurator-quote/server/catalog");
-    return json(await loadCatalog());
+    return json(await loadCatalog({ fresh: true })); // the editor always shows what is saved, not the cached copy
   }
   if (entity === "cp") {
     const { getCpPlan, cpPreview } = await import("@/modules/configurator-quote/server/cp");
     const { loadCatalog } = await import("@/modules/configurator-quote/server/catalog");
-    return json({ plan: await getCpPlan(), preview: cpPreview(await loadCatalog()) });
+    return json({ plan: await getCpPlan(), preview: cpPreview(await loadCatalog({ fresh: true })) });
   }
   if (new URL(req.url).searchParams.get("format") === "csv" && (entity === "packages" || entity === "options")) {
     return new Response(await exportCsv(entity), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="3d-quote-${entity}.csv"` } });
@@ -97,5 +97,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
     case "brands": await db.configuratorBrand.updateMany({ where: { key: k }, data }); break;
     default: return fail(404, "Unknown entity");
   }
+  const { invalidateCatalog } = await import("@/modules/configurator-quote/server/catalog");
+  invalidateCatalog();
   return json({ ok: true });
 }

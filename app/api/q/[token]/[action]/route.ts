@@ -7,7 +7,7 @@ import { overLimit } from "@/lib/ratelimit";
 import { submitQuote, forQuote, keepStaffFields, priceOnServer, quoteByToken, quoteLink, saveVersion, logQuoteEvent } from "@/modules/configurator-quote/server/quotes";
 import { hasQuoteSession, sendQuoteOtp, startQuoteSession, verifyAccessCode, verifyMobileOnly, verifyQuoteOtp } from "@/modules/configurator-quote/server/customer-auth";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
-import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
+import { cachedQuotePdf } from "@/modules/configurator-quote/server/pdf";
 import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
 import { logLogin, maskMobile } from "@/lib/loginlog";
 
@@ -103,7 +103,7 @@ export async function GET(_req: Request, ctx: Ctx) {
     const v = q.currentVersionId ? await db.quote3DVersion.findUnique({ where: { id: q.currentVersionId } }) : null;
     if (!v) return fail(404, "Quote not found");
     const full = await loadCatalog();
-    const pdf = await buildQuotePdf({ quote: q, version: v, settings: full.settings, link: quoteLink(token), brands: full.brands });
+    const pdf = await cachedQuotePdf({ quote: q, version: v, settings: full.settings, link: quoteLink(token), brands: full.brands });
     await logQuoteEvent(q.id, "PDF_GENERATED", "customer", { versionNo: v.versionNo });
     return new Response(new Uint8Array(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${q.code}.pdf"`, "cache-control": "no-store" } });
   } catch (e) { return handleError(e); }

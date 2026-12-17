@@ -31,7 +31,8 @@ export default async function AiPage() {
     totals(),
     totals(month),
     db.aiRun.groupBy({ by: ["provider", "status", "mode"], _count: true, _sum: { costInr: true, inputTokens: true, outputTokens: true, durationMs: true } }),
-    db.aiRun.findMany({ orderBy: { createdAt: "desc" }, take: 200, include: { survey: { select: { id: true, code: true, capacityKw: true, status: true } } } }),
+    // The AI's full reply (output) is big and not shown here, so it is not read.
+    db.aiRun.findMany({ orderBy: { createdAt: "desc" }, take: 200, omit: { output: true }, include: { survey: { select: { id: true, code: true, capacityKw: true, status: true } } } }),
   ]);
 
   const prov = PROVIDERS.map((id) => {

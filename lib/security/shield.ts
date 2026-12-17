@@ -52,16 +52,28 @@ export function cleanIpEntry(input: string): string | null {
 }
 
 /** Loopback, private and link-local addresses: the server itself and the hosting's own network. */
+const PRIVATE_RANGES = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"];
 export function isPrivate(ip: string): boolean {
-  return ipInList(ip, ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"]);
+  return ipInList(ip, PRIVATE_RANGES); // one list, built once (ipInList keeps it)
 }
+
+/** Most addresses whose refused requests are written per refresh, and how many writes run at once. */
+const HITS_PER_REFRESH = 100;
+const HIT_WRITES_AT_ONCE = 2;
 
 async function load(): Promise<void> {
   const s = st();
   try {
     // refused requests since the last read: added to the block's count
-    const hits = [...s.hits]; s.hits.clear();
-    await Promise.all(hits.map(([ip, n]) => db.ipBlock.updateMany({ where: { ip }, data: { hits: { increment: n }, lastHitAt: new Date() } }).catch(() => {})));
+    // The busiest addresses first, a few writes at a time, so a flood from many addresses cannot tie up the
+    // database every 30 s. The rest stay counted in memory and are written with a later refresh.
+    const all = [...s.hits].sort((a, b) => b[1] - a[1]); s.hits.clear();
+    const hits = all.slice(0, HITS_PER_REFRESH);
+    for (const [ip, n] of all.slice(HITS_PER_REFRESH)) s.hits.set(ip, (s.hits.get(ip) ?? 0) + n);
+    const at = new Date();
+    for (let i = 0; i < hits.length; i += HIT_WRITES_AT_ONCE) {
+      await Promise.all(hits.slice(i, i + HIT_WRITES_AT_ONCE).map(([ip, n]) => db.ipBlock.updateMany({ where: { ip }, data: { hits: { increment: n }, lastHitAt: at } }).catch(() => {})));
+    }
     const now = new Date();
     const [blocks, allow, erp] = await Promise.all([
       db.ipBlock.findMany({ where: { OR: [{ until: null }, { until: { gt: now } }] } }),

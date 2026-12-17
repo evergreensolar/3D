@@ -28,7 +28,11 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
   const initial = initialPriced(full, q, q.currentVersion!);
   const cp = await cpQuoteView(user, q, initial.result, full);
   const [versions, events] = await Promise.all([
-    db.quote3DVersion.findMany({ where: { quoteId: id }, orderBy: { versionNo: "desc" }, take: 50 }),
+    // Only what the version list shows: no selection or catalogue snapshot (big JSON, not used here).
+    db.quote3DVersion.findMany({ where: { quoteId: id }, orderBy: { versionNo: "desc" }, take: 50, select: {
+      versionNo: true, createdAt: true, totalPrice: true, kw: true, createdByType: true, createdById: true,
+      finalizedAt: true, note: true, discount: true, discountReason: true, result: true,
+    } }),
     db.quote3DEvent.findMany({ where: { quoteId: id }, orderBy: { createdAt: "desc" }, take: 100 }),
   ]);
   const actorNames = new Map((await db.user.findMany({ where: { id: { in: versions.map((v) => v.createdById).filter((x): x is string => !!x) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));

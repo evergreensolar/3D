@@ -26,7 +26,8 @@ export default async function EngineeringPage({ params, searchParams }: { params
   const { id } = await params;
   if (!(await canAccessProject(user, id))) notFound();
   const { v } = await searchParams;
-  const project = await db.project.findUnique({ where: { id } });
+  // The Design Studio's autosaved drawing (designDraft) is big and not used here.
+  const project = await db.project.findUnique({ where: { id }, omit: { designDraft: true } });
   if (!project) notFound();
   const version = await db.designVersion.findFirst({
     where: { projectId: id, status: "READY", ...(v ? { number: Number(v) } : {}) },

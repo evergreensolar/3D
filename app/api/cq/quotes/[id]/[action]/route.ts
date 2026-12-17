@@ -8,7 +8,7 @@ import { convertQuote, convertSchema } from "@/modules/configurator-quote/server
 import { newAccessCode } from "@/modules/configurator-quote/server/customer-auth";
 import { discountSchema, siteInfoSchema } from "@/modules/configurator-quote/server/schema";
 import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
-import { buildQuotePdf } from "@/modules/configurator-quote/server/pdf";
+import { cachedQuotePdf } from "@/modules/configurator-quote/server/pdf";
 import { decryptKey } from "@/lib/ai/settings";
 import { fail, handleError, json, readJson, requireModuleUser } from "@/modules/configurator-quote/server/http";
 import { setTopUp, topUpSchema } from "@/modules/configurator-quote/server/cp";
@@ -100,7 +100,7 @@ export async function GET(req: Request, ctx: Ctx) {
     if (!q || !v) throw new QuoteError(404, "Quote not found");
     const full = await loadCatalog();
     const token = q.shareTokenEnc && q.shareExpiresAt && q.shareExpiresAt > new Date() ? (() => { try { return decryptKey(q.shareTokenEnc!); } catch { return null; } })() : null;
-    const pdf = await buildQuotePdf({ quote: q, version: v, settings: full.settings, link: token ? quoteLink(token) : null, brands: full.brands });
+    const pdf = await cachedQuotePdf({ quote: q, version: v, settings: full.settings, link: token ? quoteLink(token) : null, brands: full.brands });
     await logQuoteEvent(id, "PDF_GENERATED", { type: "SALES", user }, { versionNo: v.versionNo });
     return new Response(new Uint8Array(pdf), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${q.code}-v${v.versionNo}.pdf"`, "cache-control": "no-store" } });
   } catch (e) { return handleError(e); }

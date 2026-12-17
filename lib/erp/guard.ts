@@ -76,10 +76,7 @@ export function badIpEntries(list: string): string[] {
   });
 }
 
-export function ipInList(ip: string, list: string[]): boolean {
-  const v = normIp(ip);
-  const t = net.isIP(v);
-  if (!t) return false;
+function buildBlockList(list: string[]): net.BlockList {
   const bl = new net.BlockList();
   for (const e of list) {
     const [a, bits] = e.split("/");
@@ -90,7 +87,29 @@ export function ipInList(ip: string, list: string[]): boolean {
       else bl.addSubnet(a, Number(bits), et === 4 ? "ipv4" : "ipv6");
     } catch { /* skip a bad entry */ }
   }
-  return bl.check(v, t === 4 ? "ipv4" : "ipv6");
+  return bl;
+}
+
+// The same few lists are checked on every request (private ranges, the trusted list, each blocked range), so each
+// list is built once and kept. The lists change rarely; the cache is emptied when it grows past a few hundred.
+const gl = globalThis as unknown as { __evgIpLists?: Map<string, net.BlockList> };
+function blockListOf(list: string[]): net.BlockList {
+  const cache = (gl.__evgIpLists ??= new Map());
+  const key = list.join("\n");
+  let bl = cache.get(key);
+  if (!bl) {
+    if (cache.size >= 500) cache.clear();
+    bl = buildBlockList(list);
+    cache.set(key, bl);
+  }
+  return bl;
+}
+
+export function ipInList(ip: string, list: string[]): boolean {
+  const v = normIp(ip);
+  const t = net.isIP(v);
+  if (!t) return false;
+  return blockListOf(list).check(v, t === 4 ? "ipv4" : "ipv6");
 }
 
 const g = globalThis as unknown as { __erpDns?: Map<string, { at: number; ips: string[] }> };

@@ -180,7 +180,7 @@ export function remapChoices(choices: Record<string, string>, remap: LibraryPlan
  */
 export async function syncFromLibrary(client: PrismaClient | typeof db = db) {
   // read the rows directly (loadCatalog would re-enter the one-time seeding that calls this)
-  const { optionFromRow, optionToRow, packageFromRow } = await import("./catalog");
+  const { optionFromRow, optionToRow, packageFromRow, invalidateCatalog } = await import("./catalog");
   const options = (await client.configuratorOption.findMany({ where: { slotKey: { in: ["panels", "inverter"] } } })).map(optionFromRow);
   const packages = (await client.configuratorPackage.findMany()).map(packageFromRow);
   const [modules, inverters] = await Promise.all([listEquipment<ModuleSpec>("module"), listEquipment<InverterSpec>("inverter")]);
@@ -214,6 +214,7 @@ export async function syncFromLibrary(client: PrismaClient | typeof db = db) {
       if (JSON.stringify(next) !== json) await tx.configuratorRule.update({ where: { id: r.id }, data: { data: next as Prisma.InputJsonValue } });
     }
   }, { timeout: 60_000 });
+  invalidateCatalog(); // panels, inverters, package defaults and presets changed
   return { ok: true as const, panels: modules.length, inverters: inverters.length, removed: plan.remove.length, placeholders: plan.placeholders.length, newBrands: plan.brands.map((b) => b.name) };
 }
 
@@ -234,6 +235,7 @@ export async function setPreferredPanelDefault(client: PrismaClient | typeof db 
     const d = (p.defaults ?? {}) as Record<string, string>;
     if (d.panels !== key) await client.configuratorPackage.update({ where: { id: p.id }, data: { defaults: { ...d, panels: key } as Prisma.InputJsonValue } });
   }
+  (await import("./catalog")).invalidateCatalog();
   return key;
 }
 

@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import { canEditPrices, getSettings } from "@/modules/configurator-quote/server/settings";
 import { fail, handleError, json, requireModuleUser } from "@/modules/configurator-quote/server/http";
+import { invalidateCatalog } from "@/modules/configurator-quote/server/catalog";
 import { ipOf, overLimit } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
     // a new upload is shown in 3D at once (use: true); "Show the drawn person" turns it off again
     const data = { key, name: `${p.data.name}.glb`, size: body.length, uploadedAt: new Date().toISOString(), use: true } as Prisma.InputJsonValue;
     await db.configuratorRule.upsert({ where: { type_key: { type: "SCENE_MODEL", key: p.data.name } }, create: { type: "SCENE_MODEL", key: p.data.name, sort: 0, data }, update: { data, active: true } });
+    invalidateCatalog(); // scene models are part of the cached catalogue
     const oldKey = (old?.data as { key?: string } | null)?.key;
     if (oldKey) await storage().delete(oldKey).catch(() => {});
     return json({ ok: true });
@@ -77,6 +79,7 @@ export async function PATCH(req: Request) {
   if (!r) return fail(404, "No model uploaded");
   const patch = { ...(p.data.turn !== undefined ? { turn: p.data.turn } : {}), ...(p.data.use !== undefined ? { use: p.data.use === "1" } : {}) };
   await db.configuratorRule.update({ where: { id: r.id }, data: { data: { ...(r.data as Record<string, unknown>), ...patch } as Prisma.InputJsonValue } });
+  invalidateCatalog();
   return json({ ok: true });
 }
 
@@ -89,6 +92,7 @@ export async function DELETE(req: Request) {
   const r = await entry(p.data.name);
   if (r) {
     await db.configuratorRule.delete({ where: { id: r.id } });
+    invalidateCatalog();
     const k = (r.data as { key?: string }).key;
     if (k) await storage().delete(k).catch(() => {});
   }

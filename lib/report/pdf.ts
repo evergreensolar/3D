@@ -70,10 +70,13 @@ export async function buildReportPdf(o: {
   const views = o.images.filter((i) => i.kind === "view");
   const shades = o.images.filter((i) => i.kind === "shading");
 
+  // The logo is embedded once and drawn on every page (a Buffer given to doc.image is embedded again each time:
+  // that made the report several MB and slow to build).
+  const logoBuf = printLogo();
+  const logo = logoBuf ? (doc as unknown as { openImage(src: Buffer): PDFKit.Mixins.ImageSrc }).openImage(logoBuf) : null;
   const header = (title: string) => {
     const w = doc.page.width - 80;
     // White band with the company logo; the title on the right; green + amber rules under it.
-    const logo = printLogo();
     if (logo) doc.image(logo, 40, 8, { height: 54 });
     else doc.fill(GREEN).font("Helvetica-Bold").fontSize(16).text("Evergreen Solar", 40, 18);
     doc.fill(MUTED).font("Helvetica").fontSize(8.5).text("Rooftop Solar EPC  ·  West Bengal", 40 + 54 * LOGO_ASPECT + 10, 42, { lineBreak: false });

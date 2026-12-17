@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import { canEditPrices, getSettings } from "@/modules/configurator-quote/server/settings";
-import type { VoiceRuleData } from "@/modules/configurator-quote/server/catalog";
+import { invalidateCatalog, type VoiceRuleData } from "@/modules/configurator-quote/server/catalog";
 import { fail, handleError, json, requireModuleUser } from "@/modules/configurator-quote/server/http";
 import { VOICE_SCRIPTS } from "@/modules/configurator-quote/voice/scripts";
 
@@ -22,6 +22,7 @@ async function entry(key: string) {
 async function save(key: string, data: VoiceRuleData) {
   const d = data as unknown as Prisma.InputJsonValue;
   await db.configuratorRule.upsert({ where: { type_key: { type: "VOICE", key } }, create: { type: "VOICE", key, sort: 0, data: d }, update: { data: d, active: true } });
+  invalidateCatalog(); // voice changes are part of the cached catalogue
 }
 const params = (req: Request) => Object.fromEntries(new URL(req.url).searchParams);
 
