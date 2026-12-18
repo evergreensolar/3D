@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
 import { assignableDesigners } from "@/lib/scope";
 import { Chip, rv } from "@/components/ui/kit";
-import type { SurveyPayload } from "@/lib/erp/schema";
+import { backupRows, type SurveyPayload } from "@/lib/erp/schema";
 import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
 import { slotViews } from "@/lib/erp/view";
 import { liveSlotViews, liveSurvey } from "@/lib/erp/live";
@@ -163,7 +163,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
               ["Inverter place", e.inverterLocation], ["AC cable run", e.acCableRunM != null ? `${e.acCableRunM} m` : null],
             ] as [string, string | null | undefined][]).filter(([, v]) => v != null && v !== "");
             const more = Object.entries(p.additional ?? {});
-            if (!conn.length && !more.length && !p.notes) return null;
+            const backup = backupRows(p.backup);
+            if (!conn.length && !more.length && !p.notes && !backup.length) return null;
             return (
               <section {...rv(1)} className="reveal card p-5">
                 <h2 className="font-bold text-ink">More from the survey</h2>
@@ -172,6 +173,12 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
                     {conn.map(([k, v]) => <div key={k}><dt className="text-[11px] text-muted">{k}</dt><dd className="font-semibold break-words text-ink">{v}</dd></div>)}
                   </dl>
                 )}
+                {backup.length > 0 && (<>
+                  <h3 className="mt-4 text-xs font-semibold text-muted uppercase">Power cuts &amp; backup</h3>
+                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+                    {backup.map(([k, v]) => <div key={k}><dt className="text-[11px] text-muted">{k}</dt><dd className="font-semibold break-words text-ink">{v}</dd></div>)}
+                  </dl>
+                </>)}
                 {p.notes && <p className="mt-3 text-sm whitespace-pre-line"><span className="text-xs font-semibold text-muted uppercase">Engineer&apos;s notes</span><br />{p.notes}</p>}
                 {more.length > 0 && (
                   <table className="mt-3 w-full text-sm">

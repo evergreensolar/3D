@@ -20,14 +20,14 @@ import type { Layout } from "@/lib/scene/layout";
 import { structureLines, panelLabel } from "@/lib/details";
 import { compassPoint } from "@/lib/scene/sun";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
-import { engineeringPages, pdfText } from "./engineering";
+import { engineeringPages, pdfText, socChart } from "./engineering";
 import { planFromPanels } from "@/lib/engineering/stringplan";
 import { discomFor } from "@/lib/engineering/connection";
 import { adjustedYield } from "@/lib/engineering/calc";
 import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
 import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { estimateAssumptions } from "@/lib/engineering/sim";
-import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
+import { DEFAULT_BACKUP_VALUE_PER_KWH, type FinanceInputs, type FinanceResult } from "@/lib/finance/model";
 
 export interface ReportImage {
   label: string;
@@ -133,6 +133,8 @@ export async function buildReportPdf(o: {
 }): Promise<Buffer> {
   const { project: p, version: v, summary } = o;
   const F = reportFinal({ project: p, energy: o.energy, engineering: o.engineering, final: o.final });
+  // the design's battery (hybrid / off-grid only; absent for an on-grid design)
+  const BAT = o.engineering?.result.battery && o.engineering.design.battery ? o.engineering.result.battery : null;
   const FE = F.estimate;
   const migratedNote = FE.migratedFrom ? "Figures converted from the older model; re-process the design for final figures." : null;
   const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: `Solar design report ${p.code} v${v.number}`, Author: "Evergreen Solar" } });
@@ -192,6 +194,14 @@ export async function buildReportPdf(o: {
     ...(o.detectedPanelCount ? [["Poor year, 1 in 10 (P90)", F.p90Kwh !== null ? `at least about ${n0(F.p90Kwh)} units (kWh)` : `at least about ${n0(FE.annual.p90 ?? FE.annual.clean * p90Factor(estimateAssumptions(FE).uncertainty))} units per kWp`] as [string, string]] : []),
     ...(o.detectedPanelCount && migratedNote ? [["Note", migratedNote] as [string, string]] : []),
     ["Annual shading (9 AM–4 PM)", `${summary.annualPct}% of panel area on average`],
+    // hybrid / off-grid with a battery (an on-grid summary is unchanged)
+    ...(BAT ? [
+      ["Battery", pdfText(`${BAT.nomKwh.toFixed(2)} kWh ${o.engineering!.design.battery!.spec.chem === "LFP" ? "lithium (LFP)" : "lead-acid"} (${BAT.usableKwh.toFixed(1)} kWh usable)`)],
+      o.engineering!.design.systemType === "OFF_GRID"
+        ? ["Battery alone, from full", pdfText(`${BAT.backupHoursFull.toFixed(1)} hours at ${BAT.backup.criticalKw.toFixed(1)} kW (lights, fans, fridge, router)`)]
+        : ["Backup in a power cut", pdfText(`${BAT.backupHoursGuaranteed.toFixed(1)}–${BAT.backupHoursFull.toFixed(1)} hours at ${BAT.backup.criticalKw.toFixed(1)} kW (lights, fans, fridge, router)`)],
+      ...(BAT.sim ? [["Solar share of your use", `${Math.round(BAT.sim.annual.solarFractionPct)}% with the battery (${Math.round(BAT.sim.noBattery.solarFractionPct)}% without)`] as [string, string]] : []),
+    ] as [string, string][] : []),
   ];
   const tableTop = doc.y;
   const colW = pageW - 150;
@@ -426,6 +436,92 @@ export async function buildReportPdf(o: {
     }
   }
 
+  // ---------------- Your solar + battery day (hybrid / off-grid with a battery and an energy estimate)
+  if (BAT?.sim && o.detectedPanelCount) {
+    const sim = BAT.sim, a = sim.annual;
+    const offGrid = o.engineering!.design.systemType === "OFF_GRID";
+    doc.addPage();
+    header("Your solar + battery day");
+    doc.font("Helvetica-Bold").fontSize(13).fill(INK).text("How your home is powered with the battery", 40, doc.y);
+    doc.moveDown(0.6);
+    const tiles: [string, string, string][] = [
+      offGrid
+        ? ["Battery alone, from full", `${BAT.backupHoursFull.toFixed(1)} h`, `at ${BAT.backup.criticalKw.toFixed(1)} kW of lights, fans, fridge`]
+        : ["Backup in a power cut", `${BAT.backupHoursGuaranteed.toFixed(1)}-${BAT.backupHoursFull.toFixed(1)} h`, `at ${BAT.backup.criticalKw.toFixed(1)} kW of lights, fans, fridge`],
+      ["Your use met by solar", `${Math.round(a.solarFractionPct)}%`, `${Math.round(sim.noBattery.solarFractionPct)}% without the battery`],
+      ["Solar used at home", `${Math.round(a.selfConsumptionPct)}%`, offGrid ? "the rest cannot be used" : "the rest goes to the grid"],
+      ["Battery life", `about ${Math.round(BAT.life.years)} years`, `replace around year ${Math.max(1, Math.floor(BAT.life.years))}`],
+    ];
+    const tw = (pageW - 3 * 10) / 4, ty0 = doc.y;
+    tiles.forEach(([label, val, u], i) => {
+      const x = 40 + i * (tw + 10);
+      doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#e0f2fe" : "#f5f7fb");
+      doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty0 + 8, { width: tw - 16 });
+      doc.fill(INK).font("Helvetica-Bold").fontSize(15).text(val, x + 8, ty0 + 21, { width: tw - 16 });
+      doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty0 + 41, { width: tw - 16 });
+    });
+    doc.y = ty0 + 74;
+
+    // monthly: where the home's units come from (solar / battery / grid) and the solar sent to the grid
+    doc.font("Helvetica-Bold").fontSize(11).fill(INK).text("Units by month: where your home's power comes from", 40, doc.y);
+    const cx = 75, cy = doc.y + 22, cw = pageW - 40, ch = 130;
+    const parts = sim.months.map((m) => [m.directKwh, m.batOutKwh, Math.max(0, m.importKwh - m.gridChargeKwh)]);
+    const cols = ["#f59e0b", "#0e7490", "#94a3b8"], EXP = "#86efac";
+    const maxV = Math.max(1, ...parts.map((x) => x.reduce((s2, v) => s2 + v, 0)), ...sim.months.map((m) => m.exportKwh));
+    const raw = maxV / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), stp = (raw / mag <= 1 ? 1 : raw / mag <= 2 ? 2 : raw / mag <= 5 ? 5 : 10) * mag;
+    const topV = Math.ceil(maxV / stp) * stp;
+    doc.font("Helvetica").fontSize(8);
+    for (let val = 0; val <= topV + 1e-9; val += stp) {
+      const gy = cy + ch - (ch * val) / topV;
+      doc.moveTo(cx, gy).lineTo(cx + cw, gy).lineWidth(0.5).strokeColor(val === 0 ? "#9ca3af" : RULE).stroke();
+      doc.fill(MUTED).text(n0(val), cx - 38, gy - 4, { width: 32, align: "right" });
+    }
+    const slot = cw / 12, bw = slot * 0.36;
+    parts.forEach((pp, i) => {
+      const x = cx + i * slot + (slot - 2 * bw - 2) / 2;
+      let yy = cy + ch;
+      pp.forEach((val, j) => { const hh = (ch * val) / topV; if (hh > 0.2) doc.rect(x, yy - hh, bw, hh).fill(cols[j]); yy -= hh; });
+      const he = (ch * sim.months[i].exportKwh) / topV;
+      if (he > 0.2) doc.rect(x + bw + 2, cy + ch - he, bw, he).fill(EXP);
+      doc.fill(MUTED).fontSize(8).text(MONTHS[i], x - 6, cy + ch + 4, { width: 2 * bw + 14, align: "center" });
+    });
+    {
+      let lx = cx;
+      ([["Solar, directly", cols[0]], ["From the battery", cols[1]], ["From the grid", cols[2]], ...(offGrid ? [] : [["Solar sent to the grid", EXP]])] as [string, string][]).forEach(([t, col]) => {
+        doc.rect(lx, cy - 14, 9, 7).fill(col);
+        doc.fill(INK).font("Helvetica").fontSize(8).text(t, lx + 12, cy - 15, { lineBreak: false });
+        lx += 24 + doc.widthOfString(t);
+      });
+    }
+    doc.y = cy + ch + 26;
+
+    doc.font("Helvetica-Bold").fontSize(11).fill(INK).text("The battery's charge through a typical day", 40, doc.y);
+    const sy = doc.y + 22;
+    socChart(doc, sim, { x: 75, y: sy, w: pageW - 120, h: 110, average: "Average day of the year", floorLabel: offGrid ? "lowest" : BAT.strategy === "BACKUP" ? "kept for cuts" : "daily floor" });
+    doc.y = sy + 130;
+
+    const loads = o.engineering!.design.backup?.criticalLoads?.length
+      ? o.engineering!.design.backup!.criticalLoads!.map((l) => `${l.qty > 1 ? `${l.qty} ` : ""}${l.what}`.toLowerCase()).join(", ")
+      : "lights, fans, the fridge and the Wi-Fi router";
+    const lines = [
+      offGrid ? `With no sun, a full battery keeps ${loads} (about ${BAT.backup.criticalKw.toFixed(1)} kW) running for about ${BAT.backupHoursFull.toFixed(1)} hours.` : `In a power cut the battery keeps ${loads} (about ${BAT.backup.criticalKw.toFixed(1)} kW) running for about ${BAT.backupHoursGuaranteed.toFixed(1)} hours - up to ${BAT.backupHoursFull.toFixed(1)} hours when it is full.${o.engineering!.design.inverter.backup ? ` The inverter switches over in about ${o.engineering!.design.inverter.backup.switchMs} ms, so the lights do not go off.` : ""}`,
+      offGrid ? `The battery is charged from solar every day and may be used down to ${Math.round(BAT.socMinPct)}%.` : BAT.strategy === "BACKUP" ? `Part of the battery (down to ${Math.round(BAT.reservePct)}%) is always kept for power cuts; the rest is used every evening for your home.` : `The battery is used every day from solar; in a power cut it gives what is left in it.`,
+      `With the battery, solar meets about ${Math.round(a.solarFractionPct)}% of your electricity use (${Math.round(sim.noBattery.solarFractionPct)}% without it), ${offGrid ? `and about ${n0(a.unservedKwh)} units a year of your use cannot be supplied (${n0(sim.noBattery.importKwh)} without the battery).` : `and you buy about ${n0(a.importKwh)} units a year from the grid instead of ${n0(sim.noBattery.importKwh)}.`}`,
+      `Battery life: about ${Math.round(BAT.life.years)} years (${BAT.life.limitedBy === "calendar" ? "by age; keep it in a cool place" : "by daily use"}); plan to replace it around year ${Math.max(1, Math.floor(BAT.life.years))}. Warranty ${o.engineering!.design.battery!.spec.warrantyYears} years.`,
+      offGrid
+        ? "This system is not connected to the grid: solar and the battery supply the home. Heavy loads on cloudy days may need to be cut."
+        : BAT.exportAllowed === false
+          ? "This system does not send units to the grid: the battery stores the daytime surplus for the evening, so it raises the bill saving as well as giving power during cuts."
+          : "With yearly net metering, units sent to the grid already count in full on the bill, so the battery adds little bill saving: its value is power during cuts.",
+      `Figures are for typical days of each month${offGrid ? "" : ` with the power cuts given (${BAT.backup.cuts})`}; real cuts and cloudy spells vary. The battery's losses do not reduce the solar generation shown on the other pages.`,
+    ];
+    doc.font("Helvetica").fontSize(9).fill(INK);
+    lines.forEach((t) => {
+      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > doc.page.height - 45) { doc.addPage(); header("Your solar + battery day"); doc.font("Helvetica").fontSize(9).fill(INK); }
+      doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.3);
+    });
+  }
+
   // ---------------- Bill savings (tariff & consumption; no price)
   if (o.finance && o.detectedPanelCount) {
     const { inputs: fi, result: fr } = o.finance;
@@ -451,9 +547,10 @@ export async function buildReportPdf(o: {
     });
     doc.y = ty0 + 74;
     if (fr.billNow !== null && fr.billAfter !== null) {
-      doc.font("Helvetica-Bold").fontSize(11).fill(INK).text("Monthly bill (energy charge)", 40, doc.y);
+      const og = fr.settlement === "OFF_GRID";
+      doc.font("Helvetica-Bold").fontSize(11).fill(INK).text(og ? "Monthly use at the tariff (off-grid: no bill)" : "Monthly bill (energy charge)", 40, doc.y);
       const by = doc.y + 6, bw = pageW - 200;
-      ([["Today", fr.billNow, "#94a3b8"], ["With solar", Math.max(0, fr.billAfter), "#16a34a"]] as [string, number, string][]).forEach(([k, val, c], i) => {
+      ([[og ? "All use" : "Today", fr.billNow, "#94a3b8"], [og ? "Not solar" : "With solar", Math.max(0, fr.billAfter), "#16a34a"]] as [string, number, string][]).forEach(([k, val, c], i) => {
         const yy = by + i * 20;
         doc.font("Helvetica").fontSize(9).fill(MUTED).text(k, 40, yy + 2, { width: 80 });
         doc.roundedRect(120, yy, Math.max(3, (bw * val) / Math.max(1, fr.billNow!)), 12, 3).fill(c);
@@ -501,9 +598,19 @@ export async function buildReportPdf(o: {
     doc.moveDown(0.5).font("Helvetica").fontSize(8).fill(MUTED);
     [
       `Without solar this electricity would cost about ${rsL(fr.billWithoutTotal)} over ${fr.years.length} years.`,
-      `Tariff Rs. ${fi.tariff}/unit rising ${fi.tariffEscalationPct}% a year; ${fi.monthlyUnits ? `use ${n0(fi.monthlyUnits)} units a month; units beyond the year's use credited at Rs. ${fi.exportRate}/unit (net metering); ` : "every solar unit counted at the tariff; "}panel output falls ${fi.degradationPct}% a year. Fixed/demand charges and taxes on the bill are not included.`,
+      `Tariff Rs. ${fi.tariff}/unit rising ${fi.tariffEscalationPct}% a year; ${fr.settlement === "OFF_GRID"
+        ? `off-grid, no grid and no export: each solar unit the site uses (directly or from the battery) is valued at the tariff${fr.split ? ` (first year: ${n0(fr.split.selfUsedUnits)} units used${fi.monthlyUnits ? ` of ${n0(fi.monthlyUnits * 12)} needed` : ""})` : ""}; "Bill with solar" is the use solar cannot supply, at the tariff; surplus PV once the battery is full is lost; `
+        : fr.settlement === "NO_EXPORT"
+          ? `no export (zero-export limit or solar PCU): units used at home save the tariff, settled each month; surplus PV once the battery is full is lost, not credited${fr.split ? ` (first year: ${n0(fr.split.selfUsedUnits)} used at home${fr.split.importedUnits !== null ? `, ${n0(fr.split.importedUnits)} bought from the grid` : ""}, from the battery simulation)` : ""}; `
+          : !fr.meteringMode
+        ? (fi.monthlyUnits ? `use ${n0(fi.monthlyUnits)} units a month; units beyond the year's use credited at Rs. ${fi.exportRate}/unit (net metering); ` : "every solar unit counted at the tariff; ")
+        : fr.meteringMode === "GROSS"
+          ? `gross metering: every solar unit sold at Rs. ${fi.exportRate}/unit${fi.monthlyUnits ? `, use of ${n0(fi.monthlyUnits)} units a month bought at the tariff` : ""}; `
+          : `net billing: units used at home save the tariff, units sent to the grid earn Rs. ${fi.exportRate}/unit, settled each month${fr.split ? ` (first year: ${n0(fr.split.selfUsedUnits)} used at home, ${n0(fr.split.exportedUnits)} sent to the grid, ${fr.split.from === "battery" ? "from the battery simulation" : fr.split.from === "profile" ? "from the solar day against a home's use" : "each month on its own"})` : ""}; `}panel output falls ${fi.degradationPct}% a year. Fixed/demand charges and taxes on the bill are not included.`,
+      ...(fr.battery && fr.settlement === "OFF_GRID" ? [`Battery: off-grid, every unit it supplies is already in the saving above (no separate backup value). Replace the battery around year ${fr.battery.replaceYear}${fr.battery.replacementCost ? ` (about ${rsL(fr.battery.replacementCost)} each time); over ${fr.years.length} years, saving - replacements = about ${rsL(fr.battery.netBenefitTotal)}` : ""}.`] : []),
+      ...(fr.battery && fr.settlement !== "OFF_GRID" ? [`Battery: it carries about ${n0(fr.battery.backupUnits)} units a year in power cuts, worth about ${rs(fr.battery.backupValueYear)} a year at Rs. ${fi.backupValuePerKwh ?? DEFAULT_BACKUP_VALUE_PER_KWH}/unit (the cost of a diesel set or inverter battery for the same power); this is not in the bill saving above. Replace the battery around year ${fr.battery.replaceYear}${fr.battery.replacementCost ? ` (about ${rsL(fr.battery.replacementCost)} each time); over ${fr.years.length} years, bill saving + backup value - replacements = about ${rsL(fr.battery.netBenefitTotal)}` : ""}.`] : []),
       `Generation is the expected figure of an average year (P50) with regular cleaning: ${n0(fr.firstYearUnits)} units in year 1. In a poor year, 1 in 10 (P90), it can be about ${Math.round((1 - (F.annualKwh && F.p90Kwh ? F.p90Kwh / F.annualKwh : p90Factor(estimateAssumptions(FE).uncertainty))) * 100)}% lower; actual savings vary with weather, use and tariff changes.`,
-      ...(fi.monthlyUnits ? ["The month table settles each month on its own; with net metering, units left over in one month carry forward, so the yearly saving above can be a little higher than the sum of the months."] : []),
+      ...(fi.monthlyUnits && !fr.meteringMode && !fr.settlement ? ["The month table settles each month on its own; with net metering, units left over in one month carry forward, so the yearly saving above can be a little higher than the sum of the months."] : []),
     ].forEach((t) => doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25));
   }
 

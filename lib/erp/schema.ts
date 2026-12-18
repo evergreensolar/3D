@@ -16,6 +16,8 @@ export const LA_TYPES = ["STANDARD", "ESE", "NONE"] as const;
 export const FILE_TYPES = ["PHOTO", "SKETCH", "VIDEO", "DOCUMENT"] as const;
 export const CORNERS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
 export const PHASES = ["SINGLE", "THREE"] as const;
+/** When the power usually goes: 06–10, 10–16, 17–22, 22–06 (lib/energy/storage.ts CUT_WINDOWS). */
+export const CUT_TIMES = ["MORNING", "DAY", "EVENING", "NIGHT"] as const;
 
 /** Largest file accepted per type (bytes). */
 export const MAX_FILE_BYTES: Record<(typeof FILE_TYPES)[number], number> = {
@@ -99,6 +101,53 @@ const obstacleSchema = z.object({
   onRoof: z.boolean().optional(),
 });
 
+/**
+ * Optional: power cuts and backup needs (hybrid / off-grid systems, or any site with power cuts). Every field may be
+ * left out or `null` (not asked / not known); an older survey without the block is read as before. The design uses
+ * it as the starting backup need and battery position (lib/engineering/supply.ts siteBackupFrom).
+ */
+export const backupSchema = z.object({
+  cutsPerDay: z.number().min(0).max(24).nullish(),
+  cutHoursPerDay: z.number().min(0).max(24).nullish(),
+  cutTimes: z.array(z.enum(CUT_TIMES)).max(4).transform((a) => [...new Set(a)]).nullish(),
+  backupHoursWanted: z.number().min(0).max(72).nullish(),
+  /** Total of the loads to keep running in a cut (W). */
+  criticalLoadW: z.number().positive("Use null when not known, not 0").max(500_000).nullish(),
+  criticalLoads: z.array(z.object({
+    what: str(60, "Load name"),
+    watts: z.number().positive("Watts must be more than 0").max(50_000),
+    qty: z.number().int().min(1).max(100),
+    hours: z.number().min(0).max(24),
+  })).max(40).nullish(),
+  existingInverterBattery: z.boolean().nullish(),
+  existingDg: z.boolean().nullish(),
+  batteryLocation: z.string().trim().max(300).nullish(),
+  batteryToInverterM: z.number().positive("Use null when not known, not 0").max(500).nullish(),
+});
+export type SurveyBackupPayload = z.infer<typeof backupSchema>;
+
+const CUT_TIME_TEXT: Record<(typeof CUT_TIMES)[number], string> = { MORNING: "morning", DAY: "daytime", EVENING: "evening", NIGHT: "night" };
+const num = (x: number) => String(Math.round(x * 100) / 100);
+/** The backup block as label / value rows for the team pages (only what was answered). */
+export function backupRows(b: SurveyBackupPayload | null | undefined): [string, string][] {
+  if (!b) return [];
+  const yn = (v: boolean | null | undefined) => (v == null ? null : v ? "Yes" : "No");
+  const loads = (b.criticalLoads ?? []).map((l) => `${l.qty > 1 ? `${l.qty} × ` : ""}${l.what} ${num(l.watts)} W${l.hours ? ` for ${num(l.hours)} h` : ""}`).join(", ");
+  const rows: [string, string | null][] = [
+    ["Power cuts a day", b.cutsPerDay != null ? num(b.cutsPerDay) : null],
+    ["Hours without power a day", b.cutHoursPerDay != null ? `${num(b.cutHoursPerDay)} h` : null],
+    ["Cuts usually", b.cutTimes?.length ? b.cutTimes.map((t) => CUT_TIME_TEXT[t]).join(", ") : null],
+    ["Backup wanted", b.backupHoursWanted != null ? `${num(b.backupHoursWanted)} h` : null],
+    ["Critical load", b.criticalLoadW != null ? `${num(b.criticalLoadW)} W` : null],
+    ["Loads to keep on", loads || null],
+    ["Has an inverter / battery now", yn(b.existingInverterBattery)],
+    ["Has a generator (DG)", yn(b.existingDg)],
+    ["Battery place", b.batteryLocation || null],
+    ["Battery to inverter", b.batteryToInverterM != null ? `${num(b.batteryToInverterM)} m` : null],
+  ];
+  return rows.filter((r): r is [string, string] => r[1] != null);
+}
+
 export const surveySchema = z.object({
   erpSurveyId: z.string().trim().min(1).max(64).regex(/^[\w.\-:]+$/, "Letters, digits, . - _ : only"),
   erpProjectId: z.string().trim().max(64).nullish(),
@@ -149,6 +198,8 @@ export const surveySchema = z.object({
     inverterLocation: z.string().trim().max(300).nullish(),
     acCableRunM: z.number().positive("Use null when not known, not 0").max(5000).nullish(),
   }),
+  /** Optional: power cuts and backup needs. */
+  backup: backupSchema.nullish(),
   /** The engineer's own remarks, as written. */
   notes: z.string().trim().max(4000).nullish(),
   additional: additionalSchema.nullish(),

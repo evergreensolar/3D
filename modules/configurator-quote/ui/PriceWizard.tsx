@@ -3,6 +3,7 @@
 // customer's order; every answer shows what the customer would pay extra on that package (worked out by the same
 // engine) and a box to type the amount directly. Saves through the validated admin API.
 import { useEffect, useMemo, useState } from "react";
+import { BATTERY_SLOT, isAwaitingPrice, isBatteryOption, isHybridInverter } from "../engine/battery";
 import { inr } from "../engine/format";
 import { packageKwp, packageProblems, price } from "../engine/pricing";
 import type { Catalog, RoofType, Selection } from "../engine/types";
@@ -15,7 +16,8 @@ const STEPS = [
   { id: "kit", en: "This package", bn: "এই প্যাকেজ", help: "Its price and everything the price already includes (free for the customer)." },
   { id: "count", en: "Fewer or more panels?", bn: "প্যানেল কম বা বেশি?", help: "How far the customer may go inside this package, and what one more panel costs. Outside these limits the customer is told to take the next package." },
   { id: "panels", en: "Which panel?", bn: "কোন প্যানেল?", help: "Type each panel's price per Wp. The number of panels follows by itself for the same watt-peak; you see what the customer pays more or less." },
-  { id: "inverter", en: "Which inverter?", bn: "কোন ইনভার্টার?", help: "Type each inverter's price. Another inverter than the package's own adds the difference." },
+  { id: "inverter", en: "Which inverter?", bn: "কোন ইনভার্টার?", help: "Type each inverter's price. Another inverter than the package's own adds the difference. Hybrid inverters (🔋) take a battery; a new one is not offered to customers until you save its price." },
+  { id: "battery", en: "Battery backup?", bn: "ব্যাটারি ব্যাকআপ?", help: "Type each battery's price with its rack, DC breaker and cable — the same on every package. A battery is not offered to customers until you save its price. Choosing a battery moves the customer to a hybrid inverter; the difference is added too." },
   { id: "building", q: "rq.building", help: "For each height, type what the customer pays extra on this package. The amount covers lifting, labour and all accessories for that height." },
   { id: "structure", q: "rq.structure", help: "Type what the customer pays extra for each structure on this package." },
   { id: "walkway", q: "rq.walkway", help: "Sheet roofs only. Type what each walkway adds on this package." },
@@ -85,6 +87,9 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
       const o = c.options.find((x) => x.slotKey === slotKey && x.key === key);
       if (!o) continue;
       const r = Math.round(slotKey === "panels" ? num(v) * Number(o.spec?.wp ?? 0) : num(v));
+      // a price typed here: show the option as it will be once saved (a priced option is offered)
+      if (r > 0) delete o.spec.awaitingPrice;
+      if (slotKey === BATTERY_SLOT) { o.terms = [{ ...(o.terms.find((x) => x.type === "FIXED") ?? { type: "FIXED" as const }), rate: r }, ...o.terms.filter((x) => x.type !== "FIXED")]; continue; }
       o.terms = o.terms.some((x) => x.type === "DELTA_VS_BASELINE_SKU") ? o.terms.map((x) => (x.type === "DELTA_VS_BASELINE_SKU" ? { ...x, rate: r } : x)) : [...o.terms, { type: "DELTA_VS_BASELINE_SKU", rate: r }];
     }
     return c;
@@ -103,10 +108,18 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
   const saveKit = () => kit && run(async () => { await post("packages", clean(kit)); setKitEdit(null); }, `Saved the ${kit.kwTier} kW package`);
   const saveRate = (o: Opt, r: number) => run(async () => {
     const spec = { ...o.spec }; delete spec.pricePlaceholder;
+    if (r > 0) delete spec.awaitingPrice; // the admin's price: from now on it is offered to customers
     const has = o.terms.some((x) => x.type === "DELTA_VS_BASELINE_SKU");
     await post("options", { ...clean(o), spec, terms: has ? o.terms.map((x) => (x.type === "DELTA_VS_BASELINE_SKU" ? { ...x, rate: r } : x)) : [...o.terms, { type: "DELTA_VS_BASELINE_SKU", rate: r }] });
     setRates((x) => { const n = { ...x }; delete n[`${o.slotKey}|${o.key}`]; return n; });
   }, `Saved ${o.nameEn}`);
+  /** A battery's price (one FIXED amount for every package). 0 keeps it off the customer's page. */
+  const saveBattery = (o: Opt, r: number) => run(async () => {
+    const spec = { ...o.spec }; if (r > 0) delete spec.awaitingPrice;
+    const has = o.terms.some((x) => x.type === "FIXED");
+    await post("options", { ...clean(o), spec, terms: has ? o.terms.map((x) => (x.type === "FIXED" ? { ...x, rate: r } : x)) : [...o.terms, { type: "FIXED", rate: r }] });
+    setRates((x) => { const n = { ...x }; delete n[`${o.slotKey}|${o.key}`]; return n; });
+  }, r > 0 ? `Saved ${o.nameEn} — customers can now choose it` : `Saved ${o.nameEn} — not offered until it has a price`);
   const saveCount = (allPkgs: boolean) => saved && settings && run(async () => {
     const keys = allPkgs ? tiers : [saved];
     for (const p of keys) await post("packages", { ...clean(p), extraPanelRate: rate });
@@ -144,7 +157,8 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
   /** Customer-style list: brand chips, then one card per model with its price box and what the customer pays. */
   const priced = (slot: "panels" | "inverter") => {
     const st = base.optionStatus[slot] ?? {};
-    const all = of(slot).filter((o) => o.active && st[o.key] !== "HIDDEN" && (slot === "panels" || st[o.key] !== "INCOMPATIBLE"))
+    // options waiting for a price are hidden from customers, but this is where the admin prices them
+    const all = of(slot).filter((o) => o.active && (isAwaitingPrice(o) || (st[o.key] !== "HIDDEN" && (slot === "panels" || st[o.key] !== "INCOMPATIBLE"))))
       .sort((a, b) => (slot === "panels" ? wp(a) - wp(b) : Number(a.spec?.acKw ?? 0) - Number(b.spec?.acKw ?? 0)));
     const own = slot === "panels" ? kitPanel : kitInv;
     const bks = [...new Set(all.map((o) => String(o.brandKey ?? "")))];
@@ -174,11 +188,12 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
           const diff = r ? r.total - base.total : 0;
           const isOwn = o.key === own?.key;
           const on = o.key === picked?.key;
+          const waiting = isAwaitingPrice(o) && (typed === undefined || !now);
           return (
             <div key={o.key} role="button" tabIndex={0} aria-pressed={on} onClick={() => setPick({ ...pick, [pickKey]: o.key })} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPick({ ...pick, [pickKey]: o.key }); } }}
               className={`flex cursor-pointer flex-wrap items-center gap-3 rounded-2xl p-3 transition ${on ? "bg-brand-50 ring-2 ring-brand-600" : isOwn ? "bg-brand-50/50 ring-1 ring-brand-500/40" : "bg-white ring-1 ring-slate-200 hover:ring-slate-400"}`}>
               <div className="min-w-[14rem] flex-1">
-                <div className="font-semibold text-ink">{o.nameEn}</div>
+                <div className="font-semibold text-ink">{o.nameEn}{isHybridInverter(o) ? " 🔋" : ""}</div>
                 <div className="text-xs text-muted">{slot === "panels" ? `${w} Wp${r ? ` · customer gets ${r.panelCount} panels = ${r.dcKwp} kWp` : ""}` : `${Number(o.spec?.acKw ?? 0)} kW`}{isOwn ? " · in the package" : ""}</div>
               </div>
               <label className="flex items-center gap-1 text-sm" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>₹
@@ -188,13 +203,56 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
               </label>
               <div className="w-44 text-right text-xs">
                 {slot === "panels" && <div className="num text-muted">{inr(now)} a panel</div>}
-                <div className={`num text-sm font-bold ${!now ? "text-sun-600" : diff > 0 ? "text-alert-600" : "text-money-600"}`}>{!now ? "enter price" : isOwn ? "included" : `customer pays ${signed(diff)}`}</div>
+                <div className={`num text-sm font-bold ${!now || waiting ? "text-sun-600" : diff > 0 ? "text-alert-600" : "text-money-600"}`}>{!now ? "enter price" : waiting ? "⚠ waiting for a price — not offered to customers" : isOwn ? "included" : `customer pays ${signed(diff)}`}</div>
               </div>
               {typed !== undefined && <button type="button" disabled={busy} className="btn btn-primary px-3 py-2 text-xs" onClick={(e) => { e.stopPropagation(); void saveRate(o, now); }}>Save</button>}
             </div>
           );
         })}
         <p className="text-xs text-muted">Missing a model, or want to hide one? <button type="button" className="font-semibold text-energy-600 underline" onClick={() => onGo("library")}>Panels &amp; inverters (Library)</button></p>
+      </div>
+    );
+  };
+
+  /** Batteries: one price each (with rack, breaker and cable), the same on every package. */
+  const batteries = () => {
+    const list = of(BATTERY_SLOT).filter((o) => o.active && isBatteryOption(o)).sort((a, b) => a.sort - b.sort);
+    if (!slots.some((x) => x.key === BATTERY_SLOT)) return <p className="text-sm text-muted">This catalogue has no battery question yet.</p>;
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-muted">No battery is always the default; a customer only sees the batteries that have a price.</p>
+        {list.map((o) => {
+          const k = `${o.slotKey}|${o.key}`, typed = rates[k];
+          const cur = Number(o.terms.find((x) => x.type === "FIXED")?.rate ?? 0);
+          const now = typed === undefined ? cur : Math.round(num(typed));
+          const waiting = isAwaitingPrice(o) && (typed === undefined || !now);
+          const r = now > 0 ? quote({ choices: { [BATTERY_SLOT]: o.key } }) : null;
+          const on = r?.choices[BATTERY_SLOT] === o.key;
+          const sp = o.spec ?? {};
+          return (
+            <div key={o.key} className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 ring-1 ring-slate-200">
+              <div className="min-w-[14rem] flex-1">
+                <div className="font-semibold text-ink">{o.nameEn}</div>
+                <div className="text-xs text-muted">{Number(sp.kwh ?? 0)} kWh ({Number(sp.usableKwh ?? 0)} kWh usable) · {String(sp.chem ?? "")} · {String(sp.bus ?? "")}{sp.source === "generic" ? " · typical values" : ""}</div>
+              </div>
+              <label className="flex items-center gap-1 text-sm">₹
+                <input aria-label={`Price of ${o.nameEn}`} inputMode="numeric" value={typed ?? String(cur)} onChange={(e) => setRates({ ...rates, [k]: e.target.value.replace(/[^0-9]/g, "") })}
+                  className={`num h-10 w-28 rounded-xl px-2 text-right text-base ring-1 ${now ? "ring-slate-200" : "ring-sun-500"}`} />
+                <span className="text-xs text-muted">all packages</span>
+              </label>
+              <div className="w-56 text-right text-xs">
+                {waiting ? <div className="text-sm font-bold text-sun-600">⚠ waiting for a price — not offered to customers</div>
+                  : !r ? <div className="text-sm font-bold text-sun-600">enter price</div>
+                  : !on ? <div className="text-sm font-bold text-alert-600">not possible on this package ({r.warnings.find((x) => x.slotKey === BATTERY_SLOT)?.code ?? "hidden"})</div>
+                  : <>
+                    <div className={`num text-sm font-bold ${r.total - base.total > 0 ? "text-alert-600" : "text-money-600"}`}>customer pays {signed(r.total - base.total)}</div>
+                    {r.choices.inverter !== base.choices.inverter && <div className="text-muted">incl. a hybrid inverter ({opts.find((x) => x.slotKey === "inverter" && x.key === r.choices.inverter)?.nameEn ?? r.choices.inverter})</div>}
+                  </>}
+              </div>
+              {typed !== undefined && <button type="button" disabled={busy} className="btn btn-primary px-3 py-2 text-xs" onClick={() => void saveBattery(o, now)}>Save</button>}
+            </div>
+          );
+        })}
       </div>
     );
   };
@@ -426,6 +484,7 @@ export function PriceWizard({ onMsg, onGo }: { onMsg: Msg; onGo: Go }) {
 
         {step.id === "panels" && priced("panels")}
         {step.id === "inverter" && priced("inverter")}
+        {step.id === "battery" && batteries()}
         {step.id === "building" && (
           <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-3">

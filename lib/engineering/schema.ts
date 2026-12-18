@@ -21,6 +21,18 @@ export const moduleSpecSchema = z.object({
   diode: z.object({ rs: n(0, 20), rsh: n(1, 1e6), rsh0: n(1, 1e7).optional(), rshExp: n(0, 50).optional(), gamma: n(0.5, 3), muGamma: n(-0.05, 0.05).optional(), ncs: z.number().int().min(1).max(300), ncp: z.number().int().min(1).max(10).optional(), muIscMa: n(-50, 50).optional() }).optional(),
 }).refine((m) => m.vmp < m.voc && m.imp < m.isc, { message: "Vmp must be below Voc and Imp below Isc" });
 
+export const BATTERY_CHEMS = ["LFP", "LEAD_ACID_TUBULAR", "LEAD_ACID_VRLA"] as const;
+export const BMS_COMMS = ["CAN", "RS485", "NONE"] as const;
+
+/** Battery input of a hybrid inverter / PCU (datasheet values). */
+const inverterBatterySchema = z.object({
+  bus: z.enum(["LV", "HV"]), chems: z.array(z.enum(BATTERY_CHEMS)).min(1).max(3),
+  vMin: n(10, 1500), vMax: n(10, 1500), vNom: n(10, 1500).optional(),
+  maxChargeA: n(1, 1000), maxDischargeA: n(1, 1000), maxChargeKw: n(0.1, 500), maxDischargeKw: n(0.1, 500),
+  chargeEffPct: n(80, 100).optional(), dischargeEffPct: n(80, 100).optional(),
+  bmsComm: z.array(z.enum(BMS_COMMS)).max(3), gridCharge: z.boolean(),
+});
+
 export const inverterSpecSchema = z.object({
   make: str(), model: str(), phase: z.union([z.literal(1), z.literal(3)]), acKw: n(0.5, 250), maxAcA: n(1, 400),
   maxDcV: n(100, 1500), mpptMinV: n(10, 1000), mpptMaxV: n(50, 1500), startV: n(10, 1000),
@@ -34,7 +46,67 @@ export const inverterSpecSchema = z.object({
   transformer: z.string().max(40).optional(), nInputs: z.number().int().min(1).max(60).optional(), dcTotalA: n(1, 1000).optional(), nomDcKw: n(0.5, 400).optional(),
   dataSource: z.string().max(120).optional(), phaseNote: z.string().max(400).optional(),
   dcPerMppt: z.boolean().optional(), dcNote: z.string().max(400).optional(), pvNote: z.string().max(400).optional(), datasheetNote: z.string().max(1200).optional(), fromFile: z.array(z.string().max(40)).max(80).optional(),
-}).refine((i) => i.mpptMinV < i.mpptMaxV && i.mpptMaxV <= i.maxDcV, { message: "MPPT range must be inside the max DC voltage" });
+  // hybrid / battery side (optional: older inverters have none of these and are grid-tie)
+  topology: z.enum(["grid-tie", "hybrid", "off-grid-pcu"]).optional(),
+  coupling: z.enum(["DC", "AC"]).optional(),
+  battery: inverterBatterySchema.optional(),
+  backup: z.object({ kw: n(0, 500), peakKva: n(0, 1000).optional(), peakS: n(0, 600).optional(), switchMs: n(0, 10000), port: z.enum(["EPS", "UPS", "full-home", "none"]) }).optional(),
+  exportLimit: z.boolean().optional(),
+  parallelMax: z.number().int().min(1).max(20).optional(),
+}).refine((i) => i.mpptMinV < i.mpptMaxV && i.mpptMaxV <= i.maxDcV, { message: "MPPT range must be inside the max DC voltage" })
+  .refine((i) => !i.battery || i.battery.vMin < i.battery.vMax, { message: "Battery voltage: the lowest must be below the highest" })
+  .refine((i) => !(i.topology === "hybrid" || i.topology === "off-grid-pcu") || !!i.battery, { message: "A hybrid inverter or PCU needs its battery input values (voltage window, charge and discharge current)" });
+
+/** One battery module / block (Library → Batteries). */
+export const batterySpecSchema = z.object({
+  make: str(), model: str(), chem: z.enum(BATTERY_CHEMS), bus: z.enum(["LV", "HV"]),
+  nomV: n(2, 1000), vMin: n(1, 1000), vMax: n(2, 1200), ah: n(1, 2000), kwh: n(0.01, 500),
+  dodPct: n(10, 100), maxChargeA: n(0.1, 2000), maxDischargeA: n(0.1, 3000), peakDischargeA: n(0.1, 5000).optional(),
+  rtePct: n(50, 100), cycles: z.number().int().min(50).max(30000), cyclesAtDodPct: n(10, 100),
+  calendarYears: n(1, 40), calendarRefC: n(0, 50), warrantyYears: n(0, 30), eolPct: n(30, 100), selfDischargePctMonth: n(0, 30),
+  bms: z.boolean(), bmsComm: z.array(z.enum(BMS_COMMS)).max(3), seriesMax: z.number().int().min(1).max(64), parallelMax: z.number().int().min(1).max(64),
+  tempMinC: n(-40, 40), tempMaxC: n(10, 90),
+  weightKg: n(0.5, 5000).optional(), widthMm: n(10, 5000).optional(), heightMm: n(10, 5000).optional(), depthMm: n(10, 5000).optional(),
+  ip: z.string().trim().max(20).optional(), ventilation: z.boolean().optional(),
+  source: z.enum(["generic", "datasheet"]).optional(), note: z.string().max(300).optional(), datasheetNote: z.string().max(1200).optional(),
+})
+  .refine((b) => b.vMin < b.nomV && b.nomV < b.vMax, { message: "Battery voltage: empty < nominal < full" })
+  .refine((b) => Math.abs(b.kwh - (b.nomV * b.ah) / 1000) <= 0.1 * ((b.nomV * b.ah) / 1000), { message: "Energy (kWh) should be about nominal V × Ah ÷ 1000" })
+  .refine((b) => b.tempMinC < b.tempMaxC, { message: "Temperature range: the lowest must be below the highest" });
+
+export const EQUIPMENT_KINDS = ["module", "inverter", "battery"] as const;
+export type EquipmentKind = (typeof EQUIPMENT_KINDS)[number];
+export const isEquipmentKind = (k: unknown): k is EquipmentKind => typeof k === "string" && (EQUIPMENT_KINDS as readonly string[]).includes(k);
+/** The validator for one kind of Library item. */
+export function specSchemaFor(kind: EquipmentKind) {
+  return kind === "module" ? moduleSpecSchema : kind === "inverter" ? inverterSpecSchema : batterySpecSchema;
+}
+/** Equipment.rating: module Wp · inverter rated AC W · battery nominal Wh of one module. */
+export function ratingFor(kind: EquipmentKind, spec: { wp?: number; acKw?: number; kwh?: number }): number {
+  return kind === "module" ? spec.wp! : kind === "inverter" ? spec.acKw! * 1000 : Math.round(spec.kwh! * 1000);
+}
+
+const criticalLoadSchema = z.object({ what: z.string().trim().min(1).max(60), watts: n(1, 50000), qty: z.number().int().min(1).max(100), hours: n(0, 24) });
+const CUT_TIMES = ["MORNING", "DAY", "EVENING", "NIGHT"] as const;
+/** Battery bank, backup need and site load of a hybrid / off-grid design (all optional; on-grid designs have none). */
+const designBatterySchema = z.object({
+  id: z.string().max(40).nullable(), spec: batterySpecSchema,
+  series: z.number().int().min(1).max(32), parallel: z.number().int().min(1).max(16),
+  strategy: z.enum(["SELF_USE", "BACKUP", "TOU"]),
+  socMaxPct: n(50, 100).optional(), socMinPct: n(0, 60).optional(), reservePct: n(0, 100).nullable().optional(),
+  gridChargeToReserve: z.boolean().optional(),
+  touWindow: z.tuple([n(0, 24), n(0, 24)]).optional(),
+  runM: n(0.5, 100), mm2: n(1, 400).nullable().optional(), tempC: n(-10, 60).optional(),
+}).refine((b) => (b.socMinPct ?? 0) < (b.socMaxPct ?? 100), { message: "Battery: the lowest charge must be below the highest" })
+  // the highest charge must leave room above the normal-use floor (lead-acid 70 %, lithium 20 %; lib/engineering/battery.ts batteryDefaults)
+  .refine((b) => b.socMaxPct == null || b.socMaxPct >= (b.spec.chem === "LFP" ? 20 : 70), { message: "Battery: the highest charge must be at least the normal-use floor (70 % for lead-acid)" });
+const designBackupSchema = z.object({
+  criticalKw: n(0.05, 500), hours: n(0.25, 72),
+  criticalLoads: z.array(criticalLoadSchema).max(40).optional(),
+  epsRunM: n(1, 300).optional(), cutsPerDay: n(0, 24).optional(), cutHoursPerDay: n(0, 24).optional(),
+  cutTimes: z.array(z.enum(CUT_TIMES)).max(4).optional(),
+});
+const designLoadSchema = z.object({ monthlyUnits: n(1, 1_000_000).nullable(), shape: z.enum(["RESIDENTIAL", "COMMERCIAL"]), seasonal: z.boolean() });
 
 const rearSchema = z.object({ surface: z.enum(["concrete", "white", "tin", "tiles", "ground", "custom"]), albedo: n(0.05, 0.9), heightM: n(0, 10).nullable() });
 const vec = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
@@ -53,4 +125,10 @@ export const engineeringSchema = z.object({
   rear: rearSchema.optional(),
   // per panel group: tin shed / flush vs raised structure
   mounts: z.record(z.string().regex(/^[A-Z]{1,2}$/), z.object({ mounting: z.enum(["elevated", "flush"]), rear: rearSchema })).optional(),
+  // hybrid / battery (optional; missing = on-grid, as every design saved before)
+  systemType: z.enum(["ON_GRID", "HYBRID", "OFF_GRID"]).optional(),
+  battery: designBatterySchema.optional(),
+  backup: designBackupSchema.optional(),
+  load: designLoadSchema.optional(),
+  exportLimitKw: n(0, 1000).nullable().optional(),
 });

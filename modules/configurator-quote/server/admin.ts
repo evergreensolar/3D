@@ -8,6 +8,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import { ADJUSTMENT_TYPES } from "../engine/types";
+import { applyAwaitingPrice } from "../engine/battery";
 import { price } from "../engine/pricing";
 import { checkDesigns } from "../engine/structure";
 import { invalidateCatalog, loadCatalog } from "./catalog";
@@ -100,9 +101,10 @@ export async function upsert(entity: string, input: unknown): Promise<{ ok: true
       const d = optionInput.parse(input);
       if (!(await db.configuratorSlot.count({ where: { key: d.slotKey } }))) return { ok: false, error: `Unknown slot ${d.slotKey}` };
       // a price entered by an admin is no longer the Library import's placeholder
-      const before = await db.configuratorOption.findUnique({ where: { slotKey_key: { slotKey: d.slotKey, key: d.key } }, select: { terms: true } });
+      const before = await db.configuratorOption.findUnique({ where: { slotKey_key: { slotKey: d.slotKey, key: d.key } }, select: { terms: true, spec: true } });
       const spec = d.spec as Record<string, unknown>;
       if (spec?.pricePlaceholder && before && JSON.stringify(before.terms) !== JSON.stringify(d.terms)) delete spec.pricePlaceholder;
+      applyAwaitingPrice(d.slotKey, spec, d.terms, before?.terms, (before?.spec as { extraByPkg?: unknown } | null)?.extraByPkg);
       const data = {
         ...d, spec: d.spec as Prisma.InputJsonValue, terms: d.terms as Prisma.InputJsonValue, rules: j(d.rules), erpMaterials: j(d.erpMaterials), coach: j(d.coach),
         imageUrl: d.imageUrl || null, modelUrl: d.modelUrl || null,

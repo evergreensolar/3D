@@ -39,6 +39,19 @@ cost, spare, nextBandFrom, alternatives[] }` — the design used for the panel c
 `laExtensionM` / `laNote` sent through the customer link are ignored: the server keeps the staff's values.
 `finance` adds subsidy, net, monthly units/savings, payback and EMI.
 
+**Battery** (only when the catalogue has the `battery` slot and a real battery is chosen; an on-grid result keeps
+its shape): `choices.battery` is a battery option key, or `"none"` (the default of every package). A battery
+needs an inverter that can charge it, so the server moves the inverter to a hybrid one of the same brand when it
+has one (warning `BATTERY_NEEDS_HYBRID`, info); with no such inverter the battery goes back to `"none"` (warning
+`NO_HYBRID_INVERTER`). Options waiting for an admin's price (`spec.awaitingPrice`) are `HIDDEN` in `optionStatus`
+and can never be chosen. The result then carries
+`battery`: `{ optionKey, kwh, usableKwh, chem, backupHrsAt1kW, warrantyYears?, replaceYear, amount }` (amount = the
+battery's price line, as the catalogue stores prices), and `finance.battery`:
+`{ kwh, usableKwh, backupHrsAt1kW, cost, pvNet, replaceYear, replaceYears[], replaceCost, outageHoursPerDay,
+backupUnitsYear, backupValueYear }` — the payback is worked out on the solar part (`pvNet` = net − battery cost),
+the replacement comes off the running total in the year it is due, and `backupValueYear` is null unless an admin
+set `savings.backupValuePerKwh` (Settings). `outageHoursPerDay` comes from `savings.outageHoursPerDay` (default 1.5).
+
 ## Staff API (session cookie, same-origin)
 
 Requires a signed-in team user whose role is in `enabledRoles`; quote endpoints also require access to the

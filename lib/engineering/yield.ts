@@ -16,7 +16,7 @@ type VersionRow = Pick<DesignVersion, "engineering" | "energyEstimate" | "shadin
 type Site = Pick<Project, "latitude" | "longitude" | "northOffsetDeg">;
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
-export function evaluateSaved(p: Site, v: VersionRow, supply?: Supply | null): { design: EngineeringDesign; result: EngineeringResult } | null {
+export function evaluateSaved(p: Site, v: VersionRow, supply?: Supply | null, o: { monthlyUnits?: number | null } = {}): { design: EngineeringDesign; result: EngineeringResult } | null {
   const raw = v.engineering as unknown as EngineeringDesign | null;
   if (!raw?.module || !raw.inverter) return null;
   // designs saved before the bifacial gain: panel height and mounting from the 3D model
@@ -31,6 +31,7 @@ export function evaluateSaved(p: Site, v: VersionRow, supply?: Supply | null): {
     energy: readEstimate(v.energyEstimate), panelsAvailable: v.detectedPanelCount ?? 0,
     shadingPct: (v.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? null,
     supply,
+    ...(o.monthlyUnits != null ? { monthlyUnits: o.monthlyUnits } : {}),
   });
   return { design, result };
 }

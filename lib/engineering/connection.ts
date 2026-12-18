@@ -3,6 +3,7 @@
 // Pictorial, with this project's equipment, ratings and cables on it. Built from plain shapes so the same
 // drawing renders as SVG on screen and with pdfkit in the report (no SVG library needed in the PDF).
 import type { EngineeringDesign, EngineeringResult } from "./types";
+import { BATTERY_CHEM_LABEL } from "./types";
 
 export type Shape =
   | { t: "rect"; x: number; y: number; w: number; h: number; r?: number; fill?: string; stroke?: string; sw?: number }
@@ -35,12 +36,16 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   const poles = ph1 ? "2P" : "4P";
   const isoA = r.protection.dcIsolator.match(/isolator (\d+) A/)?.[1] ?? "";
   const spdDcV = r.protection.dcSpd.match(/use (\d+) V/)?.[1] ?? "1000";
+  // hybrid / off-grid with a battery: a battery & backup row at the bottom (an on-grid drawing is unchanged)
+  const bat = r.battery && d.battery ? { res: r.battery, des: d.battery } : null;
+  const offGrid = !!bat && d.systemType === "OFF_GRID";
+  const H = bat ? 1190 : 900;
 
   // ---------------------------------------------------------------- title band
-  rect(0, 0, 1400, 900, "#ffffff");
+  rect(0, 0, 1400, H, "#ffffff");
   path("M20 18 H900 L870 72 H20 Z", undefined, 0, GREEN);
   text(40, 55, "EverGreen Solar", 30, { bold: true, fill: "#ffffff" });
-  text(330, 53, "ON-GRID SOLAR POWER PLANT · CONNECTION DIAGRAM", 17, { bold: true, fill: "#facc15" });
+  text(330, 53, !bat ? "ON-GRID SOLAR POWER PLANT · CONNECTION DIAGRAM" : offGrid ? "OFF-GRID SOLAR + BATTERY · CONNECTION DIAGRAM" : "HYBRID SOLAR + BATTERY · CONNECTION DIAGRAM", 17, { bold: true, fill: "#facc15" });
   text(1380, 40, o.code ? `${o.code}${o.customer ? ` · ${o.customer}` : ""}` : "", 13, { bold: true, anchor: "end" });
   text(1380, 60, `${r.dcKwp.toFixed(2)} kWp DC · ${r.acKw} kW AC · ${ph1 ? "single" : "three"} phase`, 12, { anchor: "end", fill: MUTED });
 
@@ -71,7 +76,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   const Y1 = 150;
   pill(180, 100, 170, "SOLAR PANELS");
   pill(470, 100, 150, "DCDB BOX");
-  pill(705, 100, 150, "INVERTER");
+  pill(705, 100, 150, !bat ? "INVERTER" : d.inverter.topology === "off-grid-pcu" ? "SOLAR PCU" : "HYBRID INVERTER");
   pill(940, 100, 150, "ACDB BOX");
 
   // solar array: 2 × 4 tilted panels
@@ -132,7 +137,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   tag(830, Y1 + 248, `${r.cables[1].spec.split(",")[0]} · ${d.acRunM} m`.replace(" XLPE armoured", " armoured").replace(" PVC", ""), "middle");
 
   // ---------------------------------------------------------------- system card (right)
-  rect(1060, 92, 320, 330, "#f0fdf4", "#86efac", 14, 1.2);
+  rect(1060, 92, 320, bat ? 340 : 330, "#f0fdf4", "#86efac", 14, 1.2);
   text(1080, 120, "THIS SYSTEM", 13, { bold: true, fill: GREEN });
   const rows: [string, string][] = [
     ["Size", `${r.dcKwp.toFixed(2)} kWp DC / ${r.acKw} kW AC`],
@@ -145,9 +150,14 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
     ["ACDB", `MCB ${mcbA} A ${poles} · RCCB · SPD`],
     ["Earthing", `3 pits · ${r.cables[2].spec.split(" ")[0] === "19" ? "GI strip" : `${r.cables[2].mm2} mm² Cu`}`],
     ...(o.unitsYear ? [["Generation", `≈ ${o.unitsYear.toLocaleString("en-IN")} units / year`] as [string, string]] : []),
+    ...(bat ? [
+      ["Battery", `${bat.res.nomKwh.toFixed(2)} kWh ${bat.des.spec.chem === "LFP" ? "LFP" : "lead-acid"} · ${bat.des.series}×${bat.des.parallel}`] as [string, string],
+      ["Backup", `${bat.res.backupHoursGuaranteed.toFixed(1)}–${bat.res.backupHoursFull.toFixed(1)} h at ${bat.res.backup.criticalKw.toFixed(1)} kW`] as [string, string],
+    ] : []),
   ];
+  const rowH = rows.length > 10 ? 24 : 26;
   rows.forEach(([k, v], i) => {
-    const y = 148 + i * 26;
+    const y = 148 + i * rowH;
     text(1080, y, k, 10.5, { fill: MUTED });
     text(1160, y, v.length > 34 ? `${v.slice(0, 33)}…` : v, 10.5, { bold: true });
     if (i < rows.length - 1) path(`M1080 ${y + 9} H1362`, "#dcfce7", 1);
@@ -173,7 +183,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   };
   // consumption (net) meter
   meter(65, Y2);
-  caption(140, Y2 + 175, ["Net meter (import / export)", `${ph1 ? "1-phase" : "3-phase"} · by the DISCOM`]);
+  caption(140, Y2 + 175, offGrid ? ["No net meter (off-grid)", "not connected to a grid"] : ["Net meter (import / export)", `${ph1 ? "1-phase" : "3-phase"} · by the DISCOM`]);
   // main switch
   rect(320, Y2 + 10, 110, 140, "#cbd5e1", "#64748b", 8, 1.5);
   rect(332, Y2 + 24, 86, 110, "#e2e8f0", "#94a3b8", 6, 1);
@@ -212,9 +222,15 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   wire([[620, Y2 + 150], [620, Y2 + 228]], 7);
 
   // DISCOM
-  circle(105, Y2 + 290, 58, "#eff6ff", "#93c5fd", 2);
-  text(105, Y2 + 283, (o.discom ?? "DISCOM").split(" / ")[0], 15, { bold: true, anchor: "middle", fill: "#1e3a8a" });
-  text(105, Y2 + 301, o.discom?.includes("/") ? `/ ${o.discom.split(" / ")[1]} · grid` : "LT grid", 10, { anchor: "middle", fill: "#1e3a8a" });
+  if (offGrid) {
+    circle(105, Y2 + 290, 58, "#f1f5f9", "#cbd5e1", 2);
+    text(105, Y2 + 287, "NO GRID", 15, { bold: true, anchor: "middle", fill: MUTED });
+    text(105, Y2 + 304, "off-grid system", 10, { anchor: "middle", fill: MUTED });
+  } else {
+    circle(105, Y2 + 290, 58, "#eff6ff", "#93c5fd", 2);
+    text(105, Y2 + 283, (o.discom ?? "DISCOM").split(" / ")[0], 15, { bold: true, anchor: "middle", fill: "#1e3a8a" });
+    text(105, Y2 + 301, o.discom?.includes("/") ? `/ ${o.discom.split(" / ")[1]} · grid` : "LT grid", 10, { anchor: "middle", fill: "#1e3a8a" });
+  }
 
   // home load
   rect(470, Y2 + 228, 340, 140, "#ffffff", INK, 16, 2);
@@ -240,7 +256,115 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   text(1058, 836, "Earthing: 3 separate pits (DC, AC, LA) — see SLD.", 10, { fill: MUTED });
   text(1058, 852, "Switch OFF: AC side first, then DC.", 10, { fill: MUTED, bold: true });
   text(1058, 868, "Indicative; ratings as per this design.", 10, { fill: MUTED });
-  return { w: 1400, h: 900, shapes: [S[0], ...WIRES, ...S.slice(1)] };
+  if (bat) batteryRow(bat.res, bat.des, { rect, text, path, circle, pill, caption, wire, tag, enclosure, breaker, grid: !offGrid, switchMs: d.inverter.backup?.switchMs ?? null, port: d.inverter.backup?.port ?? null });
+  return { w: 1400, h: H, shapes: [S[0], ...WIRES, ...S.slice(1)] };
+}
+
+type Draw = {
+  rect: (x: number, y: number, w: number, h: number, fill?: string, stroke?: string, rr?: number, sw?: number) => void;
+  text: (x: number, y: number, t: string, size?: number, extra?: Partial<Extract<Shape, { t: "text" }>>) => void;
+  path: (dd: string, stroke?: string, sw?: number, fill?: string) => void;
+  circle: (cx: number, cy: number, rr: number, fill?: string, stroke?: string, sw?: number) => void;
+  pill: (cx: number, y: number, w: number, label: string, sub?: string) => void;
+  caption: (cx: number, y: number, lines: string[]) => void;
+  wire: (pts: [number, number][], side: number) => void;
+  tag: (x: number, y: number, t: string, anchor?: "start" | "middle" | "end") => void;
+  enclosure: (x: number, y: number, w: number, h: number, name: string) => void;
+  breaker: (x: number, y: number, n: number, body?: string, lever?: string) => void;
+  grid: boolean; switchMs: number | null; port: string | null;
+};
+
+const ORANGE = "#ea580c";
+
+/**
+ * Battery & backup row of a hybrid / off-grid plant (y 900–1170): numbered markers 1 and 2 continue the cables from the
+ * inverter's battery and backup ports above; battery DC breaker → battery cabinet; backup (EPS) DB → bypass changeover →
+ * critical loads.
+ */
+function batteryRow(B: NonNullable<EngineeringResult["battery"]>, des: NonNullable<EngineeringDesign["battery"]>, g: Draw) {
+  const { rect, text, path, circle, pill, caption, wire, tag } = g;
+  const spec = des.spec;
+  const marker = (cx: number, cy: number, n: string) => { circle(cx, cy, 12, ORANGE, "#9a3412", 1); text(cx, cy + 5, n, 13, { bold: true, anchor: "middle", fill: "#ffffff" }); };
+  // stubs from the inverter (row 1) to markers 1 (battery port, left) and 2 (backup port, right)
+  const Y1 = 150;
+  wire([[625, Y1 + 46], [600, Y1 + 46]], 7); marker(586, Y1 + 50, "1");
+  wire([[785, Y1 + 46], [810, Y1 + 46]], -7); marker(824, Y1 + 50, "2");
+  text(586, Y1 + 76, "battery", 9, { anchor: "middle", fill: ORANGE, bold: true });
+  text(824, Y1 + 76, "backup", 9, { anchor: "middle", fill: ORANGE, bold: true });
+
+  const Y = 975; // middle of the row's devices
+  path("M20 905 H1380", "#e2e8f0", 1.5);
+  text(20, 928, "BATTERY & BACKUP", 13, { bold: true, fill: GREEN });
+  // 1 → DC breaker → battery cabinet
+  marker(50, Y + 20, "1");
+  const breakerA = B.breaker.match(/(\d+) A/)?.[1] ?? "";
+  wire([[62, Y + 16], [100, Y + 16]], 7);
+  rect(100, Y - 10, 34, 60, "#ffffff", "#64748b", 4, 1.2);
+  rect(110, Y + 6, 14, 16, ORANGE, undefined, 2, 0);
+  text(117, Y + 44, "DC", 8, { anchor: "middle", bold: true });
+  wire([[134, Y + 16], [175, Y + 16]], 7);
+  pill(245, 918, 170, "BATTERY");
+  rect(175, Y - 15, 140, 130, "#334155", "#0f172a", 10, 1.5);
+  const n = Math.max(1, Math.min(4, des.series * des.parallel));
+  for (let i = 0; i < n; i++) {
+    const y = Y - 5 + i * (110 / n);
+    rect(185, y, 120, 110 / n - 6, "#e2e8f0", "#94a3b8", 4, 1);
+    circle(200, y + (110 / n - 6) / 2, 3.5, "#22c55e");
+    text(250, y + (110 / n - 6) / 2 + 4, spec.chem === "LFP" ? "LFP" : "Pb-acid", 9, { anchor: "middle", bold: true, fill: INK });
+  }
+  const comm = spec.bms ? spec.bmsComm.filter((c) => c !== "NONE") : [];
+  caption(245, Y + 140, [
+    `${B.nomKwh.toFixed(2)} kWh ${BATTERY_CHEM_LABEL[spec.chem]}`,
+    `${des.series}×${des.parallel} × ${spec.nomV} V ${spec.ah} Ah${comm.length ? ` · BMS ${comm.join("/")}` : ""}`,
+    `${breakerA} A DC breaker · ${B.cable.mm2} mm² · ${des.runM} m`,
+  ]);
+
+  // 2 → backup DB → changeover → critical loads
+  const eps = B.eps;
+  if (eps) {
+    marker(420, Y + 20, "2");
+    wire([[432, Y + 16], [480, Y + 16]], 7);
+    pill(550, 918, 170, "BACKUP DB (EPS)");
+    g.enclosure(480, Y - 15, 140, 130, "EPS DB");
+    g.breaker(494, Y + 15, 2);
+    rect(526, Y + 15, 30, 46, "#e5e7eb", "#64748b", 2, 1);
+    text(541, Y + 43, "RC", 8, { anchor: "middle", bold: true });
+    caption(550, Y + 140, [`MCB ${eps.mcbA} A · RCCB 30 mA`, `${eps.cable.mm2} mm² Cu · ${eps.cable.lengthM} m`]);
+    let x0 = 620;
+    if (g.grid) {
+      wire([[620, Y + 16], [700, Y + 16]], 7);
+      rect(700, Y - 10, 90, 80, "#f1f5f9", "#64748b", 8, 1.5);
+      circle(745, Y + 30, 22, "#ffffff", "#334155", 2);
+      path(`M745 ${Y + 30} L760 ${Y + 15}`, "#dc2626", 4);
+      text(722, Y + 4, "I", 9, { bold: true, anchor: "middle" }); text(768, Y + 4, "II", 9, { bold: true, anchor: "middle" });
+      text(745, Y + 64, "0", 9, { bold: true, anchor: "middle" });
+      path(`M745 ${Y - 10} V940`, "#111827", 3.2);
+      tag(745, 935, "Bypass: from the house DB", "middle");
+      caption(745, Y + 140, ["Bypass changeover", "I = inverter backup · II = grid"]);
+      x0 = 790;
+    }
+    wire([[x0, Y + 16], [900, Y + 16]], 7);
+    // critical loads
+    rect(900, Y - 15, 420, 130, "#ffffff", INK, 16, 2);
+    pill(1110, 945, 200, "CRITICAL LOADS");
+    circle(960, Y + 40, 18, "#fde68a", "#ca8a04"); rect(952, Y + 56, 16, 12, "#94a3b8", undefined, 2, 0);
+    circle(1050, Y + 44, 6, "#78350f");
+    path(`M1050 ${Y + 44} l-44 10 l2 -8 z M1050 ${Y + 44} l40 18 l-6 6 z M1050 ${Y + 44} l6 -40 l6 4 z`, "#78350f", 1, "#b45309");
+    rect(1125, Y + 8, 38, 74, "#6b21a8", "#3b0764", 4, 1);
+    path(`M1125 ${Y + 34} H1163`, "#e9d5ff", 1.5);
+    rect(1205, Y + 50, 70, 24, "#1e293b", "#0f172a", 4, 1);
+    circle(1220, Y + 62, 3, "#22c55e"); circle(1232, Y + 62, 3, "#22c55e");
+    path(`M1225 ${Y + 50} l-8 -26 M1255 ${Y + 50} l8 -26`, "#0f172a", 2.5);
+    caption(1110, Y + 140, [
+      `${B.backup.criticalKw.toFixed(1)} kW: lights, fans, fridge, router`,
+      `${B.backupHoursGuaranteed.toFixed(1)} h kept for cuts · ${B.backupHoursFull.toFixed(1)} h from full`,
+    ]);
+  } else {
+    text(420, Y + 24, "This inverter has no backup output: the battery cannot run loads in a power cut.", 11, { fill: "#b91c1c", bold: true });
+  }
+  if (g.grid && g.switchMs !== null && g.port !== "none") text(700, 1160, `Power cut -> the inverter switches the critical loads to the battery in ${g.switchMs} ms.`, 12, { anchor: "middle", bold: true, fill: ORANGE });
+  else if (!g.grid) text(700, 1160, "No grid: solar and the battery supply the loads; the battery is the only night supply.", 12, { anchor: "middle", bold: true, fill: ORANGE });
+  text(20, 1182, "1, 2: the cables continue from the inverter's battery and backup ports above.", 9.5, { fill: MUTED });
 }
 
 const toD = (pts: [number, number][]) => pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(" ");

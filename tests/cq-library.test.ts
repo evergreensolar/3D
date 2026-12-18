@@ -54,3 +54,25 @@ test("Library sync: hiding a panel in the Library removes its option and points 
   assert.equal(to.spec.wp, 550);
   assert.equal(again.upsert.filter((o) => o.slotKey === "panels").length, fewer.length);
 });
+
+test("Library sync: hybrid inverters stay hybrids (spec.hybrid, own family); new ones wait for an admin's price", async () => {
+  const { defaultHybridInverters } = await import("../lib/engineering/catalog");
+  const hyb = defaultHybridInverters().map((v, i) => row(v, 2000 + i, v.acKw));
+  const p = planLibrarySync({ ...input, inverters: [...inverters, ...hyb] });
+  const out = p.upsert.filter((o) => o.slotKey === "inverter" && o.spec.hybrid === true);
+  assert.equal(out.length, hyb.length);
+  for (const o of out) {
+    assert.match(String(o.spec.family), /-(hybrid|pcu)$/);
+    assert.ok(["LV", "HV"].includes(String(o.spec.batBus)));
+  }
+  // the grid-tie ones are unchanged
+  assert.ok(p.upsert.filter((o) => o.slotKey === "inverter" && !o.spec.hybrid).every((o) => o.spec.awaitingPrice === undefined && !String(o.spec.family).endsWith("-hybrid")));
+  // generic ("Typical values") hybrids always wait for an admin's price, even one matched to a seeded hybrid of its
+  // size (that price is carried over as a suggestion only); a datasheet hybrid of that size is offered at it
+  assert.ok(out.every((o) => o.spec.awaitingPrice === true));
+  assert.ok(out.some((o) => o.terms[0].rate > 0 && o.spec.pricePlaceholder === true));
+  const h = defaultHybridInverters().find((v) => v.acKw === 3 && v.topology === "hybrid")!;
+  const real = planLibrarySync({ ...input, inverters: [...inverters, row({ ...h, make: "Maker", model: "H3", source: "ond", note: undefined }, 3000, 3)] });
+  const r = real.upsert.find((o) => o.spec.equipmentId === "eq3000")!;
+  assert.ok(r.spec.awaitingPrice === undefined && r.terms[0].rate > 0);
+});

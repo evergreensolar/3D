@@ -90,8 +90,10 @@ export interface CatalogOption {
   /** One line: why choose this ("+12% more power per panel"). */
   benefit?: Text2;
   brandKey?: string | null;
-  /** panel: { wp, areaM2, dcr } · inverter: { acKw, phase, family, hybrid } ·
-   * structure: { kgPerPanel, legsPerPanel, heightFrontM, heightRearM } · anything else free-form. */
+  /** panel: { wp, areaM2, dcr } · inverter: { acKw, phase, family, hybrid, batBus, batChems, topology } ·
+   * structure: { kgPerPanel, legsPerPanel, heightFrontM, heightRearM } ·
+   * battery: { kwh, usableKwh, chem, bus, nomV, cycles, warrantyYears, needsHybrid, backupHrsAt1kW, pcuOk, replaceYear } ·
+   * any option: awaitingPrice (no admin price yet: never offered, see engine/battery.ts) · anything else free-form. */
   spec: Record<string, unknown>;
   terms: PriceTerm[];
   warranty?: Text2;
@@ -202,7 +204,11 @@ export interface EngineSettings {
    * generation figure does not change recommended sizes and prices. years / degradationPct / tariffRisePct /
    * co2KgPerUnit are optional (SAVINGS_DEFAULTS).
    */
-  savings: { enabled: boolean; unitsPerKwpPerDay: number; sizingUnitsPerKwpPerDay?: number; tariff: number; years?: number; degradationPct?: number; tariffRisePct?: number; co2KgPerUnit?: number };
+  savings: { enabled: boolean; unitsPerKwpPerDay: number; sizingUnitsPerKwpPerDay?: number; tariff: number; years?: number; degradationPct?: number; tariffRisePct?: number; co2KgPerUnit?: number;
+    /** Battery quotes: power-cut hours a day the backup figure assumes (default 1.5). */
+    outageHoursPerDay?: number;
+    /** Battery quotes: ₹ a unit of backup is worth (e.g. what a diesel generator costs). Unset or 0 = not shown. */
+    backupValuePerKwh?: number };
   emi: { enabled: boolean; ratePct: number; months: number; downPaymentPct: number };
   /** Sizing from the bill: kW = monthly units ÷ (savings.sizingUnitsPerKwpPerDay × 30), rounded up to this step. */
   sizingStepKw: number;
@@ -329,6 +335,8 @@ export interface PriceLine {
 }
 
 export interface Warning {
+  /** e.g. OPTION_RESET, INVERTER_PHASE … · battery: NO_HYBRID_INVERTER (no inverter can charge the chosen battery, so
+   *  the battery went back to "none") · BATTERY_NEEDS_HYBRID (the inverter was moved to a hybrid one for the battery). */
   code: string;
   slotKey?: string;
   /** Values for the message template in the i18n files. */
@@ -383,6 +391,8 @@ export interface PriceResult {
   la: LaExtension;
   /** Free gifts: which are unlocked, and how far the quote is from the others (for upselling). */
   offers: OfferStatus[];
+  /** The battery chosen (absent when there is none, so on-grid results are unchanged). */
+  battery?: BatteryPick;
   /** true when the result can be finalized (no "error" warnings). */
   valid: boolean;
 }
@@ -439,6 +449,23 @@ export interface LaExtension {
   /** true when staff entered the metres. */
   override: boolean;
   note: string | null;
+}
+
+/** The chosen battery bank, for the finance view, the PDF and the 3D scene. */
+export interface BatteryPick {
+  optionKey: string;
+  /** Nominal and usable energy, kWh. */
+  kwh: number;
+  usableKwh: number;
+  /** "LFP" | "LEAD_ACID_TUBULAR" | "LEAD_ACID_VRLA". */
+  chem: string;
+  /** Hours of backup at a steady 1 kW. */
+  backupHrsAt1kW: number;
+  warrantyYears?: number;
+  /** Year a replacement is due (10 LFP, 5 lead-acid unless the option says). */
+  replaceYear: number;
+  /** ₹ the battery adds to the price (its price line, as the catalogue stores prices). */
+  amount: number;
 }
 
 export interface StructurePick {

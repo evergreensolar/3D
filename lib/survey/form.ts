@@ -40,12 +40,27 @@ export const SHADE_DIRS = [
   ["N", "উত্তর", "North"], ["NE", "উত্তর-পূর্ব", "North-east"], ["E", "পূর্ব", "East"], ["SE", "দক্ষিণ-পূর্ব", "South-east"],
   ["S", "দক্ষিণ", "South"], ["SW", "দক্ষিণ-পশ্চিম", "South-west"], ["W", "পশ্চিম", "West"], ["NW", "উত্তর-পশ্চিম", "North-west"],
 ] as const;
+/** When the power usually goes (lib/erp/schema.ts CUT_TIMES). */
+export const CUT_TIMES = [["MORNING", "সকালে (৬–১০)", "Morning (6–10)"], ["DAY", "দুপুরে (১০–৪)", "Daytime (10–4)"], ["EVENING", "সন্ধ্যায় (৫–১০)", "Evening (5–10)"], ["NIGHT", "রাতে (১০–৬)", "Night (10–6)"]] as const;
+/** Quick picks for the loads to keep running in a power cut: [key, Bengali, English, watts]. Typical values. */
+export const CRITICAL_PRESETS = [
+  ["FAN", "পাখা", "Fan", 75], ["LIGHT", "LED আলো", "LED light", 10], ["TUBE", "টিউবলাইট", "Tube light", 20], ["FRIDGE", "ফ্রিজ", "Fridge", 200],
+  ["TV", "টিভি", "TV", 100], ["ROUTER", "ওয়াই-ফাই রাউটার", "Wi-Fi router", 15], ["PUMP", "জলের পাম্প (১ HP)", "Water pump (1 HP)", 750], ["COMPUTER", "কম্পিউটার", "Computer", 150],
+] as const;
 /** The label of a stored value in one language. */
 export const optLabel = (list: readonly Opt[], v: string | null | undefined, lang: "bn" | "en" = "bn") => { const o = list.find(([k]) => k === v); return o ? (lang === "en" ? o[2] : o[1]) : null; };
 
 type V<T extends readonly Opt[]> = T[number][0];
 
 export interface ShadeItem { what: string; dir: string; distanceM: number | null; heightM: number | null }
+export type CutTime = V<typeof CUT_TIMES>;
+export interface CriticalLoadItem { what: string; watts: number | null; qty: number; hours: number | null }
+/** Power cuts and backup needs (optional; asked for hybrid / off-grid, or when the site has power cuts). */
+export interface SurveyBackup {
+  cutsPerDay: number | null; cutHoursPerDay: number | null; cutTimes: CutTime[];
+  backupHoursWanted: number | null; criticalLoadW: number | null; criticalLoads: CriticalLoadItem[];
+  existingInverterBattery: boolean | null; existingDg: boolean | null; batteryLocation: string; batteryToInverterM: number | null;
+}
 
 export interface SurveyForm {
   v: 1;
@@ -69,6 +84,8 @@ export interface SurveyForm {
     dbLocation: string; dbToRoofDistanceM: number | null; acCableM: number | null; dcCableM: number | null; inverterLocation: string;
   };
   wants: { structure: V<typeof STRUCTURES> | null; structureHeightM: number | null; pmSuryaGhar: boolean | null; notes: string };
+  /** Power cuts and backup. Missing in drafts saved before it was added: read it with `backupOf`. */
+  backup?: SurveyBackup;
   /** Files taken on the phone (the bytes stay in the phone's storage): slot → what was taken. */
   files: Record<string, { name: string; type: string; size: number; at: string }>;
   /** Once sent (lib/survey/send.ts): the portal's id for it and how far it has got. */
@@ -89,15 +106,40 @@ export function newForm(request: RequestInfo, prefill: Partial<SurveyForm["custo
     site: { waterTankHeightM: null, waterTankWidthM: null, staircaseHeightM: null, staircaseWidthM: null, shadowDetails: "", shade: [] },
     electrical: { earthingSurface: null, earthingPitDistanceM: null, lightningArrester: null, dbLocation: "", dbToRoofDistanceM: null, acCableM: null, dcCableM: null, inverterLocation: "" },
     wants: { structure: null, structureHeightM: null, pmSuryaGhar: null, notes: "" },
+    backup: emptyBackup(),
     files: {},
   };
 }
+
+export const emptyBackup = (): SurveyBackup => ({
+  cutsPerDay: null, cutHoursPerDay: null, cutTimes: [], backupHoursWanted: null, criticalLoadW: null, criticalLoads: [],
+  existingInverterBattery: null, existingDg: null, batteryLocation: "", batteryToInverterM: null,
+});
+/** The form's backup block; an older draft without one reads as empty. */
+export const backupOf = (f: Pick<SurveyForm, "backup">): SurveyBackup => ({ ...emptyBackup(), ...(f.backup ?? {}) });
+/** Total watts of the listed loads (each × qty) that have a name and watts, as sent; null when none. */
+export function criticalListW(b: Pick<SurveyBackup, "criticalLoads">): number | null {
+  const w = b.criticalLoads.reduce((s, l) => s + (l.what.trim() && l.watts && l.watts > 0 ? l.watts * Math.max(1, l.qty) : 0), 0);
+  return w > 0 ? w : null;
+}
+/** The backup questions are shown for a hybrid / off-grid system, when the site has power cuts, or once answered. */
+export function backupShown(f: Pick<SurveyForm, "building" | "backup">): boolean {
+  const b = backupOf(f);
+  if (f.building.systemType === "HYBRID" || f.building.systemType === "OFF_GRID") return true;
+  if ((b.cutsPerDay ?? 0) > 0 || (b.cutHoursPerDay ?? 0) > 0) return true;
+  return b.backupHoursWanted != null || b.criticalLoadW != null || b.criticalLoads.length > 0 || b.batteryLocation.trim() !== "" || b.batteryToInverterM != null;
+}
+/** The battery questions (place, distance, existing inverter photo) matter for a hybrid / off-grid system. */
+export const batteryAsked = (f: Pick<SurveyForm, "building" | "backup">) =>
+  f.building.systemType === "HYBRID" || f.building.systemType === "OFF_GRID" || backupOf(f).existingInverterBattery === true || backupOf(f).batteryLocation.trim() !== "";
 
 // ------------------------------------------------------------------ photos, documents, videos
 
 export type Accept = "photo" | "video" | "document";
 export interface SlotDef { slot: string; label: string; en: string; accept: Accept; required: boolean; group: "pverp" | "roof" | "doc" | "video" | "obstacle"; tip?: string; tipEn?: string }
 
+/** Photo of the inverter / battery already at the site; shown only with the battery questions (batteryAsked). */
+export const BACKUP_SLOT = "EXTRA_INVERTER_BATTERY";
 /** PVERP's own photo slots go out as EXTRA_<name> (the API's slot names allow that). */
 export const SLOTS: SlotDef[] = [
   { slot: "EXTRA_INVERTER_POSITION", label: "ইনভার্টার বসানোর জায়গা", en: "Inverter Position", accept: "photo", required: true, group: "pverp" },
@@ -105,6 +147,7 @@ export const SLOTS: SlotDef[] = [
   { slot: "EXTRA_EARTHING_INSTALLATION", label: "আর্থিং-এর জায়গা", en: "Earthing Installation", accept: "photo", required: true, group: "pverp" },
   { slot: "EXTRA_MAIN_SWITCH_AREA", label: "মেন সুইচের জায়গা", en: "Main Switch Area", accept: "photo", required: true, group: "pverp" },
   { slot: "EXTRA_LA_POSITION", label: "লাইটনিং অ্যারেস্টারের জায়গা", en: "LA Position", accept: "photo", required: true, group: "pverp" },
+  { slot: BACKUP_SLOT, label: "এখনকার ইনভার্টার / ব্যাটারি", en: "Existing inverter / battery", accept: "photo", required: false, group: "pverp", tip: "শুধু হাইব্রিড / অফ-গ্রিড বা ইনভার্টার থাকলে", tipEn: "Only for hybrid / off-grid, or when there is one" },
   { slot: "EXTRA_ADDITIONAL_1", label: "অতিরিক্ত ১", en: "Additional 1", accept: "photo", required: false, group: "pverp" },
   { slot: "EXTRA_ADDITIONAL_2", label: "অতিরিক্ত ২", en: "Additional 2", accept: "photo", required: false, group: "pverp" },
   { slot: "EXTRA_ADDITIONAL_3", label: "অতিরিক্ত ৩", en: "Additional 3", accept: "photo", required: false, group: "pverp" },
@@ -147,7 +190,9 @@ export function slotsFor(f: SurveyForm): SlotDef[] {
     const wall = `${letter(i)}–${last ? "A" : letter(i + 1)}`;
     return { slot: k, label: `ফিতের ছবি: দেওয়াল ${wall}`, en: `Tape photo: wall ${wall}`, accept: "photo", required: false, group: "roof" };
   });
-  return [...active.slots, ...gone, ...ob, ...tape];
+  // the existing inverter / battery photo only where the battery questions are asked (or a photo was already taken)
+  const shown = active.slots.filter((s) => s.slot !== BACKUP_SLOT || batteryAsked(f) || !!f.files[s.slot]);
+  return [...shown, ...gone, ...ob, ...tape];
 }
 /** File slot of the tape photo of wall k (0 = A–B). */
 export const tapeSlot = (k: number) => `EXTRA_TAPE_${k + 1}`;
@@ -212,6 +257,15 @@ export function check(f: SurveyForm): { red: Issue[]; orange: Issue[] } {
 
   if (!f.wants.structure) R("wants", "কী স্ট্রাকচার লাগবে", "Structure required");
 
+  // backup: optional, so only orange
+  const k = backupOf(f);
+  if ((b.systemType === "HYBRID" || b.systemType === "OFF_GRID") && k.backupHoursWanted == null && k.criticalLoadW == null && !criticalListW(k))
+    O("electrical", "ব্যাকআপ: কত ঘণ্টা আর কোন কোন জিনিস চালাতে হবে", "Backup: how many hours, and which loads must run");
+  if (k.cutHoursPerDay != null && k.cutHoursPerDay > 16) O("electrical", `দিনে ${k.cutHoursPerDay} ঘণ্টা কারেন্ট থাকে না: ঠিক তো?`, `${k.cutHoursPerDay} hours a day without power: is that right?`);
+  const critW = k.criticalLoadW ?? criticalListW(k);
+  if (critW && f.connection.sanctionedLoadKw && critW > f.connection.sanctionedLoadKw * 1000) O("electrical", `ব্যাকআপ লোড (${critW} W) অনুমোদিত লোডের চেয়ে বেশি`, `Backup load (${critW} W) is more than the sanctioned load`);
+  if (k.criticalLoads.some((l) => l.what.trim() && !(l.watts && l.watts > 0))) O("electrical", "ব্যাকআপের জিনিসের ওয়াট লিখুন", "Enter the watts of each backup load");
+
   for (const s of slotsFor(f)) if (s.required && !f.files[s.slot]) R("files", s.label, s.en);
   return { red, orange };
 }
@@ -222,6 +276,26 @@ const iso = (d?: string) => (d && !Number.isNaN(Date.parse(d)) ? new Date(d).toI
 const label = (list: readonly Opt[], v: string | null) => optLabel(list, v, "en");
 
 export function mimeFor(type: string, accept: Accept) { return type || (accept === "video" ? "video/mp4" : accept === "document" ? "application/pdf" : "image/jpeg"); }
+
+const pos = (v: number | null | undefined, max: number) => (v != null && Number.isFinite(v) && v > 0 && v <= max ? v : null);
+const inRange = (v: number | null | undefined, max: number) => (v != null && Number.isFinite(v) && v >= 0 && v <= max ? v : null);
+/** API 1 `backup` block (lib/erp/schema.ts backupSchema); undefined when nothing was answered, so older bodies stay as they were. */
+export function backupPayload(f: Pick<SurveyForm, "backup">) {
+  const b = backupOf(f);
+  const loads = b.criticalLoads
+    .filter((l) => l.what.trim() && pos(l.watts, 50_000))
+    .slice(0, 40)
+    .map((l) => ({ what: l.what.trim().slice(0, 60), watts: l.watts as number, qty: Math.min(100, Math.max(1, Math.round(l.qty || 1))), hours: inRange(l.hours, 24) ?? inRange(b.backupHoursWanted, 24) ?? 0 }));
+  const out = {
+    cutsPerDay: inRange(b.cutsPerDay, 24), cutHoursPerDay: inRange(b.cutHoursPerDay, 24),
+    cutTimes: [...new Set(b.cutTimes.filter((t) => CUT_TIMES.some(([k]) => k === t)))],
+    backupHoursWanted: inRange(b.backupHoursWanted, 72), criticalLoadW: pos(b.criticalLoadW, 500_000), criticalLoads: loads,
+    existingInverterBattery: b.existingInverterBattery, existingDg: b.existingDg,
+    batteryLocation: b.batteryLocation.trim().slice(0, 300) || null, batteryToInverterM: pos(b.batteryToInverterM, 500),
+  };
+  const any = Object.values(out).some((v) => (Array.isArray(v) ? v.length > 0 : v !== null));
+  return any ? out : undefined;
+}
 
 /** API 1 body (lib/erp/schema.ts surveySchema). Files carry no url: in the real app they are uploaded first. */
 export function toPayload(f: SurveyForm, engineer: { id: string; name: string; mobile: string }) {
@@ -283,6 +357,7 @@ export function toPayload(f: SurveyForm, engineer: { id: string; name: string; m
       connectionPhase: f.connection.phase, meterType: f.connection.meterType || null, averageMonthlyUnitsKwh: f.connection.avgMonthlyUnits,
       inverterLocation: e.inverterLocation || null, acCableRunM: e.acCableM,
     },
+    backup: backupPayload(f),
     notes: f.wants.notes || null,
     additional: { ...additional, ...(Object.keys(shade).length ? { Shade: shade } : {}) },
     /** ★ New: the roof as drawn (corners in metres, walls, diagonals, obstacles). Not in API 1 yet: ignored there. */

@@ -5,11 +5,13 @@ import { storage } from "@/lib/storage";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { readEstimate } from "@/lib/energy/model";
 import { chainFactor, type LossKey } from "@/lib/energy/losschain";
-import { defaultInverters, defaultModules } from "./catalog";
+import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules } from "./catalog";
 import { adjustedYield, orientationGroups } from "./calc";
 import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
-import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
+import { BATTERY_CHEM_LABEL, type BatterySpec, type EngineeringDesign, type EngineeringResult, type InverterSpec, type ModuleSpec, type OrientationGroup } from "./types";
+import type { EquipmentKind } from "./schema";
+import { supplyFromPayload, type ProjectSupply } from "./supply";
 import type { ModelPanelSize, Supply } from "./calc";
 import { stringShading, type StringShade } from "./stringshade";
 import { mountingSummary } from "./bifacial";
@@ -73,27 +75,50 @@ export function modelPanelSize(panels: { tris: ArrayLike<number>; sizeMm?: numbe
 export interface EquipmentRow<T> { id: string; make: string; model: string; rating: number; spec: T; seeded: boolean; active: boolean }
 
 let seeding: Promise<void> | null = null;
-/** Adds the typical modules and inverters on first use (once; never again after that). */
+/** Adds the typical modules and inverters on first use, and the generic hybrid inverters and batteries (each once; never again after that). */
 export async function ensureCatalog() {
   if (!seeding) {
     seeding = (async () => {
-      // the typical catalogue is added once only, so items the team deletes do not come back
-      if (await db.appSetting.findUnique({ where: { key: "equipment-seeded" } })) return;
-      const mark = () => db.appSetting.upsert({ where: { key: "equipment-seeded" }, create: { key: "equipment-seeded", value: true }, update: {} });
-      if (await db.equipment.count()) { await mark(); return; }
-      const have = new Set<string>();
-      const data = [
-        ...defaultModules().map((m) => ({ kind: "module", make: m.make, model: m.model, rating: m.wp, spec: m as object, seeded: true })),
-        ...defaultInverters().map((i) => ({ kind: "inverter", make: i.make, model: i.model, rating: i.acKw * 1000, spec: i as object, seeded: true })),
-      ].filter((x) => !have.has(`${x.kind}|${x.make}|${x.model}`));
-      if (data.length) await db.equipment.createMany({ data });
-      await mark();
+      await seedEquipment();
+      await seedBatteries();
     })().catch((e) => { seeding = null; throw e; });
   }
   await seeding;
 }
 
-export async function listEquipment<T extends ModuleSpec | InverterSpec>(kind: "module" | "inverter", includeInactive = false): Promise<EquipmentRow<T>[]> {
+async function seedEquipment() {
+  // the typical catalogue is added once only, so items the team deletes do not come back
+  if (await db.appSetting.findUnique({ where: { key: "equipment-seeded" } })) return;
+  const mark = () => db.appSetting.upsert({ where: { key: "equipment-seeded" }, create: { key: "equipment-seeded", value: true }, update: {} });
+  if (await db.equipment.count()) { await mark(); return; }
+  const data = [
+    ...defaultModules().map((m) => ({ kind: "module", make: m.make, model: m.model, rating: m.wp, spec: m as object, seeded: true })),
+    ...defaultInverters().map((i) => ({ kind: "inverter", make: i.make, model: i.model, rating: i.acKw * 1000, spec: i as object, seeded: true })),
+  ];
+  if (data.length) await db.equipment.createMany({ data });
+  await mark();
+}
+
+/** Rows the generic hybrid / battery seed adds: those whose kind, make and model are not in the list yet. */
+export function batterySeedRows(have: { kind: string; make: string; model: string }[]) {
+  const key = (k: string, make: string, model: string) => `${k}|${make.trim().toLowerCase()}|${model.trim().toLowerCase()}`;
+  const got = new Set(have.map((e) => key(e.kind, e.make, e.model)));
+  return [
+    ...defaultHybridInverters().map((i) => ({ kind: "inverter", make: i.make, model: i.model, rating: i.acKw * 1000, spec: i as object, seeded: true })),
+    ...defaultBatteries().map((b) => ({ kind: "battery", make: b.make, model: b.model, rating: Math.round(b.kwh * 1000), spec: b as object, seeded: true })),
+  ].filter((x) => !got.has(key(x.kind, x.make, x.model)));
+}
+
+/** Generic hybrid inverters and batteries, added once to every install (new and existing) — AppSetting "battery-seeded". */
+async function seedBatteries() {
+  if (await db.appSetting.findUnique({ where: { key: "battery-seeded" } })) return;
+  const have = await db.equipment.findMany({ where: { kind: { in: ["inverter", "battery"] } }, select: { kind: true, make: true, model: true } });
+  const data = batterySeedRows(have);
+  if (data.length) await db.equipment.createMany({ data });
+  await db.appSetting.upsert({ where: { key: "battery-seeded" }, create: { key: "battery-seeded", value: true }, update: {} });
+}
+
+export async function listEquipment<T extends ModuleSpec | InverterSpec | BatterySpec>(kind: EquipmentKind, includeInactive = false): Promise<EquipmentRow<T>[]> {
   await ensureCatalog();
   const rows = await db.equipment.findMany({ where: { kind, ...(includeInactive ? {} : { active: true }) }, orderBy: [{ make: "asc" }, { rating: "asc" }, { model: "asc" }] });
   return rows.map((r) => ({ id: r.id, make: r.make, model: r.model, rating: r.rating, spec: { ...(r.spec as object), make: r.make, model: r.model } as T, seeded: r.seeded, active: r.active }));
@@ -141,18 +166,41 @@ export async function versionStringShade(p: Pick<Project, "latitude" | "longitud
 }
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
-/** The site's supply (phase, sanctioned load) from the survey this project was made from, when it has one. */
-export async function projectSupply(projectId: string): Promise<Supply | null> {
+/**
+ * The site's supply (phase, sanctioned load) from the survey this project was made from, when it has one, with what
+ * the survey says about the system: type wanted (on-grid / hybrid / off-grid), monthly units and the backup block.
+ */
+export async function projectSupply(projectId: string): Promise<ProjectSupply | null> {
   const s = await db.surveyRequest.findUnique({ where: { projectId }, select: { payload: true } }).catch(() => null);
-  const e = (s?.payload as { electrical?: { connectionPhase?: string | null; sanctionedLoadKw?: number | null; discom?: string | null } } | null)?.electrical;
-  if (!e) return null;
-  const phase = e.connectionPhase === "SINGLE" ? 1 : e.connectionPhase === "THREE" ? 3 : null;
-  const sanctionedKw = typeof e.sanctionedLoadKw === "number" && e.sanctionedLoadKw > 0 ? e.sanctionedLoadKw : null;
-  return phase || sanctionedKw ? { phase, sanctionedKw, discom: e.discom ?? null } : null;
+  return supplyFromPayload(s?.payload);
 }
 
-export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, supply?: Supply | null): { design: EngineeringDesign; result: EngineeringResult } | null {
-  return evaluateSaved(p, v, supply);
+export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, supply?: Supply | null, o: { monthlyUnits?: number | null } = {}): { design: EngineeringDesign; result: EngineeringResult } | null {
+  return evaluateSaved(p, v, supply, o);
+}
+
+/** Monthly units from the project's savings inputs (null when not entered). */
+export function financeUnitsOf(p: Pick<Project, "finance">): number | null {
+  const fu = (p.finance as { monthlyUnits?: unknown } | null)?.monthlyUnits;
+  return typeof fu === "number" && Number.isFinite(fu) && fu > 0 ? fu : null;
+}
+
+/** Does the saved design have a battery / is it hybrid or off-grid? */
+export function storageDesign(v: Pick<DesignVersion, "engineering">) {
+  const raw = v.engineering as unknown as Pick<EngineeringDesign, "battery" | "systemType"> | null;
+  return !!raw?.battery || (!!raw?.systemType && raw.systemType !== "ON_GRID");
+}
+
+/**
+ * The saved design evaluated the same way on every surface (team page, customer link, design link, PDF, ERP) and in the
+ * editor: with a battery, the survey's supply and backup block and the savings inputs' monthly units go in, so the
+ * battery simulation, the savings split and the backup figures agree everywhere. An on-grid design is evaluated
+ * exactly as before: with `supply` when the caller passes one (the PDF), else without.
+ */
+export async function projectEngineering(p: Pick<Project, "id" | "latitude" | "longitude" | "northOffsetDeg" | "finance">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, supply?: Supply | null): Promise<{ design: EngineeringDesign; result: EngineeringResult } | null> {
+  if (!storageDesign(v)) return savedEngineering(p, v, supply);
+  const sup = supply !== undefined ? supply : await projectSupply(p.id);
+  return savedEngineering(p, v, sup, { monthlyUnits: financeUnitsOf(p) });
 }
 
 /** Steps of the chain that belong to the electrical design (strings, cables, inverter). */
@@ -165,6 +213,25 @@ export function electricalLossPct(r: Pick<EngineeringResult, "chain">) {
   return (1 - steps.reduce((k, s) => k * chainFactor(s), 1)) * 100;
 }
 
+const h1 = (x: number) => (Math.round(x * 10) / 10).toString();
+/** Viewer rows for a design with a battery (none for an on-grid design). */
+export function batteryRows(d: Pick<EngineeringDesign, "battery" | "backup">, r: Pick<EngineeringResult, "battery">): { label: string; value: string }[] {
+  const b = r.battery, bat = d.battery;
+  if (!b || !bat) return [];
+  const n = bat.series * bat.parallel;
+  const rows = [{
+    label: "Battery",
+    value: `${n > 1 ? `${n} × ` : ""}${bat.spec.make} ${bat.spec.model}${n > 1 ? ` (${bat.series} in series × ${bat.parallel} in parallel)` : ""} · ${b.nomKwh.toFixed(1)} kWh, ${b.usableKwh.toFixed(1)} kWh usable · ${BATTERY_CHEM_LABEL[bat.spec.chem]}`,
+  }];
+  if (d.backup) {
+    const lo = h1(b.backupHoursGuaranteed), hi = h1(b.backupHoursFull);
+    rows.push({ label: "Backup", value: `About ${lo === hi ? lo : `${lo}–${hi}`} hours for ${d.backup.criticalKw} kW of essential load (fans, lights, fridge, router) in a power cut` });
+  }
+  const sf = b.sim?.annual.solarFractionPct;
+  if (typeof sf === "number" && Number.isFinite(sf)) rows.push({ label: "Solar fraction", value: `${Math.round(sf)} % of the electricity used comes from solar, directly or through the battery` });
+  return rows;
+}
+
 export interface ElectricalView {
   sld: import("./sld").Sld;
   connection: import("./connection").Diagram;
@@ -174,8 +241,9 @@ export interface ElectricalView {
 }
 
 /** What the 3D viewer shows about the electrical design (customer link and team page). */
-export function electricalView(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg" | "code" | "customerName">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, customer?: string): ElectricalView | null {
-  const eng = savedEngineering(p, v);
+export function electricalView(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg" | "code" | "customerName">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, customer?: string, evaluated?: { design: EngineeringDesign; result: EngineeringResult } | null): ElectricalView | null {
+  // the caller's evaluation (projectEngineering: same figures as the page around it), else the saved design on its own
+  const eng = evaluated !== undefined ? evaluated : savedEngineering(p, v);
   if (!eng) return null;
   const { design: d, result: r } = eng;
   const used = r.mppts.filter((m) => m.strings > 0);
@@ -193,6 +261,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "Inverter type", value: `${d.inverter.acKw} kW · ${d.inverter.phase === 1 ? "single" : "three"} phase · ${d.inverter.mpptCount === 1 ? "single MPPT" : `${d.inverter.mpptCount} MPPT`}` },
       { label: "Strings", value: used.map((m) => `${m.strings} × ${m.seriesMax}`).join(" + ") + ` on ${used.length} MPPT${used.length > 1 ? "s" : ""}` },
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
+      ...batteryRows(d, r),
       ...(y && y.adjusted > 0 ? [{ label: "Expected generation", value: `${Math.round(y.p50).toLocaleString("en-IN")} units a year (P50, average year) · poor year, 1 in 10 (P90): ${Math.round(y.p90).toLocaleString("en-IN")}${y.pr ? ` · PR ${y.pr.toFixed(2)}` : ""}` }] : []),
       elec !== null
         ? { label: "Electrical losses", value: `${elec.toFixed(1)} % (string mismatch, DC & AC cables, inverter, clipping, voltage window)` }

@@ -6,6 +6,7 @@
 //         + Σ slot lines        line = cost(selected option, actual qty) − cost(baseline option, included qty)
 //         + extra panels        (panels − baseline panels) × package.extraPanelRate
 //         − discount            (staff only, within the role's limit)
+import { BATTERY_SLOT, batteryFits, batteryPick, isAwaitingPrice, isBatteryOption, isHybridInverter, isPcu } from "./battery";
 import { all, fires, type Ctx } from "./conditions";
 import { roundRupee } from "./format";
 import { pickInverter } from "./inverter";
@@ -167,7 +168,9 @@ function statusesFor(opts: CatalogOption[], ctx: Ctx): Record<string, OptionStat
   const out: Record<string, OptionStatus> = {};
   for (const o of opts) {
     const r = o.rules;
-    if (r?.showIf && !all(ctx, r.showIf, false)) out[o.key] = "HIDDEN";
+    // no admin-set price yet (a seeded / Library battery or hybrid inverter): never offered
+    if (isAwaitingPrice(o)) out[o.key] = "HIDDEN";
+    else if (r?.showIf && !all(ctx, r.showIf, false)) out[o.key] = "HIDDEN";
     else if (fires(ctx, r?.incompatibleIf)) out[o.key] = "INCOMPATIBLE";
     else if (fires(ctx, r?.recommendIf)) out[o.key] = "RECOMMENDED";
     else if (fires(ctx, r?.notNeededIf)) out[o.key] = "NOT_NEEDED";
@@ -312,6 +315,32 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
   const iSlot = inverterSlot(cat);
   let inverter: PriceResult["inverter"] = null;
 
+  // ---- 4a. battery: a battery needs an inverter that can charge it. Worked out before the inverter is picked, so the
+  // inverter can move to a hybrid one (same brand when it has one). No such inverter: the battery goes back to none.
+  const bSlot = cat.slots.find((x) => x.key === BATTERY_SLOT && x.kind === "CHOICE");
+  let hybridPool: Set<string> | null = null;
+  let batteryBlocked = false;
+  if (bSlot && !locked.has(bSlot.key)) {
+    const bOpts = optionsOf(cat, bSlot.key);
+    const bSt = statusesFor(bOpts, ctx);
+    const wantKey = sel.choices[bSlot.key] ?? pkg.defaults[bSlot.key];
+    const want = wantKey && selectable(bSt[wantKey]) ? findOption(cat, bSlot.key, wantKey) : undefined;
+    if (want && isBatteryOption(want)) {
+      const invOpts = iSlot ? optionsOf(cat, iSlot.key) : [];
+      const iSt = statusesFor(invOpts, ctx);
+      const fit = invOpts.filter((o) => selectable(iSt[o.key]) && batteryFits(o, want));
+      const lockedInv = iSlot && locked.has(iSlot.key) ? pkg.defaults[iSlot.key] : null;
+      if (!fit.length || (lockedInv && !fit.some((o) => o.key === lockedInv))) {
+        batteryBlocked = true;
+        warnings.push({ code: "NO_HYBRID_INVERTER", severity: "warn", slotKey: bSlot.key });
+      } else {
+        // a real hybrid inverter before an off-grid PCU (a PCU never exports to the grid)
+        const hybrids = fit.filter((o) => !isPcu(o));
+        hybridPool = new Set((hybrids.length ? hybrids : fit).map((o) => o.key));
+      }
+    }
+  }
+
   for (const slot of slots) {
     if (slot.kind === "PANEL") continue;
     const opts = optionsOf(cat, slot.key);
@@ -323,9 +352,23 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
 
     if (slot.kind === "INVERTER" && !isLocked) {
       const manual = sel.inverterMode === "MANUAL" && sel.choices[slot.key];
-      const pick = pickInverter(opts.filter((o) => selectable(st[o.key])), dcKwp, s, {
-        manualKey: manual ? sel.choices[slot.key] : null,
-        familyOf: sel.choices[slot.key] ?? def,
+      let pool = opts.filter((o) => selectable(st[o.key]));
+      let manualKey = manual ? sel.choices[slot.key] : null;
+      let familyKey: string | undefined = sel.choices[slot.key] ?? def;
+      if (hybridPool) {
+        const hp = hybridPool;
+        pool = pool.filter((o) => hp.has(o.key));
+        if (manualKey && !hp.has(manualKey)) manualKey = null;
+        if (!familyKey || !hp.has(familyKey)) {
+          // keep the brand the customer chose when it makes a hybrid inverter
+          const asked = findOption(cat, slot.key, familyKey);
+          familyKey = (asked?.brandKey ? pool.find((o) => o.brandKey === asked.brandKey) : undefined)?.key;
+          warnings.push({ code: "BATTERY_NEEDS_HYBRID", severity: "info", slotKey: slot.key });
+        }
+      }
+      const pick = pickInverter(pool, dcKwp, s, {
+        manualKey,
+        familyOf: familyKey,
         supplyPhase: sel.phase ?? null,
         keep: { key: def, upToKwp: (pkg.baselinePanelCount * (wpOf(findOption(cat, pSlot.key, pkg.defaults[pSlot.key])) || wp)) / 1000 },
       });
@@ -334,6 +377,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
       warnings.push(...pick.warnings.map((w) => ({ ...w, slotKey: slot.key })));
       if (pick.pick.auto && st[pick.pick.optionKey] !== "NOT_NEEDED") st[pick.pick.optionKey] = "RECOMMENDED";
       choices[slot.key] = pick.pick.optionKey;
+      ctx.inverter = inverterFacts(findOption(cat, slot.key, pick.pick.optionKey));
       continue;
     }
 
@@ -343,11 +387,22 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
       if (want && sel.choices[slot.key] && fallback !== want) warnings.push({ code: "OPTION_RESET", slotKey: slot.key, severity: "info" });
       want = fallback ?? "";
     }
+    if (slot.key === BATTERY_SLOT && slot.kind === "CHOICE" && want && isBatteryOption(findOption(cat, slot.key, want))) {
+      // the inverter in the end must be able to charge it (a locked kit inverter, a rule on the inverter …)
+      const inv = iSlot ? findOption(cat, iSlot.key, choices[iSlot.key]) : undefined;
+      const fits = !batteryBlocked && !!inv && batteryFits(inv, findOption(cat, slot.key, want)!);
+      if (!fits) {
+        if (!batteryBlocked) warnings.push({ code: "NO_HYBRID_INVERTER", severity: "warn", slotKey: slot.key });
+        const none = (o: CatalogOption | undefined) => !!o && selectable(st[o.key]) && !isBatteryOption(o);
+        want = none(findOption(cat, slot.key, def)) ? def : opts.find((o) => none(o))?.key ?? "";
+      }
+    }
     if (want) choices[slot.key] = want;
     if (slot.kind === "INVERTER" && want) {
       const o = findOption(cat, slot.key, want)!;
       const acKw = Number(o.spec.acKw ?? 0);
       inverter = { optionKey: want, acKw, phase: (Number(o.spec.phase) === 3 ? 3 : 1), ratio: acKw ? r2(dcKwp / acKw) : 0, auto: false, requiredPhase: 1, minAcKw: r2(dcKwp / s.dcAcMax) };
+      ctx.inverter = inverterFacts(o);
     }
   }
 
@@ -445,6 +500,10 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     if (la.metres > 0) warnings.push({ code: "LA_EXTENSION", slotKey: "la", severity: "info", vars: { m: la.metres, ft: `${Math.floor(Math.round(la.metres / 0.0254) / 12)}′${Math.round(la.metres / 0.0254) % 12}″` } });
   }
 
+  // ---- 5c. the battery chosen (only when there is one: on-grid results keep their shape)
+  const batOpt = bSlot ? findOption(cat, bSlot.key, choices[bSlot.key]) : undefined;
+  const battery = batOpt && isBatteryOption(batOpt) ? batteryPick(batOpt, lines.find((l) => l.slotKey === bSlot!.key)?.amount ?? 0) : undefined;
+
   // ---- 6. extra panels, discount, totals
   const extraCount = countLocked || curve ? 0 : mode === "PACKAGE" ? extraEq : panelCount - pkg.baselinePanelCount;
   const extraPanels = { count: extraCount, rate: curve ? 0 : pkg.extraPanelRate, amount: curve ? 0 : roundRupee((noCredit ? Math.max(0, extraCount) : extraCount) * pkg.extraPanelRate) };
@@ -472,6 +531,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
     roofType: sel.roofType ?? null, choices, inverter, basePrice, lines, extraPanels, discount, total,
     tax: { gstPct: s.gstPct, inclusive, exclusive, gst: inclusive - exclusive, display: s.taxDisplay },
     optionStatus, warnings, structure, la, offers: offerStatus(s.offers ?? DEFAULT_OFFERS, total, choices), valid: !warnings.some((w) => w.severity === "error"),
+    ...(battery ? { battery } : {}),
   };
 }
 
@@ -527,6 +587,12 @@ export function laExtension(cat: Catalog, sel: Selection, structureKey: string |
   const baseDesign = pickDesign(designsFor(cat, baselineKey, kitKey), baselinePanels);
   const baseUnits = pieces(needOf(baselineKey, baseDesign?.designKey ?? null));
   return { neededM, metres: r2(units * unitM), units, unitM, rate, mandatory: neededM > 0, amount: roundRupee(Math.max(0, units - baseUnits) * rate), override, note: sel.laNote?.trim() ? sel.laNote.trim().slice(0, 300) : null };
+}
+
+/** What admin rules may test about the chosen inverter ("inverter.hybrid eq false", "inverter.batBus eq HV"). */
+function inverterFacts(o: CatalogOption | undefined) {
+  if (!o) return undefined;
+  return { hybrid: isHybridInverter(o), bus: o.spec.batBus ?? null, acKw: Number(o.spec.acKw ?? 0), phase: Number(o.spec.phase) === 3 ? 3 : 1, family: String(o.spec.family ?? o.brandKey ?? "") };
 }
 
 /** Quantity facts for the "How is this price calculated?" explainer (steel weight, legs, cable metres). */

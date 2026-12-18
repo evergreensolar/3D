@@ -77,6 +77,8 @@ export const engineSettingsSchema = z.object({
     sizingUnitsPerKwpPerDay: z.coerce.number().min(1).max(10).optional(),
     years: z.coerce.number().int().min(1).max(40).optional(), degradationPct: z.coerce.number().min(0).max(5).optional(),
     tariffRisePct: z.coerce.number().min(0).max(20).optional(), co2KgPerUnit: z.coerce.number().min(0).max(2).optional(),
+    // battery quotes: power-cut hours a day, and what a unit of backup is worth (0 / unset = not shown)
+    outageHoursPerDay: z.coerce.number().min(0).max(24).optional(), backupValuePerKwh: z.coerce.number().min(0).max(1000).optional(),
   }),
   emi: z.object({ enabled: z.boolean(), ratePct: z.coerce.number().min(0).max(40), months: z.coerce.number().int().min(1).max(360), downPaymentPct: z.coerce.number().min(0).max(100) }),
   sizingStepKw: z.coerce.number().min(0.1).max(5),

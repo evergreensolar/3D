@@ -137,7 +137,7 @@ export function AdminConsole() {
     if (!confirm("Replace the panel and inverter options with the design-portal Library? Kit items stay; matched prices are kept, new ones get a placeholder price.")) return;
     try {
       const r = await api("library-sync", { method: "POST", body: "{}" });
-      setMsg({ ok: !r.placeholders, text: `Library synced: ${r.panels} panels, ${r.inverters} inverters, ${r.removed} old options removed${r.newBrands?.length ? `, new brands: ${r.newBrands.join(", ")}` : ""}${r.placeholders ? ` · ${r.placeholders} need a real price (marked "price needed")` : ""}` });
+      setMsg({ ok: !r.placeholders, text: `Library synced: ${r.panels} panels, ${r.inverters} inverters, ${r.removed} old options removed${r.newBrands?.length ? `, new brands: ${r.newBrands.join(", ")}` : ""}${r.batteries ? `, ${r.batteries} batteries` : ""}${r.placeholders ? ` · ${r.placeholders} need a real price (marked "price needed"; new hybrid inverters and batteries are not offered until priced)` : ""}` });
       await load();
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
   };
@@ -332,7 +332,7 @@ const COLUMNS: Record<Exclude<Entity, "settings" | "structures" | "included" | "
     { label: "Extra panel ₹", get: (r) => String(r.extraPanelRate), field: "extraPanelRate", numeric: true },
   ],
   options: [
-    { label: "Slot", get: (r) => String(r.slotKey) }, { label: "Key", get: (r) => String(r.key) + ((r.spec as { pricePlaceholder?: boolean } | undefined)?.pricePlaceholder ? "  ⚠ price needed" : "") },
+    { label: "Slot", get: (r) => String(r.slotKey) }, { label: "Key", get: (r) => String(r.key) + ((r.spec as { awaitingPrice?: boolean } | undefined)?.awaitingPrice ? "  ⚠ waiting for a price (not offered to customers)" : (r.spec as { pricePlaceholder?: boolean } | undefined)?.pricePlaceholder ? "  ⚠ price needed" : "") },
     { label: "Name (EN)", get: (r) => String(r.nameEn), field: "nameEn" }, { label: "নাম (BN)", get: (r) => String(r.nameBn), field: "nameBn" },
     { label: "Price terms", get: termRate },
   ],
@@ -511,6 +511,7 @@ function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | n
     if (patch.erpId !== undefined) row = withErpId(row, patch.erpId, kind === "module" ? "PANEL" : "UNIT");
     if (patch.rate !== undefined) {
       delete row.spec.pricePlaceholder;
+      if (patch.rate > 0) delete row.spec.awaitingPrice; // an admin's price: from now on it is offered
       const has = row.terms.some((t) => t.type === "DELTA_VS_BASELINE_SKU");
       row.terms = has ? row.terms.map((t) => (t.type === "DELTA_VS_BASELINE_SKU" ? { ...t, rate: patch.rate! } : t)) : [...row.terms, { type: "DELTA_VS_BASELINE_SKU", rate: patch.rate }];
     }

@@ -10,4 +10,9 @@ export const financeSchema = z.object({
   exportRate: n(0, 50),
   degradationPct: n(0, 5),
   years: z.number().int().min(5).max(40),
+  // metering and battery (all optional: inputs saved before them stay valid and mean annual net metering)
+  meteringMode: z.enum(["NET", "NET_BILLING", "GROSS"]).optional(),
+  backupValuePerKwh: n(0, 200).optional(),
+  /** ₹; only an admin's value is kept (the route ignores it from anyone else). */
+  batteryReplaceCost: n(0, 1e8).nullable().optional(),
 });

@@ -388,11 +388,11 @@ export async function buildFinal(surveyId: string) {
     }
   };
 
-  const { savedEngineering } = await import("@/lib/engineering/store");
+  const { projectEngineering, savedEngineering } = await import("@/lib/engineering/store");
   const { buildSld, sldSvgString } = await import("@/lib/engineering/sld");
   const { finalEstimate } = await import("@/lib/engineering/yield");
   let eng: ReturnType<typeof savedEngineering> = null;
-  try { eng = savedEngineering(p, v); } catch (e) { problems.push(`engineering: ${(e as Error).message}`); }
+  try { eng = await projectEngineering(p, v); } catch (e) { problems.push(`engineering: ${(e as Error).message}`); }
   const { readEstimate } = await import("@/lib/energy/model");
   // one figure: the design's P50 for the kWp in its strings (older estimates are converted to the current model first)
   let estimate: import("@/lib/energy/model").EnergyEstimate | null = null;

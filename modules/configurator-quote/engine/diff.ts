@@ -1,4 +1,5 @@
 // "What you changed" — compares two priced results slot by slot (before finalizing, and in version history).
+import { BATTERY_SLOT } from "./battery";
 import type { PriceResult } from "./types";
 
 export interface Change {
@@ -21,6 +22,8 @@ export function diffResults(a: PriceResult, b: PriceResult): Change[] {
     const lb = b.lines.find((l) => l.slotKey === k);
     const changed = a.choices[k] !== b.choices[k];
     const delta = (lb?.amount ?? 0) - (la?.amount ?? 0);
+    // a quote priced before the battery slot existed has no battery choice: "no battery" at ₹0 then is no change
+    if (k === BATTERY_SLOT && delta === 0 && ((a.choices[k] === undefined && !b.battery) || (b.choices[k] === undefined && !a.battery))) continue;
     if (changed || delta !== 0) out.push({ kind: "option", slotKey: k, from: a.choices[k] ?? null, to: b.choices[k] ?? null, delta });
   }
   const da = a.discount?.amount ?? 0, db = b.discount?.amount ?? 0;

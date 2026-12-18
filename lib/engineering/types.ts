@@ -128,6 +128,192 @@ export interface InverterSpec {
   datasheetNote?: string;
   /** Fields whose values came from the PVsyst file (kept over datasheet values). */
   fromFile?: string[];
+  // ---- hybrid / battery side (all optional: a missing topology means a grid-tie inverter)
+  /** "grid-tie" (no battery), "hybrid" (battery + backup + grid) or "off-grid-pcu" (Indian solar PCU / off-grid inverter). */
+  topology?: InverterTopology;
+  /** DC = PV and battery share one inverter (usual for hybrids); AC = a separate battery inverter. */
+  coupling?: "DC" | "AC";
+  /** Battery input, from the datasheet (PVsyst has no battery block in .OND files). */
+  battery?: InverterBatteryPort;
+  /** Backup (EPS / UPS) output used in a power cut. */
+  backup?: InverterBackup;
+  /** It can hold export to a set limit (zero-export / CT meter). */
+  exportLimit?: boolean;
+  /** Units that can run in parallel. */
+  parallelMax?: number;
+}
+
+/** Electrical system the customer wants (survey `system.type`); the designer confirms it in the design. */
+export type SystemType = "ON_GRID" | "HYBRID" | "OFF_GRID";
+export const SYSTEM_TYPE_LABEL: Record<SystemType, string> = { ON_GRID: "On-grid", HYBRID: "Hybrid (solar + battery + grid)", OFF_GRID: "Off-grid" };
+
+export type InverterTopology = "grid-tie" | "hybrid" | "off-grid-pcu";
+/** The inverter can take a battery (hybrid or PCU). */
+export const takesBattery = (inv: Pick<InverterSpec, "topology">) => inv.topology === "hybrid" || inv.topology === "off-grid-pcu";
+
+export type BatteryChem = "LFP" | "LEAD_ACID_TUBULAR" | "LEAD_ACID_VRLA";
+export const BATTERY_CHEM_LABEL: Record<BatteryChem, string> = { LFP: "Lithium (LFP)", LEAD_ACID_TUBULAR: "Tubular lead-acid", LEAD_ACID_VRLA: "Sealed lead-acid (VRLA)" };
+export const isLeadAcid = (c: BatteryChem) => c !== "LFP";
+export type BmsComm = "CAN" | "RS485" | "NONE";
+
+/** Battery side of a hybrid inverter / PCU. */
+export interface InverterBatteryPort {
+  /** LV = 48 V class (about 40–60 V); HV = a series stack (100 V and above). */
+  bus: "LV" | "HV";
+  /** Battery types it can charge correctly. */
+  chems: BatteryChem[];
+  /** Battery voltage window (V). */
+  vMin: number;
+  vMax: number;
+  vNom?: number;
+  maxChargeA: number;
+  maxDischargeA: number;
+  maxChargeKw: number;
+  maxDischargeKw: number;
+  /** PV → battery efficiency (%); default 97 DC-coupled, 95 AC-coupled. */
+  chargeEffPct?: number;
+  /** Battery → AC efficiency (%); default 95. */
+  dischargeEffPct?: number;
+  /** BMS protocols it talks. */
+  bmsComm: BmsComm[];
+  /** It can charge the battery from the grid. */
+  gridCharge: boolean;
+}
+
+/** Backup output of a hybrid inverter / PCU. */
+export interface InverterBackup {
+  /** Continuous backup power (kW). */
+  kw: number;
+  /** Surge (kVA) for peakS seconds — fridge, pump or motor starts. */
+  peakKva?: number;
+  peakS?: number;
+  /** Change-over time in a power cut (ms). */
+  switchMs: number;
+  /** EPS / UPS socket or DB, the whole house, or no backup output. */
+  port: "EPS" | "UPS" | "full-home" | "none";
+}
+
+/** One battery module or block (Library → Batteries). Pack = series × parallel of these. */
+export interface BatterySpec {
+  make: string;
+  model: string;
+  chem: BatteryChem;
+  /** LV = 48 V class; HV = modules for a high-voltage series stack. */
+  bus: "LV" | "HV";
+  /** Module nominal V (51.2 for 16-cell LFP, 12 for a lead-acid block). */
+  nomV: number;
+  /** Module V when empty / full (LFP 16s 44.8 / 57.6; 12 V lead-acid 10.5 / 14.4). */
+  vMin: number;
+  vMax: number;
+  /** Rated Ah (lead-acid: C10). */
+  ah: number;
+  /** Nominal energy (kWh) = nomV × Ah / 1000. */
+  kwh: number;
+  /** Maker's recommended depth of discharge (%): LFP 90, tubular 50. */
+  dodPct: number;
+  /** Continuous charge / discharge current per module (A). */
+  maxChargeA: number;
+  maxDischargeA: number;
+  peakDischargeA?: number;
+  /** DC-to-DC round trip of the battery alone (%): LFP 95, lead-acid 80. */
+  rtePct: number;
+  /** Rated cycles at a depth of discharge (e.g. 6000 at 80 %). */
+  cycles: number;
+  cyclesAtDodPct: number;
+  /** Calendar life (years) at a reference temperature (°C); every +10 °C halves it. */
+  calendarYears: number;
+  calendarRefC: number;
+  /** Warranty (years) and the capacity left at its end (%). */
+  warrantyYears: number;
+  eolPct: number;
+  selfDischargePctMonth: number;
+  /** Has its own battery management system, and the protocols it talks. */
+  bms: boolean;
+  bmsComm: BmsComm[];
+  /** Modules allowed in series / in parallel. */
+  seriesMax: number;
+  parallelMax: number;
+  /** Operating temperature (°C). */
+  tempMinC: number;
+  tempMaxC: number;
+  weightKg?: number;
+  widthMm?: number;
+  heightMm?: number;
+  depthMm?: number;
+  ip?: string;
+  /** Needs a ventilated room (flooded lead-acid gives off hydrogen when charging). */
+  ventilation?: boolean;
+  /** "generic" = typical values added by the portal; "datasheet" = entered from the maker's datasheet. */
+  source?: "generic" | "datasheet";
+  note?: string;
+  datasheetNote?: string;
+}
+
+/** Backup needs and power cuts as the site survey records them (`payload.backup`); every value may be unknown. */
+export type CutTime = "MORNING" | "DAY" | "EVENING" | "NIGHT";
+export interface CriticalLoad { what: string; watts: number; qty: number; hours: number }
+export interface SiteBackup {
+  cutsPerDay: number | null;
+  cutHoursPerDay: number | null;
+  cutTimes: CutTime[];
+  backupHoursWanted: number | null;
+  criticalLoadW: number | null;
+  criticalLoads: CriticalLoad[];
+  existingInverterBattery: boolean | null;
+  existingDg: boolean | null;
+  batteryLocation: string | null;
+  batteryToInverterM: number | null;
+}
+
+export type BatteryStrategy = "SELF_USE" | "BACKUP" | "TOU";
+
+/** The battery bank of a design. */
+export interface DesignBattery {
+  /** Library id (null when typed in by hand). */
+  id: string | null;
+  spec: BatterySpec;
+  /** Modules in series × strings in parallel. */
+  series: number;
+  parallel: number;
+  /** BACKUP keeps a reserve for power cuts (default); SELF_USE cycles it daily; TOU discharges in the evening window only. */
+  strategy: BatteryStrategy;
+  /** Highest charge (%): default 95 LFP, 100 lead-acid. */
+  socMaxPct?: number;
+  /** Lowest charge in a power cut (%): default 10 LFP, 30 lead-acid. */
+  socMinPct?: number;
+  /** Reserve kept for power cuts (%); null = worked out from the backup need. */
+  reservePct?: number | null;
+  /** Top the battery up from the grid to the reserve (default true for BACKUP). */
+  gridChargeToReserve?: boolean;
+  /** TOU discharge window (hours, 0–24); default 18–23. */
+  touWindow?: [number, number];
+  /** Battery → inverter cable run (m), one way; default 2. */
+  runM: number;
+  /** Chosen battery cable size (mm²); missing/null = the suggested size. */
+  mm2?: number | null;
+  /** Room temperature where the battery sits (°C); default 30. */
+  tempC?: number;
+}
+
+/** What the battery must keep running in a power cut. */
+export interface DesignBackup {
+  /** Critical load (kW) and how long it must run (h). */
+  criticalKw: number;
+  hours: number;
+  criticalLoads?: CriticalLoad[];
+  /** Inverter → backup DB cable run (m); default 5. */
+  epsRunM?: number;
+  cutsPerDay?: number;
+  cutHoursPerDay?: number;
+  cutTimes?: CutTime[];
+}
+
+/** The site's electricity use, for self-consumption and the battery simulation. */
+export interface DesignLoad {
+  monthlyUnits: number | null;
+  shape: "RESIDENTIAL" | "COMMERCIAL";
+  /** More in summer (fans, AC), less in winter. */
+  seasonal: boolean;
 }
 
 /** Panels that face the same way (one roof face / one side of an east–west structure). */
@@ -183,6 +369,14 @@ export interface EngineeringDesign {
   savedBy?: string;
   /** String-wise shading worked out from the 3D model when saved (refreshed when the model is processed again). */
   stringShade?: import("./stringshade").StringShade | null;
+  // ---- hybrid / battery (all optional: a design without them is an on-grid design, exactly as before)
+  /** Missing = "ON_GRID". */
+  systemType?: SystemType;
+  battery?: DesignBattery;
+  backup?: DesignBackup;
+  load?: DesignLoad;
+  /** Export limit at the meter (kW); null / missing = no limit. */
+  exportLimitKw?: number | null;
 }
 
 export type CheckLevel = "ok" | "warn" | "fail";
@@ -232,7 +426,11 @@ export interface EngineeringResult {
     ac: { mm2: number; amp: number; dropPct: number; ok: boolean }[];
     acCores: string[]; acCoresAuto: string;
   };
-  protection: { dcSpd: string; acSpd: string; acMcb: string; dcIsolator: string; rccb: string; fuses: string | null };
+  protection: {
+    dcSpd: string; acSpd: string; acMcb: string; dcIsolator: string; rccb: string; fuses: string | null;
+    /** Hybrid only: battery DC breaker / fuse, backup (EPS) MCB and RCCB, bypass changeover. */
+    batteryBreaker?: string; backupMcb?: string; backupRccb?: string; changeover?: string;
+  };
   earthing: { pit: string; purpose: string; connects: string[]; conductor: string }[];
   bom: BomLine[];
   score: CheckLevel;
@@ -242,4 +440,114 @@ export interface EngineeringResult {
   bifacial: import("./bifacial").BifacialResult;
   /** IAM, low-light and power-tolerance effect of the chosen module over the year. */
   moduleLoss?: import("./module-model").ModuleLosses;
+  /** Hybrid / off-grid with a battery: sizing, checks, simulation and storage losses (absent otherwise). */
+  battery?: BatteryResult;
+}
+
+// ---------------------------------------------------------------- battery results (filled by the battery engine)
+
+/** Energy flows over a period (kWh), PVsyst storage-block style. */
+export interface StorageFlows {
+  pvKwh: number;            // PV AC output used by the simulation (design P50 profile)
+  loadKwh: number;          // the site's use
+  directKwh: number;        // PV used at once
+  batInAcKwh: number;       // PV surplus sent to the battery (AC side, before the charger)
+  batOutKwh: number;        // battery → loads (AC)
+  exportKwh: number;
+  importKwh: number;        // grid → loads, including grid top-up of the battery
+  gridChargeKwh: number;    // grid → battery (top-up to the reserve)
+  unusedKwh: number;        // E_Unused: PV lost to an export limit
+  curtailedKwh: number;     // PV lost in power cuts with the battery full
+  unservedKwh: number;      // critical load not served in power cuts (and all load off-grid)
+  shedKwh: number;          // non-critical load switched off in power cuts
+  chargerLossKwh: number;
+  batteryLossKwh: number;   // round trip + self-discharge
+  invLossKwh: number;       // battery → AC conversion
+  dSocKwh: number;          // stored energy at the end − at the start
+  throughputKwh: number;    // DC energy taken out of the battery
+  selfConsumptionPct: number; // (direct + battery out) / PV
+  solarFractionPct: number;   // share of the load met by solar (directly or through the battery)
+  outageNeedKwh: number;      // critical energy needed in power cuts
+  outageServedKwh: number;
+  outageServedPct: number;
+}
+
+export interface StorageMonth extends StorageFlows {
+  month: number; // 1–12
+  days: number;
+  /** Equivalent full cycles in the month. */
+  efc: number;
+  minSocPct: number;
+  maxSocPct: number;
+  /** State of charge (%) through a typical day, 48 half-hours from 00:00. */
+  socDay: number[];
+}
+
+/** Typical-day dispatch simulation, 12 months × 48 half-hours (lib/energy/storage.ts). */
+export interface StorageSim {
+  months: StorageMonth[];
+  annual: StorageFlows & { efcPerYear: number };
+  /** Same PV and load without a battery: E_user = min(PV, load). */
+  noBattery: { directKwh: number; exportKwh: number; importKwh: number; selfConsumptionPct: number; solarFractionPct: number };
+  /** Low-sun day (PV × 0.4) in December and July: share (%) of the window from the floor to SOC max that solar alone refills. */
+  lowSun?: { month: number; refillPct: number }[];
+  /** Half-hours of the typical day with the grid down (0 = 00:00–00:30), for shading the SOC chart. */
+  outageSlots: number[];
+  /** SOC lines for the chart (%): charging stops at max; a cut may go down to min; with the grid up it stops at the floor (BACKUP: the reserve). */
+  socMaxPct: number;
+  socMinPct: number;
+  floorPct: number;
+  assumptions: string[];
+}
+
+/** One storage loss line, appended after the PV chain's E_Grid step (never changes the PV P50). */
+export interface StorageLossItem { key: string; label: string; pct: number; kwh: number; note: string }
+
+export interface BatteryResult {
+  nomKwh: number;
+  usableKwh: number;
+  packV: number;
+  packVMin: number;
+  packVMax: number;
+  reservePct: number;
+  /** Backup hours at the critical load: from the reserve (new battery), from full, and at end of warranty. */
+  backupHoursGuaranteed: number;
+  backupHoursFull: number;
+  backupHoursEol: number;
+  sizing: { needKwh: number; formula: string; recommendedSeries: number; recommendedParallel: number };
+  cRateCharge: number;
+  cRateDischarge: number;
+  chargeKw: number;
+  dischargeKw: number;
+  dcDesignA: number;
+  cable: CableSize;
+  breaker: string;
+  /** Battery checks (also merged into the design's checks). */
+  checks: Check[];
+  /** null without an energy estimate. */
+  sim: StorageSim | null;
+  storageLosses: StorageLossItem[];
+  life: { calendarYears: number; cycleYears: number; years: number; efcPerYear: number; limitedBy: "calendar" | "cycles" };
+  strategy: BatteryStrategy;
+  /** SOC limits used (%): charging stops at max; a power cut may go down to min. `reservePct` is the floor with the grid up. */
+  socMaxPct: number;
+  socMinPct: number;
+  /** Efficiencies (%): charger, battery round trip, battery inverter, and AC → battery → AC overall. */
+  eff: { chargerPct: number; batteryRoundTripPct: number; inverterPct: number; acToAcPct: number };
+  /** The backup need used (saved, survey or defaults) and the typical-day cut times ("18:30–20:00", "none", "off-grid"). */
+  backup: { criticalKw: number; hours: number; needKwh: number; cuts: string };
+  /** Site load used by the simulation and where the monthly units came from. */
+  load: { monthlyUnits: number; source: "design" | "survey" | "finance" | "pv-equal"; annualKwh: number; peakKw: number; avgKw: number };
+  /** PVsyst-style system information box (hours null when not defined). */
+  info: {
+    pvKwp: number; clearDayPvKwh: number | null; maxUserKw: number; avgUserKw: number;
+    chargeHoursFullSun: number | null; dischargeHoursAvgLoad: number | null; dischargeHoursCritical: number;
+  };
+  /** Battery cable sizes the designer can pick (A rating, drop at this run). */
+  cableOptions: { auto: number; options: { mm2: number; amp: number; dropPct: number; ok: boolean }[] };
+  /** Backup (EPS) output: kW, MCB and cable to the backup DB (absent without a backup port). */
+  eps?: { kw: number; mcbA: number; cable: CableSize };
+  /** Grid present (false = OFF_GRID) and PV surplus may be exported (false = solar PCU or a 0 kW export limit). */
+  grid?: boolean;
+  exportAllowed?: boolean;
 }

@@ -1,7 +1,7 @@
 // Default equipment catalogue. Electrical values are TYPICAL datasheet values for each module class /
 // inverter model, good for design; admins should check them against the exact datasheet (Library →
 // Modules / Inverters) before quoting a project.
-import type { InverterSpec, ModuleSpec } from "./types";
+import type { BatterySpec, InverterSpec, ModuleSpec } from "./types";
 
 type Class = Omit<ModuleSpec, "make" | "model" | "dcr" | "note">;
 
@@ -90,4 +90,66 @@ export function defaultInverters(): InverterSpec[] {
     ...gtSeries("Microtek", "Grid-Tie"),
     inv({ make: "Sungrow", model: "SG20RT", phase: 3, acKw: 20, maxAcA: 33.4, maxDcV: 1100, mpptMinV: 160, mpptMaxV: 1000, startV: 180, mpptCount: 2, stringsPerMppt: 2, maxInputA: 25, maxIscA: 32, effPct: 98.5, maxDcKw: 28 }),
   ];
+}
+
+// ---------------------------------------------------------------- hybrid inverters and batteries
+// Generic class values only (no maker's figures): the design head enters real models (Deye, Growatt SPH/SPF, Solis,
+// Sungrow SH, Luminous / UTL PCUs …) from their datasheets in Library → Inverters / Batteries before quoting.
+// Added once to every install (AppSetting "battery-seeded", lib/engineering/store.ts).
+
+export const GENERIC_NOTE = "Typical values – enter the maker's datasheet before quoting";
+const GENERIC = "Generic";
+
+/** Hybrid inverters (battery + backup + grid) and an Indian solar PCU, single and three phase. */
+export function defaultHybridInverters(): InverterSpec[] {
+  const lv = (kw: number, mppt: number, batA: number): InverterSpec => ({
+    make: GENERIC, model: `Hybrid ${kw} kW 1-ph (48 V battery)`, phase: 1, acKw: kw, maxAcA: +(kw * 1000 / 230 * 1.05).toFixed(1), acV: 230,
+    maxDcV: 500, mpptMinV: 125, mpptMaxV: 425, startV: 150, mpptCount: mppt, stringsPerMppt: 1, maxInputA: 13, maxIscA: 17,
+    effPct: 97.6, euroEffPct: 96.5, maxDcKw: +(kw * 1.3).toFixed(1), nomDcV: 370, source: "generic", note: GENERIC_NOTE,
+    topology: "hybrid", coupling: "DC",
+    battery: { bus: "LV", chems: ["LFP", "LEAD_ACID_TUBULAR", "LEAD_ACID_VRLA"], vMin: 40, vMax: 60, vNom: 48, maxChargeA: batA, maxDischargeA: batA, maxChargeKw: kw, maxDischargeKw: kw, bmsComm: ["CAN", "RS485"], gridCharge: true },
+    backup: { kw, peakKva: kw * 2, peakS: 10, switchMs: 4, port: "EPS" },
+    exportLimit: true, parallelMax: 1,
+  });
+  const hv3 = (kw: number): InverterSpec => ({
+    make: GENERIC, model: `Hybrid ${kw} kW 3-ph (HV battery)`, phase: 3, acKw: kw, maxAcA: +(kw * 1000 / (Math.sqrt(3) * 415) * 1.05).toFixed(1), acV: 415,
+    maxDcV: 1000, mpptMinV: 200, mpptMaxV: 850, startV: 180, mpptCount: 2, stringsPerMppt: 1, maxInputA: 20, maxIscA: 25,
+    effPct: 97.6, euroEffPct: 97, maxDcKw: +(kw * 1.3).toFixed(1), nomDcV: 600, source: "generic", note: GENERIC_NOTE,
+    topology: "hybrid", coupling: "DC",
+    battery: { bus: "HV", chems: ["LFP"], vMin: 160, vMax: 700, maxChargeA: 25, maxDischargeA: 25, maxChargeKw: kw, maxDischargeKw: kw, bmsComm: ["CAN"], gridCharge: true },
+    backup: { kw, peakKva: kw * 1.5, peakS: 10, switchMs: 10, port: "EPS" },
+    exportLimit: true, parallelMax: 1,
+  });
+  const pcu: InverterSpec = {
+    make: GENERIC, model: "Solar PCU 3 kW 1-ph (48 V lead-acid)", phase: 1, acKw: 3, maxAcA: 13.7, acV: 230,
+    // PCUs have a low-voltage PV charge controller: strings of 2–3 panels
+    maxDcV: 145, mpptMinV: 60, mpptMaxV: 115, startV: 65, mpptCount: 1, stringsPerMppt: 3, maxInputA: 60, maxIscA: 70,
+    effPct: 93, maxDcKw: 3.5, nomDcV: 90, source: "generic", note: GENERIC_NOTE,
+    topology: "off-grid-pcu", coupling: "DC",
+    battery: { bus: "LV", chems: ["LEAD_ACID_TUBULAR", "LEAD_ACID_VRLA"], vMin: 42, vMax: 58, vNom: 48, maxChargeA: 60, maxDischargeA: 80, maxChargeKw: 3, maxDischargeKw: 3, bmsComm: ["NONE"], gridCharge: true },
+    backup: { kw: 3, peakKva: 4.5, peakS: 5, switchMs: 15, port: "UPS" },
+    exportLimit: false,
+  };
+  return [lv(3, 1, 65), lv(5, 2, 120), lv(6, 2, 135), lv(8, 2, 190), hv3(10), pcu];
+}
+
+/** Battery modules: 48 V LFP racks, an HV LFP module for series stacks, and tubular lead-acid blocks. */
+export function defaultBatteries(): BatterySpec[] {
+  const base = { make: GENERIC, source: "generic" as const, note: GENERIC_NOTE };
+  const lfp48 = (ah: number): BatterySpec => ({
+    ...base, model: `LFP 48 V ${ah} Ah${ah === 100 ? " (rack)" : ""}`, chem: "LFP", bus: "LV", nomV: 51.2, vMin: 44.8, vMax: 57.6, ah, kwh: +(51.2 * ah / 1000).toFixed(2),
+    dodPct: 90, maxChargeA: ah / 2, maxDischargeA: ah, rtePct: 95, cycles: 6000, cyclesAtDodPct: 80, calendarYears: 15, calendarRefC: 25,
+    warrantyYears: 10, eolPct: 70, selfDischargePctMonth: 2, bms: true, bmsComm: ["CAN", "RS485"], seriesMax: 1, parallelMax: 15, tempMinC: 0, tempMaxC: 50,
+  });
+  const hv: BatterySpec = {
+    ...base, model: "HV LFP module 2.56 kWh", chem: "LFP", bus: "HV", nomV: 51.2, vMin: 44.8, vMax: 57.6, ah: 50, kwh: 2.56,
+    dodPct: 90, maxChargeA: 25, maxDischargeA: 50, rtePct: 95, cycles: 6000, cyclesAtDodPct: 80, calendarYears: 15, calendarRefC: 25,
+    warrantyYears: 10, eolPct: 70, selfDischargePctMonth: 2, bms: true, bmsComm: ["CAN"], seriesMax: 8, parallelMax: 1, tempMinC: 0, tempMaxC: 50,
+  };
+  const tubular = (ah: number): BatterySpec => ({
+    ...base, model: `Tubular lead-acid 12 V ${ah} Ah (C10)`, chem: "LEAD_ACID_TUBULAR", bus: "LV", nomV: 12, vMin: 10.5, vMax: 14.4, ah, kwh: +(12 * ah / 1000).toFixed(2),
+    dodPct: 50, maxChargeA: ah / 10, maxDischargeA: ah / 5, rtePct: 80, cycles: 1500, cyclesAtDodPct: 50, calendarYears: 6, calendarRefC: 27,
+    warrantyYears: 5, eolPct: 80, selfDischargePctMonth: 4, bms: false, bmsComm: ["NONE"], seriesMax: 4, parallelMax: 2, tempMinC: -10, tempMaxC: 45, ventilation: true,
+  });
+  return [lfp48(100), lfp48(200), hv, tubular(150), tubular(200)];
 }

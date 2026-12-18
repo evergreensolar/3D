@@ -2,7 +2,7 @@
 import "server-only";
 import type { Prisma, Quote3D, Quote3DVersion, User } from "@prisma/client";
 import { db } from "@/lib/db";
-import type { PriceResult, FinanceView, Selection } from "../engine";
+import { isAwaitingPrice, type PriceResult, type FinanceView, type Selection } from "../engine";
 import type { ClientCatalog, QuoteInfo, ServerPriced } from "../ui/types";
 import { loadCatalog, type FullCatalog } from "./catalog";
 import { isModuleEnabledFor } from "./settings";
@@ -41,7 +41,8 @@ export function clientCatalog(full: FullCatalog, mode: "customer" | "sales"): Cl
       ...full.catalog,
       slots: full.catalog.slots.map((s) => (strip ? { ...s, coach: undefined } : s)),
       settings: strip ? (Object.fromEntries(CUSTOMER_SETTINGS.filter((k) => k in full.catalog.settings).map((k) => [k, full.catalog.settings[k]])) as unknown as typeof full.catalog.settings) : full.catalog.settings,
-      options: full.catalog.options.map((o) => ({
+      // options still waiting for an admin's price (a new battery or hybrid inverter) are never offered to a customer
+      options: full.catalog.options.filter((o) => !(strip && isAwaitingPrice(o))).map((o) => ({
         ...o, erpMaterials: undefined,
         ...(strip ? { coach: undefined, terms: [], spec: Object.fromEntries(Object.entries(o.spec ?? {}).filter(([k]) => !PRICE_SPEC.has(k))) } : {}),
       })),

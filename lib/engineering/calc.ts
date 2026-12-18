@@ -20,10 +20,12 @@ import {
   type DesignYield, type DesignYieldModel,
 } from "./sim";
 import { acAmps, acVolts, derateText, inverterCurve, phaseIssue, yearEff } from "./inverter-data";
+import { evaluateBattery, inverterBomItem, resolveBackup, resolveLoad, suggestBattery, type BatteryEval } from "./battery";
 import type {
   BomLine, CableSize, Check, CheckLevel, EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec,
-  MpptInput, MpptResult, OrientationGroup, PvString,
+  BatterySpec, MpptInput, MpptResult, OrientationGroup, PvString, SiteBackup, SystemType,
 } from "./types";
+import { takesBattery } from "./types";
 
 declare module "./types" {
   interface EngineeringResult {
@@ -300,10 +302,17 @@ export interface EvalContext { lat: number; lng: number; northOffsetDeg: number;
   /** String-wise shading for this design (live in the editor); otherwise the one saved with the design. */
   stringShade?: import("./stringshade").StringShade | null;
   /** The site's electricity supply from the survey (phase, sanctioned load), when known. */
-  supply?: Supply | null }
+  supply?: Supply | null;
+  /** Monthly units from the project's savings inputs (battery simulation, when the design and survey have none). */
+  monthlyUnits?: number | null }
 
-/** The site's supply as the survey records it. */
-export interface Supply { phase: 1 | 3 | null; sanctionedKw: number | null; discom?: string | null }
+/**
+ * The site's supply as the survey records it. The optional fields come with lib/engineering/supply.ts ProjectSupply:
+ * the system type the customer asked for (a hint for the editor — evaluate goes by the design's own systemType), the
+ * average monthly units and the backup block (defaults for a hybrid design's load and backup need).
+ */
+export interface Supply { phase: 1 | 3 | null; sanctionedKw: number | null; discom?: string | null;
+  systemType?: SystemType | null; monthlyUnits?: number | null; backup?: SiteBackup | null }
 
 export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Record<string, number[][]>): EngineeringResult {
   const m = d.module, inv = d.inverter, nInv = Math.max(1, d.inverterCount);
@@ -543,6 +552,20 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const clip = stepPct(yld ?? skyYld, "invClip");
   const clipSunny = (yld ?? skyYld)?.clipSunnyPct ?? 0;
   const chain = yld?.chain;
+  // hybrid / off-grid: battery sizing, checks, simulation and storage losses (an on-grid design never enters here)
+  const sysType: SystemType = d.systemType ?? "ON_GRID";
+  let bev: BatteryEval | null = null;
+  if (sysType !== "ON_GRID" && d.battery) {
+    bev = evaluateBattery({ ...d, battery: d.battery }, {
+      systemType: sysType, inv, nInv, dcKwp, profile: yld?.profile ?? null, profileClear: yld?.profileClear ?? null,
+      days: est?.months.map((x) => x.days), pvAnnualKwh: yld ? yld.p50 * dcKwp : null,
+      surveyUnits: sup?.monthlyUnits ?? null, surveyBackup: sup?.backup ?? null, financeUnits: ctx.monthlyUnits ?? null,
+    });
+    checks.push(...bev.checks);
+  } else if (sysType !== "ON_GRID") {
+    if (!takesBattery(inv)) add("fail", "Battery: inverter has no battery port", `A ${sysType === "OFF_GRID" ? "off-grid" : "hybrid"} system needs a hybrid inverter or a solar PCU; ${inv.make} ${inv.model} is grid-tie.`);
+    add("warn", "Battery: none chosen yet", "Pick a battery in the Battery & backup card to size the backup and see the battery's day.");
+  } else if (d.battery) add("warn", "Battery not used", "The system type is on-grid, so the battery in this design is ignored. Set the system type to hybrid to use it.");
   const losses = chain ? lossRows(chain, notes.rows, !!ss) : fallbackLosses({
     ss, shadingPct: ctx.energy && ctx.energy.annual?.noShade > 0 ? (1 - ctx.energy.annual.clean / ctx.energy.annual.noShade) * 100 : ctx.shadingPct ?? null,
     shadingFromEnergy: !!(ctx.energy && ctx.energy.annual?.noShade > 0), ml, th, lid, totMis, totVolt, clip, clipSunny, inv, ic,
@@ -560,29 +583,36 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     acMcb: `${inv.phase === 1 ? "2-pole" : "4-pole"} MCB ${mcb} A, C-curve, 10 kA`,
     acSpd: `Type II AC SPD, 275 V, ${inv.phase === 1 ? "1P + N" : "3P + N"}, 20/40 kA`,
     rccb: `${inv.phase === 1 ? "2-pole" : "4-pole"} RCCB ${STD([25, 40, 63, 80, 100], mcb)} A, 300 mA (where the DISCOM requires it)`,
+    ...(bev ? bev.protection : {}),
   };
+  if (bev) cables.push(...bev.cables);
 
   const earthing = [
     { pit: "E1 · DC earth pit", purpose: "PV array and DC side", connects: ["Module frames (earthing clips / lugs on every module)", "Mounting structure (each row bonded)", "DCDB enclosure and DC SPD earth terminal"], conductor: `${E.dc} to a chemical earth electrode, 3 m (IS 3043)` },
     { pit: "E2 · AC earth pit", purpose: "Inverter and AC side", connects: ["Inverter body / PE terminal", "ACDB enclosure and AC SPD earth terminal", "Meter box / RCCB earth"], conductor: `${E.ac} to a chemical earth electrode, 3 m (IS 3043)` },
     { pit: "E3 · Lightning arrester pit", purpose: "Lightning protection", connects: [d.earthing.laType === "ese" ? "ESE lightning arrester on a mast above the highest module" : "Conventional lightning arrester (spike) at least 1 m above the highest module", "Separate down conductor, not run with PV cables"], conductor: `${E.la} down conductor, dedicated chemical earth electrode` },
   ].slice(0, Math.max(3, d.earthing.pits));
+  if (bev) earthing[1] = { ...earthing[1], connects: [...earthing[1].connects, ...bev.earthing] };
   add("ok", "Earthing", "Three separate earth pits — DC, AC and lightning arrester — each to be tested ≤ 5 Ω and recorded at commissioning.");
 
   // BOM
   const strLen = strCount * 2 * d.dcRunM * 1.1;
   // Indicative BOM — main items only. The final BOM is made after the project is confirmed.
+  const invBom = inverterBomItem(inv);
   const bom: BomLine[] = [
     { item: "Solar PV module", spec: `${m.make} ${m.model} · ${m.wp} Wp ${m.tech}${m.dcr ? " · DCR" : ""}`, qty: usedPanels, unit: "nos" },
-    { item: "Grid-tie inverter", spec: `${inv.make} ${inv.model} · ${inv.acKw} kW · ${inv.phase === 1 ? "single" : "three"} phase · ${inv.mpptCount} MPPT`, qty: nInv, unit: "nos" },
+    { item: invBom.item, spec: `${inv.make} ${inv.model} · ${inv.acKw} kW · ${inv.phase === 1 ? "single" : "three"} phase · ${inv.mpptCount} MPPT${invBom.extra}`, qty: nInv, unit: "nos" },
     { item: "Mounting structure", spec: "As per the 3D design", qty: 1, unit: "set" },
     { item: "DC cable", spec: `${dcMm2} mm² Cu solar cable (red & black)`, qty: Math.ceil(strLen / 10) * 10, unit: "m (approx.)" },
     { item: "AC cable", spec: `${acCores} × ${acMm2} mm² ${acType.label}${acAl ? " + bimetallic lugs" : ""}`, qty: Math.ceil((d.acRunM * 1.1) / 5) * 5, unit: "m (approx.)" },
     { item: "DCDB & ACDB", spec: "With isolator, SPDs, MCB (ratings in Protection)", qty: nInv, unit: "set" },
     { item: "Earthing", spec: `3 chemical earth pits (DC, AC, LA) · ${E.short}`, qty: Math.max(3, d.earthing.pits), unit: "pits" },
     { item: "Lightning arrester", spec: d.earthing.laType === "ese" ? "ESE with mast" : "Conventional, 1 m spike", qty: 1, unit: "nos" },
-    { item: "Net meter & solar meter", spec: `As per DISCOM (${inv.phase === 1 ? "1-phase" : "3-phase"})`, qty: 1, unit: "set" },
+    sysType === "OFF_GRID"
+      ? { item: "Energy meter", spec: `Solar generation meter (${inv.phase === 1 ? "1-phase" : "3-phase"}; no grid connection)`, qty: 1, unit: "nos" }
+      : { item: "Net meter & solar meter", spec: `As per DISCOM (${inv.phase === 1 ? "1-phase" : "3-phase"})`, qty: 1, unit: "set" },
   ];
+  if (bev) bom.splice(bom.findIndex((x) => x.item === "DCDB & ACDB") + 1, 0, ...bev.bom);
 
   if (bif.bifacial && !bif.flush && bif.parts?.some((x) => x.flush)) add("ok", `Bifacial rear gain +${bif.gainPct} % (raised panels only)`, `${bif.note} ${bif.parts.filter((x) => !x.flush).map((x) => `${d.groups.find((g) => g.id === x.group)?.label ?? x.group}: +${x.gainPct} %`).join(", ")}; flush panels: none.`);
   else if (bif.bifacial && bif.flush) add("warn", "Bifacial module, but flush mounted", `${m.make} ${m.model} is bifacial, but flush on the roof its rear side gets no light — no extra generation. On a raised structure (about 2 m) it would add about ${bif.if2m} %. Otherwise a monofacial module does the same job.`);
@@ -597,6 +627,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     moduleLoss: ml,
     ...(chain ? { chain } : {}),
     yieldModel,
+    ...(bev ? { battery: bev.result } : {}),
   };
 }
 
@@ -824,8 +855,11 @@ export function invertersNeeded(inv: InverterSpec, kwp: number) {
   return Math.max(1, Math.ceil(kwp / perUnit - 1e-9));
 }
 
-/** Recommended inverters for a design: fits the PV power (several units for large roofs) and has enough MPPTs for the directions. */
-export function rankInverters<T extends { spec: InverterSpec }>(list: T[], kwp: number, directions: number) {
+/**
+ * Recommended inverters for a design: fits the PV power (several units for large roofs) and has enough MPPTs for the directions.
+ * A hybrid / PCU is never preferred for an on-grid design (the default), and a grid-tie inverter does not fit a hybrid or off-grid one.
+ */
+export function rankInverters<T extends { spec: InverterSpec }>(list: T[], kwp: number, directions: number, systemType: SystemType = "ON_GRID") {
   return [...list]
     .map((x) => {
       const count = invertersNeeded(x.spec, kwp);
@@ -836,16 +870,29 @@ export function rankInverters<T extends { spec: InverterSpec }>(list: T[], kwp: 
       if (x.spec.mpptCount * count < Math.min(2, directions)) s += 8;
       if (x.spec.phase === 1 && x.spec.acKw * count > 7) s += 15; // DISCOMs want three-phase above ~7 kW
       if (phaseIssue(x.spec)) s += 12; // its phase and AC current disagree: check its data first
+      if (systemType === "ON_GRID" ? takesBattery(x.spec) : !takesBattery(x.spec)) s += systemType === "ON_GRID" ? 25 : 60;
       return { ...x, count, score: s, fits: s < 50 };
     })
     .sort((a, b) => a.score - b.score);
 }
 
-/** Default design for a version when nothing is saved yet. */
-export function suggestDesign(groups: OrientationGroup[], m: ModuleSpec & { id?: string }, inv: InverterSpec & { id?: string }, inverterCount = 1, site: { minC: number; maxAmbC: number } = WB_SITE): EngineeringDesign {
-  return {
+/**
+ * Default design for a version when nothing is saved yet. With `hybrid.systemType` HYBRID / OFF_GRID it also carries the
+ * system type, the backup need and load from the survey (or the defaults) and, when a battery is given, a bank sized for
+ * that need; without it (or ON_GRID) the design is exactly the on-grid one.
+ */
+export function suggestDesign(groups: OrientationGroup[], m: ModuleSpec & { id?: string }, inv: InverterSpec & { id?: string }, inverterCount = 1, site: { minC: number; maxAmbC: number } = WB_SITE,
+  hybrid?: { systemType?: SystemType | null; battery?: (BatterySpec & { id?: string }) | null; supply?: Supply | null }): EngineeringDesign {
+  const d: EngineeringDesign = {
     version: 1, moduleId: m.id ?? null, module: strip(m), inverterId: inv.id ?? null, inverter: strip(inv), inverterCount,
     mppts: autoStrings(groups, m, inv, inverterCount, site), groups, dcRunM: 20, acRunM: 15, acCable: "al", site: { minC: site.minC, maxAmbC: site.maxAmbC }, earthing: { pits: 3, laType: "conventional", material: "copper" },
+  };
+  const st = hybrid?.systemType;
+  if (!st || st === "ON_GRID") return d;
+  const backup = resolveBackup({}, hybrid?.supply?.backup ?? null);
+  return {
+    ...d, systemType: st, backup, load: resolveLoad({}, hybrid?.supply?.monthlyUnits ?? null),
+    ...(hybrid?.battery ? { battery: suggestBattery(hybrid.battery, d.inverter, backup) } : {}),
   };
 }
 

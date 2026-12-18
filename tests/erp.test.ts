@@ -155,3 +155,67 @@ test("design request: only list fields, survey address from a template, live fil
   const loose = liveSlotViews({ ok: true, raw: {}, parsed: null, issues: [], fetchedAt: new Date(), files: [{ slot: "ROOF_PHOTO", type: "PHOTO", url: "https://erp.example/x.jpg", mimeType: "image/jpeg" }] });
   assert.deepEqual(loose.map((v) => [v.slot, v.state]), [["ROOF_PHOTO", "stored"]]);
 });
+
+// ------------------------------------------------------------------ optional backup block (hybrid / off-grid)
+
+test("backup block: optional and additive — a survey without it parses and hashes exactly as before", async () => {
+  const { surveyHash: hash } = await import("@/lib/erp/schema");
+  const plain = surveySchema.parse(sample());
+  assert.equal(plain.backup, undefined);
+  assert.ok(!("backup" in plain), "no backup key added to an older survey");
+  assert.equal(hash(surveySchema.parse({ ...sample(), backup: undefined })), hash(plain));
+  const withNull = surveySchema.safeParse({ ...sample(), backup: null });
+  assert.ok(withNull.success, "null = not asked");
+  // every field optional
+  const empty = surveySchema.safeParse({ ...sample(), backup: {} });
+  assert.ok(empty.success);
+});
+
+test("backup block: a hybrid survey's power cuts and loads are kept; bad values are refused with field paths", async () => {
+  const { backupRows } = await import("@/lib/erp/schema");
+  const { supplyFromPayload } = await import("@/lib/engineering/supply");
+  const backup = {
+    cutsPerDay: 2, cutHoursPerDay: 1.5, cutTimes: ["EVENING", "EVENING", "NIGHT"], backupHoursWanted: 4, criticalLoadW: null,
+    criticalLoads: [{ what: "Fan", watts: 75, qty: 4, hours: 4 }, { what: "Fridge", watts: 200, qty: 1, hours: 4 }],
+    existingInverterBattery: true, existingDg: false, batteryLocation: "Under the stairs", batteryToInverterM: 2,
+  };
+  const s = { ...sample(), system: { type: "HYBRID", capacityKw: 5.5, structureRequired: "STANDARD" }, backup };
+  const ok = surveySchema.safeParse(s);
+  assert.ok(ok.success, JSON.stringify(ok.error?.issues));
+  assert.deepEqual(ok.data!.backup!.cutTimes, ["EVENING", "NIGHT"], "a time listed twice counts once");
+  assert.equal(ok.data!.backup!.criticalLoads!.length, 2);
+  assert.deepEqual(crossCheck(ok.data!).errors, []);
+  // what the electrical design reads from it
+  const sup = supplyFromPayload(ok.data);
+  assert.equal(sup?.systemType, "HYBRID");
+  assert.equal(sup?.backup?.backupHoursWanted, 4);
+  assert.equal(sup?.backup?.criticalLoads.reduce((t, l) => t + l.watts * l.qty, 0), 500);
+  // the team page rows
+  const rows = Object.fromEntries(backupRows(ok.data!.backup));
+  assert.equal(rows["Power cuts a day"], "2");
+  assert.equal(rows["Cuts usually"], "evening, night");
+  assert.equal(rows["Loads to keep on"], "4 × Fan 75 W for 4 h, Fridge 200 W for 4 h");
+  assert.equal(rows["Has a generator (DG)"], "No");
+  assert.equal(rows["Critical load"], undefined, "unanswered rows are left out");
+  assert.deepEqual(backupRows(undefined), []);
+
+  const bad = surveySchema.safeParse({ ...s, backup: { ...backup, cutsPerDay: 25, cutTimes: ["LUNCH"], criticalLoadW: 0, criticalLoads: [{ what: "", watts: -5, qty: 1.5, hours: 30 }], batteryToInverterM: 0 } });
+  assert.ok(!bad.success);
+  const fields = zodErrors(bad.error!).map((e) => e.field);
+  for (const f of ["backup.cutsPerDay", "backup.cutTimes[0]", "backup.criticalLoadW", "backup.criticalLoads[0].what", "backup.criticalLoads[0].watts", "backup.criticalLoads[0].qty", "backup.criticalLoads[0].hours", "backup.batteryToInverterM"]) assert.ok(fields.includes(f), `${f} in ${fields}`);
+  assert.ok(!surveySchema.safeParse({ ...s, backup: { criticalLoads: Array.from({ length: 41 }, () => ({ what: "Fan", watts: 75, qty: 1, hours: 1 })) } }).success, "at most 40 loads");
+});
+
+test("backup block: a design request may carry it; the designer's note gets one line, older requests are unchanged", async () => {
+  const { backupNote, designRequestSchema } = await import("@/lib/erp/live");
+  const req = {
+    erpSurveyId: "81246CDC", customer: { name: "Customer Name", mobile: "9830012345", address: "12 Lake Road, Howrah 711101", lat: 22.5958, lng: 88.2636 },
+    system: { type: "HYBRID", capacityKw: 5 }, roof: { type: "RCC" },
+  };
+  const plain = designRequestSchema.parse(req);
+  assert.ok(!("backup" in plain));
+  assert.equal(backupNote(plain.backup), null);
+  const withB = designRequestSchema.parse({ ...req, backup: { cutsPerDay: 1, backupHoursWanted: 4, criticalLoadW: 1000 } });
+  assert.equal(backupNote(withB.backup), "Backup: Power cuts a day 1 · Backup wanted 4 h · Critical load 1000 W");
+  assert.ok(!designRequestSchema.safeParse({ ...req, backup: { cutsPerDay: -1 } }).success);
+});

@@ -101,3 +101,23 @@ The PAN / OND file is the source. For models whose datasheet the team supplied
 
 PVBLINK PVBSM3.3K-M1: all 12 values in the OND match. Filled from the datasheet: start 40 V, Isc 22 A,
 max PV power 4.95 kWp (the file's PMaxDC 3.3 kW is only the DC rating), power factor 0.8.
+
+## Hybrid inverters and batteries (not in PVsyst files)
+
+`.OND` files have no battery block and PVsyst battery files are not imported, so these values are typed in from the
+maker's datasheet in Library → Inverters (choose the type "Hybrid" or "Solar PCU") and Library → Batteries. A battery
+`.json` file (one spec or a list, the same fields as the form) can also be imported on the Batteries tab.
+
+| Where | Datasheet row | Field |
+|---|---|---|
+| Hybrid inverter | Battery type / voltage range | `battery.chems`, `battery.bus` (LV 48 V class or HV stack), `battery.vMin` – `battery.vMax` |
+| Hybrid inverter | Max charge / discharge current, power | `battery.maxChargeA`, `battery.maxDischargeA`, `battery.maxChargeKw`, `battery.maxDischargeKw` |
+| Hybrid inverter | BMS communication | `battery.bmsComm` (CAN, RS485) |
+| Hybrid inverter | Backup (EPS / UPS) output, peak, switch time | `backup.kw`, `backup.peakKva`, `backup.peakS`, `backup.switchMs`, `backup.port` |
+| Battery | Nominal voltage, capacity, energy | `nomV`, `ah` (lead-acid at C10), `kwh` (= V × Ah ÷ 1000, checked) |
+| Battery | Voltage range, DoD, charge / discharge current | `vMin`, `vMax`, `dodPct`, `maxChargeA`, `maxDischargeA` |
+| Battery | Round-trip efficiency, cycle life, calendar life, warranty | `rtePct`, `cycles` at `cyclesAtDodPct`, `calendarYears` at `calendarRefC`, `warrantyYears`, `eolPct` |
+| Battery | Modules in series / parallel, BMS, temperature | `seriesMax`, `parallelMax`, `bms`, `bmsComm`, `tempMinC` – `tempMaxC` |
+
+The portal adds generic hybrid inverters and batteries once (make "Generic", marked "Enter the datasheet before
+quoting"); they are class values, not any maker's figures.

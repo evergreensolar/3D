@@ -31,7 +31,7 @@ export function PageHeader({ eyebrow, title, sentence, right }: { eyebrow: strin
 export interface Stat { label: string; value: number; unit?: string; decimals?: number; context?: string; tone?: Tone }
 export function StatStrip({ stats }: { stats: Stat[] }) {
   return (
-    <div className="card grid grid-cols-3 divide-x divide-slate-100 px-1 py-3">
+    <div className={`card grid ${stats.length === 4 ? "grid-cols-4" : "grid-cols-3"} divide-x divide-slate-100 px-1 py-3`}>
       {stats.map((s) => (
         <div key={s.label} className="min-w-0 px-4">
           <div className="truncate text-[11px] font-medium text-muted">{s.label}</div>

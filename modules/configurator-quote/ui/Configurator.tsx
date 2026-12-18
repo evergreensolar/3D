@@ -5,7 +5,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  parseCapacity, inr, inrSigned, num, findOption, financeFor, diffResults, recommend, applyPreset, toBengaliDigits,
+  parseCapacity, inr, inrSigned, num, findOption, financeFor, diffResults, recommend, applyPreset, toBengaliDigits, BATTERY_SLOT, isBatteryOption,
   type PriceResult, type Selection, type FinanceView, type Text2,
 } from "../engine";
 import type { Answers } from "../engine/recommend";
@@ -158,7 +158,9 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     const msgs: string[] = [];
     if (a.choices.inverter !== b.choices.inverter && b.inverter?.auto) {
       blinks.push("inverter");
-      msgs.push(t(lang, "toast.inverter", { kw: b.inverter.acKw }, { bengaliDigits: bd }));
+      // a battery needs a hybrid inverter: say why it changed
+      const forBattery = b.warnings.some((w) => w.code === "BATTERY_NEEDS_HYBRID");
+      msgs.push(t(lang, forBattery ? "toast.battery" : "toast.inverter", { kw: b.inverter.acKw }, { bengaliDigits: bd }));
     }
     const sa = a.structure, sb = b.structure;
     if (sb && sa && sa.optionKey === sb.optionKey && sa.designKey !== sb.designKey && a.panelCount !== b.panelCount) {
@@ -233,7 +235,9 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const structure = findOption(cat, "structure", shown.choices.structure);
   // The walkway is a sheet-roof (tin / asbestos) thing only: on RCC it is neither shown nor listed.
   const sheetRoof = ["TIN_SHED", "ASBESTOS"].includes(String(shown.roofType ?? ""));
-  const slotShown = (k: string) => k !== "walkway" || sheetRoof;
+  // the battery slot appears once an admin has priced a battery (until then only "no battery" exists for customers)
+  const batteryOffered = !!shown.battery || cat.options.some((o) => o.slotKey === BATTERY_SLOT && isBatteryOption(o) && (shown.optionStatus[BATTERY_SLOT]?.[o.key] ?? "HIDDEN") !== "HIDDEN");
+  const slotShown = (k: string) => (k !== "walkway" || sheetRoof) && (k !== BATTERY_SLOT || batteryOffered);
   // A design measured from its 3D model (admin "📐 Read size") gives the real heights and roof space.
   const design = (cat.structureDesigns ?? []).find((d) => d.key === shown.structure?.designKey);
   const designHeights = useMemo(() => (design?.heightFrontM != null && design?.heightRearM != null && design.heightRearM > 0
@@ -263,8 +267,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
       badge: l?.locked ? "🔒" : amt > 0 ? inrSigned(amt, { bengaliDigits: bd }) : amt < 0 ? inrSigned(amt, { bengaliDigits: bd }) : undefined,
       tone: l?.locked ? "locked" : amt > 0 ? "upgrade" : amt < 0 ? "save" : "included",
     };
-  }), [cat.slots, layout.anchors, shown.lines, lang, bd, sheetRoof]);
-  const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", brassLa: shown.choices.la === "brass", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured" };
+  }), [cat.slots, layout.anchors, shown.lines, lang, bd, sheetRoof, batteryOffered]);
+  const look = { copperEarthing: shown.choices.earthing === "copper", eseLa: shown.choices.la === "ese", brassLa: shown.choices.la === "brass", premiumBoxes: shown.choices.acdb_dcdb === "premium", armouredAc: shown.choices.ac_cable === "ac_armoured", battery: !!shown.battery };
 
   // ---- actions
   const quickKw = useMemo(() => [...new Set(cat.packages.filter((x) => x.type !== "FIXED_KIT").map((x) => x.kwTier))]

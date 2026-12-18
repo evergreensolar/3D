@@ -1,5 +1,5 @@
 // Single line diagram as React SVG (same primitives as the PDF drawing).
-import { SLD_COLORS, type Sld, type SldItem } from "@/lib/engineering/sld";
+import { SLD_COLORS, wireStyle, type Sld, type SldItem } from "@/lib/engineering/sld";
 
 export function SldView({ sld, className = "" }: { sld: Sld; className?: string }) {
   return (
@@ -24,10 +24,10 @@ function Item({ it }: { it: SldItem }) {
       );
     }
     case "wire": {
-      const c = it.kind === "dc" ? SLD_COLORS.dc : it.kind === "ac" ? SLD_COLORS.ac : SLD_COLORS.earth;
+      const st = wireStyle(it.kind), c = st.color;
       return (
         <g>
-          <polyline points={it.pts.map((p) => p.join(",")).join(" ")} fill="none" stroke={c} strokeWidth={it.kind === "earth" ? 1.3 : 2} strokeDasharray={it.kind === "earth" ? "5 4" : undefined} />
+          <polyline points={it.pts.map((p) => p.join(",")).join(" ")} fill="none" stroke={c} strokeWidth={st.width} strokeDasharray={st.dash ? st.dash.join(" ") : undefined} />
           {it.label && it.labelAt && <text x={it.labelAt[0]} y={it.labelAt[1]} fontSize={9.5} fill={c}>{it.label}</text>}
         </g>
       );
@@ -63,6 +63,8 @@ function Sym({ it }: { it: Extract<SldItem, { type: "sym" }> }) {
     case "mcb": case "rccb":
       body = <><rect x={x - 15} y={y - 9} width={30} height={18} rx={3} fill="#fff" stroke="#0f1e45" strokeWidth={1.5} /><text x={x} y={y + 4} fontSize={it.kind === "mcb" ? 9 : 8} textAnchor="middle" fontWeight={700} fill="#0f1e45">{it.kind === "mcb" ? "MCB" : "RCCB"}</text></>; break;
     case "spd": body = <><rect x={x - 8} y={y - 12} width={16} height={24} fill="#fff" stroke="#e11d48" strokeWidth={1.5} /><path d={`M${x + 3} ${y - 8} L${x - 3} ${y + 1} L${x + 3} ${y + 1} L${x - 3} ${y + 9}`} fill="none" stroke="#e11d48" strokeWidth={1.5} /></>; break;
+    case "dcbreaker": body = <><rect x={x - 15} y={y - 9} width={30} height={18} rx={3} fill="#fff" stroke={SLD_COLORS.dc} strokeWidth={1.5} /><text x={x} y={y + 4} fontSize={8.5} textAnchor="middle" fontWeight={700} fill={SLD_COLORS.dc}>DC</text></>; break;
+    case "changeover": body = <><circle cx={x - 15} cy={y} r={2.5} fill="#0f1e45" /><circle cx={x - 15} cy={y - 16} r={2.5} fill="#0f1e45" /><circle cx={x + 15} cy={y} r={2.5} fill="#0f1e45" /><line x1={x + 15} y1={y} x2={x - 12} y2={y - 3} stroke="#0f1e45" strokeWidth={2} /></>; break;
     case "meter": body = <><circle cx={x} cy={y} r={20} fill="#fff" stroke="#16a34a" strokeWidth={1.5} /><text x={x} y={y + 4} fontSize={10} textAnchor="middle" fontWeight={700} fill="#16a34a">kWh</text><text x={x} y={y + 36} fontSize={9.5} textAnchor="middle" fill="#334155">{it.label}</text></>; break;
   }
   return <g>{body}{label}</g>;

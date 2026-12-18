@@ -1,18 +1,28 @@
 "use client";
-// Admin list of modules / inverters with datasheet values: add, edit, hide.
+// Admin list of modules / inverters / batteries with datasheet values: add, edit, hide.
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+import { BATTERY_CHEM_LABEL, takesBattery, type BatterySpec, type InverterSpec, type ModuleSpec } from "@/lib/engineering/types";
 import { Chip } from "@/components/ui/kit";
 import { BulkImport, type KindItem } from "./BulkImport";
 import { dcIssue, derateText, effAt, phaseIssue, pvIssue } from "@/lib/engineering/inverter-data";
 import { datasheetChanges, datasheetCheck, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
 
-type Kind = "module" | "inverter";
-type Spec = ModuleSpec | InverterSpec;
+type Kind = "module" | "inverter" | "battery";
+type Spec = ModuleSpec | InverterSpec | BatterySpec;
 export interface EqItem { id: string; make: string; model: string; spec: Spec; seeded: boolean; active: boolean }
+const PLURAL: Record<Kind, string> = { module: "modules", inverter: "inverters", battery: "batteries" };
+const A_KIND: Record<Kind, string> = { module: "a module", inverter: "an inverter", battery: "a battery" };
 
-type F = { k: string; label: string; type?: "text" | "num" | "bool" | "phase"; unit?: string };
+/**
+ * One form field. Keys with a dot ("battery.vMin") are saved inside that object. `when` shows the field only for
+ * some values of the form (e.g. battery input only for hybrid inverters); `opt` = may be left blank.
+ */
+type F = { k: string; label: string; type?: "text" | "num" | "bool" | "phase" | "select" | "multi"; unit?: string; options?: [string, string][]; when?: (v: Record<string, unknown>) => boolean; opt?: boolean; wide?: boolean };
+const CHEMS = Object.entries(BATTERY_CHEM_LABEL) as [string, string][];
+const COMMS: [string, string][] = [["CAN", "CAN"], ["RS485", "RS485"], ["NONE", "None (no BMS link)"]];
+const BUS: [string, string][] = [["LV", "Low voltage (48 V class)"], ["HV", "High voltage (series stack)"]];
+const hasBattery = (v: Record<string, unknown>) => v.topology === "hybrid" || v.topology === "off-grid-pcu";
 const FIELDS: Record<Kind, F[]> = {
   module: [
     { k: "make", label: "Make" }, { k: "model", label: "Model" }, { k: "wp", label: "Power", type: "num", unit: "Wp" }, { k: "tech", label: "Technology" }, { k: "cells", label: "Cells" },
@@ -32,13 +42,68 @@ const FIELDS: Record<Kind, F[]> = {
     { k: "maxIscA", label: "Max Isc / MPPT", type: "num", unit: "A" }, { k: "effPct", label: "Max efficiency", type: "num", unit: "%" }, { k: "maxDcKw", label: "Max PV power", type: "num", unit: "kWp" }, { k: "nomDcV", label: "Nominal DC voltage", type: "num", unit: "V" },
     { k: "acV", label: "AC voltage", type: "num", unit: "V, 230 or 415" }, { k: "nomAcA", label: "Rated AC current", type: "num", unit: "A" }, { k: "maxAcKw", label: "Max AC power", type: "num", unit: "kW" },
     { k: "euroEffPct", label: "European efficiency", type: "num", unit: "%" }, { k: "weightKg", label: "Weight", type: "num", unit: "kg" },
+    // hybrid / PCU: battery input and backup output (from the datasheet; .OND files have no battery data)
+    { k: "topology", label: "Type", type: "select", wide: true, options: [["grid-tie", "Grid-tie (no battery)"], ["hybrid", "Hybrid (battery + backup + grid)"], ["off-grid-pcu", "Solar PCU / off-grid (battery)"]] },
+    { k: "coupling", label: "Battery coupling", type: "select", when: hasBattery, options: [["DC", "DC (PV and battery on this inverter)"], ["AC", "AC (separate battery inverter)"]] },
+    { k: "battery.bus", label: "Battery bus", type: "select", when: hasBattery, options: BUS },
+    { k: "battery.chems", label: "Battery types it can charge", type: "multi", when: hasBattery, options: CHEMS, wide: true },
+    { k: "battery.vMin", label: "Battery voltage, lowest", type: "num", unit: "V", when: hasBattery }, { k: "battery.vMax", label: "Battery voltage, highest", type: "num", unit: "V", when: hasBattery },
+    { k: "battery.vNom", label: "Battery voltage, nominal", type: "num", unit: "V", when: hasBattery, opt: true },
+    { k: "battery.maxChargeA", label: "Max charge current", type: "num", unit: "A", when: hasBattery }, { k: "battery.maxDischargeA", label: "Max discharge current", type: "num", unit: "A", when: hasBattery },
+    { k: "battery.maxChargeKw", label: "Max charge power", type: "num", unit: "kW", when: hasBattery }, { k: "battery.maxDischargeKw", label: "Max discharge power", type: "num", unit: "kW", when: hasBattery },
+    { k: "battery.chargeEffPct", label: "PV → battery efficiency", type: "num", unit: "%, blank = 97", when: hasBattery, opt: true },
+    { k: "battery.dischargeEffPct", label: "Battery → AC efficiency", type: "num", unit: "%, blank = 95", when: hasBattery, opt: true },
+    { k: "battery.bmsComm", label: "BMS link", type: "multi", when: hasBattery, options: COMMS, wide: true },
+    { k: "battery.gridCharge", label: "Can charge the battery from the grid", type: "bool", when: hasBattery },
+    { k: "backup.port", label: "Backup output", type: "select", when: hasBattery, options: [["EPS", "EPS socket / backup DB"], ["UPS", "UPS output"], ["full-home", "Whole home"], ["none", "No backup output"]] },
+    { k: "backup.kw", label: "Backup power", type: "num", unit: "kW", when: hasBattery }, { k: "backup.switchMs", label: "Change-over time", type: "num", unit: "ms", when: hasBattery },
+    { k: "backup.peakKva", label: "Surge power", type: "num", unit: "kVA", when: hasBattery, opt: true }, { k: "backup.peakS", label: "Surge for", type: "num", unit: "seconds", when: hasBattery, opt: true },
+    { k: "exportLimit", label: "Can limit export (zero-export)", type: "bool", when: hasBattery }, { k: "parallelMax", label: "Units in parallel", type: "num", when: hasBattery, opt: true },
+  ],
+  battery: [
+    { k: "make", label: "Make" }, { k: "model", label: "Model" },
+    { k: "chem", label: "Chemistry", type: "select", options: CHEMS }, { k: "bus", label: "Battery bus", type: "select", options: BUS },
+    { k: "nomV", label: "Nominal voltage", type: "num", unit: "V" }, { k: "ah", label: "Capacity", type: "num", unit: "Ah; lead-acid C10" },
+    { k: "vMin", label: "Voltage when empty", type: "num", unit: "V" }, { k: "vMax", label: "Voltage when full", type: "num", unit: "V" },
+    { k: "kwh", label: "Energy", type: "num", unit: "kWh; blank = V × Ah", opt: true }, { k: "dodPct", label: "Depth of discharge", type: "num", unit: "% recommended" },
+    { k: "maxChargeA", label: "Max charge current", type: "num", unit: "A" }, { k: "maxDischargeA", label: "Max discharge current", type: "num", unit: "A" },
+    { k: "peakDischargeA", label: "Peak discharge current", type: "num", unit: "A", opt: true }, { k: "rtePct", label: "Round-trip efficiency", type: "num", unit: "%" },
+    { k: "cycles", label: "Rated cycles", type: "num" }, { k: "cyclesAtDodPct", label: "Cycles counted at", type: "num", unit: "% depth" },
+    { k: "calendarYears", label: "Calendar life", type: "num", unit: "years" }, { k: "calendarRefC", label: "Calendar life at", type: "num", unit: "°C" },
+    { k: "warrantyYears", label: "Warranty", type: "num", unit: "years" }, { k: "eolPct", label: "Capacity at end of warranty", type: "num", unit: "%" },
+    { k: "selfDischargePctMonth", label: "Self-discharge", type: "num", unit: "% a month" }, { k: "bms", label: "Built-in BMS", type: "bool" },
+    { k: "bmsComm", label: "BMS link", type: "multi", options: COMMS, wide: true },
+    { k: "seriesMax", label: "Max in series", type: "num" }, { k: "parallelMax", label: "Max in parallel", type: "num" },
+    { k: "tempMinC", label: "Lowest temperature", type: "num", unit: "°C" }, { k: "tempMaxC", label: "Highest temperature", type: "num", unit: "°C" },
+    { k: "weightKg", label: "Weight", type: "num", unit: "kg", opt: true }, { k: "ip", label: "IP rating", opt: true },
+    { k: "widthMm", label: "Width", type: "num", unit: "mm", opt: true }, { k: "heightMm", label: "Height", type: "num", unit: "mm", opt: true },
+    { k: "depthMm", label: "Depth", type: "num", unit: "mm", opt: true }, { k: "ventilation", label: "Needs a ventilated room", type: "bool" },
+    { k: "source", label: "Values from", type: "select", options: [["datasheet", "Maker's datasheet"], ["generic", "Typical values (portal)"]] },
+    { k: "note", label: "Note", opt: true, wide: true },
   ],
 };
+
+/** Nested objects of a saved spec (an inverter's battery input and backup output) as dotted form keys. */
+function toForm(spec: object): Record<string, unknown> {
+  const v: Record<string, unknown> = { ...(spec as Record<string, unknown>) };
+  for (const k of ["battery", "backup"]) {
+    const o = v[k];
+    if (o && typeof o === "object" && !Array.isArray(o)) { for (const [kk, x] of Object.entries(o)) v[`${k}.${kk}`] = x; delete v[k]; }
+  }
+  return v;
+}
+function setPath(o: Record<string, unknown>, path: string, x: unknown) {
+  const [a, b] = path.split(".");
+  if (!b) { o[a] = x; return; }
+  const inner = (o[a] && typeof o[a] === "object" ? o[a] : (o[a] = {})) as Record<string, unknown>;
+  inner[b] = x;
+}
 
 /** Data only a PVsyst file gives (curves, models, measurements): kept as it is when the form is saved. */
 const FILE_ONLY: Record<Kind, readonly string[]> = {
   module: ["cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "lidPct", "iam", "lowLight", "diode", "measured", "diodeMaxA", "productWarrantyYears", "windPa", "snowPa", "datasheetNote", "fromFile"],
   inverter: ["effCurve", "derate", "pfMin", "nightLossW", "thresholdW", "widthMm", "heightMm", "depthMm", "transformer", "nInputs", "dcTotalA", "nomDcKw", "dataSource", "phaseNote", "dcPerMppt", "dcNote", "pvNote", "datasheetNote", "fromFile"],
+  battery: ["datasheetNote"],
 };
 
 /** What the OND file added beyond the form fields (read-only). */
@@ -90,6 +155,7 @@ function PanExtras({ v }: { v: Partial<ModuleSpec> }) {
 const BLANK: Record<Kind, Record<string, unknown>> = {
   module: { make: "", model: "", wp: 550, tech: "Mono PERC", cells: "144 half-cut", voc: 49.8, vmp: 41.8, isc: 13.9, imp: 13.1, tkVoc: -0.27, tkPmax: -0.35, tkIsc: 0.048, lengthMm: 2278, widthMm: 1134, weightKg: 27.5, maxSeriesFuseA: 25, maxSystemV: 1500, warrantyYears: 25, dcr: true },
   inverter: { make: "", model: "", phase: 1, acKw: 5, maxAcA: 22.7, maxDcV: 550, mpptMinV: 80, mpptMaxV: 550, startV: 100, mpptCount: 2, stringsPerMppt: 1, maxInputA: 13.5, maxIscA: 16.9, effPct: 97.6, maxDcKw: 7 },
+  battery: { make: "", model: "", chem: "LFP", bus: "LV", nomV: 51.2, vMin: 44.8, vMax: 57.6, ah: 100, dodPct: 90, maxChargeA: 50, maxDischargeA: 100, rtePct: 95, cycles: 6000, cyclesAtDodPct: 80, calendarYears: 15, calendarRefC: 25, warrantyYears: 10, eolPct: 70, selfDischargePctMonth: 2, bms: true, bmsComm: ["CAN", "RS485"], seriesMax: 1, parallelMax: 15, tempMinC: 0, tempMaxC: 50, source: "datasheet" },
 };
 
 export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem[]; all: KindItem[] }) {
@@ -107,14 +173,39 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
     if (!edit) return;
     setBusy(true); setMsg(null);
     const spec: Record<string, unknown> = {};
+    const blank: string[] = [];
     for (const f of FIELDS[kind]) {
+      if (f.when && !f.when(edit.v)) continue;
       const raw = edit.v[f.k];
-      if (f.type === "num") { if (raw === "" || raw == null) continue; spec[f.k] = Number(raw); }
+      if (f.type === "num") {
+        if (raw === "" || raw == null) { if (!f.opt && (kind === "battery" || f.k.includes("."))) blank.push(f.label); continue; }
+        setPath(spec, f.k, Number(raw));
+      }
       else if (f.type === "phase") spec[f.k] = Number(raw) === 3 ? 3 : 1;
-      else if (f.type === "bool") spec[f.k] = !!raw;
+      else if (f.type === "bool") setPath(spec, f.k, !!raw);
+      else if (f.type === "select") setPath(spec, f.k, String(raw ?? f.options![0][0]));
+      else if (f.type === "multi") setPath(spec, f.k, Array.isArray(raw) ? raw : []);
+      else if (f.opt && !String(raw ?? "").trim()) continue;
       else spec[f.k] = String(raw ?? "");
     }
+    if (kind === "inverter") {
+      // a grid-tie inverter keeps exactly the keys it always had
+      if (!hasBattery(spec)) { delete spec.topology; delete spec.coupling; }
+      else {
+        const b = spec.battery as { chems?: unknown[] } | undefined, bk = spec.backup as { port?: string } | undefined;
+        if (!b?.chems?.length) blank.push("Battery types it can charge");
+        if (bk?.port === "none") { for (const l of ["Backup power", "Change-over time"]) { const i = blank.indexOf(l); if (i >= 0) blank.splice(i, 1); } Object.assign(bk, { kw: (bk as { kw?: number }).kw ?? 0, switchMs: (bk as { switchMs?: number }).switchMs ?? 0 }); }
+      }
+    }
+    if (kind === "battery") {
+      // energy from V × Ah when left blank; a note about typical values goes once datasheet values are entered
+      if (spec.kwh === undefined && Number(spec.nomV) > 0 && Number(spec.ah) > 0) spec.kwh = Math.round(Number(spec.nomV) * Number(spec.ah) / 10) / 100;
+      if (spec.source === "datasheet" && typeof spec.note === "string" && /^Typical values/.test(spec.note)) delete spec.note;
+    }
+    if (blank.length) { setBusy(false); setMsg({ ok: false, text: `Enter from the datasheet: ${blank.join(", ")}.` }); return; }
     if (typeof edit.v.source === "string") spec.source = edit.v.source;
+    // an inverter saved by hand is no longer the portal's generic one (batteries have their own "Values from" choice)
+    if (kind === "inverter" && spec.source === "generic") delete spec.source;
     // data only a PVsyst file gives (IAM, diode model, efficiency curve …) is kept as it is
     for (const k of FILE_ONLY[kind]) if (edit.v[k] !== undefined && edit.v[k] !== null && edit.v[k] !== "") spec[k] = edit.v[k];
     // a note about the file's phase no longer applies once the phase is changed by hand
@@ -146,7 +237,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
   }
 
   async function removeAll() {
-    const word = kind === "module" ? "modules" : "inverters";
+    const word = PLURAL[kind];
     if (prompt(`This deletes ALL ${items.length} ${word} from the list. Saved designs keep their values.\n\nType DELETE to confirm.`) !== "DELETE") return;
     const res = await fetch(`/api/team/equipment?kind=${kind}`, { method: "DELETE" });
     const j = await res.json().catch(() => ({}));
@@ -194,11 +285,11 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
 
   /** Values the team's datasheet gives for a saved inverter (lib/engineering/datasheets.ts). */
   /** The saved file values against the datasheet, when one is kept for this item. */
-  const dsCheck = (i: EqItem) => { const ds = datasheetFor(kind, i.make, i.model); return ds ? datasheetCheck(kind, i.spec, ds) : null; };
-  const dsPending = (i: EqItem) => { const ds = datasheetFor(kind, i.make, i.model); const ch = ds ? datasheetChanges(kind, i.spec, ds) : []; return ds && ch.length ? { ds, ch } : null; };
+  const dsCheck = (i: EqItem) => { if (kind === "battery") return null; const ds = datasheetFor(kind, i.make, i.model); return ds ? datasheetCheck(kind, i.spec, ds) : null; };
+  const dsPending = (i: EqItem) => { if (kind === "battery") return null; const ds = datasheetFor(kind, i.make, i.model); const ch = ds ? datasheetChanges(kind, i.spec, ds) : []; return ds && ch.length ? { ds, ch } : null; };
   async function useDatasheet(i: EqItem) {
     const d = dsPending(i);
-    if (!d) return;
+    if (!d || kind === "battery") return;
     if (!confirm(`Fill in what the file doesn't give from the ${d.ds.title} for ${i.make} ${i.model}? The file's own values stay.\n\n${d.ch.join("\n")}\n\nNew designs and the 3D quote use them. Saved designs keep their copy until re-saved.`)) return;
     const spec = withDatasheet(kind, { ...(i.spec as object), make: i.make, model: i.model }, d.ds);
     const res = await fetch(`/api/team/equipment/${i.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) });
@@ -214,20 +305,23 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
 
   const sub = (i: EqItem) => {
     if (kind === "module") { const m = i.spec as ModuleSpec; return `${m.wp} Wp · ${m.tech} · Voc ${m.voc} V · Isc ${m.isc} A`; }
-    const v = i.spec as InverterSpec; return `${v.acKw} kW · ${v.phase === 1 ? "1-ph" : "3-ph"}${v.acV ? ` ${v.acV} V` : ""} · ${v.mpptCount} MPPT × ${v.stringsPerMppt} · ${v.mpptMinV}–${v.mpptMaxV} V · ${v.maxInputA} A`;
+    if (kind === "battery") { const b = i.spec as BatterySpec; return `${b.nomV} V · ${b.ah} Ah · ${b.kwh} kWh · ${BATTERY_CHEM_LABEL[b.chem] ?? b.chem} · ${b.dodPct} % depth · ${b.cycles} cycles · charge ${b.maxChargeA} A / discharge ${b.maxDischargeA} A · ${b.bus === "HV" ? `up to ${b.seriesMax} in series` : `up to ${b.parallelMax} in parallel`}`; }
+    const v = i.spec as InverterSpec;
+    const bat = takesBattery(v) && v.battery ? ` · battery ${v.battery.bus} ${v.battery.vMin}–${v.battery.vMax} V, ${v.battery.maxDischargeA} A${v.backup && v.backup.port !== "none" ? ` · backup ${v.backup.kw} kW` : ""}` : "";
+    return `${v.acKw} kW · ${v.phase === 1 ? "1-ph" : "3-ph"}${v.acV ? ` ${v.acV} V` : ""} · ${v.mpptCount} MPPT × ${v.stringsPerMppt} · ${v.mpptMinV}–${v.mpptMaxV} V · ${v.maxInputA} A${bat}`;
   };
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] [&>*]:min-w-0">
       <section className="card p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <input className="input max-w-xs" placeholder={`Search ${kind}s…`} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input max-w-xs" placeholder={`Search ${PLURAL[kind]}…`} value={q} onChange={(e) => setQ(e.target.value)} />
           <span className="text-xs text-muted">{items.filter((i) => i.active).length} in use · {items.length} total</span>
           <span className="ml-auto" />
-          <BulkImport all={all} onEdit={(k, spec, chk) => {
-            if (k !== kind) { setMsg({ ok: false, text: `That is ${k === "module" ? "a module" : "an inverter"} — open the ${k === "module" ? "Modules" : "Inverters"} tab to edit it there, or import it from this list.` }); return; }
+          <BulkImport all={all} kind={kind} onEdit={(k, spec, chk) => {
+            if (k !== kind) { setMsg({ ok: false, text: `That is ${A_KIND[k]} — open the ${PLURAL[k][0].toUpperCase()}${PLURAL[k].slice(1)} tab to edit it there, or import it from this list.` }); return; }
             const ex = items.find((i) => i.make.toLowerCase() === String(spec.make ?? "").toLowerCase() && i.model.toLowerCase() === String(spec.model ?? "").toLowerCase());
-            setEdit({ id: ex?.id ?? null, v: { ...BLANK[kind], ...spec }, fromFile: true }); setCheck(chk); setMsg(null);
+            setEdit({ id: ex?.id ?? null, v: toForm({ ...BLANK[kind], ...spec }), fromFile: true }); setCheck(chk); setMsg(null);
           }} />
           <button className="btn-primary" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); setCheck(null); }}>Add {kind}</button>
           {items.length > 0 && <button className="btn-ghost px-3 text-xs text-alert-600" onClick={removeAll}>Delete all</button>}
@@ -239,7 +333,10 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                 <div className="flex items-center gap-2 text-sm font-semibold text-ink">{i.make} {i.model}
                   {kind === "module" && (i.spec as ModuleSpec).dcr && <Chip tone="money">DCR</Chip>}
                   {i.seeded && <Chip>Typical values</Chip>}
-                  {(i.spec as { source?: string }).source && <Chip tone="energy">{(i.spec as { source?: string }).source === "pan" ? ".PAN" : ".OND"}</Chip>}
+                  {((i.spec as { source?: string }).source === "pan" || (i.spec as { source?: string }).source === "ond") && <Chip tone="energy">{(i.spec as { source?: string }).source === "pan" ? ".PAN" : ".OND"}</Chip>}
+                  {(i.spec as { source?: string }).source === "generic" && <span title={(i.spec as { note?: string }).note}><Chip tone="alert">Enter the datasheet before quoting</Chip></span>}
+                  {kind === "inverter" && takesBattery(i.spec as InverterSpec) && <Chip tone="energy">{(i.spec as InverterSpec).topology === "hybrid" ? "Hybrid" : "PCU / off-grid"}</Chip>}
+                  {kind === "battery" && <Chip tone="energy">{BATTERY_CHEM_LABEL[(i.spec as BatterySpec).chem] ?? (i.spec as BatterySpec).chem}</Chip>}
                   {kind === "module" && (i.spec as ModuleSpec).diode && <Chip tone="energy">Diode model · IAM</Chip>}
                   {kind === "inverter" && phaseIssue(i.spec as InverterSpec) && <Chip tone="alert">Phase looks wrong</Chip>}
                   {kind === "inverter" && (i.spec as InverterSpec).phaseNote && !phaseIssue(i.spec as InverterSpec) && <Chip tone="energy">Phase corrected from current</Chip>}
@@ -270,7 +367,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
                     <button className="btn-ghost px-2 py-1 text-[11px]" onClick={() => fixPv(i)}>Allow {d.maxDcKw} kWp</button>
                   </div>) : null; })()}
               </div>
-              <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => { setEdit({ id: i.id, v: { ...(i.spec as unknown as Record<string, unknown>) } }); setMsg(null); }}>Edit</button>
+              <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => { setEdit({ id: i.id, v: toForm(i.spec) }); setMsg(null); }}>Edit</button>
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => toggle(i)}>{i.active ? "Hide" : "Show"}</button>
               <button className="btn-ghost px-3 py-1.5 text-xs text-alert-600" onClick={() => remove(i)}>Delete</button>
             </li>
@@ -282,7 +379,9 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
         {edit ? (
           <>
             <h2 className="text-[15px] font-semibold text-ink">{edit.id ? "Edit" : "Add"} {kind}</h2>
-            <p className="text-xs text-muted">Copy the values from the manufacturer datasheet (STC), or import the manufacturer's PVsyst {kind === "module" ? ".PAN" : ".OND"} files (many at once, or their .zip).</p>
+            <p className="text-xs text-muted">{kind === "battery"
+              ? "Copy the values from the maker's battery datasheet (one module or block; the design puts them in series and parallel)."
+              : <>Copy the values from the manufacturer datasheet (STC), or import the manufacturer's PVsyst {kind === "module" ? ".PAN" : ".OND"} files (many at once, or their .zip).{kind === "inverter" ? " For a hybrid inverter or PCU, choose its type and enter the battery and backup values from the datasheet." : ""}</>}</p>
             {check && (check.missing.length > 0 || check.guessed.length > 0 || !!check.warnings?.length) && (
               <div className="mt-2 space-y-1 rounded-lg bg-sun-50 p-2 text-[11px] text-sun-600">
                 {check.missing.length > 0 && <p><b>Not in the file — enter from the datasheet:</b> {check.missing.join(", ")}</p>}
@@ -291,11 +390,22 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
               </div>
             )}
             <div className="mt-3 grid grid-cols-2 gap-2.5">
-              {FIELDS[kind].map((f) => (
-                <div key={f.k} className={f.k === "make" || f.k === "model" ? "col-span-2" : ""}>
+              {FIELDS[kind].filter((f) => !f.when || f.when(edit.v)).map((f) => (
+                <div key={f.k} className={f.k === "make" || f.k === "model" || f.wide ? "col-span-2" : ""}>
                   <label className="label text-[11px]">{f.label}{f.unit ? ` (${f.unit})` : ""}</label>
                   {f.type === "bool" ? (
                     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!edit.v[f.k]} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: e.target.checked } })} /> Yes</label>
+                  ) : f.type === "select" ? (
+                    <select className="input" value={String(edit.v[f.k] ?? f.options![0][0])} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: e.target.value } })}>
+                      {f.options!.map(([val, l]) => <option key={val} value={val}>{l}</option>)}
+                    </select>
+                  ) : f.type === "multi" ? (
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                      {f.options!.map(([val, l]) => {
+                        const cur = Array.isArray(edit.v[f.k]) ? (edit.v[f.k] as string[]) : [];
+                        return <label key={val} className="flex items-center gap-1.5"><input type="checkbox" checked={cur.includes(val)} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: e.target.checked ? [...cur, val] : cur.filter((x) => x !== val) } })} /> {l}</label>;
+                      })}
+                    </div>
                   ) : f.type === "phase" ? (
                     <select className="input" value={String(edit.v[f.k] ?? 1)} onChange={(e) => setEdit({ ...edit, v: { ...edit.v, [f.k]: Number(e.target.value) } })}><option value="1">Single phase</option><option value="3">Three phase</option></select>
                   ) : (
@@ -313,11 +423,13 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
           </>
         ) : (
           <>
-            <h2 className="text-[15px] font-semibold text-ink">{kind === "module" ? "Modules" : "Inverters"}</h2>
+            <h2 className="text-[15px] font-semibold text-ink">{kind === "module" ? "Modules" : kind === "battery" ? "Batteries" : "Inverters"}</h2>
             <p className="mt-1 text-sm text-muted">
               {kind === "module"
                 ? "Designers pick from this list when tagging panels and in the electrical design. Wp, Voc, Isc and the temperature coefficient decide the string length."
-                : "The electrical design recommends inverters from this list. MPPT count, voltage window and current per MPPT decide how the panels are strung."}
+                : kind === "battery"
+                  ? "Designers pick the battery bank of a hybrid or off-grid design from this list. Voltage, charge and discharge current, depth of discharge, cycles and round-trip efficiency decide the bank size, the backup hours and how long it lasts."
+                  : "The electrical design recommends inverters from this list. MPPT count, voltage window and current per MPPT decide how the panels are strung. Hybrid inverters and PCUs also need their battery input and backup output."}
             </p>
             <p className="mt-2 text-xs text-muted">Items marked “Typical values” were added by the portal with typical datasheet values for that class — check them against the datasheet of the exact model you buy and edit if needed.</p>
           </>

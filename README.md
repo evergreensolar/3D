@@ -411,6 +411,81 @@ figures are within about 1.5 % of a fresh run and carry `migratedFrom`; the scre
 full revision-4 run (ray-traced sky shade, per-panel Uc). Already-made PDFs and approved ERP packages keep the figures
 they were made with; the approved-design page shows the approved figure in its header and notes it on the Generation tab.
 
+## 3g. Hybrid and battery systems
+
+A design can be **On-grid** (as before), **Hybrid** (grid + battery, net metering) or **Off-grid** (no grid). The
+battery side follows the PVsyst storage method (self-consumption / weak-grid storage, manual ch. 8). On-grid designs,
+SLDs, BOMs, PDFs and quotes without a battery are unchanged.
+
+**Data model** (all optional on `EngineeringDesign`, saved in `DesignVersion.engineering`; no database migration):
+- `systemType`: `ON_GRID` | `HYBRID` | `OFF_GRID`; `exportLimitKw` (null = no limit, 0 = zero export).
+- `battery` (`DesignBattery`): the Library battery (`spec`, a copy of its datasheet values), `series` × `parallel`,
+  `strategy` (`BACKUP` | `SELF_USE` | `TOU`), optional `socMaxPct` / `socMinPct` / `reservePct`,
+  `gridChargeToReserve`, `touWindow`, battery cable run `runM` / `mm2`, room `tempC`.
+- `backup` (`DesignBackup`): critical load `criticalKw` (≥ 0.05 kW) and `hours`, or a list of `criticalLoads`
+  (W × number × hours), the run to the backup DB `epsRunM`, and the power cuts (`cutsPerDay`, `cutHoursPerDay`,
+  `cutTimes` MORNING 6–10 h / DAY 10–16 h / EVENING 17–22 h / NIGHT 22–06 h).
+- `load` (`DesignLoad`): monthly units (design → survey → savings inputs → "same as the PV" fallback, with a warning),
+  home or shop day shape, more in summer.
+- Library: batteries are a third equipment kind (`BatterySpec`: chemistry LFP / tubular / VRLA, LV 48 V class or HV
+  stack, V / Ah / kWh, charge and discharge A, depth, round trip, cycles, calendar life, warranty, BMS, temperatures).
+  Hybrid inverters and solar PCUs carry `topology`, a `battery` port (bus, V window, A / kW, chemistries, BMS
+  protocols, grid charging) and a `backup` (EPS / UPS) output. Generic ones ("Typical values – enter the maker's
+  datasheet before quoting") are seeded once (AppSetting `battery-seeded`); edit them from the maker's datasheet.
+
+**Sizing** (`lib/engineering/battery.ts`, PVsyst §8.4):
+`E_nom,req = E_need ÷ ((SOC_max − SOC_min) × η_battery × η_inverter × k_eol × k_rate)`, with E_need = critical kW ×
+hours (or the list of loads), η_battery = √(round trip), k_eol 0.80 (end-of-warranty capacity), k_rate 0.85 for
+lead-acid discharged faster than C10. Modules in series from the inverter's battery window; strings in parallel =
+ceil(E_nom,req ÷ (series × module kWh)). Example: 1 kW × 4 h on 48 V LFP → 4 ÷ (0.85 × 0.975 × 0.95 × 0.8) =
+6.35 kWh → 2 × 5.12 kWh = 10.24 kWh, reserve 52 %, 4.0 h guaranteed, 8.1 h from full. SOC limits: LFP 10–95 %,
+lead-acid 30–100 % (normal-use floor 20 % / 70 %; a highest charge below that floor is refused). Checks: battery port,
+chemistry, bus, voltage window, series / parallel limits, charge and discharge C-rate, BMS protocol, backup output,
+surge and change-over time, backup time, winter refill, temperature, ventilation, DC cable and breaker (1.25 × the
+discharge current at empty-pack voltage, ≤ 1 % drop), export limit, off-grid unserved load, cuts longer than their
+time of day.
+
+**Dispatch** (`lib/energy/storage.ts`): 12 typical days × 48 half-hours, each repeated until the charge settles. The PV
+is the design's P50 AC profile (the 2 % unavailability is applied to the yearly energy only). Every half-hour:
+PV → load; surplus → battery (up to SOC max and the charge power); the rest → grid (when export is allowed), else lost;
+deficit → battery (down to the floor and the discharge power); the rest from the grid. The battery never feeds the
+grid. In a power cut only the critical load runs and the battery may go down to its minimum.
+- `BACKUP`: with the grid up the battery stops at the reserve (enough above the minimum for one cut, at most SOC max
+  − 15 %) and may be topped up from the grid to it. The backup-time check uses the hours from the reserve.
+- `SELF_USE`: cycled every day down to the normal-use floor; the backup-time check uses the hours from full (at most
+  a warning — a cut may find the battery anywhere above the floor).
+- `TOU`: like self-use, but the battery discharges only in the time-of-use window (default 18–23 h).
+- `OFF_GRID`: no grid at all, no export, no reserve (the battery may use its whole window every day); load the system
+  cannot meet is reported as unserved; the hours shown are the autonomy from full. No generator is modelled.
+- A solar PCU, or an export limit of 0 kW, never exports: surplus with a full battery is "unused".
+
+**Storage loss block**: appended after the PV chain's E_Grid in the loss diagram (PVsyst p. 55 style), never changing
+the PV P50: stored / direct split, charger loss, ΔSOC, battery global loss (round trip + self-discharge), battery →
+AC inverter loss, unused (export limit / PCU), curtailed in cuts, unserved critical load. Battery life = the shorter
+of calendar life (halved for every 10 °C above its reference) and rated cycles ÷ full cycles a year.
+
+**Savings** (`lib/finance/model.ts`): the battery's own simulation gives the month-by-month self-use split. On a grid
+with export the chosen metering applies (yearly net metering, net billing, gross). An off-grid design, a solar PCU or a
+0 kW export limit is settled month by month with nothing exported or credited, whatever the metering (off-grid:
+nothing bought either; each solar unit used is valued at the tariff). The backup value (critical-load units carried in
+cuts × ₹ a unit, default 25) is shown apart from the bill saving; the battery replacement (cost set by an admin) is
+taken off in its year. Every surface (project page, customer link, design link, PDF, ERP package) evaluates a saved
+battery design the same way as the editor (`projectEngineering`: survey supply + savings monthly units).
+
+**Quote battery slot** (`modules/configurator-quote`): a `battery` CHOICE slot, "No battery" (`none`) by default in
+every package; existing catalogues get it once (rule `MIGRATION` `2026-12-battery-slot`). A battery moves the inverter
+to a hybrid one of the same brand (else it goes back to "No battery"). Seeded and Library batteries, and generic or
+unpriced hybrid inverters, carry `spec.awaitingPrice` and are hidden from everyone until an admin (`priceEditorRoles`)
+saves a price; prices are always worked out on the server. The battery and the hybrid move are 15 % upsells in the CP
+plan. Details: `docs/3d-quotation/README.md` → "Battery backup slot".
+
+**Survey backup block** (survey app, Bengali + English): optional; shown for a hybrid / off-grid system, when the site
+has power cuts, or once answered (the two power-cut questions are always asked). Cuts a day, hours a day, when
+(morning / day / evening / night), backup hours wanted, critical load in W or a list of loads (W × number × hours),
+existing inverter battery / DG, battery place and the distance to the inverter. Old drafts without it still load and
+submit. It reaches the design as `ProjectSupply.backup` (`lib/engineering/supply.ts`: a new hybrid design starts from
+it) and PVERP as the optional `backup` block (`docs/erp-api.md`).
+
 ## 3e. Channel partners: the flat plan and the selling price
 
 A channel partner (a sales user marked "Channel partner", in Users or from PVERP) sees only their own quotations. The plan is set by price editors in **Prices & rules → Channel partner** (`modules/configurator-quote/engine/cp.ts`, `FLAT_CP_PLAN`):

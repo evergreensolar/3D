@@ -665,7 +665,84 @@ function ElectricalStep({ f, patch, units }: { f: F.SurveyForm; patch: Patch; un
           <Field label={t("DC কেবল (প্যানেল → ইনভার্টার)", "DC cable (panels → inverter)")}><Len value={e.dcCableM} units={units} onChange={(v) => patch("electrical", { dcCableM: v })} /></Field>
         </div>
       </Card>
+      <BackupCard f={f} patch={patch} units={units} />
     </>
+  );
+}
+
+/**
+ * Power cuts and backup (optional). The two power-cut questions are always there; the rest opens for a hybrid /
+ * off-grid system or when the site has power cuts. Older drafts have no backup block: F.backupOf reads them as empty.
+ */
+function BackupCard({ f, patch, units }: { f: F.SurveyForm; patch: Patch; units: U }) {
+  const t = useT(), lang = useLang();
+  const b = F.backupOf(f);
+  const set = (v: Partial<F.SurveyBackup>) => patch("backup", { ...b, ...v });
+  const open = F.backupShown(f);
+  const battery = F.batteryAsked(f);
+  const listW = F.criticalListW(b);
+  const setLoad = (i: number, v: Partial<F.CriticalLoadItem>) => set({ criticalLoads: b.criticalLoads.map((x, k) => (k === i ? { ...x, ...v } : x)) });
+  const addPreset = (bn: string, en: string, watts: number) => {
+    const name = lang === "en" ? en : bn;
+    const i = b.criticalLoads.findIndex((x) => x.what === name && x.watts === watts);
+    if (i >= 0) setLoad(i, { qty: Math.min(100, b.criticalLoads[i].qty + 1) });
+    else set({ criticalLoads: [...b.criticalLoads, { what: name, watts, qty: 1, hours: b.backupHoursWanted }].slice(0, 40) });
+  };
+  const hybrid = f.building.systemType === "HYBRID" || f.building.systemType === "OFF_GRID";
+  return (
+    <Card title={t("লোডশেডিং ও ব্যাকআপ", "Power cuts & backup")}
+      note={hybrid ? t("হাইব্রিড / অফ-গ্রিড: ব্যাটারির মাপ এই উত্তর থেকে হবে। না জানলে ফাঁকা রাখুন।", "Hybrid / off-grid: the battery is sized from these answers. Leave blank if not known.")
+        : t("ঐচ্ছিক। কারেন্ট গেলে কী চালাতে হবে জানলে ডিজাইনার ব্যাটারির কথা বলতে পারবেন।", "Optional. If the power goes off here, the designer can offer a battery.")}>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={t("দিনে কতবার কারেন্ট যায়", "Power cuts a day")} group><Num name={t("দিনে কতবার কারেন্ট যায়", "Power cuts a day")} value={b.cutsPerDay} step={1} onChange={(v) => set({ cutsPerDay: v == null ? null : Math.min(24, Math.max(0, Math.round(v))) })} /></Field>
+        <Field label={t("দিনে মোট কত ঘণ্টা থাকে না", "Hours without power a day")}><Num value={b.cutHoursPerDay} suffix={t("ঘণ্টা", "h")} onChange={(v) => set({ cutHoursPerDay: v == null ? null : Math.min(24, Math.max(0, v)) })} /></Field>
+      </div>
+      {open && (<>
+        <Field label={t("সাধারণত কখন যায়", "Usually when")} group>
+          <div className="grid grid-cols-2 gap-1.5">
+            {F.CUT_TIMES.map(([k, bn, en]) => {
+              const on = b.cutTimes.includes(k);
+              return <button key={k} type="button" aria-pressed={on} onClick={() => set({ cutTimes: on ? b.cutTimes.filter((x) => x !== k) : [...b.cutTimes, k] })}
+                className={`rounded-xl px-2 py-2.5 text-[13px] font-semibold leading-tight ${on ? "bg-brand-600 text-white" : "bg-slate-100 text-ink active:bg-slate-200"}`}>{lang === "en" ? en : bn}</button>;
+            })}
+          </div>
+        </Field>
+        <Field label={t("কারেন্ট গেলে কত ঘণ্টা চালাতে চান", "Backup wanted (hours)")}><Num value={b.backupHoursWanted} suffix={t("ঘণ্টা", "h")} onChange={(v) => set({ backupHoursWanted: v == null ? null : Math.min(72, Math.max(0, v)) })} /></Field>
+        <Field label={t("কারেন্ট গেলে কী কী চালাতে হবে", "What must run in a power cut")} group
+          hint={listW ? t(`মোট ≈ ${listW} W`, `Total ≈ ${listW} W`) : t("নিচের বোতাম টিপে যোগ করুন, বা মোট ওয়াট লিখুন", "Tap below to add, or type the total watts")}>
+          <div className="flex flex-wrap gap-1.5">
+            {F.CRITICAL_PRESETS.map(([k, bn, en, w]) => (
+              <button key={k} type="button" onClick={() => addPreset(bn, en, w)} className="rounded-full bg-slate-100 px-3 py-1 text-xs">+ {lang === "en" ? en : bn} <span className="text-muted">{w} W</span></button>
+            ))}
+          </div>
+        </Field>
+        {b.criticalLoads.map((x, i) => (
+          <div key={i} className="space-y-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+            <div className="flex items-center gap-2">
+              <Text value={x.what} placeholder={t("কী (পাখা / আলো / ফ্রিজ)", "What (fan / light / fridge)")} onChange={(v) => setLoad(i, { what: v.slice(0, 60) })} />
+              <button type="button" aria-label={t("মুছুন", "Remove")} onClick={() => set({ criticalLoads: b.criticalLoads.filter((_, k) => k !== i) })} className="shrink-0 rounded-lg px-2 text-red-600">✕</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label={t("ওয়াট", "Watts")}><Num value={x.watts} onChange={(v) => setLoad(i, { watts: v == null ? null : Math.min(50000, Math.max(0, v)) })} /></Field>
+              <Field label={t("কয়টা", "How many")}><Num value={x.qty} onChange={(v) => setLoad(i, { qty: v == null ? 1 : Math.min(100, Math.max(1, Math.round(v))) })} /></Field>
+              <Field label={t("ঘণ্টা", "Hours")}><Num value={x.hours} onChange={(v) => setLoad(i, { hours: v == null ? null : Math.min(24, Math.max(0, v)) })} /></Field>
+            </div>
+          </div>
+        ))}
+        {!b.criticalLoads.length && (
+          <Field label={t("অথবা মোট ব্যাকআপ লোড", "Or the total backup load")}><Num value={b.criticalLoadW} suffix="W" onChange={(v) => set({ criticalLoadW: v == null || v <= 0 ? null : Math.min(500000, v) })} /></Field>
+        )}
+        <Field label={t("এখন ইনভার্টার-ব্যাটারি আছে?", "Is there an inverter & battery now?")}><YesNo value={b.existingInverterBattery} onChange={(v) => set({ existingInverterBattery: v })} /></Field>
+        <Field label={t("জেনারেটর (DG) আছে?", "Is there a generator (DG)?")}><YesNo value={b.existingDg} onChange={(v) => set({ existingDg: v })} /></Field>
+        {battery && (<>
+          <Field label={t("ব্যাটারি কোথায় রাখা যাবে", "Where can the battery go")} hint={t("ঘরের ভেতরে, ঠান্ডা ও শুকনো জায়গা; সীসা-অ্যাসিড ব্যাটারির জন্য হাওয়া চলাচল লাগে", "Indoors, cool and dry; lead-acid needs a ventilated place")}>
+            <Text value={b.batteryLocation} placeholder={t("যেমন একতলার সিঁড়ির নিচে", "e.g. under the ground-floor stairs")} onChange={(v) => set({ batteryLocation: v.slice(0, 300) })} />
+          </Field>
+          <Field label={t("ব্যাটারি থেকে ইনভার্টারের দূরত্ব", "Battery to inverter distance")}><Len value={b.batteryToInverterM} units={units} onChange={(v) => set({ batteryToInverterM: v != null && v > 0 ? Math.min(500, v) : null })} /></Field>
+          <p className="text-[11px] text-muted">{t("এখনকার ইনভার্টার / ব্যাটারির ছবি ‘ছবি ও ভিডিও’ ধাপে তুলুন।", "Take a photo of the existing inverter / battery in the ‘Photos & videos’ step.")}</p>
+        </>)}
+      </>)}
+    </Card>
   );
 }
 

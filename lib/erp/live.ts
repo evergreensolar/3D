@@ -9,7 +9,7 @@ import type { ErpClient, SurveyRequest, SurveyStatus } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { normaliseMobile } from "@/lib/validation";
-import { canonical, crossCheck, expectedSlots, ROOF_TYPES, slotLabel, slotType, SYSTEM_TYPES, surveySchema, zodErrors, type FieldError, type SurveyPayload } from "./schema";
+import { backupRows, backupSchema, canonical, crossCheck, expectedSlots, ROOF_TYPES, slotLabel, slotType, SYSTEM_TYPES, surveySchema, zodErrors, type FieldError, type SurveyPayload } from "./schema";
 import { routeSurvey } from "./routing";
 import { signatureHeaders } from "./sign";
 import { erpFetch } from "./apilog";
@@ -47,6 +47,8 @@ export const designRequestSchema = z.object({
     /** A neighbouring building or a tree shades the roof (makes an RCC roof "complex"). */
     shadeFromNeighbourOrTree: z.boolean().nullish(),
   }),
+  /** Optional: power cuts and backup needs, when PVERP's inquiry has them (same fields as the survey's `backup`). */
+  backup: backupSchema.nullish(),
   /** Anything the requester wants the designer to know. */
   note: z.string().trim().max(2000).nullish(),
   requestedBy: z.object({ erpUserId: z.string().trim().max(64).nullish(), name: z.string().trim().max(120).nullish() }).nullish(),
@@ -67,11 +69,17 @@ export const designBody = (s: SurveyRequest) => ({
   route: s.route, routeReason: s.routeReason, routeNote: s.routeNote,
 });
 
+/** One line for the designer's list: "Backup: Power cuts a day 2 · Backup wanted 4 h · …" (null when not given). */
+export function backupNote(b: DesignRequest["backup"]): string | null {
+  const rows = backupRows(b);
+  return rows.length ? `Backup: ${rows.map(([k, v]) => `${k} ${v}`).join(" · ")}`.slice(0, 1000) : null;
+}
+
 function listFields(r: DesignRequest) {
   return {
     erpProjectId: r.erpProjectId ?? null, customerName: r.customer.name, customerMobile: r.customer.mobile, address: r.customer.address,
     latitude: r.customer.lat, longitude: r.customer.lng, roofType: r.roof.type, capacityKw: r.system.capacityKw,
-    requestNote: [r.note, r.requestedBy?.name ? `Requested by ${r.requestedBy.name}${r.requestedBy.erpUserId ? ` (${r.requestedBy.erpUserId})` : ""}` : null].filter(Boolean).join("\n") || null,
+    requestNote: [r.note, backupNote(r.backup), r.requestedBy?.name ? `Requested by ${r.requestedBy.name}${r.requestedBy.erpUserId ? ` (${r.requestedBy.erpUserId})` : ""}` : null].filter(Boolean).join("\n") || null,
   };
 }
 

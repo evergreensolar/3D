@@ -99,6 +99,21 @@ export const SEED_SLOTS: CatalogSlot[] = [
     },
   },
   {
+    // After the inverter (20): a battery moves the inverter to a hybrid one, so the inverter is known first.
+    key: "battery", kind: "CHOICE", modelKey: "battery", sort: 25, badges: ["batteryWarranty"],
+    name: t("Battery backup", "ব্যাটারি ব্যাকআপ"),
+    desc: t("Keeps fans, lights, TV and Wi-Fi running in a power cut. A battery needs a hybrid inverter.", "লোডশেডিংয়ে পাখা, আলো, টিভি ও ওয়াই-ফাই চালু রাখে। ব্যাটারির জন্য হাইব্রিড ইনভার্টার লাগে।"),
+    coach: {
+      points: [
+        t("Backup for power cuts: ask how many hours of cuts they get and what must keep running.", "লোডশেডিংয়ের ব্যাকআপ: দিনে কত ঘণ্টা লোডশেডিং হয় আর কী কী চালু রাখতে হবে, জিজ্ঞেস করুন।"),
+        t("With net metering a battery hardly lowers the bill; sell it for backup, not for savings.", "নেট মিটারে ব্যাটারি বিল প্রায় কমায় না; সাশ্রয় নয়, ব্যাকআপের জন্য বিক্রি করুন।"),
+      ],
+      objections: [
+        { q: t("Why did the inverter change?", "ইনভার্টার বদলাল কেন?"), a: t("A normal on-grid inverter cannot charge a battery and switches off in a power cut; a hybrid inverter does both.", "সাধারণ অন-গ্রিড ইনভার্টার ব্যাটারি চার্জ করতে পারে না আর লোডশেডিংয়ে বন্ধ হয়ে যায়; হাইব্রিড ইনভার্টার দুটোই পারে।") },
+      ],
+    },
+  },
+  {
     key: "structure", kind: "CHOICE", modelKey: "structure", sort: 30, badges: ["structureWarranty"],
     name: t("Mounting structure", "মাউন্টিং স্ট্রাকচার"),
     desc: t("The galvanised steel frame that holds the panels at the right angle.", "গ্যালভানাইজড স্টিলের ফ্রেম যা প্যানেলকে সঠিক কোণে ধরে রাখে।"),
@@ -206,9 +221,13 @@ const sungInv = brandInv("sung", "sungrow", "Sungrow", "sungrow",
   { benefit: t("Top-tier efficiency, app monitoring", "শীর্ষ মানের দক্ষতা, অ্যাপে নজরদারি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
 const huawInv = brandInv("huaw", "huawei", "Huawei", "huawei",
   { benefit: t("Premium: highest efficiency, smart monitoring", "প্রিমিয়াম: সর্বোচ্চ দক্ষতা, স্মার্ট নজরদারি"), warranty: t("10-year inverter warranty", "১০ বছর ইনভার্টার ওয়ারেন্টি") });
-const hybInv = (acKw: number, phase: 1 | 3, unit: number) =>
-  inv(`hyb-${acKw}k${phase === 3 ? "-3p" : ""}`, "hybrid", acKw, phase, unit, t(`${acKw} kW hybrid-ready inverter`, `${toBengaliDigits(String(acKw))} কিলোওয়াট হাইব্রিড-রেডি ইনভার্টার`),
+// Hybrid inverters can charge a battery: 48 V class ("LV") on single phase, a high-voltage stack ("HV") on three phase.
+const hybInv = (acKw: number, phase: 1 | 3, unit: number) => {
+  const o = inv(`hyb-${acKw}k${phase === 3 ? "-3p" : ""}`, "hybrid", acKw, phase, unit, t(`${acKw} kW hybrid-ready inverter`, `${toBengaliDigits(String(acKw))} কিলোওয়াট হাইব্রিড-রেডি ইনভার্টার`),
     { benefit: t("Add a battery later for power cuts", "পরে ব্যাটারি লাগিয়ে লোডশেডিংয়ে বিদ্যুৎ পাবেন") });
+  return { ...o, spec: { ...o.spec, hybrid: true, topology: "hybrid", batBus: phase === 3 ? "HV" : "LV" },
+    erpMaterials: [{ code: `INV-HYBRID-${acKw}K-${phase}P`, name: `Hybrid inverter ${acKw} kW ${phase}-phase`, qty: 1, per: "UNIT" as const }] };
+};
 /** Same sizes for every brand; price = the PV Blink price + the brand's premium. */
 const SIZES: [number, 1 | 3, number][] = [[1, 1, 15000], [2, 1, 22000], [3, 1, 28000], [3.6, 1, 29000], [4, 1, 32000], [5, 1, 38000], [6, 3, 48000], [8, 3, 60000], [10, 3, 70000]];
 const range = (f: (kw: number, ph: 1 | 3, unit: number) => CatalogOption, premium: number, from = 2) => SIZES.filter(([kw]) => kw >= from).map(([kw, ph, u]) => f(kw, ph, u + premium * (kw <= 5 ? 1 : 1.5)));
@@ -218,6 +237,56 @@ const range = (f: (kw: number, ph: 1 | 3, unit: number) => CatalogOption, premiu
 export const FLOOR_ITEMS = [
   { type: "PER_FLOOR" as const, rate: 0, label: t("Aluminium armoured AC cable per extra floor", "প্রতি বাড়তি তলায় অ্যালুমিনিয়াম আর্মার্ড এসি তার") },
   { type: "PER_FLOOR" as const, rate: 0, label: t("Conduit pipe per extra floor", "প্রতি বাড়তি তলায় কন্ডুইট পাইপ") },
+];
+
+/** Battery banks. Typical values of generic batteries, and NO price: each carries awaitingPrice, so it is never offered
+ *  until an admin saves its price (Prices & rules → Battery backup). "none" is the package default. */
+export const GENERIC_BATTERY_NOTE = "Typical values – enter the maker's datasheet before quoting";
+const battery = (key: string, sort: number, name: Text2, spec: Record<string, unknown>, extra: Partial<CatalogOption> = {}): CatalogOption => ({
+  key, slotKey: "battery", sort, name, spec: { needsHybrid: true, source: "generic", note: GENERIC_BATTERY_NOTE, awaitingPrice: true, ...spec },
+  terms: [{ type: "FIXED", rate: 0, label: t("Battery, rack, DC breaker and cable", "ব্যাটারি, র‍্যাক, ডিসি ব্রেকার ও তার") }],
+  ...extra,
+});
+const batMaterials = (code: string, name: string) => [
+  { code, name, qty: 1, per: "UNIT" as const },
+  { code: "BAT-DCMCCB", name: "Battery DC breaker (MCCB)", qty: 1, per: "UNIT" as const },
+  { code: "BAT-CABLE-35", name: "Battery cable 35 sq mm, flexible copper", qty: 4, per: "UNIT" as const, uom: "m" },
+  { code: "EPS-DB", name: "Backup (EPS) distribution board", qty: 1, per: "UNIT" as const },
+];
+const LV_ONLY = [{ field: "dcKwp", op: "lte" as const, value: 6 }];
+export const SEED_BATTERIES: CatalogOption[] = [
+  { key: "none", slotKey: "battery", sort: 10, name: t("No battery", "ব্যাটারি নেই"), spec: { kwh: 0 }, terms: [],
+    benefit: t("Solar works with the grid; in a power cut it switches off for safety, like any on-grid system", "সোলার গ্রিডের সঙ্গে চলে; লোডশেডিংয়ে নিরাপত্তার জন্য বন্ধ থাকে, যেকোনো অন-গ্রিড সিস্টেমের মতো") },
+  battery("lfp-5", 20, t("5 kWh lithium (LFP) battery — about 4 h of fans & lights", "৫ কিলোওয়াট-আওয়ার লিথিয়াম (LFP) ব্যাটারি — পাখা ও আলো প্রায় ৪ ঘণ্টা"),
+    { kwh: 5.12, usableKwh: 4.61, chem: "LFP", bus: "LV", nomV: 51.2, cycles: 6000, warrantyYears: 10, backupHrsAt1kW: 4 }, {
+      benefit: t("Backup at 1 kW for about 4 hours; long life (about 6,000 cycles)", "১ কিলোওয়াটে প্রায় ৪ ঘণ্টা ব্যাকআপ; দীর্ঘ আয়ু (প্রায় ৬,০০০ সাইকেল)"),
+      warranty: t("10-year battery warranty", "১০ বছর ব্যাটারি ওয়ারেন্টি"),
+      why: t("You told us about daily power cuts.", "আপনি রোজ লোডশেডিংয়ের কথা বলেছেন।"),
+      rules: { showIf: LV_ONLY, recommendIf: [{ field: "answers.powerCutHours", op: "gte", value: 1 }] },
+      erpMaterials: batMaterials("BAT-LFP-5K", "LFP battery 51.2 V 100 Ah (5.12 kWh)"),
+    }),
+  battery("lfp-10", 30, t("10 kWh lithium (LFP) battery — about 8 h of fans & lights", "১০ কিলোওয়াট-আওয়ার লিথিয়াম (LFP) ব্যাটারি — পাখা ও আলো প্রায় ৮ ঘণ্টা"),
+    { kwh: 10.24, usableKwh: 9.22, chem: "LFP", bus: "LV", nomV: 51.2, cycles: 6000, warrantyYears: 10, backupHrsAt1kW: 8 }, {
+      benefit: t("Backup at 1 kW for about 8 hours — the whole evening and night", "১ কিলোওয়াটে প্রায় ৮ ঘণ্টা ব্যাকআপ — পুরো সন্ধ্যা ও রাত"),
+      warranty: t("10-year battery warranty", "১০ বছর ব্যাটারি ওয়ারেন্টি"),
+      why: t("You need long backup.", "আপনার লম্বা ব্যাকআপ দরকার।"),
+      rules: { showIf: LV_ONLY, recommendIf: [{ field: "answers.backupHours", op: "gte", value: 6 }] },
+      erpMaterials: batMaterials("BAT-LFP-10K", "LFP battery 51.2 V 200 Ah (10.24 kWh)"),
+    }),
+  battery("lfp-15", 40, t("15 kWh lithium (LFP) battery, high voltage — about 12 h at 1 kW", "১৫ কিলোওয়াট-আওয়ার লিথিয়াম (LFP) ব্যাটারি, হাই-ভোল্টেজ — ১ কিলোওয়াটে প্রায় ১২ ঘণ্টা"),
+    { kwh: 15.36, usableKwh: 13.82, chem: "LFP", bus: "HV", nomV: 307.2, cycles: 6000, warrantyYears: 10, backupHrsAt1kW: 12 }, {
+      benefit: t("For three-phase systems: a stack of high-voltage modules", "থ্রি-ফেজ সিস্টেমের জন্য: হাই-ভোল্টেজ মডিউলের স্ট্যাক"),
+      warranty: t("10-year battery warranty", "১০ বছর ব্যাটারি ওয়ারেন্টি"),
+      rules: { showIf: [{ field: "dcKwp", op: "gt", value: 6 }] },
+      erpMaterials: batMaterials("BAT-LFP-HV-15K", "LFP high-voltage battery stack 15.36 kWh (6 × 2.56 kWh)"),
+    }),
+  battery("tubular-150", 50, t("Tubular lead-acid battery bank 7.2 kWh (4 × 150 Ah) — budget, about 3 h", "টিউবুলার লেড-অ্যাসিড ব্যাটারি ৭.২ কিলোওয়াট-আওয়ার (৪ × ১৫০ Ah) — কম দামে, প্রায় ৩ ঘণ্টা"),
+    { kwh: 7.2, usableKwh: 3.6, chem: "LEAD_ACID_TUBULAR", bus: "LV", nomV: 48, cycles: 1500, warrantyYears: 5, backupHrsAt1kW: 3, pcuOk: true, replaceYear: 5 }, {
+      benefit: t("Lower price; needs topping up with distilled water and a ventilated place", "দাম কম; ডিস্টিলড জল দিতে হয় আর হাওয়া চলাচলের জায়গা লাগে"),
+      warranty: t("5-year battery warranty", "৫ বছর ব্যাটারি ওয়ারেন্টি"),
+      rules: { showIf: LV_ONLY },
+      erpMaterials: batMaterials("BAT-TUB-150-4", "Tubular lead-acid battery 12 V 150 Ah (C10), set of 4"),
+    }),
 ];
 
 export const SEED_OPTIONS: CatalogOption[] = [
@@ -377,6 +446,7 @@ export const SEED_OPTIONS: CatalogOption[] = [
     erpMaterials: [{ code: "LA-ESE", name: "Lightning arrester, ESE", qty: 1, per: "UNIT" }] },
   { key: "included", slotKey: "hardware", sort: 10, name: t("GI nuts, bolts, GI strips, conduits", "জিআই নাট, বোল্ট, জিআই স্ট্রিপ, কন্ডুইট"), spec: {}, terms: [],
     erpMaterials: [{ code: "HW-KIT", name: "Hardware kit", qty: 1, per: "KW", uom: "set" }] },
+  ...SEED_BATTERIES,
   { key: "ss", slotKey: "hardware", sort: 20, name: t("SS (stainless steel) nuts & bolts", "এসএস (স্টেইনলেস স্টিল) নাট-বোল্ট"), spec: {}, terms: [{ type: "PER_KW", rate: 1000 }],
     benefit: t("Never rusts — and unlocks 1 year free insurance from ₹2,00,000", "মরচে ধরে না — ₹২,০০,০০০ থেকে ১ বছরের ইন্স্যুরেন্স ফ্রি"),
     erpMaterials: [{ code: "HW-KIT-SS", name: "Hardware kit, stainless steel nuts & bolts", qty: 1, per: "KW", uom: "set" }] },
@@ -388,7 +458,7 @@ export const SEED_OPTIONS: CatalogOption[] = [
 
 const DEFAULTS = (inverter: string): Record<string, string> => ({
   panels: "mono550", inverter, structure: "lowrise", walkway: "none", building: "stairs", dc_cable: "finolex4", ac_cable: "ac_std",
-  acdb_dcdb: "std", earthing: "aluminium", la: "std", hardware: "included", net_meter: "included",
+  acdb_dcdb: "std", earthing: "aluminium", la: "std", hardware: "included", net_meter: "included", battery: "none",
 });
 const tier = (kw: number, basePrice: number, inverter: string, includedCableM: number): CatalogPackage => ({
   key: `std-${kw}kw`, type: "CONFIGURABLE", name: t(`${kw} kW rooftop package`, `${toBengaliDigits(String(kw))} কিলোওয়াট রুফটপ প্যাকেজ`),
@@ -509,6 +579,7 @@ export const SEED_OFFERING: Record<string, Text2> = {
   panelWarranty: t("30-yr panel performance warranty", "৩০ বছর প্যানেল পারফরম্যান্স ওয়ারেন্টি"),
   inverterWarranty: t("8-yr inverter warranty", "৮ বছর ইনভার্টার ওয়ারেন্টি"),
   structureWarranty: t("10-yr structure rust warranty", "১০ বছর স্ট্রাকচার মরিচা ওয়ারেন্টি"),
+  batteryWarranty: t("Battery warranty from the maker", "ব্যাটারিতে কোম্পানির ওয়ারেন্টি"),
   service72h: t("72-hour service promise", "৭২ ঘণ্টায় সার্ভিসের প্রতিশ্রুতি"),
   insurance: t("1-yr system insurance", "১ বছর সিস্টেম বিমা"),
   liaisoning: t("Net meter paperwork done by us", "নেট মিটারের কাগজপত্র আমরাই করি"),

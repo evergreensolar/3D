@@ -17,7 +17,7 @@ import type { Quote3D, Quote3DVersion } from "@prisma/client";
 import { addressCustomer } from "@/lib/notify/address";
 import { formatIST } from "@/lib/time";
 import { p90Factor } from "@/lib/energy/losschain";
-import { financeFor, type CatalogOption, type CatalogSlot, type FinanceView, type PriceResult, type Selection } from "../engine";
+import { BATTERY_SLOT, financeFor, type CatalogOption, type CatalogSlot, type FinanceView, type PriceResult, type Selection } from "../engine";
 import type { CqSettings } from "./settings";
 import { printLogo } from "@/lib/brand/logo";
 import { portfolioForPdf } from "./portfolio";
@@ -61,8 +61,8 @@ function financeOf(r: PriceResult & { finance?: FinanceView }, s: CqSettings, se
   const at = cum.findIndex((c) => c >= net);
   return {
     ...again, gross: f.gross, subsidy: f.subsidy, net, subsidyEligible: f.subsidyEligible, emi: f.emi, paybackYears: f.paybackYears,
-    lifetimeProfit: again.lifetimeSaving !== undefined ? again.lifetimeSaving - net : undefined,
-    yearlyReturnPct: net > 0 && again.yearlySaving > 0 ? Math.round((again.yearlySaving / net) * 1000) / 10 : null,
+    lifetimeProfit: again.lifetimeSaving !== undefined ? again.lifetimeSaving - net - (again.battery ? again.battery.replaceCost * again.battery.replaceYears.length : 0) : undefined,
+    yearlyReturnPct: net > 0 && again.yearlySaving > 0 ? Math.round((again.yearlySaving / (again.battery ? Math.max(1, net - again.battery.cost) : net)) * 1000) / 10 : null,
     paybackYearsNoSubsidy: f.subsidy > 0 ? again.paybackYearsNoSubsidy : at >= 0 ? f.paybackYears : null,
   };
 }
@@ -205,8 +205,10 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       [L.tiles[1], L.panelsTile(r.panelCount, r.panelWp)],
       [L.tiles[2], r.inverter ? L.inverterTile(r.inverter.acKw, r.inverter.phase) : "-"],
       [L.tiles[3], L.building(r.floors)],
+      // a fifth tile only when the quote has a battery (on-grid quotes print as before)
+      ...(r.battery ? [[L.backupTile, L.backupVal(r.battery.kwh, r.battery.backupHrsAt1kW)] as [string, string]] : []),
     ];
-    const tw = W / 4;
+    const tw = W / tiles.length;
     tiles.forEach(([k, val], i) => {
       doc.roundedRect(40 + i * tw + 2, y, tw - 4, 46, 6).fill("#f4f6f9");
       doc.font(F.bold).fillColor(MUTED).fontSize(7.5).text(k, 48 + i * tw, y + 7, { lineBreak: false });
@@ -220,7 +222,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       const cards = [
         { k: L.cards[0], big: L.units(f.monthlyUnits), sub: L.perMonthYear(n(f.yearlyUnits)), bg: "#fffbeb", fg: "#b45309" },
         { k: L.cards[1], big: L.money(f.monthlySaving), sub: L.perMonthYear(m(f.yearlySaving)), bg: "#ecfdf5", fg: GREEN },
-        { k: L.cards[2], big: f.paybackYears ? L.years(f.paybackYears) : "-", sub: f.subsidy > 0 ? L.afterSubsidy : L.fromBills, bg: "#eff6ff", fg: "#1d4ed8" },
+        { k: L.cards[2], big: f.paybackYears ? L.years(f.paybackYears) : "-", sub: f.battery ? L.solarPart : f.subsidy > 0 ? L.afterSubsidy : L.fromBills, bg: "#eff6ff", fg: "#1d4ed8" },
       ];
       const cw = (W - 16) / 3;
       cards.forEach((c, i) => {
@@ -245,6 +247,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       const opt = optionOf(slot.key);
       if (!opt) continue;
       if (slot.key === "walkway" && !["TIN_SHED", "ASBESTOS"].includes(String(r.roofType ?? ""))) continue; // sheet roofs only
+      if (slot.key === BATTERY_SLOT && !r.battery) continue; // no battery: the row is left out (on-grid quotes as before)
       const line = r.lines.find((l) => l.slotKey === slot.key);
       const brand = o.brands.find((b) => b.key === opt.brandKey)?.name;
       const optName = bnOr(opt.name);
@@ -253,6 +256,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       const sd = snap.structureDesign as ({ name: { en: string; bn?: string }; layout?: { en: string; bn?: string } } | null | undefined);
       const extra = slot.kind === "PANEL" ? L.nPanels(r.panelCount) : slot.key === "dc_cable" ? L.run(r.cableM)
         : slot.key === "la" && r.la && r.la.metres > 0 ? `${L.laExt(r.la.units, r.la.unitM)}${r.la.note ? ` (${r.la.note})` : ""}`
+        : slot.key === BATTERY_SLOT && r.battery ? L.batSpec(r.battery.kwh, r.battery.usableKwh, r.battery.backupHrsAt1kW)
         : design ? L.design(`${sd ? bnOr(sd.name) : L.upTo(design.maxPanels)}${sd?.layout ? ` (${bnOr(sd.layout)})` : ""}`) : "";
       const war = opt.warranty ? L.warranty(bnOr(opt.warranty)) : "";
       const text = T([desc, extra, war].filter(Boolean).join("\n"));
@@ -355,6 +359,11 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       point("2", L.p2(tariff, f.monthlySaving, f.yearlySaving));
       point("3", subsidyOn ? L.p3sub(f.gross, f.subsidy, f.net) : L.p3(f.net));
       if (f.paybackYears) point("4", L.p4(f.paybackYears, subsidyOn ? f.paybackYearsNoSubsidy ?? null : null));
+      if (f.battery) {
+        point("B", L.batNote(f.battery.cost));
+        if (f.battery.backupHrsAt1kW > 0) point("~", L.backupLine(f.battery.backupHrsAt1kW));
+        if (f.battery.replaceYears.length) point("!", L.batReplace(f.battery.replaceYears, f.battery.replaceCost));
+      }
       if (f.lifetimeSaving && f.lifetimeProfit !== undefined && f.lifetimeProfit > 0) point("5", L.p5(years, f.lifetimeSaving, f.lifetimeProfit));
       if (f.yearlyReturnPct) point("6", L.p6(f.net, f.yearlyReturnPct));
       const used = Number(sel?.answers?.monthlyUnits ?? (q.answers as Record<string, unknown> | null)?.monthlyUnits);
@@ -384,7 +393,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
           lx += 16 + doc.widthOfString(t) + 18;
         };
         legend((x) => { doc.moveTo(x, y + 5).lineTo(x + 12, y + 5).lineWidth(1.2).dash(3, { space: 2 }).strokeColor("#b91c1c").stroke().undash().lineWidth(1); }, L.legendPay(f.net), "#b91c1c");
-        if (at0 >= 0) legend((x) => { doc.circle(x + 6, y + 5, 3.5).fill(GREEN); }, L.legendBack(f.paybackYears ?? at0 + 1), GREEN);
+        if (at0 >= 0) legend((x) => { doc.circle(x + 6, y + 5, 3.5).fill(GREEN); }, L.legendBack(f.battery ? at0 + 1 : f.paybackYears ?? at0 + 1), GREEN);
         legend((x) => { doc.rect(x + 2, y + 1, 8, 8).fill("#22a55a"); }, L.legendSaved(cum[cum.length - 1], cum.length), INK);
         y += 20;
         const x0 = 92, x1 = 40 + W - 6, y0 = y + ch, topY = y + 6;

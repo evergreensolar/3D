@@ -2,6 +2,13 @@
 // the bill before and after solar, savings a month / year / over the system's life, and the CO2 it avoids.
 // No system price here: the price is agreed by sales later. Pure functions; generation comes from the
 // design's energy estimate.
+//
+// Metering: NET (annual net metering, the default and the formula used before metering modes existed), NET_BILLING
+// (imports bought at the tariff, exports paid at the export rate, settled month by month: the self-use split comes from
+// the design's battery simulation, else from the PV profile against a home load shape) and GROSS (all generation sold at
+// the export rate, all use bought at the tariff). A battery adds a separate backup value (critical load carried in
+// power cuts × ₹ per unit of the diesel set / inverter-battery it replaces) and its replacement in the life year.
+import { loadProfile, SLOT_H, SLOTS, type LoadShape } from "@/lib/energy/loadprofile";
 
 export interface FinanceInputs {
   /** Current energy charge, ₹ per unit (kWh). */
@@ -15,7 +22,39 @@ export interface FinanceInputs {
   /** Yearly panel degradation, %. */
   degradationPct: number;
   years: number;
+  /** How the DISCOM settles the units; missing = "NET" (annual net metering). */
+  meteringMode?: MeteringMode;
+  /** Value of a unit of critical load the battery carries in a power cut (₹; diesel set / inverter-battery cost avoided). Default 25. */
+  backupValuePerKwh?: number;
+  /** Cost of replacing the battery (₹), set by an admin only; missing / null = not counted. */
+  batteryReplaceCost?: number | null;
 }
+
+export type MeteringMode = "NET" | "NET_BILLING" | "GROSS";
+export const METERING_LABEL: Record<MeteringMode, string> = {
+  NET: "Net metering (yearly)",
+  NET_BILLING: "Net billing (import at tariff, export at export rate)",
+  GROSS: "Gross metering (all solar sold)",
+};
+export const DEFAULT_BACKUP_VALUE_PER_KWH = 25;
+
+/**
+ * Self-use split from the design (optional). `months`: per month, the share of the PV used on site (directly or through
+ * the battery, solar share only) and the share exported (0–1). `battery`: what the battery adds outside the bill.
+ */
+export interface FinanceStorage {
+  months?: { selfShare: number; exportShare: number }[] | null;
+  /** "battery" = the design's battery simulation; "profile" = PV profile against a home load shape, no battery. */
+  source: "battery" | "profile";
+  battery?: { usableKwh: number; replaceYear: number; backupHours: number; outageServedKwh: number } | null;
+  /** The design has no grid at all (OFF_GRID): no import, no export, no bill — solar units used are valued at the tariff. */
+  offGrid?: boolean;
+  /** The design cannot export (solar PCU, or an export limit of 0 kW): surplus PV is lost, never credited, whatever the metering. */
+  noExport?: boolean;
+}
+
+/** How the units are settled when the design itself rules out the metering: no grid, or no export. */
+export type Settlement = "OFF_GRID" | "NO_EXPORT";
 
 export const DEFAULT_FINANCE: FinanceInputs = {
   tariff: 7.5,
@@ -33,7 +72,28 @@ export const KG_CO2_PER_TREE_YEAR = 21;
 /** Coal burnt for a unit in an Indian thermal plant, kg. */
 export const KG_COAL_PER_KWH = 0.62;
 
-export interface FinanceYear { year: number; generation: number; billWithout: number; billWith: number; saving: number; cumulative: number }
+export interface FinanceYear {
+  year: number; generation: number; billWithout: number; billWith: number; saving: number; cumulative: number;
+  /** With a battery: backup value that year, battery replacement paid that year, and the running total of saving + backup − replacement. */
+  backupValue?: number; replacement?: number; netCumulative?: number;
+}
+
+/** What a battery adds outside the bill (present only for a design with a battery). */
+export interface FinanceBattery {
+  usableKwh: number;
+  backupHours: number;
+  /** Critical-load units carried in power cuts a year, their value a year and over the period. */
+  backupUnits: number;
+  backupValueYear: number;
+  backupValueTotal: number;
+  /** Life year of the battery, the years it is replaced in and the total cost (0 when no cost is set). */
+  replaceYear: number;
+  replacementYears: number[];
+  replacementCost: number | null;
+  replacementTotal: number;
+  /** Bill saving + backup value − replacements over the period. */
+  netBenefitTotal: number;
+}
 
 export interface FinanceResult {
   kwp: number;
@@ -58,25 +118,64 @@ export interface FinanceResult {
   years: FinanceYear[];
   /** Month by month in the first year. */
   months: { month: number; generation: number; use: number | null; billWithout: number | null; billWith: number | null; saving: number }[];
+  /** Present only when not on net metering or with a self-use split: the mode and the first year's split (units). */
+  meteringMode?: MeteringMode;
+  split?: { selfUsedUnits: number; exportedUnits: number; importedUnits: number | null; from: "battery" | "profile" | "monthly" };
+  battery?: FinanceBattery;
+  /**
+   * Present only when the design rules out the metering (off-grid, or no export): every month is settled on its own,
+   * nothing is exported or credited; off-grid nothing is bought either ("bill with solar" = the units solar cannot
+   * supply, valued at the tariff). `meteringMode` is then left out.
+   */
+  settlement?: Settlement;
 }
 
 /**
  * @param kwp          system size (DC)
  * @param monthlyKwh   expected first-year generation of each month (12 values)
  */
-export function computeFinance(inp: FinanceInputs, kwp: number, monthlyKwh: number[]): FinanceResult {
+export function computeFinance(inp: FinanceInputs, kwp: number, monthlyKwh: number[], storage?: FinanceStorage | null): FinanceResult {
   const f = { ...DEFAULT_FINANCE, ...inp };
   const years = Math.max(1, Math.min(40, Math.round(f.years)));
   const gen1 = monthlyKwh.reduce((a, b) => a + b, 0);
   const use = f.monthlyUnits && f.monthlyUnits > 0 ? f.monthlyUnits : null;
+  const mode: MeteringMode = f.meteringMode ?? "NET";
+  // the self-use split per month: the design's (battery simulation or PV profile), else each month netted on its own
+  const shares = storage?.months?.length === 12 ? storage.months : null;
+  const splitFrom: "battery" | "profile" | "monthly" = shares ? storage!.source : "monthly";
+  // the design rules out export (and off-grid, import): settle month by month at the tariff, exports worth nothing
+  const settle: Settlement | null = storage?.offGrid ? "OFF_GRID" : storage?.noExport ? "NO_EXPORT" : null;
+  /** One month under NET_BILLING / GROSS (or a settlement): [bill without solar, bill with solar, self-used, exported, imported]. */
+  const monthBill = (m: number, g: number, tariff: number): [number, number, number, number, number | null] => {
+    if (settle) {
+      const sh = shares?.[m];
+      const self = sh ? g * clamp01(sh.selfShare) : use ? Math.min(g, use) : g;
+      const selfUsed = use ? Math.min(use, self) : self;
+      if (!use) return [selfUsed * tariff, 0, selfUsed, 0, null];
+      const rest = use - selfUsed;
+      return [use * tariff, rest * tariff, selfUsed, 0, settle === "OFF_GRID" ? null : rest];
+    }
+    if (mode === "GROSS") return use ? [use * tariff, use * tariff - g * f.exportRate, 0, g, use] : [0, -g * f.exportRate, 0, g, null];
+    const sh = shares?.[m];
+    const self = sh ? g * clamp01(sh.selfShare) : use ? Math.min(g, use) : g;
+    const selfUsed = use ? Math.min(use, self) : self;
+    const exp = sh ? g * clamp01(sh.exportShare) : Math.max(0, g - selfUsed);
+    if (!use) return [selfUsed * tariff, -exp * f.exportRate, selfUsed, exp, null];
+    const imp = use - selfUsed;
+    return [use * tariff, imp * tariff - exp * f.exportRate, selfUsed, exp, imp];
+  };
 
   const rows: FinanceYear[] = [];
   let cumulative = 0;
   for (let y = 1; y <= years; y++) {
-    const generation = gen1 * Math.pow(1 - f.degradationPct / 100, y - 1);
+    const deg = Math.pow(1 - f.degradationPct / 100, y - 1);
+    const generation = gen1 * deg;
     const tariff = f.tariff * Math.pow(1 + f.tariffEscalationPct / 100, y - 1);
     let billWithout: number, billWith: number;
-    if (use) {
+    if (mode !== "NET" || settle) {
+      billWithout = 0; billWith = 0;
+      monthlyKwh.forEach((g, m) => { const b = monthBill(m, g * deg, tariff); billWithout += b[0]; billWith += b[1]; });
+    } else if (use) {
       // net metering: units carry forward inside the year; the year's surplus is paid at the export rate
       const yearUse = use * 12;
       billWithout = yearUse * tariff;
@@ -91,6 +190,42 @@ export function computeFinance(inp: FinanceInputs, kwp: number, monthlyKwh: numb
   }
   const lifeUnits = rows.reduce((s, r) => s + r.generation, 0);
   const first = rows[0];
+
+  // battery: backup value every year, replacement at the end of each life (cost only when an admin set it)
+  let battery: FinanceBattery | undefined;
+  const sb = storage?.battery;
+  if (sb) {
+    const perKwh = f.backupValuePerKwh ?? DEFAULT_BACKUP_VALUE_PER_KWH;
+    const backupValueYear = Math.max(0, sb.outageServedKwh) * Math.max(0, perKwh);
+    const ry = Math.max(1, Math.round(sb.replaceYear));
+    const cost = f.batteryReplaceCost && f.batteryReplaceCost > 0 ? f.batteryReplaceCost : null;
+    const replacementYears: number[] = [];
+    for (let y = ry; y < years; y += ry) replacementYears.push(y);
+    let net = 0;
+    rows.forEach((r) => {
+      const rep = cost && replacementYears.includes(r.year) ? cost : 0;
+      net += r.saving + backupValueYear - rep;
+      r.backupValue = Math.round(backupValueYear);
+      r.replacement = Math.round(rep);
+      r.netCumulative = Math.round(net);
+    });
+    battery = {
+      usableKwh: Math.round(sb.usableKwh * 100) / 100, backupHours: Math.round(sb.backupHours * 10) / 10,
+      backupUnits: Math.round(sb.outageServedKwh), backupValueYear: Math.round(backupValueYear), backupValueTotal: Math.round(backupValueYear * years),
+      replaceYear: ry, replacementYears, replacementCost: cost, replacementTotal: Math.round((cost ?? 0) * replacementYears.length),
+      netBenefitTotal: Math.round(net),
+    };
+  }
+  // the first year's split (not for plain net metering without a design split: nothing new to show)
+  let split: FinanceResult["split"];
+  if (mode !== "NET" || shares || settle) {
+    let su = 0, ex = 0, im = 0;
+    monthlyKwh.forEach((g, m) => {
+      const b = mode === "NET" && !settle ? monthBillNet(g, shares![m], use) : monthBill(m, g, f.tariff);
+      su += b[2]; ex += b[3]; im += b[4] ?? 0;
+    });
+    split = { selfUsedUnits: Math.round(su), exportedUnits: Math.round(ex), importedUnits: use && settle !== "OFF_GRID" ? Math.round(im) : null, from: mode === "GROSS" && !settle ? "monthly" : splitFrom };
+  }
   return {
     kwp,
     firstYearUnits: Math.round(gen1),
@@ -102,18 +237,81 @@ export function computeFinance(inp: FinanceInputs, kwp: number, monthlyKwh: numb
     totalSaving: Math.round(cumulative),
     billWithoutTotal: Math.round(rows.reduce((s, r) => s + r.billWithout, 0)),
     billWithTotal: Math.round(rows.reduce((s, r) => s + r.billWith, 0)),
-    surplusUnits: use ? Math.max(0, Math.round(gen1 - use * 12)) : 0,
+    surplusUnits: use && !settle ? Math.max(0, Math.round(gen1 - use * 12)) : 0,
     co2TonnesYear: Math.round((gen1 * GRID_KG_CO2_PER_KWH) / 100) / 10,
     co2TonnesLife: Math.round((lifeUnits * GRID_KG_CO2_PER_KWH) / 1000),
     treesEquivalent: Math.round((gen1 * GRID_KG_CO2_PER_KWH) / KG_CO2_PER_TREE_YEAR),
     coalTonnesLife: Math.round((lifeUnits * KG_COAL_PER_KWH) / 1000),
     years: rows,
     months: monthlyKwh.map((g, i) => {
+      if (mode !== "NET" || settle) {
+        const b = monthBill(i, g, f.tariff);
+        const bw = use ? Math.round(b[0]) : null, bt = use ? Math.round(b[1]) : null;
+        return { month: i + 1, generation: Math.round(g), use, billWithout: bw, billWith: bt, saving: Math.round(b[0] - b[1]) };
+      }
       const bw = use ? Math.round(use * f.tariff) : null;
       // bill with solar in that month; negative = credit for units sent to the grid
       const bt = use ? Math.round(Math.max(0, use - g) * f.tariff - Math.max(0, g - use) * f.exportRate) : null;
       return { month: i + 1, generation: Math.round(g), use, billWithout: bw, billWith: bt, saving: use ? bw! - bt! : Math.round(g * f.tariff) };
     }),
+    ...(mode !== "NET" && !settle ? { meteringMode: mode } : {}),
+    ...(split ? { split } : {}),
+    ...(settle ? { settlement: settle } : {}),
+    ...(battery ? { battery } : {}),
+  };
+}
+
+const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
+/** Under net metering the split is information only: [_, _, self-used, exported, imported]. */
+function monthBillNet(g: number, sh: { selfShare: number; exportShare: number }, use: number | null): [number, number, number, number, number | null] {
+  const self = g * clamp01(sh.selfShare), selfUsed = use ? Math.min(use, self) : self;
+  return [0, 0, selfUsed, g * clamp01(sh.exportShare), use ? use - selfUsed : null];
+}
+
+/**
+ * Self-use split of a PV system without a battery (PVsyst §2.3, E_user = min(PV, load) every half-hour): the design's
+ * typical-day AC profile (kW per kWp at `hours`) against a home / shop load shape of `monthlyUnits`.
+ */
+export function profileSplit(o: { perKwp: number[][]; hours: number[]; kwp: number; monthlyUnits: number; shape?: LoadShape; days?: number[] }): FinanceStorage | null {
+  if (!(o.kwp > 0) || !(o.monthlyUnits > 0) || o.perKwp.length !== 12) return null;
+  const lp = loadProfile({ monthlyUnits: o.monthlyUnits, shape: o.shape ?? "RESIDENTIAL", seasonal: true }, o.days);
+  const months = o.perKwp.map((row, m) => {
+    const pv = new Array<number>(SLOTS).fill(0);
+    row.forEach((p, i) => {
+      const s = Math.round((o.hours[i] ?? 5 + i * SLOT_H) / SLOT_H);
+      if (s >= 0 && s < SLOTS) pv[s] += Math.max(0, p) * o.kwp * SLOT_H;
+    });
+    const tot = pv.reduce((a, b) => a + b, 0);
+    const self = pv.reduce((a, x, s) => a + Math.min(x, lp.months[m].slots[s]), 0);
+    return tot > 0 ? { selfShare: self / tot, exportShare: 1 - self / tot } : { selfShare: 0, exportShare: 0 };
+  });
+  return { months, source: "profile" };
+}
+
+/**
+ * The self-use split for the savings: the battery's (when the design has one); otherwise, only off annual net metering,
+ * the PV profile against a home load shape. Annual net metering needs no split, so an on-grid design's savings stay as before.
+ */
+export function storageFor(inputs: Pick<FinanceInputs, "meteringMode" | "monthlyUnits">, profile: { perKwp: number[][]; hours: number[]; days?: number[] } | null, kwp: number | null, battery: FinanceStorage | null): FinanceStorage | null {
+  if (battery) return battery;
+  if ((inputs.meteringMode ?? "NET") === "NET" || !profile?.perKwp.length || !kwp || !inputs.monthlyUnits) return null;
+  return profileSplit({ perKwp: profile.perKwp, hours: profile.hours, kwp, monthlyUnits: inputs.monthlyUnits, days: profile.days });
+}
+
+/** The battery simulation's split and backup figures for the savings (null without a simulation). */
+export function batterySplit(b: {
+  usableKwh: number; backupHoursGuaranteed: number; life: { years: number };
+  /** false = off-grid design; exportAllowed false = PCU or a 0 kW export limit (missing = grid with export, as before). */
+  grid?: boolean; exportAllowed?: boolean;
+  sim: { months: { pvKwh: number; exportKwh: number; selfConsumptionPct: number }[]; annual: { outageServedKwh: number } } | null;
+} | null | undefined): FinanceStorage | null {
+  if (!b) return null;
+  return {
+    source: "battery",
+    months: b.sim?.months.length === 12 ? b.sim.months.map((m) => ({ selfShare: m.selfConsumptionPct / 100, exportShare: m.pvKwh > 0 ? m.exportKwh / m.pvKwh : 0 })) : null,
+    // off-grid every unit served is already valued at the tariff in the saving: no separate backup value (no double count)
+    battery: { usableKwh: b.usableKwh, replaceYear: Math.max(1, Math.floor(b.life.years)), backupHours: b.backupHoursGuaranteed, outageServedKwh: b.grid === false ? 0 : b.sim?.annual.outageServedKwh ?? 0 },
+    ...(b.grid === false ? { offGrid: true } : b.exportAllowed === false ? { noExport: true } : {}),
   };
 }
 

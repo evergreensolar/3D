@@ -10,7 +10,7 @@ import { storage } from "@/lib/storage";
 import { Logo } from "@/components/Logo";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { projectDetails } from "@/lib/details";
-import { electricalView, savedEngineering } from "@/lib/engineering/store";
+import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
 import { addressCustomer } from "@/lib/notify/address";
 import { mapTiles } from "@/lib/map";
@@ -111,7 +111,8 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
   const p90Kwh = (d?.summary as { annualGenerationP90Kwh?: number | null } | undefined)?.annualGenerationP90Kwh ?? null;
   const p50 = p90Kwh !== null || !!facts?.electrical?.caveats.some((c) => /\bP50\b/.test(c));
   // the 3D view's Generation tab: the same final estimate as the team page and the customer link
-  const fin = finalEstimate(p, v, { engineering: savedEngineering(p, v) });
+  const eng = await projectEngineering(p, v);
+  const fin = finalEstimate(p, v, { engineering: eng });
   const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
   // a package approved before the P50/P90 model keeps its own (conservative) yearly figure in the header; the
   // Generation tab shows today's model, so say which one was approved
@@ -158,7 +159,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   summary={v.shadingSummary as unknown as ShadingSummary | null}
                   energy={fin.estimate} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice}
                   details={projectDetails(p, v)}
-                  electrical={electricalView(p, v, addressCustomer(p))}
+                  electrical={electricalView(p, v, addressCustomer(p), eng)}
                   annotations={v.annotations as unknown as Measure[] | null}
                   heightMarks={(v.layout as unknown as Layout | null)?.heightMarks ?? null}
                   satellite={v.designJson ? { tileUrl: imageryFor(v.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null}

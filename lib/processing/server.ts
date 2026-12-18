@@ -13,7 +13,7 @@ import { PIPELINE_VERSION } from "./version";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { designStringShade, projectSupply, savedEngineering } from "@/lib/engineering/store";
+import { designStringShade, projectEngineering, projectSupply, savedEngineering } from "@/lib/engineering/store";
 import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
 import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
@@ -117,7 +117,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
   const appUrl = env.appUrl;
   const processedAt = new Date();
   const row = { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount, layout: r.layout };
-  const eng = engineering ? savedEngineering(project, row, await projectSupply(project.id)) : null;
+  const eng = engineering ? await projectEngineering(project, row, await projectSupply(project.id)) : null;
   // one figure for the whole report and its savings: the design's P50 for the kWp in its strings
   const final = finalOf(project, row, eng);
   const pdf = await buildReportPdf({
@@ -126,7 +126,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
     engineering: eng,
     panels: r.panelsFile.panels,
     final,
-    finance: projectFinance(project, final?.estimate ?? r.energy, final?.kwp),
+    finance: projectFinance(project, final?.estimate ?? r.energy, final?.kwp, eng?.result.battery),
   });
   const panelsKey = keys.panels(project.id, version.number);
   await s.put(panelsKey, Buffer.from(JSON.stringify(r.panelsFile)), { contentType: "application/json" });
@@ -161,7 +161,7 @@ export async function rebuildReport(versionId: string) {
   }
   const appUrl = env.appUrl;
   const energy = readEstimate(v.energyEstimate)!;
-  const eng = savedEngineering(v.project, v, await projectSupply(v.project.id));
+  const eng = await projectEngineering(v.project, v, await projectSupply(v.project.id));
   const final = finalOf(v.project, v, eng);
   const pdf = await buildReportPdf({
     project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
@@ -170,7 +170,7 @@ export async function rebuildReport(versionId: string) {
     engineering: eng,
     panels: v.panelsKey ? await s.get(v.panelsKey).then((b) => (JSON.parse(b.toString("utf8")) as PanelsFile).panels).catch(() => null) : null,
     final,
-    finance: projectFinance(v.project, final?.estimate ?? energy, final?.kwp),
+    finance: projectFinance(v.project, final?.estimate ?? energy, final?.kwp, eng?.result.battery),
   });
   const reportKey = v.reportKey ?? keys.report(v.project.id, v.number);
   await s.put(reportKey, pdf, { contentType: "application/pdf" });

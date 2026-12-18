@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import type { Catalog, CatalogOption, CatalogPackage, CatalogSlot, CoachText, Preset, StructureDesign, Text2 } from "../engine/types";
 import type { Question, RecommendRule } from "../engine/recommend";
 import {
-  SEED_BRANDS, SEED_OPTIONS, SEED_PACKAGES, SEED_PRESETS, SEED_QUESTIONS, SEED_RECOMMEND_RULES, SEED_SLOTS, SEED_STRUCTURE_DESIGNS,
+  SEED_BATTERIES, SEED_BRANDS, SEED_OPTIONS, SEED_PACKAGES, SEED_PRESETS, SEED_QUESTIONS, SEED_RECOMMEND_RULES, SEED_SLOTS, SEED_STRUCTURE_DESIGNS,
   FLOOR_ITEMS,
 } from "../seed/catalog";
 import { getSettings, type CqSettings } from "./settings";
@@ -426,10 +426,43 @@ export async function seedFloorItems(client: PrismaClient | typeof db = db) {
   return true;
 }
 
+/**
+ * Battery backup (Dec 2026): adds the battery slot with "No battery" (what every package includes) and the generic
+ * battery banks. The banks carry awaitingPrice, so nobody is offered them until an admin saves a price. The seeded
+ * hybrid-ready inverters (family "hybrid") are marked as hybrid. Adds only what is missing: an admin's slot, options,
+ * package defaults and inverter specs are never overwritten. Runs once (marker rule).
+ */
+export async function seedBatterySlot(client: PrismaClient | typeof db = db) {
+  const marker = { type: "MIGRATION", key: "2026-12-battery-slot" };
+  if (await client.configuratorRule.findUnique({ where: { type_key: marker } })) return false;
+  if (!(await client.configuratorSlot.count())) return false;
+  const added: string[] = [];
+  const seedSlot = SEED_SLOTS.find((x) => x.key === "battery")!;
+  if (!(await client.configuratorSlot.findFirst({ where: { key: seedSlot.key } }))) { await client.configuratorSlot.create({ data: slotToRow(seedSlot) }); added.push("slot"); }
+  const have = new Set((await client.configuratorOption.findMany({ where: { slotKey: seedSlot.key }, select: { key: true } })).map((r) => r.key));
+  for (const o of SEED_BATTERIES) if (!have.has(o.key)) { await client.configuratorOption.create({ data: optionToRow(o) }); added.push(o.key); }
+  // every package includes "no battery" (only where it has no battery default yet)
+  for (const p of await client.configuratorPackage.findMany()) {
+    const d = (p.defaults ?? {}) as Record<string, string>;
+    if (!d[seedSlot.key]) await client.configuratorPackage.update({ where: { id: p.id }, data: { defaults: { ...d, [seedSlot.key]: "none" } as Prisma.InputJsonValue } });
+  }
+  // the seeded hybrid-ready inverters can take a battery
+  for (const r of await client.configuratorOption.findMany({ where: { slotKey: "inverter" } })) {
+    const spec = (r.spec ?? {}) as Record<string, unknown>;
+    if (spec.family !== "hybrid" || spec.hybrid !== undefined) continue;
+    const seed = SEED_OPTIONS.find((x) => x.slotKey === "inverter" && x.key === r.key);
+    const batBus = spec.batBus ?? seed?.spec.batBus ?? (Number(spec.phase) === 3 ? "HV" : "LV");
+    await client.configuratorOption.update({ where: { id: r.id }, data: { spec: { ...spec, hybrid: true, topology: spec.topology ?? "hybrid", batBus } as Prisma.InputJsonValue } });
+    added.push(`inverter:${r.key}`);
+  }
+  await client.configuratorRule.create({ data: { ...marker, sort: 0, data: { at: new Date().toISOString(), added } as Prisma.InputJsonValue } });
+  return true;
+}
+
 const g = globalThis as unknown as { __cqSeeded?: boolean };
 export async function ensureSeeded() {
   if (g.__cqSeeded) return;
-  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedEarthingThree(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); await seedFloorItems(); }).catch((e) => {
+  await seedCatalog().then(async (done) => { if (!done) await seedStructureDesigns(); await seedBrandsAndLa(); await seedLaTypes(); await renameCopperBondedLa(); await seedSsHardware(); await seedEarthingThree(); await seedLibraryOptions(); await seedPremierDefault(); await seedTinOnlyWalkway(); await seedLowrise6Double(); await seedCablesSpecOnly(); await seedFloorItems(); await seedBatterySlot(); }).catch((e) => {
     // A concurrent first request may have seeded already (unique keys): ignore that case.
     if (!String(e?.code ?? "").startsWith("P2002")) throw e;
   });

@@ -123,11 +123,38 @@ The webhook calls the portal sends you (API 3) carry the same two headers, signe
 | `electrical.discom`, `consumerNumber`, `meterType`, `inverterLocation` | Optional text |
 | `electrical.sanctionedLoadKw`, `averageMonthlyUnitsKwh`, `acCableRunM` | Optional. Greater than 0, or `null` |
 | `electrical.connectionPhase` | Optional. `SINGLE`, `THREE` |
+| `backup` | Optional. Power cuts and backup needs, for a `HYBRID` / `OFF_GRID` system or any site with power cuts. Leave it out (or send `null`) when not asked. Every field inside is optional and may be `null`; see the next table |
 | `notes` | Optional. The engineer's remarks, up to 4,000 characters |
 | `additional` | Optional. Every other answer in the ERP's survey form: `{ "<label>": text, number, true/false, null, a list of those, or one level of grouping }`. At most 200 entries and 64 KB. Shown to the designer as a table; fields not in this list are otherwise dropped |
 | `files[].type` | `PHOTO`, `SKETCH`, `VIDEO`, `DOCUMENT` |
 | `files[].url` | A short-lived signed **https** link. The portal downloads the file and keeps its own copy. `null` means you will upload the file with the multipart call |
 | `files[].sha256` | Recommended. The portal checks the downloaded bytes against it |
+
+### `backup` (optional)
+
+Added in December 2026. An ERP that does not send it needs no change. The designer uses it as the starting backup need of a hybrid design (battery size, backup hours, power-cut times) and for the battery cable length.
+
+```json
+"backup": {
+  "cutsPerDay": 2, "cutHoursPerDay": 1.5, "cutTimes": ["EVENING"], "backupHoursWanted": 4, "criticalLoadW": null,
+  "criticalLoads": [{ "what": "Fan", "watts": 75, "qty": 4, "hours": 4 }, { "what": "Fridge", "watts": 200, "qty": 1, "hours": 4 }],
+  "existingInverterBattery": true, "existingDg": false, "batteryLocation": "Under the ground-floor stairs", "batteryToInverterM": 2
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `backup.cutsPerDay` | 0–24. How many power cuts on a usual day. `0` = no cuts |
+| `backup.cutHoursPerDay` | 0–24. Total hours without power on a usual day |
+| `backup.cutTimes` | List of `MORNING` (06–10), `DAY` (10–16), `EVENING` (17–22), `NIGHT` (22–06). A value listed twice counts once |
+| `backup.backupHoursWanted` | 0–72. How long the customer wants the backup to last |
+| `backup.criticalLoadW` | Greater than 0, at most 500,000, or `null`. Total watts to keep running in a cut, when the loads are not listed one by one |
+| `backup.criticalLoads[]` | Up to 40 of `{ what (1–60 characters), watts > 0 (at most 50,000), qty (whole number 1–100), hours 0–24 }`. When given, the design adds these up instead of `criticalLoadW` |
+| `backup.existingInverterBattery`, `existingDg` | `true` / `false`. An inverter with a battery, or a diesel generator, is already at the site |
+| `backup.batteryLocation` | Text, up to 300 characters. Where the battery can go |
+| `backup.batteryToInverterM` | Greater than 0, at most 500, or `null`. Battery-to-inverter cable run, in metres |
+
+A photo of the existing inverter or battery can go in the slot `EXTRA_INVERTER_BATTERY`.
 
 ### File slots
 

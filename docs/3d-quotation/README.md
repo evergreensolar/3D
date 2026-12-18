@@ -552,3 +552,28 @@ no faces or house numbers.
   facing and a point on it, in the part's own coordinates, so it is found again on every load; other parts and other
   pedestals in the same part stay). A bar at the bottom of the 3D shows what is hidden or removed, with
   **↶ Put back the last**, **Put back the sides** and **Put all back** (Ctrl + Z also works).
+
+## Battery backup slot (hybrid systems)
+
+- **The slot**: `battery` (a CHOICE slot, after the inverter). Seeded options: `none` ("No battery", every
+  package's default), `lfp-5`, `lfp-10`, `lfp-15` (lithium LFP) and `tubular-150` (lead-acid). Existing catalogues
+  get the slot and `none` once (rule `MIGRATION` key `2026-12-battery-slot`; admin-edited options are never
+  overwritten). Library batteries with the maker's datasheet (not the generic "Typical values" ones) are added to
+  the slot on every Library sync; an admin's edits to their spec (backup hours, replacement year, per-package
+  amounts) and their terms are kept.
+- **Waiting for a price** (`spec.awaitingPrice`): seeded batteries, Library batteries and hybrid inverters without
+  an admin's price, and every generic ("Typical values") Library hybrid inverter, are hidden from everyone until an
+  admin saves a price (Prices & rules → the option, or the step-by-step price screen; a per-package amount counts
+  too). Saving a changed price above ₹0 clears the flag. A battery is never offered at ₹0. Only `priceEditorRoles`
+  set prices; no client ever sends one.
+- **Hybrid inverter**: a battery needs an inverter with a battery input of the same bus (48 V class LV or HV stack);
+  a solar PCU only takes lead-acid. Choosing a battery moves the inverter to a hybrid one of the customer's brand
+  when it has one (`BATTERY_NEEDS_HYBRID`), else the battery goes back to "No battery" (`NO_HYBRID_INVERTER`).
+- **CP**: the battery and the move to a hybrid inverter are upsells (15 % in the flat CP plan).
+- **Savings**: Settings → savings → `outageHoursPerDay` (power-cut hours a day, default 1.5) and
+  `backupValuePerKwh` (₹ a unit of backup is worth; not set = no backup value shown). The payback is on the solar
+  part only; the battery's replacement is taken off the running total in its year.
+- **"What you changed"**: a quote priced before the slot existed shows no "battery: — → none" change.
+- **Voice**: `o.battery.none`, `o.battery.lfp`, `o.battery.leadacid` (in `voice-lines.csv`; read by the device until
+  a recording is uploaded).
+

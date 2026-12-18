@@ -470,11 +470,11 @@ model StudioObject {
 // models on first use; admins add/edit exact datasheet values.
 model Equipment {
   id        String   @id @default(cuid())
-  kind      String // "module" | "inverter"
+  kind      String // "module" | "inverter" | "battery"
   make      String
   model     String
-  rating    Float // module: Wp · inverter: rated AC W
-  spec      Json // ModuleSpec | InverterSpec (lib/engineering/types.ts)
+  rating    Float // module: Wp · inverter: rated AC W · battery: nominal Wh of one module
+  spec      Json // ModuleSpec | InverterSpec | BatterySpec (lib/engineering/types.ts)
   seeded    Boolean  @default(false)
   active    Boolean  @default(true)
   createdAt DateTime @default(now())

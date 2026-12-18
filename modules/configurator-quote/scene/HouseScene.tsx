@@ -23,6 +23,8 @@ export interface SceneLook {
   brassLa?: boolean;
   premiumBoxes: boolean;
   armouredAc: boolean;
+  /** A battery is chosen: a battery cabinet stands below the inverter, cabled to it. */
+  battery?: boolean;
 }
 
 export interface HouseSceneProps {
@@ -1024,6 +1026,17 @@ function Equipment({ l, look, focus, blink, models, laLabel, pitLabels }: { l: S
           <mesh position={[0.09, -0.2, -0.12]}><boxGeometry args={[0.03, 0.08, 0.08]} /><meshStandardMaterial color="#dc2626" /></mesh>
         </Swappable>
       </group>
+      {/* battery cabinet on the floor below the inverter, with its DC cable up to the inverter */}
+      {look.battery && (
+        <group>
+          <group position={l.battery}>
+            <mesh castShadow><boxGeometry args={[0.3, 0.6, 0.5]} /><Glow slot="battery" focus={focus} blink={blink} color="#e5e7eb" roughness={0.5} /></mesh>
+            <mesh position={[0.151, 0.2, 0]} rotation={[0, Math.PI / 2, 0]}><planeGeometry args={[0.3, 0.06]} /><meshStandardMaterial color="#0f172a" emissive="#16a34a" emissiveIntensity={0.4} /></mesh>
+            <TextSprite text="BATTERY" position={[0.16, 0.06, 0]} height={0.03} />
+          </group>
+          <Pipe points={[[l.battery[0] - 0.1, l.battery[1] + 0.3, l.battery[2]], [l.inverter[0], l.battery[1] + 0.3, l.inverter[2]], [l.inverter[0], l.inverter[1] - 0.3, l.inverter[2]]]} r={0.012} color={focus === "battery" ? COLORS.highlight : "#1f2937"} roughness={0.6} />
+        </group>
+      )}
       {[l.boxes.acdb, l.boxes.dcdb].map((bx, i) => (
         <group key={i} position={bx}>
           <mesh castShadow><boxGeometry args={[0.14, 0.4, 0.3]} /><Glow slot="acdb_dcdb" focus={focus} blink={blink} color={look.premiumBoxes ? "#334155" : "#e2e8f0"} roughness={0.5} /></mesh>

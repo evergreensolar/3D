@@ -3,12 +3,18 @@
 // carried over from the configurator: an option keeps the price an admin set; a new one takes the price of the
 // matching old option (same brand and size), else a placeholder worked out from the nearest old price — and is
 // flagged `pricePlaceholder` so admins see which prices still need entering.
+// Hybrid inverters (and solar PCUs) keep spec.hybrid / batBus / batChems and a family of their own ("<brand>-hybrid"),
+// so a battery can move the customer to one. A hybrid inverter or a battery without an admin price also carries
+// `awaitingPrice`: it is never offered to anyone until an admin saves its price (a placeholder never reaches a customer).
+// A generic Library hybrid ("Typical values") always starts waiting, even when an old hybrid of its size had a price.
+// Library batteries with the maker's datasheet (not the generic typical values) become options of the battery slot.
 //
 // planLibrarySync() is pure (tested); syncFromLibrary() applies the plan to the database.
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
 import { listEquipment, type EquipmentRow } from "@/lib/engineering/store";
-import type { InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+import { takesBattery, type BatterySpec, type InverterSpec, type ModuleSpec } from "@/lib/engineering/types";
+import { BATTERY_SLOT, isHybridInverter } from "../engine/battery";
 import type { CatalogOption, CatalogPackage, Preset } from "../engine/types";
 
 export const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
@@ -34,6 +40,46 @@ export interface LibraryPlan {
   brands: { key: string; name: string }[];
   /** New options whose price is a placeholder. */
   placeholders: string[];
+}
+
+/** A battery option from a Library battery (one unit as the Library describes it). */
+/** Spec keys a Library battery fills on every sync (the rest — backup hours, replacement year, per-package amounts, … — an admin may edit and a re-sync keeps). */
+const LIBRARY_BATTERY_KEYS = ["kwh", "usableKwh", "chem", "bus", "nomV", "cycles", "warrantyYears", "needsHybrid", "pcuOk", "equipmentId", "awaitingPrice"];
+
+export function batteryOption(e: EquipmentRow<BatterySpec>, prev: CatalogOption | undefined): CatalogOption {
+  const b = e.spec;
+  const lfp = b.chem === "LFP";
+  const usable = Math.round(b.kwh * b.dodPct) / 100;
+  const rate = prev ? Number(prev.terms.find((t) => t.type === "FIXED")?.rate ?? 0) : 0;
+  const extra = Object.values((prev?.spec.extraByPkg ?? {}) as Record<string, unknown>).some((v) => Number(v) > 0);
+  const priced = !!prev && (rate > 0 || extra) && !prev.spec.awaitingPrice;
+  const kept = Object.fromEntries(Object.entries(prev?.spec ?? {}).filter(([k]) => !LIBRARY_BATTERY_KEYS.includes(k)));
+  return {
+    key: prev?.key ?? `b-${slug(e.make)}-${slug(e.model)}`.slice(0, 64), slotKey: BATTERY_SLOT, brandKey: prev?.brandKey ?? null,
+    sort: 100 + Math.round(b.kwh * 10),
+    name: { en: `${e.make} ${e.model} · ${b.kwh} kWh`, bn: `${e.make} ${e.model} · ${b.kwh} কিলোওয়াট-আওয়ার` },
+    benefit: prev?.benefit, why: prev?.why, rules: prev?.rules,
+    warranty: b.warrantyYears ? { en: `${b.warrantyYears}-year battery warranty`, bn: `${b.warrantyYears} বছর ব্যাটারি ওয়ারেন্টি` } : prev?.warranty,
+    spec: {
+      // at 1 kW through the inverter (about 90 % battery → AC); an admin's own figures (kept) win
+      backupHrsAt1kW: Math.round(usable * 0.9 * 10) / 10, ...(lfp ? {} : { pcuOk: true, replaceYear: Math.max(1, Math.min(b.warrantyYears || 5, 6)) }),
+      ...kept,
+      kwh: b.kwh, usableKwh: usable, chem: b.chem, bus: b.bus, nomV: b.nomV, cycles: b.cycles, warrantyYears: b.warrantyYears, needsHybrid: true,
+      equipmentId: e.id, ...(priced ? {} : { awaitingPrice: true }),
+    },
+    terms: prev?.terms.length ? prev.terms : [{ type: "FIXED", rate, label: { en: "Battery, rack, DC breaker and cable", bn: "ব্যাটারি, র‍্যাক, ডিসি ব্রেকার ও তার" } }],
+    erpMaterials: prev?.erpMaterials ?? [{ code: `BAT-${slug(e.make).toUpperCase()}-${Math.round(b.kwh * 100)}`, name: `${e.make} ${e.model}`, qty: 1, per: "UNIT" }],
+  };
+}
+
+/** Battery options from the Library: datasheet batteries only (the generic ones are the seeded banks already). An
+ *  option whose battery left the Library is removed; prices an admin set are kept by key. */
+export function planBatterySync(options: CatalogOption[], batteries: EquipmentRow<BatterySpec>[]) {
+  const old = options.filter((o) => o.slotKey === BATTERY_SLOT && o.spec.equipmentId);
+  const byEq = new Map(old.map((o) => [String(o.spec.equipmentId), o]));
+  const upsert = batteries.filter((e) => e.spec.source !== "generic").map((e) => batteryOption(e, byEq.get(e.id)));
+  const keep = new Set(upsert.map((o) => o.key));
+  return { upsert, remove: old.filter((o) => !keep.has(o.key)).map((o) => ({ slotKey: BATTERY_SLOT, key: o.key })) };
 }
 
 export function planLibrarySync(o: {
@@ -109,6 +155,15 @@ export function planLibrarySync(o: {
   };
   const invPrice = (e: EquipmentRow<InverterSpec>): { rate: number; placeholder: boolean } => {
     const s = e.spec;
+    if (takesBattery(s)) {
+      // a hybrid / PCU: the price of an older hybrid of the same size, else a placeholder (and it waits for a price).
+      // A generic one (typical values, no maker's datasheet) always waits for an admin: the old price is only a suggestion.
+      const hyb = oldInv.filter((x) => isHybridInverter(x));
+      const same = hyb.find((x) => num(x.spec.acKw) === s.acKw && num(x.spec.phase) === s.phase && String(x.spec.topology ?? "hybrid") === s.topology);
+      if (same) return { rate: rateOf(same), placeholder: s.source === "generic" };
+      const r = hyb.length ? interp(hyb, s.acKw) : interp(oldInv.filter((x) => x.spec.family === "std"), s.acKw) * 1.6;
+      return { rate: round100(Number.isFinite(r) ? r : s.acKw * 14000), placeholder: true };
+    }
     const mine = oldInv.filter((x) => norm(makeOf(x)) === norm(e.make) && x.spec.family !== "hybrid");
     const same = mine.find((x) => num(x.spec.acKw) === s.acKw && num(x.spec.phase) === s.phase);
     if (same) return { rate: rateOf(same), placeholder: false };
@@ -123,13 +178,17 @@ export function planLibrarySync(o: {
     const price = prev ? { rate: rateOf(prev), placeholder: !!prev.spec.pricePlaceholder } : invPrice(e);
     const key = prev?.key ?? `i-${slug(e.make)}-${slug(e.model)}`;
     if (price.placeholder) placeholders.push(`inverter:${key}`);
+    // a hybrid (or PCU) takes a battery: its own family, so the customer's brand choice and a battery work together
+    const hybrid = takesBattery(s);
+    const awaiting = hybrid && (prev ? prev.spec.awaitingPrice === true : price.placeholder);
+    const hybridSpec = hybrid ? { hybrid: true, topology: s.topology, ...(s.battery ? { batBus: s.battery.bus, batChems: s.battery.chems } : {}), ...(awaiting ? { awaitingPrice: true } : {}) } : {};
     return {
       key, slotKey: "inverter", brandKey: bk, sort: Math.round(s.acKw * 10) * 10 + (s.phase === 3 ? 1 : 0),
       name: { en: `${e.make} ${e.model} · ${s.acKw} kW ${s.phase}-phase`, bn: `${e.make} ${e.model} · ${s.acKw} কিলোওয়াট ${s.phase === 3 ? "থ্রি" : "সিঙ্গল"}-ফেজ` },
       warranty: prev?.warranty,
-      spec: { acKw: s.acKw, phase: s.phase, family: bk, mpptCount: s.mpptCount, effPct: s.effPct, equipmentId: e.id, ...(price.placeholder ? { pricePlaceholder: true } : {}) },
+      spec: { acKw: s.acKw, phase: s.phase, family: hybrid ? `${bk}-${s.topology === "off-grid-pcu" ? "pcu" : "hybrid"}` : bk, mpptCount: s.mpptCount, effPct: s.effPct, equipmentId: e.id, ...(price.placeholder ? { pricePlaceholder: true } : {}), ...hybridSpec },
       terms: [{ type: "DELTA_VS_BASELINE_SKU", rate: price.rate, label: { en: "Inverter price", bn: "ইনভার্টারের দাম" } }],
-      erpMaterials: prev?.erpMaterials ?? [{ code: `INV-${slug(e.make).toUpperCase()}-${s.acKw}K-${s.phase}P`, name: `${e.make} ${e.model}`, qty: 1, per: "UNIT" }],
+      erpMaterials: prev?.erpMaterials ?? [{ code: `INV-${hybrid ? "HYB-" : ""}${slug(e.make).toUpperCase()}-${s.acKw}K-${s.phase}P`, name: `${e.make} ${e.model}`, qty: 1, per: "UNIT" }],
     };
   });
 
@@ -154,11 +213,14 @@ export function planLibrarySync(o: {
     const kw = num(x.spec.acKw), ph = num(x.spec.phase);
     const make = norm(makeOf(x));
     const pool = inverters.filter((i) => norm(o.brands.find((b) => b.key === i.brandKey)?.name ?? newBrands.find((b) => b.key === i.brandKey)?.name ?? "") === make);
+    const hyb = isHybridInverter(x);
     const rank = (list: CatalogOption[]) => [...list].sort((a, b) =>
-      Number(num(b.spec.phase) === ph) - Number(num(a.spec.phase) === ph)
+      Number(isHybridInverter(b) === hyb) - Number(isHybridInverter(a) === hyb)
+      || Number(num(b.spec.phase) === ph) - Number(num(a.spec.phase) === ph)
       || Number(num(b.spec.acKw) >= kw) - Number(num(a.spec.acKw) >= kw)
       || Math.abs(num(a.spec.acKw) - kw) - Math.abs(num(b.spec.acKw) - kw))[0];
-    const best = rank(pool) ?? rank(inverters);
+    // an old hybrid goes to a hybrid (of its make when there is one), so a quote with a battery keeps working
+    const best = (hyb && !pool.some((i) => isHybridInverter(i)) ? rank(inverters.filter((i) => isHybridInverter(i))) : rank(pool)) ?? rank(inverters);
     if (best) remap.inverter[x.key] = best.key;
   }
 
@@ -184,6 +246,10 @@ export async function syncFromLibrary(client: PrismaClient | typeof db = db) {
   const options = (await client.configuratorOption.findMany({ where: { slotKey: { in: ["panels", "inverter"] } } })).map(optionFromRow);
   const packages = (await client.configuratorPackage.findMany()).map(packageFromRow);
   const [modules, inverters] = await Promise.all([listEquipment<ModuleSpec>("module"), listEquipment<InverterSpec>("inverter")]);
+  // batteries go to the battery slot when the catalogue has one
+  const batteryPlan = (await client.configuratorSlot.count({ where: { key: BATTERY_SLOT } }))
+    ? planBatterySync((await client.configuratorOption.findMany({ where: { slotKey: BATTERY_SLOT } })).map(optionFromRow), await listEquipment<BatterySpec>("battery"))
+    : { upsert: [], remove: [] };
   if (!modules.length || !inverters.length) return { ok: false as const, error: "The Library has no panels or no inverters." };
   const brands = await client.configuratorBrand.findMany({ select: { key: true, name: true } });
   const plan = planLibrarySync({ options, packages, brands, modules, inverters });
@@ -191,7 +257,9 @@ export async function syncFromLibrary(client: PrismaClient | typeof db = db) {
   await client.$transaction(async (tx) => {
     for (const b of plan.brands) await tx.configuratorBrand.upsert({ where: { key: b.key }, create: { key: b.key, name: b.name }, update: {} });
     for (const r of plan.remove) await tx.configuratorOption.deleteMany({ where: { slotKey: r.slotKey, key: r.key } });
-    for (const opt of plan.upsert) {
+    const used = new Set((await tx.configuratorPackage.findMany()).map((p) => (p.defaults as Record<string, string> | null)?.[BATTERY_SLOT]).filter(Boolean));
+    for (const r of batteryPlan.remove) if (!used.has(r.key)) await tx.configuratorOption.deleteMany({ where: { slotKey: r.slotKey, key: r.key } });
+    for (const opt of [...plan.upsert, ...batteryPlan.upsert]) {
       const row = { ...optionToRow(opt), equipmentId: String(opt.spec.equipmentId) };
       const { slotKey, key, ...rest } = row;
       await tx.configuratorOption.upsert({ where: { slotKey_key: { slotKey, key } }, create: row, update: rest });
@@ -215,7 +283,7 @@ export async function syncFromLibrary(client: PrismaClient | typeof db = db) {
     }
   }, { timeout: 60_000 });
   invalidateCatalog(); // panels, inverters, package defaults and presets changed
-  return { ok: true as const, panels: modules.length, inverters: inverters.length, removed: plan.remove.length, placeholders: plan.placeholders.length, newBrands: plan.brands.map((b) => b.name) };
+  return { ok: true as const, panels: modules.length, inverters: inverters.length, batteries: batteryPlan.upsert.length, removed: plan.remove.length + batteryPlan.remove.length, placeholders: plan.placeholders.length, newBrands: plan.brands.map((b) => b.name) };
 }
 
 /** The Premier Energies 550 Wp (DCR) panel option, the base packages' default (null when the Library has none). */

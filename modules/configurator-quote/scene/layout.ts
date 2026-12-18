@@ -44,6 +44,8 @@ export interface SceneLayout {
   person: { from: Vec3; to: Vec3; under: boolean } | null;
   walkways: { pos: Vec3; size: Vec3 }[];
   inverter: Vec3;
+  /** Battery cabinet on the floor below the inverter (drawn only when a battery is chosen). */
+  battery: Vec3;
   boxes: { acdb: Vec3; dcdb: Vec3; meter: Vec3 };
   cable: Vec3[];
   cableLabel: Vec3;
@@ -271,6 +273,7 @@ export function layoutScene(i: LayoutInput): SceneLayout {
 
   const side = w / 2 + 0.06;
   const inverter: Vec3 = [side, 1.6, 0.6];
+  const battery: Vec3 = [side + 0.22, 0.3, 0.6];
   const acdb: Vec3 = [side, 1.6, 1.5];
   const dcdb: Vec3 = [side, 1.6, -0.3];
   const meter: Vec3 = [-w / 4, 1.5, d / 2 + 0.06];
@@ -317,6 +320,7 @@ export function layoutScene(i: LayoutInput): SceneLayout {
       ? { ...look([walkways[0].pos[0], walkways[0].pos[1] + 0.6, walkways[0].pos[2]], Math.max(10, arrayW * 1.3 + 6), [0.8, 0.8, 1.2]), tag: [walkways[0].pos[0] + Math.min(2.5, arrayW / 3), walkways[0].pos[1] + 0.9, walkways[0].pos[2] + 0.6] }
       : look([0, roofY + 0.1, z0], Math.max(9, w * 0.8), [0.5, 0.9, 1]),
     inverter: look(inverter, 3.5, [1, 0.2, 0.4]),
+    battery: { ...look(battery, 3.4, [1, 0.35, 0.5]), tag: [battery[0] + 0.1, battery[1] + 0.75, battery[2] - 0.35] },
     acdb_dcdb: look(acdb, 3.2, [1, 0.2, 0.2]),
     // from outside and above the east wall: the conduit crossing the parapet and running down to the DCDB
     dc_cable: { ...look([w / 2, h - 0.4, cz], Math.max(6.5, h * 0.85), [1, 0.75, 0.55]), tag: [side + 0.2, h * 0.6, cz] },
@@ -331,7 +335,7 @@ export function layoutScene(i: LayoutInput): SceneLayout {
   const size = Math.max(w, d, h);
   return {
     house: { w, d, h, floorH, storeys, parapet: sloped ? 0 : 0.9, sloped, roof },
-    panels, legs, table, person, walkways, inverter, boxes: { acdb, dcdb, meter }, cable, cableLabel: [side + 0.3, h / 2, -0.3], earthPits,
+    panels, legs, table, person, walkways, inverter, battery, boxes: { acdb, dcdb, meter }, cable, cableLabel: [side + 0.3, h / 2, -0.3], earthPits,
     la: { base: laBase, height: laH, extensionM: laExt }, anchors,
     // Looks down onto the roof so the panels and their hotspot tags are in view, with the whole house below.
     overview: { camera: [size * 1.2, h + size * 1.15, size * 1.45], target: [0, h * 0.72, 0] },

@@ -9,7 +9,9 @@ import { siteExtremes } from "@/lib/engineering/climate";
 import { discomFor } from "@/lib/engineering/connection";
 import type { Layout } from "@/lib/scene/layout";
 import { DEFAULT_REAR, detectedMounts, mixedMounts } from "@/lib/engineering/bifacial";
-import type { EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
+import { takesBattery, type BatterySpec, type EngineeringDesign, type InverterSpec, type ModuleSpec } from "@/lib/engineering/types";
+import { pickBattery } from "@/lib/engineering/battery-pick";
+import { resolveBackup } from "@/lib/engineering/battery";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { addressCustomer } from "@/lib/notify/address";
@@ -42,12 +44,16 @@ export default async function EngineeringPage({ params, searchParams }: { params
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("Upload or design the system first. Once the 3D model is processed, the panel directions are found and you can choose the inverter and strings here.")}</main>;
   }
 
-  const [{ groups, of, shapes, panelCount, wp, panelSize }, modules, inverters, supply] = await Promise.all([
+  const [{ groups, of, shapes, panelCount, wp, panelSize }, modules, inverters, batteries, supply] = await Promise.all([
     versionGroups(project, version),
     listEquipment<ModuleSpec>("module"),
     listEquipment<InverterSpec>("inverter"),
+    listEquipment<BatterySpec>("battery"),
     projectSupply(project.id),
   ]);
+  // monthly units from the project's savings inputs (battery simulation, when the design and the survey have none)
+  const fu = (project.finance as { monthlyUnits?: unknown } | null)?.monthlyUnits;
+  const financeUnits = typeof fu === "number" && Number.isFinite(fu) && fu > 0 ? fu : null;
   const hasSaved = !!(version.engineering as unknown as EngineeringDesign | null)?.module;
   if (!groups.length || (!hasSaved && (!modules.length || !inverters.length))) {
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header(!groups.length ? "No panels were found in this version's 3D model. Tag the panels first, then come back." : "The equipment list is empty. An admin can add modules and inverters in the Library.")}</main>;
@@ -61,6 +67,8 @@ export default async function EngineeringPage({ params, searchParams }: { params
     // keep the saved strings, but use the panel directions of the current model
     same = saved.groups.length === groups.length && saved.groups.every((g, i) => g.id === groups[i].id && g.count === groups[i].count);
     initial = same ? saved : { ...suggestDesign(groups, { ...saved.module, id: saved.moduleId ?? undefined }, { ...saved.inverter, id: saved.inverterId ?? undefined }, saved.inverterCount, saved.site), dcRunM: saved.dcRunM, acRunM: saved.acRunM, acCable: saved.acCable, acMm2: saved.acMm2, acCores: saved.acCores, dcMm2: saved.dcMm2, site: saved.site, earthing: saved.earthing };
+    // the saved battery, backup and load stay (only the keys the saved design has: an on-grid design gains none)
+    if (!same) for (const k of ["systemType", "battery", "backup", "load", "exportLimitKw"] as const) if (saved[k] !== undefined) initial = { ...initial, [k]: saved[k] };
   } else {
     const targetWp = project.panelWattage ?? wp ?? 550;
     // same size as the panels drawn in the model first, then the nearest Wp
@@ -69,10 +77,21 @@ export default async function EngineeringPage({ params, searchParams }: { params
     const mod = (named && fits(named) === 0 ? named : null)
       ?? [...modules].sort((a, b) => fits(a) - fits(b) || Math.abs(a.spec.wp - targetWp) - Math.abs(b.spec.wp - targetWp) || Number(b.spec.dcr) - Number(a.spec.dcr))[0];
     const kwp = (panelCount * mod.spec.wp) / 1000;
+    // the system the survey asks for; hybrid / off-grid only when the Library has an inverter that takes a battery
+    const asked = supply?.systemType && supply.systemType !== "ON_GRID" && inverters.some((x) => takesBattery(x.spec)) ? supply.systemType : "ON_GRID";
     // an inverter of the site's phase first (survey), then the best fit
-    const ranked = rankInverters(inverters, kwp, groups.length);
+    const ranked = rankInverters(inverters, kwp, groups.length, asked);
     const inv = (supply?.phase ? ranked.find((x) => x.spec.phase === supply.phase && x.fits) : undefined) ?? ranked[0];
-    initial = suggestDesign(groups, { ...mod.spec, id: mod.id }, { ...inv.spec, id: inv.id }, inv.count, climate);
+    if (asked === "ON_GRID") initial = suggestDesign(groups, { ...mod.spec, id: mod.id }, { ...inv.spec, id: inv.id }, inv.count, climate);
+    else {
+      const bat = pickBattery(batteries, inv.spec, resolveBackup({}, supply?.backup ?? null));
+      initial = suggestDesign(groups, { ...mod.spec, id: mod.id }, { ...inv.spec, id: inv.id }, inv.count, climate, { systemType: asked, battery: bat ? { ...bat.spec, id: bat.id } : null, supply });
+      // the consumption the battery simulation uses: the survey's, else the savings inputs (saved with the design)
+      if (initial.load && initial.load.monthlyUnits == null && financeUnits) initial = { ...initial, load: { ...initial.load, monthlyUnits: financeUnits } };
+      // battery beside the inverter: the survey's distance when given
+      const runM = supply?.backup?.batteryToInverterM;
+      if (initial.battery && runM && runM >= 0.5 && runM <= 100) initial = { ...initial, battery: { ...initial.battery, runM } };
+    }
   }
 
   // bifacial rear gain: mounting and panel height from the 3D model
@@ -99,6 +118,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
+        batteries={batteries.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))} financeUnits={financeUnits}
         title={{ code: project.code, customer: addressCustomer(project), date: formatIST(new Date(), { dateStyle: "medium" }) }}
       />
     </main>

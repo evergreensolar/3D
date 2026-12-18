@@ -127,6 +127,7 @@ export function QuestionPrices({ onMsg, onGo, only }: { onMsg: Msg; onGo: (tab: 
           <input aria-label={`Name ${o.key}`} value={v.nameEn} onChange={(e) => setO(o, { nameEn: e.target.value })} className="h-8 min-w-[12rem] flex-1 rounded-lg px-2 text-sm font-semibold ring-1 ring-slate-200" />
           <input aria-label={`নাম ${o.key}`} value={v.nameBn} onChange={(e) => setO(o, { nameBn: e.target.value })} className="h-8 min-w-[10rem] flex-1 rounded-lg px-2 text-sm ring-1 ring-slate-200" />
           {isDefault && <span className="rounded-full bg-money-50 px-2 py-0.5 text-[11px] font-bold text-money-600">Included in package</span>}
+          {o.spec?.awaitingPrice === true && <span className="rounded-full bg-sun-50 px-2 py-0.5 text-[11px] font-bold text-sun-600" title="Not offered to customers until a price is saved">⚠ waiting for a price</span>}
           <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={v.active} onChange={(e) => setO(o, { active: e.target.checked })} disabled={isDefault} /> Offered</label>
           <label className="flex items-center gap-1 text-xs text-muted">PVERP ID
             <input aria-label={`PVERP product ID ${o.key}`} value={erpIdOf(v) ?? ""} maxLength={64} placeholder="item code" onChange={(e) => { const n = withErpId(v, e.target.value, "UNIT"); setO(o, { spec: n.spec ?? {}, erpMaterials: n.erpMaterials } as Partial<Opt>); }}

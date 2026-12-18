@@ -2,7 +2,7 @@
 // Detail sheet for one component: what's included, the options with their price difference and status,
 // "How is this price calculated?", warranty / badges, and slot-specific controls (panel count, floors, inverter mode).
 import { useMemo, useState } from "react";
-import { inr, inrSigned, findOption, toBengaliDigits, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
+import { inr, inrSigned, findOption, toBengaliDigits, isHybridInverter, BATTERY_SLOT, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
 import { mft, t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
 import { usePricer } from "./pricer";
@@ -195,6 +195,7 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
           </section>
         )}
 
+        {slot.key === BATTERY_SLOT && result.battery && <BatteryBox result={result} lang={lang} bd={bd} />}
         {slot.key === "la" && !embedded && <LaBox result={result} selection={selection} lang={lang} bd={bd} staff={staff && !locked} locked={locked} onChange={onChange} />}
 
         {/* How is this price calculated? */}
@@ -393,7 +394,7 @@ function InverterBrands({ data, selection, result, lang, bd, onChange }: { data:
                 className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left ring-1 transition ${on ? "bg-brand-50 ring-2 ring-brand-500" : "bg-white ring-slate-200 hover:ring-slate-300"}`}>
                 <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2 ${on ? "bg-brand-600 ring-brand-600" : "ring-slate-300"}`}>{on && <i className="h-1.5 w-1.5 rounded-full bg-white" />}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-ink">{name}{f.family === "hybrid" ? "" : ""}</span>
+                  <span className="block text-sm font-semibold text-ink">{name}{isHybridInverter(f.rep) ? <span className="ml-1.5 text-xs font-normal text-energy-600">🔋 {t(lang, "inv.hybrid")}</span> : null}</span>
                   <span className="block text-xs text-muted">{f.picked ? t(lang, "inv.sized", { kw: Number(f.picked.spec.acKw) }, { bengaliDigits: bd }) : "…"}{f.rep.benefit ? ` · ${tx(lang, f.rep.benefit)}` : ""}</span>
                 </span>
                 <span className={`num shrink-0 text-sm font-bold ${on ? "text-brand-600" : f.delta < 0 ? "text-money-600" : "text-ink"}`}>{on ? "✓" : f.pending ? "…" : f.delta === 0 ? "±₹0" : inrSigned(f.delta, { bengaliDigits: bd })}</span>
@@ -402,6 +403,23 @@ function InverterBrands({ data, selection, result, lang, bd, onChange }: { data:
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ battery backup
+
+function BatteryBox({ result, lang, bd }: { result: PriceResult; lang: Lang; bd: boolean }) {
+  const b = result.battery;
+  if (!b) return null;
+  const N = (n: number) => (bd ? toBengaliDigits(String(n)) : String(n));
+  return (
+    <section className="rounded-2xl bg-money-50 p-3.5 text-[13px] text-ink ring-1 ring-money-500/20">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">🔋 {t(lang, "bat.title")}</div>
+      <p className="mt-1 font-semibold">{t(lang, "bat.size", { kwh: N(b.kwh), use: N(b.usableKwh) })}</p>
+      <p className="mt-0.5">{t(lang, "bat.hours", { h: N(b.backupHrsAt1kW) })}</p>
+      <p className="mt-0.5 text-xs text-muted">{t(lang, "bat.hybrid")}</p>
+      <p className="mt-0.5 text-xs text-muted">{t(lang, "bat.replace", { y: N(b.replaceYear) })} {t(lang, "bat.payback")}</p>
     </section>
   );
 }

@@ -1,17 +1,17 @@
 "use client";
 // Bulk import of PVsyst files: many .PAN (modules) and .OND (inverters) at once, or a .zip of them as
-// manufacturers send it. Every file is read in the browser. New ones are saved straight away; a file whose
+// manufacturers send it. Batteries (PVsyst files have none) come as .json: one battery spec or a list of them. Every file is read in the browser. New ones are saved straight away; a file whose
 // make and model are already in the list is shown with what would change, and replaces the saved one only
 // after the person says yes ("Overwrite").
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { unzipSync } from "fflate";
 import { parsePvsyst } from "@/lib/engineering/pvsyst";
-import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
+import { batterySpecSchema, inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 import { Chip } from "@/components/ui/kit";
 import type { EqItem } from "./EquipmentAdmin";
 
-type Kind = "module" | "inverter";
+type Kind = "module" | "inverter" | "battery";
 export type KindItem = EqItem & { kind: Kind };
 
 interface Row {
@@ -31,6 +31,8 @@ const DIFF: Record<Kind, [string, string, ((v: unknown) => string)?][]> = {
     ["startV", "Start V"], ["mpptCount", "MPPTs"], ["stringsPerMppt", "Strings / MPPT"], ["maxInputA", "A / MPPT"], ["maxIscA", "Isc / MPPT"], ["effPct", "Max eff. %"], ["euroEffPct", "Euro eff. %"], ["maxDcKw", "Max PV kWp"]],
   module: [["wp", "Wp"], ["tech", "Technology"], ["voc", "Voc"], ["isc", "Isc"], ["vmp", "Vmp"], ["imp", "Imp"], ["tkVoc", "Voc coeff."], ["tkPmax", "Pmax coeff."], ["tkIsc", "Isc coeff."],
     ["lengthMm", "Length mm"], ["widthMm", "Width mm"], ["weightKg", "Weight kg"], ["maxSystemV", "Max system V"], ["bifaciality", "Bifaciality"], ["dcr", "DCR", (v) => (v ? "yes" : "no")]],
+  battery: [["chem", "Chemistry"], ["bus", "Bus"], ["nomV", "Nominal V"], ["ah", "Ah"], ["kwh", "kWh"], ["dodPct", "Depth %"], ["maxChargeA", "Charge A"], ["maxDischargeA", "Discharge A"],
+    ["rtePct", "Round trip %"], ["cycles", "Cycles"], ["warrantyYears", "Warranty years"], ["parallelMax", "Max in parallel"], ["seriesMax", "Max in series"]],
 };
 const fmtV = (v: unknown) => (v === undefined || v === null || v === "" ? "—" : String(v));
 /** "Phase: three → single", … and how many other values the file adds or changes. */
@@ -47,7 +49,7 @@ export function changes(r: Pick<Row, "kind" | "spec" | "old">): { lines: string[
 }
 
 const decode = (b: Uint8Array) => new TextDecoder("windows-1252").decode(b);
-const isPvsyst = (n: string) => /\.(pan|ond)$/i.test(n);
+const isPvsyst = (n: string) => /\.(pan|ond|json)$/i.test(n);
 
 /** Reads the chosen files (and .pan / .ond files inside .zip files). */
 async function readFiles(files: File[]): Promise<{ name: string; text: string }[]> {
@@ -62,10 +64,45 @@ async function readFiles(files: File[]): Promise<{ name: string; text: string }[
   return out;
 }
 
+/** Battery specs in a .json file: one spec, a list, or { items: [...] }; kWh from V × Ah when missing. */
+function batteryRows(f: { name: string; text: string }, all: KindItem[]): Row[] {
+  const j = JSON.parse(f.text) as unknown;
+  const list = Array.isArray(j) ? j : j && typeof j === "object" && Array.isArray((j as { items?: unknown }).items) ? (j as { items: unknown[] }).items : [j];
+  return list.slice(0, 500).map((it, i) => {
+    const file = list.length > 1 ? `${f.name} #${i + 1}` : f.name;
+    const raw = (it && typeof it === "object" ? ((it as { spec?: unknown }).spec ?? it) : {}) as Record<string, unknown>;
+    const kind = (it as { kind?: unknown })?.kind;
+    if (kind !== undefined && kind !== "battery") return { file, kind: null, spec: {}, status: "error" as const, error: "Only batteries can be imported from .json — use .PAN / .OND files for modules and inverters.", missing: [], guessed: [], include: false, warnings: [] };
+    const spec: Record<string, unknown> = { source: "datasheet", ...raw };
+    if (spec.kwh === undefined && typeof spec.nomV === "number" && typeof spec.ah === "number") spec.kwh = Math.round(spec.nomV * spec.ah / 10) / 100;
+    const ex = all.find((x) => x.kind === "battery" && x.make.toLowerCase() === String(spec.make ?? "").toLowerCase() && x.model.toLowerCase() === String(spec.model ?? "").toLowerCase());
+    const v = batterySpecSchema.safeParse(spec);
+    const issue = v.success ? undefined : v.error.issues[0];
+    return {
+      file, kind: "battery" as const, spec, status: v.success ? (ex ? "update" as const : "new" as const) : "error" as const,
+      error: issue ? `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}` : undefined,
+      missing: [], guessed: [], include: v.success, warnings: [], old: ex ? (ex.spec as unknown as Record<string, unknown>) : undefined,
+    };
+  });
+}
+
 export function rowsFrom(files: { name: string; text: string }[], all: KindItem[]): Row[] {
   const rows: Row[] = [];
   const seen = new Map<string, number>();
   for (const f of files) {
+    if (/\.json$/i.test(f.name)) {
+      try {
+        for (const r of batteryRows(f, all)) {
+          const k = `battery|${String(r.spec.make).toLowerCase()}|${String(r.spec.model).toLowerCase()}`;
+          if (r.kind && seen.has(k)) rows[seen.get(k)!].include = false;
+          if (r.kind) seen.set(k, rows.length);
+          rows.push(r);
+        }
+      } catch (e) {
+        rows.push({ file: f.name, kind: null, spec: {}, status: "error", error: `Not a battery .json file: ${e instanceof Error ? e.message : String(e)}`, missing: [], guessed: [], include: false, warnings: [] });
+      }
+      continue;
+    }
     try {
       const p = parsePvsyst(f.text, f.name);
       const clean = Object.fromEntries(Object.entries(p.spec).filter(([, v]) => v !== undefined && v !== "")) as Record<string, unknown>;
@@ -98,10 +135,12 @@ const summary = (r: Row) => {
   const s = r.spec;
   if (r.kind === "module") return `${s.wp ?? "?"} Wp · ${s.tech ?? ""} · Voc ${s.voc ?? "?"} V · Isc ${s.isc ?? "?"} A · ${s.lengthMm ?? "?"}×${s.widthMm ?? "?"} mm`;
   if (r.kind === "inverter") return `${s.acKw ?? "?"} kW · ${s.phase === 3 ? "3-ph" : "1-ph"} · ${s.mpptCount ?? "?"} MPPT · ${s.mpptMinV ?? "?"}–${s.mpptMaxV ?? "?"} V`;
+  if (r.kind === "battery") return `${s.nomV ?? "?"} V · ${s.ah ?? "?"} Ah · ${s.kwh ?? "?"} kWh · ${s.chem ?? "?"}`;
   return "";
 };
 
-export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: Kind, spec: Record<string, unknown>, check: { missing: string[]; guessed: string[]; warnings?: string[] }) => void }) {
+export function BulkImport({ all, onEdit, kind }: { all: KindItem[]; kind?: Kind; onEdit?: (kind: Kind, spec: Record<string, unknown>, check: { missing: string[]; guessed: string[]; warnings?: string[] }) => void }) {
+  const bat = kind === "battery";
   const router = useRouter();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [dcr, setDcr] = useState(false);
@@ -116,7 +155,7 @@ export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: K
     setMsg(null); setRows(null); setAsk(null); setBusy("Reading files…");
     try {
       const files = await readFiles(Array.from(list));
-      if (!files.length) { setBusy(null); setMsg({ ok: false, text: "No .PAN or .OND files found." }); return; }
+      if (!files.length) { setBusy(null); setMsg({ ok: false, text: bat ? "No battery .json files found." : "No .PAN or .OND files found." }); return; }
       const read = rowsFrom(files, all).map((r) => (r.kind === "module" && r.status === "new" && dcr ? { ...r, spec: { ...r.spec, dcr: true } } : r));
       const go = read.filter((r) => r.include && r.status !== "error");
       if (!go.length) { setBusy(null); setRows(read); setMsg({ ok: false, text: "None of the files could be imported." }); return; }
@@ -161,13 +200,22 @@ export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: K
 
   return (
     <>
-      <label className="flex items-center gap-1.5 text-xs text-slate-600" title="A .PAN file can't say whether a module is DCR">
-        <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={dcr} onChange={(e) => setDcr(e.target.checked)} />New modules are DCR
-      </label>
-      <label className={`btn-secondary cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`} title="Choose many .PAN / .OND files at once, or the manufacturer's .zip — all are imported">
-        {busy ?? "Import .PAN / .OND / .zip"}
-        <input type="file" multiple className="hidden" accept=".pan,.PAN,.ond,.OND,.zip,.ZIP" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
-      </label>
+      {!bat && (
+        <label className="flex items-center gap-1.5 text-xs text-slate-600" title="A .PAN file can't say whether a module is DCR">
+          <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={dcr} onChange={(e) => setDcr(e.target.checked)} />New modules are DCR
+        </label>
+      )}
+      {bat ? (
+        <label className={`btn-secondary cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`} title="A .json file with one battery's datasheet values, or a list of them (same fields as the form)">
+          {busy ?? "Import battery .json"}
+          <input type="file" multiple className="hidden" accept=".json,.JSON,.zip,.ZIP" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
+        </label>
+      ) : (
+        <label className={`btn-secondary cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`} title="Choose many .PAN / .OND files at once, or the manufacturer's .zip — all are imported">
+          {busy ?? "Import .PAN / .OND / .zip"}
+          <input type="file" multiple className="hidden" accept=".pan,.PAN,.ond,.OND,.zip,.ZIP" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
+        </label>
+      )}
       {ask && (
         <div role="alertdialog" aria-labelledby="ow-title" className="basis-full rounded-2xl bg-sun-50 p-4 ring-1 ring-sun-400/60">
           <p id="ow-title" className="text-sm font-semibold text-ink">
@@ -202,7 +250,7 @@ export function BulkImport({ all, onEdit }: { all: KindItem[]; onEdit?: (kind: K
                     <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-ink">
                       {r.kind ? `${String(r.spec.make ?? "?")} ${String(r.spec.model ?? "")}` : r.file}
                       <Chip tone={tone(r)}>{label(r)}</Chip>
-                      {r.kind && <span className="text-[11px] font-normal text-muted">{r.kind === "module" ? "Module" : "Inverter"}{r.kind === "module" && r.spec.dcr ? " · DCR" : ""}</span>}
+                      {r.kind && <span className="text-[11px] font-normal text-muted">{r.kind === "module" ? "Module" : r.kind === "battery" ? "Battery" : "Inverter"}{r.kind === "module" && r.spec.dcr ? " · DCR" : ""}</span>}
                     </div>
                     <div className="truncate text-xs text-muted">{r.kind ? `${summary(r)} · ${r.file}` : ""}</div>
                     {(r.error || r.saveError) && <div className="text-xs text-alert-600">{r.error ?? r.saveError}</div>}

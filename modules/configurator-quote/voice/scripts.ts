@@ -184,6 +184,19 @@ export const VOICE_SCRIPTS: Record<string, VoiceLine> = {
     "Double tier — more panels on a shorter roof.",
     "ডাবল টায়ার — ছোট ছাদেও বেশি প্যানেল।",
   ),
+  // battery backup (no recorded clip yet: the device reads the caption until one is made with scripts/voice/generate.py)
+  "o.battery.none": L(
+    "No battery: like every on-grid system, the solar switches off in a power cut for the safety of the line workers. If you get power cuts, a battery keeps your fans and lights on.",
+    "ব্যাটারি নেই: যেকোনো অন-গ্রিড সিস্টেমের মতো লোডশেডিংয়ে লাইনের কর্মীদের নিরাপত্তার জন্য সোলার বন্ধ থাকবে। লোডশেডিং হলে ব্যাটারি আপনার পাখা আর আলো চালু রাখবে।",
+  ),
+  "o.battery.lfp": L(
+    "A lithium battery keeps fans, lights, TV and Wi-Fi running in a power cut, and the sun charges it again the next day. We fit a hybrid inverter for it.",
+    "লিথিয়াম ব্যাটারি লোডশেডিংয়ে পাখা, আলো, টিভি আর ওয়াই-ফাই চালু রাখে, আর পরের দিন রোদেই আবার চার্জ হয়ে যায়। এর জন্য আমরা হাইব্রিড ইনভার্টার লাগাই।",
+  ),
+  "o.battery.leadacid": L(
+    "A tubular battery costs less. It needs distilled water now and then and a place with fresh air, and it lasts about five years.",
+    "টিউবুলার ব্যাটারির দাম কম। মাঝে মাঝে ডিস্টিলড জল দিতে হয় আর হাওয়া চলাচলের জায়গা লাগে; চলে মোটামুটি পাঁচ বছর।",
+  ),
   "o.walkway.walkway": L(
     "Wonderful. With the walkway, your panels can be cleaned safely, so they keep giving full power every day.",
     "খুব ভালো করলেন। ওয়াকওয়ে থাকলে প্যানেল নিরাপদে পরিষ্কার করা যাবে, তাই রোজ পুরো বিদ্যুৎ পাবেন।",
@@ -352,6 +365,10 @@ export function optionKey(slot: string, key: string, spec: Record<string, unknow
     return "o.panels.any";
   }
   if (slot === "inverter") return has(`o.inverter.${inverterVoiceBrand(brandName, spec.family)}`) ?? "o.inverter.any";
+  if (slot === "battery") {
+    if (!(Number(spec.kwh ?? 0) > 0) && spec.needsHybrid !== true) return "o.battery.none";
+    return String(spec.chem ?? "LFP") === "LFP" ? "o.battery.lfp" : "o.battery.leadacid";
+  }
   if (slot === "dc_cable") {
     const sq = Number(spec.sqmm ?? (/6/.test(key) ? 6 : 4));
     return has(`o.dc_cable.${sq >= 6 ? 6 : 4}`);

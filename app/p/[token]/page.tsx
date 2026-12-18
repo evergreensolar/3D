@@ -20,7 +20,7 @@ import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { OtpGate } from "./OtpGate";
 import { projectDetails } from "@/lib/details";
-import { electricalView, savedEngineering } from "@/lib/engineering/store";
+import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
 import { projectFinance } from "@/lib/finance/view";
 
@@ -60,7 +60,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
   const video = videoProvider();
   const panelsUrl = version.panelsKey ? await storage().getUrl(version.panelsKey, { expiresInSec: 6 * 3600 }) : null;
   // the same generation figure as the team page and the PDF: design-adjusted P50 for the kWp in the design's strings
-  const fin = finalEstimate(project, version, { engineering: savedEngineering(project, version) });
+  const eng = await projectEngineering(project, version);
+  const fin = finalEstimate(project, version, { engineering: eng });
   const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
 
   return (
@@ -100,9 +101,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             energySource: fin.source,
             liveFactor,
             details: projectDetails(project, version),
-            electrical: electricalView(project, version, addressCustomer(project)),
+            electrical: electricalView(project, version, addressCustomer(project), eng),
             heightMarks: (version.layout as unknown as Layout | null)?.heightMarks ?? null,
-            savings: projectFinance(project, fin.estimate, fin.kwp),
+            savings: projectFinance(project, fin.estimate, fin.kwp, eng?.result.battery),
             reportUrl: version.reportKey ? `/api/p/${token}/report` : undefined,
             comments: { endpoint: `/api/p/${token}/comments`, team: false, locked: !!version.lockedAt },
           }}

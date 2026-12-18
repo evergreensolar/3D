@@ -1,23 +1,33 @@
 // Single-line diagram (SLD) layout from an electrical design. Produces simple drawing primitives in a
 // fixed coordinate space so the same drawing renders as SVG on screen and with pdfkit in the report.
 import type { EngineeringDesign, EngineeringResult } from "./types";
+import { BATTERY_CHEM_LABEL } from "./types";
 import { acVolts } from "./inverter-data";
 
 export type Pt = [number, number];
-export type Tone = "pv" | "dc" | "inv" | "ac" | "grid" | "earth" | "la";
-export type SymKind = "fuse" | "switch" | "spd" | "mcb" | "rccb" | "meter";
+export type Tone = "pv" | "dc" | "inv" | "ac" | "grid" | "earth" | "la" | "bat";
+/** dcbreaker / changeover: hybrid designs only (battery DC breaker, bypass changeover of the backup DB). */
+export type SymKind = "fuse" | "switch" | "spd" | "mcb" | "rccb" | "meter" | "dcbreaker" | "changeover";
+/** comm: BMS data cable (dashed), hybrid designs only. */
+export type WireKind = "dc" | "ac" | "earth" | "comm";
 export type SldItem =
   | { type: "box"; x: number; y: number; w: number; h: number; title: string; lines: string[]; tone: Tone; dashed?: boolean }
-  | { type: "wire"; pts: Pt[]; kind: "dc" | "ac" | "earth"; label?: string; labelAt?: Pt }
+  | { type: "wire"; pts: Pt[]; kind: WireKind; label?: string; labelAt?: Pt }
   | { type: "sym"; kind: SymKind; x: number; y: number; label?: string; vertical?: boolean }
   | { type: "earth"; x: number; y: number; label: string; sub: string }
   | { type: "text"; x: number; y: number; text: string; size?: number; bold?: boolean; anchor?: "start" | "middle" | "end"; color?: string };
 
 export interface Sld { w: number; h: number; items: SldItem[] }
 
-export const SLD_COLORS: Record<Tone | "dc" | "ac" | "earth", string> = {
-  pv: "#0f1e45", dc: "#d97706", inv: "#2563eb", ac: "#0f1e45", grid: "#16a34a", earth: "#16a34a", la: "#7c3aed",
+export const SLD_COLORS: Record<Tone | WireKind, string> = {
+  pv: "#0f1e45", dc: "#d97706", inv: "#2563eb", ac: "#0f1e45", grid: "#16a34a", earth: "#16a34a", la: "#7c3aed", bat: "#0e7490", comm: "#64748b",
 };
+/** Colour, width and dash pattern of a wire (shared by the SVG, React and PDF renderers). */
+export function wireStyle(kind: WireKind): { color: string; width: number; dash: [number, number] | null } {
+  return kind === "earth" ? { color: SLD_COLORS.earth, width: 1.3, dash: [5, 4] }
+    : kind === "comm" ? { color: SLD_COLORS.comm, width: 1.2, dash: [2, 3] }
+    : { color: kind === "dc" ? SLD_COLORS.dc : SLD_COLORS.ac, width: 2, dash: null };
+}
 
 export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { code?: string; customer?: string; date?: string }): Sld {
   const inv = d.inverter, m = d.module, nInv = Math.max(1, d.inverterCount);
@@ -27,7 +37,10 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   const rows = Math.max(1, used.length);
   const W = 1500;
   const busY = TOP + rows * ROW + 40; // earth bus level
-  const H = busY + 210;
+  // hybrid / off-grid with a battery: a battery & backup band under the earth pits (an on-grid drawing is unchanged)
+  const bat = r.battery && d.battery ? { res: r.battery, des: d.battery } : null;
+  const offGrid = !!bat && d.systemType === "OFF_GRID";
+  const H = busY + 210 + (bat ? 155 : 0);
   const yOf = (k: number) => TOP + k * ROW + 44;
   const fuses = !!r.protection.fuses;
 
@@ -78,7 +91,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     const y0 = yOf(ks[0]) - 44, y1 = yOf(ks[ks.length - 1]) + 44;
     invRows.push({ y0, y1, mid: (y0 + y1) / 2, no: i + 1 });
     items.push({
-      type: "box", x: INV.x, y: y0, w: INV.w, h: y1 - y0, tone: "inv", title: `Inverter${nInv > 1 ? ` ${i + 1}` : ""}`,
+      type: "box", x: INV.x, y: y0, w: INV.w, h: y1 - y0, tone: "inv", title: `${bat ? (inv.topology === "off-grid-pcu" ? "Solar PCU" : "Hybrid inverter") : "Inverter"}${nInv > 1 ? ` ${i + 1}` : ""}`,
       lines: [inv.make, inv.model, `${inv.acKw} kW · ${inv.phase === 1 ? "1-ph" : "3-ph"}`, `${inv.mpptCount} MPPT · η ${inv.effPct}%`],
     });
     items.push({ type: "wire", pts: [[INV.x + INV.w / 2, y1], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
@@ -116,13 +129,17 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "wire", pts: [[bx, outY + 34], [bx, outY + 62]], kind: "ac" });
   items.push({ type: "box", x: bx - 48, y: outY + 62, w: 96, h: 44, tone: "ac", title: "Home load", lines: ["House DB"] });
   const sx2 = bx + 55;
-  items.push({ type: "wire", pts: [[bx + 2, outY], [sx2 - 15, outY]], kind: "ac" });
-  items.push({ type: "sym", kind: "switch", x: sx2, y: outY, label: "Main switch" });
-  const nx = sx2 + 60;
-  items.push({ type: "wire", pts: [[sx2 + 15, outY], [nx - 20, outY]], kind: "ac" });
-  items.push({ type: "sym", kind: "meter", x: nx, y: outY, label: "Net meter (bi-dir.)" });
-  items.push({ type: "wire", pts: [[nx + 20, outY], [nx + 45, outY]], kind: "ac" });
-  items.push({ type: "box", x: nx + 45, y: outY - 40, w: 86, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", `${acVolts(inv)} V`, "50 Hz"] });
+  if (offGrid) {
+    items.push({ type: "text", x: bx + 14, y: outY + 4, text: "No grid connection (off-grid)", size: 10.5, color: "#66728a" });
+  } else {
+    items.push({ type: "wire", pts: [[bx + 2, outY], [sx2 - 15, outY]], kind: "ac" });
+    items.push({ type: "sym", kind: "switch", x: sx2, y: outY, label: "Main switch" });
+    const nx = sx2 + 60;
+    items.push({ type: "wire", pts: [[sx2 + 15, outY], [nx - 20, outY]], kind: "ac" });
+    items.push({ type: "sym", kind: "meter", x: nx, y: outY, label: "Net meter (bi-dir.)" });
+    items.push({ type: "wire", pts: [[nx + 20, outY], [nx + 45, outY]], kind: "ac" });
+    items.push({ type: "box", x: nx + 45, y: outY - 40, w: 86, h: 80, tone: "grid", title: "Grid", lines: ["DISCOM LT", `${acVolts(inv)} V`, "50 Hz"] });
+  }
 
   // ---- earth buses and pits
   items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: `DC earth bus · ${earthTxt(r.cables[2])}`, labelAt: [DCDB.x - 140, busY - 6] });
@@ -137,15 +154,71 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "wire", pts: [[lx, busY + 66], [lx, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: lx, y: busY + 110, label: "E3 · LA earth", sub: `Own down conductor · ${earthTxt(r.cables[4])}` });
 
+  // ---- battery & backup band (hybrid / off-grid with a battery)
+  if (bat) {
+    // wired to the last (lowest) inverter, so nothing crosses another inverter's inputs
+    const invL = invRows[invRows.length - 1];
+    const bot0 = invL ? invL.y1 : busY - 40;
+    const y0 = busY + 170, yw = y0 + 40;
+    const B = bat.res, spec = bat.des.spec;
+    const pk = `${bat.des.series}×${bat.des.parallel}`;
+    const comm = spec.bms ? spec.bmsComm.filter((c) => c !== "NONE") : [];
+    const breakerA = B.breaker.match(/(\d+) A/)?.[1] ?? "";
+    // battery bank, its DC breaker, and the DC cable up to the inverter's battery port (left of the inverter earth)
+    const BX = 360, BW = 200;
+    items.push({ type: "box", x: BX, y: y0, w: BW, h: 80, tone: "bat", title: `Battery bank · ${spec.chem === "LFP" ? "LFP" : "lead-acid"}`, lines: [
+      `${pk} × ${spec.nomV} V ${spec.ah} Ah · ${trim(B.packV)} V`,
+      `${B.nomKwh.toFixed(2)} kWh (${B.usableKwh.toFixed(2)} kWh usable)`,
+      comm.length ? `BMS ${comm.join(" / ")}` : BATTERY_CHEM_LABEL[spec.chem],
+    ] });
+    const dx = INV.x + 30;
+    items.push({ type: "wire", pts: [[dx, bot0], [dx, yw], [BX + BW, yw]], kind: "dc", label: `${B.cable.mm2} mm² Cu · ${bat.des.runM} m`, labelAt: [BX + BW + 4, yw + 18] });
+    items.push({ type: "sym", kind: "dcbreaker", x: BX + BW + 22, y: yw, label: `${breakerA} A DC` });
+    // BMS data cable (dashed) into the inverter
+    if (comm.length) {
+      items.push({ type: "wire", pts: [[BX + BW, y0 + 14], [BX + BW + 14, y0 + 14], [BX + BW + 14, bot0 + 16], [INV.x + 12, bot0 + 16], [INV.x + 12, bot0]], kind: "comm" });
+      items.push({ type: "text", x: BX + BW + 8, y: (bot0 + 16 + y0) / 2, text: `BMS ${comm.join("/")}`, size: 9, anchor: "end", color: SLD_COLORS.comm });
+    }
+    // battery rack earth → E2
+    items.push({ type: "wire", pts: [[BX + 40, y0 + 80], [BX + 40, y0 + 96]], kind: "earth" });
+    items.push({ type: "earth", x: BX + 40, y: y0 + 96, label: "Rack → E2", sub: "bonded to the AC earth pit" });
+    // backup (EPS) output: MCB → RCCB → (bypass changeover) → backup DB with the critical loads
+    const eps = B.eps;
+    if (eps) {
+      const ex = INV.x + 55;
+      items.push({ type: "wire", pts: [[ex, bot0], [ex, yw], [ex + 80, yw]], kind: "ac", label: `EPS · ${eps.cable.mm2} mm² Cu`, labelAt: [ex + 6, y0 + 14] });
+      items.push({ type: "sym", kind: "mcb", x: ex + 95, y: yw, label: `${eps.mcbA} A` });
+      items.push({ type: "wire", pts: [[ex + 110, yw], [ex + 150, yw]], kind: "ac" });
+      items.push({ type: "sym", kind: "rccb", x: ex + 165, y: yw, label: "RCCB 30 mA" });
+      const co = !!r.protection.changeover;
+      const cox = ex + 235;
+      if (co) {
+        items.push({ type: "wire", pts: [[ex + 180, yw], [cox - 15, yw]], kind: "ac" });
+        items.push({ type: "sym", kind: "changeover", x: cox, y: yw });
+        items.push({ type: "text", x: cox, y: yw + 20, text: "Bypass changeover", size: 9.5, anchor: "middle", color: "#334155" });
+        // second way: the house supply (grid) so the critical loads run while the inverter is serviced
+        items.push({ type: "wire", pts: [[bx, outY + 106], [bx, y0 - 14], [cox - 15, y0 - 14], [cox - 15, yw - 16]], kind: "ac", label: "Bypass from the house DB", labelAt: [cox + 6, y0 - 20] });
+      }
+      const dbx = co ? cox + 45 : ex + 215;
+      items.push({ type: "wire", pts: [[co ? cox + 15 : ex + 180, yw], [dbx, yw]], kind: "ac" });
+      const bk = inv.backup;
+      items.push({ type: "box", x: dbx, y: y0, w: 190, h: 80, tone: "bat", title: "Backup DB · critical loads", lines: [
+        `${B.backup.criticalKw.toFixed(1)} kW for ${trim(B.backup.hours)} h wanted`,
+        `${B.backupHoursGuaranteed.toFixed(1)} h kept · ${B.backupHoursFull.toFixed(1)} h from full`,
+        bk ? `Change-over ${bk.switchMs} ms · ${eps.kw} kW ${bk.port}` : `${eps.kw} kW backup`,
+      ] });
+    }
+  }
+
   // ---- title block / notes
   const tbx = W - 330, tby = H - 92;
   items.push({ type: "box", x: tbx, y: tby, w: 310, h: 80, tone: "pv", title: title?.code ? `${title.code}${title.customer ? ` · ${title.customer}` : ""}` : "Evergreen Solar", lines: [
-    `${r.dcKwp.toFixed(2)} kWp grid-tied rooftop PV · ${title?.date ?? ""}`,
+    `${r.dcKwp.toFixed(2)} kWp ${!bat ? "grid-tied rooftop PV" : offGrid ? "off-grid PV + battery" : "hybrid PV + battery"} · ${title?.date ?? ""}`,
     "Evergreen Solar · Design Portal",
     "Verify on site before construction",
   ] });
   // legend
-  ([["dc", "DC (+/−)"], ["ac", "AC"], ["earth", "Protective earth"]] as const).forEach(([k, t], i) => {
+  ([["dc", "DC (+/−)"], ["ac", "AC"], ["earth", "Protective earth"], ...(bat?.des.spec.bms ? [["comm", "BMS data"] as const] : [])] as const).forEach(([k, t], i) => {
     const lx0 = 20 + i * 150;
     items.push({ type: "wire", pts: [[lx0, H - 36], [lx0 + 30, H - 36]], kind: k });
     items.push({ type: "text", x: lx0 + 38, y: H - 32, text: t, size: 10, color: "#334155" });
@@ -172,10 +245,10 @@ function svgItem(it: SldItem, esc: (t: string) => string): string {
       return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="10" fill="${it.dashed ? "none" : "#fff"}" stroke="${c}" stroke-width="1.5" ${it.dashed ? 'stroke-dasharray="6 5"' : ""}/><text x="${it.x + 10}" y="${it.y + 19}" font-size="12" font-weight="700" fill="${c}">${esc(it.title)}</text>${lines}`;
     }
     case "wire": {
-      const c = it.kind === "dc" ? SLD_COLORS.dc : it.kind === "ac" ? SLD_COLORS.ac : SLD_COLORS.earth;
+      const st = wireStyle(it.kind), c = st.color;
       const pts = it.pts.map((p) => p.join(",")).join(" ");
       const lab = it.label && it.labelAt ? `<text x="${it.labelAt[0]}" y="${it.labelAt[1]}" font-size="9.5" fill="${c}">${esc(it.label)}</text>` : "";
-      return `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${it.kind === "earth" ? 1.3 : 2}" ${it.kind === "earth" ? 'stroke-dasharray="5 4"' : ""}/>${lab}`;
+      return `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${st.width}" ${st.dash ? `stroke-dasharray="${st.dash.join(" ")}"` : ""}/>${lab}`;
     }
     case "earth":
       return `<g stroke="${SLD_COLORS.earth}" stroke-width="2"><line x1="${it.x - 14}" y1="${it.y}" x2="${it.x + 14}" y2="${it.y}"/><line x1="${it.x - 9}" y1="${it.y + 5}" x2="${it.x + 9}" y2="${it.y + 5}"/><line x1="${it.x - 4}" y1="${it.y + 10}" x2="${it.x + 4}" y2="${it.y + 10}"/></g><text x="${it.x}" y="${it.y + 26}" font-size="11" font-weight="700" text-anchor="middle" fill="${SLD_COLORS.earth}">${esc(it.label)}</text><text x="${it.x}" y="${it.y + 39}" font-size="9.5" text-anchor="middle" fill="#66728a">${esc(it.sub)}</text>`;
@@ -194,7 +267,10 @@ function symSvg(it: Extract<SldItem, { type: "sym" }>, esc: (t: string) => strin
     case "rccb": return `<rect x="${x - 15}" y="${y - 9}" width="30" height="18" rx="3" fill="#fff" stroke="#0f1e45" stroke-width="1.5"/><text x="${x}" y="${y + 4}" font-size="8" text-anchor="middle" font-weight="700" fill="#0f1e45">RCCB</text>`;
     case "spd": return `<rect x="${x - 8}" y="${y - 12}" width="16" height="24" fill="#fff" stroke="#e11d48" stroke-width="1.5"/><path d="M${x + 3} ${y - 8} L${x - 3} ${y + 1} L${x + 3} ${y + 1} L${x - 3} ${y + 9}" fill="none" stroke="#e11d48" stroke-width="1.5"/>${lab}`;
     case "meter": return `<circle cx="${x}" cy="${y}" r="20" fill="#fff" stroke="#16a34a" stroke-width="1.5"/><text x="${x}" y="${y + 4}" font-size="10" text-anchor="middle" font-weight="700" fill="#16a34a">kWh</text><text x="${x}" y="${y + 36}" font-size="9.5" text-anchor="middle" fill="#334155">${esc(it.label ?? "")}</text>`;
+    case "dcbreaker": return `<rect x="${x - 15}" y="${y - 9}" width="30" height="18" rx="3" fill="#fff" stroke="${SLD_COLORS.dc}" stroke-width="1.5"/><text x="${x}" y="${y + 4}" font-size="8.5" text-anchor="middle" font-weight="700" fill="${SLD_COLORS.dc}">DC</text>${lab}`;
+    case "changeover": return `<circle cx="${x - 15}" cy="${y}" r="2.5" fill="#0f1e45"/><circle cx="${x - 15}" cy="${y - 16}" r="2.5" fill="#0f1e45"/><circle cx="${x + 15}" cy="${y}" r="2.5" fill="#0f1e45"/><line x1="${x + 15}" y1="${y}" x2="${x - 12}" y2="${y - 3}" stroke="#0f1e45" stroke-width="2"/>${lab}`;
   }
 }
 
+const trim = (x: number) => String(Math.round(x * 10) / 10);
 const earthTxt = (c: { mm2: number; spec: string }) => (c.spec.includes("GI") ? "19 × 3 GI strip" : `${c.mm2} mm² Cu`);

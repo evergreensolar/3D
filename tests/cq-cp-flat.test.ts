@@ -93,3 +93,22 @@ test("an inverter made bigger by itself (same brand) counts as panels (5%); anot
   assert.equal(ro.profit, 1500);
   assert.equal(cpGroupOf(ro), "upsell");
 });
+
+test("battery backup: the battery line earns the flat 15% upsell; the hybrid inverter it needs is an upsell too", () => {
+  const c: Catalog = structuredClone(SEED_CATALOG);
+  const bat = c.options.find((o) => o.slotKey === "battery" && o.key === "lfp-5")!;
+  bat.terms = bat.terms.map((x) => ({ ...x, rate: 95000 }));
+  delete bat.spec.awaitingPrice;
+  const r = price(c, { requestedKw: 3, choices: { battery: "lfp-5" } });
+  const e = cpEarning(c, r, plan);
+  const row = e.rows.find((x) => x.key === "battery:lfp-5")!;
+  assert.equal(row.base, 95000);
+  assert.equal(row.profit, 14250);
+  assert.equal(cpGroupOf(row), "upsell");
+  const inv = e.rows.find((x) => x.key.startsWith("inverter:"))!;
+  assert.equal(cpGroupOf(inv), "upsell");
+  assert.equal(inv.profit, Math.round(inv.base * 0.15));
+  // no battery: no battery row earns anything
+  const none = cpEarning(c, price(c, { requestedKw: 3, choices: {} }), plan);
+  assert.ok(!none.rows.some((x) => x.key.startsWith("battery:") && x.base !== 0));
+});

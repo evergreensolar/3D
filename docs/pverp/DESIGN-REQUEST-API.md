@@ -152,6 +152,7 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
 | `roof.floors` | integer | No | 1 or more (G = 1, G+1 = 2, …) |
 | `roof.multiLevel` | boolean | No | `true` when the roof has more than one level |
 | `roof.shadeFromNeighbourOrTree` | boolean | No | `true` when a neighbouring building or a tree shades the roof |
+| `backup` | object | No | Power cuts and backup needs, when PVERP's inquiry has them. Same fields as the survey's `backup` (B.9a). Shown to the designer with the request note |
 | `note` | string | No | Anything the designer should know. Up to 2,000 characters |
 | `requestedBy` | object | No | `{ "erpUserId", "name" }` of the person asking. Shown to the designer |
 
@@ -392,6 +393,7 @@ Accept: application/json
 | `obstacles` | array | **Yes** | B.7. Send `[]` when the roof is clear |
 | `survey` | object | **Yes** | B.8 |
 | `electrical` | object | **Yes** | B.9 |
+| `backup` | object | No | Power cuts and backup needs. B.9a |
 | `notes` | string | No | The engineer's remarks, as written. Up to 4,000 characters |
 | `additional` | object | No | Everything else in PVERP's survey form. B.10 |
 | `files` | array | **Yes** | Photos, sketch, bill, video. B.11 |
@@ -468,6 +470,33 @@ Each obstacle needs a photo in slot `OBSTACLE_<n>`, where n is its position in t
 | `averageMonthlyUnitsKwh` | number | No | From the bill. More than 0, or `null` |
 | `inverterLocation` | string | No | Where the inverter will hang |
 | `acCableRunM` | number | No | Inverter to DB, in metres. More than 0, or `null` |
+
+## B.9a `backup`: power cuts and backup (optional)
+
+Send it for a `HYBRID` or `OFF_GRID` system, or whenever the site has power cuts. Leave it out (or send `null`) when the survey did not ask. Every field is optional and may be `null` (not known). A survey without it works exactly as before.
+
+```json
+"backup": {
+  "cutsPerDay": 2, "cutHoursPerDay": 1.5, "cutTimes": ["EVENING"], "backupHoursWanted": 4, "criticalLoadW": null,
+  "criticalLoads": [{ "what": "Fan", "watts": 75, "qty": 4, "hours": 4 }, { "what": "Fridge", "watts": 200, "qty": 1, "hours": 4 }],
+  "existingInverterBattery": true, "existingDg": false, "batteryLocation": "Under the ground-floor stairs", "batteryToInverterM": 2
+}
+```
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `cutsPerDay` | number | No | 0–24. Power cuts on a usual day. `0` = none |
+| `cutHoursPerDay` | number | No | 0–24. Total hours without power on a usual day |
+| `cutTimes` | array | No | Any of `MORNING` (06–10), `DAY` (10–16), `EVENING` (17–22), `NIGHT` (22–06) |
+| `backupHoursWanted` | number | No | 0–72. How long the backup should last |
+| `criticalLoadW` | number | No | Total watts to keep running in a cut. More than 0, or `null`. Used when `criticalLoads` is empty |
+| `criticalLoads` | array | No | Up to 40 of `{ "what": "Fan", "watts": 75, "qty": 4, "hours": 4 }`: `what` 1–60 characters, `watts` more than 0, `qty` a whole number 1–100, `hours` 0–24 |
+| `existingInverterBattery` | boolean | No | An inverter with a battery is already there |
+| `existingDg` | boolean | No | A diesel generator is already there |
+| `batteryLocation` | string | No | Where the battery can go, up to 300 characters |
+| `batteryToInverterM` | number | No | Battery-to-inverter cable run in metres. More than 0, or `null` |
+
+A photo of the existing inverter or battery goes in `EXTRA_INVERTER_BATTERY` (B.11).
 
 ## B.10 `additional`: everything else in PVERP's form
 

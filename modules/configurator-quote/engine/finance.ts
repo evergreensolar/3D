@@ -82,7 +82,34 @@ export interface FinanceView {
   cumulative?: number[];
   co2Tonnes?: number;
   tariff?: number;
+  /** Only when a battery is chosen. The battery is for backup in power cuts: under net metering it hardly lowers the
+   *  bill, so the payback and the yearly return above are worked out on the solar part only (net − battery cost); the
+   *  battery's replacement is taken off the running total (cumulative) in the year it falls due, and the lifetime
+   *  profit counts both. The subsidy is on the solar size only (PM Surya Ghar covers solar, not batteries). */
+  battery?: FinanceBattery;
 }
+
+export interface FinanceBattery {
+  kwh: number;
+  usableKwh: number;
+  backupHrsAt1kW: number;
+  /** ₹ the battery adds to what the customer pays (with GST). */
+  cost: number;
+  /** What the customer pays for the solar part (net − battery cost): the payback is on this. */
+  pvNet: number;
+  /** Years in which a new battery is due (within the period), and its cost at today's price. */
+  replaceYear: number;
+  replaceYears: number[];
+  replaceCost: number;
+  /** Power-cut hours a day assumed and the units a year the battery covers in them (at 1 kW, up to its usable kWh). */
+  outageHoursPerDay: number;
+  backupUnitsYear: number;
+  /** ₹ a year those units are worth at Settings → savings.backupValuePerKwh (null when that is not set). */
+  backupValueYear: number | null;
+}
+
+/** Defaults for battery quotes: 1.5 h of power cuts a day. */
+export const BATTERY_FINANCE_DEFAULTS = { outageHoursPerDay: 1.5 } as const;
 
 /** EMI for a loan: P·r·(1+r)^n / ((1+r)^n − 1), r monthly. */
 export function emi(loan: number, ratePct: number, months: number): number {
@@ -109,9 +136,14 @@ export function financeFor(res: PriceResult, s: EngineSettings, o: { panelIsDcr:
   const dcrOk = !s.subsidy.requiresDcr || o.panelIsDcr;
   const subsidyEligible = s.subsidy.enabled && dcrOk;
   const breakdown = subsidyBreakdown(res.dcKwp, s.subsidy);
-  const subsidyPossible = subsidyEligible ? Math.min(breakdown.total, gross) : 0;
+  // a battery's own price (with GST): kept out of the subsidy cap and the payback
+  const bat = res.battery;
+  const batCost = bat && bat.amount > 0 ? Math.min(gross, roundRupee(s.pricesIncludeGst ? bat.amount : bat.amount * (1 + s.gstPct / 100))) : 0;
+  const pvGross = gross - batCost;
+  const subsidyPossible = subsidyEligible ? Math.min(breakdown.total, pvGross) : 0;
   const subsidy = scheme === "PM_SURYA_GHAR" ? subsidyPossible : 0;
   const net = gross - subsidy;
+  const pvNet = net - batCost;
   const sv = { ...SAVINGS_DEFAULTS, ...s.savings };
   const yearlyUnits = Math.round(res.dcKwp * s.savings.unitsPerKwpPerDay * 365);
   const tariff = o.tariff && o.tariff > 0 ? o.tariff : s.savings.tariff;
@@ -121,12 +153,19 @@ export function financeFor(res: PriceResult, s: EngineSettings, o: { panelIsDcr:
   // Year by year: output drops by the degradation each year; the tariff rises as set.
   const years = Math.max(1, Math.min(40, Math.round(sv.years)));
   const cumulative: number[] = [];
-  let units = 0, saved = 0;
+  /** Savings alone (the payback of the solar part is read from these). */
+  const savedOnly: number[] = [];
+  const replaceYear = bat ? Math.max(1, bat.replaceYear) : 0;
+  const replaceYears: number[] = [];
+  let units = 0, saved = 0, replaced = 0;
   for (let y = 0; y < years; y++) {
     const u = yearlyUnits * Math.pow(1 - sv.degradationPct / 100, y);
     units += u;
     saved += u * tariff * Math.pow(1 + sv.tariffRisePct / 100, y);
-    cumulative.push(roundRupee(saved));
+    // a new battery at the end of its life (not in the last year: the period ends there)
+    if (batCost > 0 && (y + 1) % replaceYear === 0 && y + 1 < years) { replaced += batCost; replaceYears.push(y + 1); }
+    savedOnly.push(roundRupee(saved));
+    cumulative.push(roundRupee(saved - replaced));
   }
   const on = s.savings.enabled && yearlySaving > 0;
   return {
@@ -135,14 +174,28 @@ export function financeFor(res: PriceResult, s: EngineSettings, o: { panelIsDcr:
     yearlyUnitsP90: Math.round(yearlyUnits * p90Factor()),
     basis: { unitsPerKwpPerDay: s.savings.unitsPerKwpPerDay, degradationPct: sv.degradationPct, tariffRisePct: sv.tariffRisePct },
     yearlySaving, monthlySaving: roundRupee(yearlySaving / 12),
-    paybackYears: on ? paybackFrom(cumulative, net) : null,
+    paybackYears: on ? paybackFrom(savedOnly, pvNet) : null,
     emi: s.emi.enabled ? { monthly: emi(loan, s.emi.ratePct, s.emi.months), months: s.emi.months, ratePct: s.emi.ratePct, downPayment, loan } : null,
     scheme, subsidyPossible,
     subsidyBlocked: scheme === "PM_SURYA_GHAR" && subsidy === 0 ? (!s.subsidy.enabled ? "OFF" : !dcrOk ? "DCR" : null) : null,
     subsidySteps: breakdown.steps, subsidyCapped: breakdown.capped,
-    paybackYearsNoSubsidy: on ? paybackFrom(cumulative, gross) : null,
-    yearlyReturnPct: on && net > 0 ? Math.round((yearlySaving / net) * 1000) / 10 : null,
-    years, lifetimeUnits: Math.round(units), lifetimeSaving: roundRupee(saved), lifetimeProfit: roundRupee(saved - net),
+    paybackYearsNoSubsidy: on ? paybackFrom(savedOnly, pvGross) : null,
+    yearlyReturnPct: on && pvNet > 0 ? Math.round((yearlySaving / pvNet) * 1000) / 10 : null,
+    years, lifetimeUnits: Math.round(units), lifetimeSaving: roundRupee(saved), lifetimeProfit: roundRupee(saved - net - replaced),
     cumulative: on ? cumulative : [], co2Tonnes: Math.round((units * sv.co2KgPerUnit) / 100) / 10, tariff,
+    ...(bat ? { battery: batteryFinance(bat, s, { cost: batCost, pvNet, replaceYear, replaceYears }) } : {}),
+  };
+}
+
+function batteryFinance(b: NonNullable<PriceResult["battery"]>, s: EngineSettings, o: { cost: number; pvNet: number; replaceYear: number; replaceYears: number[] }): FinanceBattery {
+  const hrs = Number(s.savings.outageHoursPerDay);
+  const outageHoursPerDay = Number.isFinite(hrs) && hrs >= 0 ? hrs : BATTERY_FINANCE_DEFAULTS.outageHoursPerDay;
+  // a steady 1 kW through the cuts, never more than the battery holds
+  const backupUnitsYear = Math.round(Math.min(outageHoursPerDay * 1, b.usableKwh) * 365);
+  const per = Number(s.savings.backupValuePerKwh ?? 0);
+  return {
+    kwh: b.kwh, usableKwh: b.usableKwh, backupHrsAt1kW: b.backupHrsAt1kW, cost: o.cost, pvNet: o.pvNet,
+    replaceYear: o.replaceYear, replaceYears: o.replaceYears, replaceCost: o.cost,
+    outageHoursPerDay, backupUnitsYear, backupValueYear: per > 0 ? roundRupee(backupUnitsYear * per) : null,
   };
 }

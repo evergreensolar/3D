@@ -2,7 +2,7 @@
 // earthing / protection / cables and the bill of materials. Drawn with pdfkit primitives.
 import type PDFKit from "pdfkit";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
-import { buildSld, SLD_COLORS, type Sld, type SldItem } from "@/lib/engineering/sld";
+import { buildSld, SLD_COLORS, wireStyle, type Sld, type SldItem } from "@/lib/engineering/sld";
 import { buildConnection, type Diagram } from "@/lib/engineering/connection";
 import { adjustedYield, stringLimits, RHO_AL, RHO_CU } from "@/lib/engineering/calc";
 import { acAmps, acVolts, derateText, effAt, phaseIssue, yearEff } from "@/lib/engineering/inverter-data";
@@ -137,15 +137,18 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     elecPct !== null
       ? ["Electrical losses", `${f1(elecPct)} %`, `strings ${f1(stepPct(chain, "mismatchStrings"))} · cables ${f1(stepPct(chain, "dcOhmic") + stepPct(chain, "acOhmic"))} · inverter ${f1(stepPct(chain, "invEff") + stepPct(chain, "invClip") + stepPct(chain, "invVoltage"))} %`]
       : ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct + r.voltageLossPct)} %`, `mismatch ${f1(r.mismatchPct)} · voltage ${f1(r.voltageLossPct)} · clipping ${f1(r.clippingPct)} %`],
+    // hybrid / off-grid: the battery tile (an on-grid page keeps its four tiles)
+    ...(r.battery ? [["Battery", `${r.battery.nomKwh.toFixed(2)} kWh ${d.battery?.spec.chem === "LFP" ? "LFP" : "lead-acid"}`, `${r.battery.backupHoursGuaranteed.toFixed(1)}-${r.battery.backupHoursFull.toFixed(1)} h backup at ${r.battery.backup.criticalKw.toFixed(1)} kW`] as [string, string, string]] : []),
     ["Design check", status, `${r.checks.filter((x) => x.level === "fail").length} fail · ${r.checks.filter((x) => x.level === "warn").length} note`, LEVEL[r.score]],
   ];
-  const tw = (W() - 30) / 4, ty0 = doc.y;
+  const nT = tiles.length, last = nT - 1;
+  const tw = (W() - 10 * last) / nT, ty0 = doc.y;
   tiles.forEach(([label, val, sub, col], i) => {
     const x = 40 + i * (tw + 10);
-    doc.roundedRect(x, ty0, tw, 56, 6).fill(i === 3 ? "#ffffff" : "#f5f7fb");
-    if (i === 3) doc.roundedRect(x, ty0, tw, 56, 6).lineWidth(1.2).strokeColor(col!).stroke();
+    doc.roundedRect(x, ty0, tw, 56, 6).fill(i === last ? "#ffffff" : "#f5f7fb");
+    if (i === last) doc.roundedRect(x, ty0, tw, 56, 6).lineWidth(1.2).strokeColor(col!).stroke();
     doc.fill(C.MUTED).font("Helvetica").fontSize(7.8).text(T(label), x + 8, ty0 + 7, { width: tw - 16 });
-    doc.fill(col ?? C.INK).font("Helvetica-Bold").fontSize(i === 3 ? 12 : 15).text(T(val), x + 8, ty0 + (i === 3 ? 22 : 19), { width: tw - 16 });
+    doc.fill(col ?? C.INK).font("Helvetica-Bold").fontSize(i === last ? 12 : nT > 4 ? 13 : 15).text(T(val), x + 8, ty0 + (i === last ? 22 : 19), { width: tw - 16 });
     doc.fill(C.MUTED).font("Helvetica").fontSize(7.3).text(T(sub), x + 8, ty0 + 40, { width: tw - 16 });
   });
   doc.y = ty0 + 70;
@@ -356,6 +359,9 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   // ---------------------------------------------------------------- Page A2: string layout
   if (c.plan?.panels.length) drawPlanPage(c, c.plan, r.stringShade?.panelPct);
 
+  // ---------------------------------------------------------------- Pages E1 / E2: battery & backup (hybrid / off-grid only)
+  if (r.battery && d.battery) batteryPages(c, d, r, { table, h2 });
+
   // ---------------------------------------------------------------- Page B: SLD (landscape)
   doc.addPage({ size: "A4", layout: "landscape", margin: 40 });
   c.header("Single line diagram");
@@ -416,6 +422,10 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   table([{ h: "Where", w: 90 }, { h: "Device", w: 380 }], [
     ["DCDB", P.dcIsolator], ...(P.fuses ? [["DCDB", P.fuses]] : []), ["DCDB", P.dcSpd],
     ["ACDB", P.acMcb], ["ACDB", P.acSpd], ["ACDB", P.rccb],
+    // hybrid: battery DC breaker, backup DB and bypass changeover
+    ...(P.batteryBreaker ? [["Battery", P.batteryBreaker]] : []),
+    ...(P.backupMcb ? [["Backup DB", P.backupMcb]] : []), ...(P.backupRccb ? [["Backup DB", P.backupRccb]] : []),
+    ...(P.changeover ? [["Backup DB", P.changeover]] : []),
   ], { title: tC });
 
   h2("Cables", tC);
@@ -864,12 +874,12 @@ function drawItem(doc: PDFKit.PDFDocument, it: SldItem) {
       return;
     }
     case "wire": {
-      const c = it.kind === "dc" ? SLD_COLORS.dc : it.kind === "ac" ? SLD_COLORS.ac : SLD_COLORS.earth;
+      const st = wireStyle(it.kind), c = st.color;
       doc.save();
-      if (it.kind === "earth") doc.dash(5, { space: 4 });
+      if (st.dash) doc.dash(st.dash[0], { space: st.dash[1] });
       doc.moveTo(it.pts[0][0], it.pts[0][1]);
       for (const p of it.pts.slice(1)) doc.lineTo(p[0], p[1]);
-      doc.lineWidth(it.kind === "earth" ? 1.3 : 2).stroke(c);
+      doc.lineWidth(st.width).stroke(c);
       doc.undash().restore();
       if (it.label && it.labelAt) txt(doc, it.label, it.labelAt[0], it.labelAt[1], 9.5, { color: c });
       return;
@@ -907,10 +917,242 @@ function drawItem(doc: PDFKit.PDFDocument, it: SldItem) {
           txt(doc, "kWh", x, y + 4, 10, { bold: true, color: "#16a34a", anchor: "middle" });
           txt(doc, it.label ?? "", x, y + 36, 9.5, { color: "#334155", anchor: "middle" });
           doc.restore(); return;
+        case "dcbreaker":
+          doc.roundedRect(x - 15, y - 9, 30, 18, 3).lineWidth(1.5).fillAndStroke("#ffffff", SLD_COLORS.dc);
+          doc.restore(); doc.save();
+          txt(doc, "DC", x, y + 4, 8.5, { bold: true, color: SLD_COLORS.dc, anchor: "middle" }); break;
+        case "changeover":
+          doc.circle(x - 15, y, 2.5).fill("#0f1e45").circle(x - 15, y - 16, 2.5).fill("#0f1e45").circle(x + 15, y, 2.5).fill("#0f1e45");
+          doc.moveTo(x + 15, y).lineTo(x - 12, y - 3).lineWidth(2).stroke("#0f1e45"); break;
       }
       doc.restore();
       if (it.kind !== "rccb") label();
       return;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- battery & backup pages (E1 / E2)
+type TableFn = (cols: { h: string; w: number; align?: "left" | "right" | "center" }[], rows: string[][], opts: { title: string; bold?: (i: number) => boolean; tint?: (i: number) => string | null }) => number;
+type H2Fn = (t: string, title: string) => void;
+const STRATEGY_TEXT = { BACKUP: "backup first (reserve kept for power cuts)", SELF_USE: "self-use (cycled every day)", TOU: "evening use (time of day)" } as const;
+const SOC_LINES: { month: number; color: string }[] = [{ month: 1, color: "#2563eb" }, { month: 4, color: "#16a34a" }, { month: 7, color: "#d97706" }, { month: 10, color: "#7c3aed" }];
+
+/**
+ * State of charge through a typical day (48 half-hours): one line per month given (or the year's average), the SOC max /
+ * floor / min as dashed lines, and the power-cut half-hours shaded. Used by the engineering page E2 and the customer page.
+ */
+export function socChart(doc: PDFKit.PDFDocument, sim: NonNullable<NonNullable<EngineeringResult["battery"]>["sim"]>, o: { x: number; y: number; w: number; h: number; lines?: { month: number; color: string }[]; average?: string; floorLabel?: string }) {
+  const { x, y, w, h } = o;
+  const X = (slot: number) => x + (w * slot) / 47, Y = (pct: number) => y + h - (h * pct) / 100;
+  // power cuts
+  for (const s of sim.outageSlots) doc.rect(x + (w * (s - 0.5)) / 47, y, w / 47, h).fill("#fee2e2");
+  doc.font("Helvetica").fontSize(7.5);
+  for (let p = 0; p <= 100; p += 25) {
+    doc.moveTo(x, Y(p)).lineTo(x + w, Y(p)).lineWidth(0.5).strokeColor(p === 0 ? "#9ca3af" : "#e5e7eb").stroke();
+    doc.fill("#6b7280").text(`${p}%`, x - 30, Y(p) - 3.5, { width: 26, align: "right", lineBreak: false });
+  }
+  for (let hr = 0; hr <= 24; hr += 3) doc.fill("#6b7280").text(`${String(hr).padStart(2, "0")}:00`, X(Math.min(47, hr * 2)) - 14, y + h + 4, { width: 28, align: "center", lineBreak: false });
+  const dashed = (pct: number, color: string, label: string) => {
+    doc.save().dash(4, { space: 3 }).moveTo(x, Y(pct)).lineTo(x + w, Y(pct)).lineWidth(0.9).strokeColor(color).stroke().undash().restore();
+    doc.fill(color).fontSize(7).text(pdfText(label), x + w + 4, Y(pct) - 3.5, { width: 70, lineBreak: false });
+  };
+  dashed(sim.socMaxPct, "#16a34a", `max ${Math.round(sim.socMaxPct)}%`);
+  if (Math.abs(sim.floorPct - sim.socMinPct) > 0.5) dashed(sim.floorPct, "#d97706", `${o.floorLabel ?? "floor"} ${Math.round(sim.floorPct)}%`);
+  dashed(sim.socMinPct, "#dc2626", `min ${Math.round(sim.socMinPct)}%`);
+  const line = (vals: number[], color: string, width = 1.6) => {
+    if (vals.length !== 48) return;
+    doc.moveTo(X(0), Y(vals[0]));
+    vals.forEach((v, i) => { if (i) doc.lineTo(X(i), Y(v)); });
+    doc.lineWidth(width).strokeColor(color).stroke();
+  };
+  const legend: [string, string][] = [];
+  if (o.average) {
+    const avg = Array.from({ length: 48 }, (_, i) => sim.months.reduce((s, m) => s + (m.socDay[i] ?? 0), 0) / Math.max(1, sim.months.length));
+    line(avg, "#0e7490", 2);
+    legend.push([o.average, "#0e7490"]);
+  }
+  for (const l of o.lines ?? []) {
+    const m = sim.months.find((mm) => mm.month === l.month);
+    if (m) { line(m.socDay, l.color); legend.push([MONTHS3[l.month - 1], l.color]); }
+  }
+  if (sim.outageSlots.length) legend.push(["power cut", "#fca5a5"]);
+  let lx = x;
+  doc.fontSize(7.5);
+  for (const [t, col] of legend) {
+    doc.rect(lx, y - 11, 9, 6).fill(col);
+    doc.fill("#374151").text(t, lx + 12, y - 12, { lineBreak: false });
+    lx += 20 + doc.widthOfString(t);
+  }
+}
+
+function batteryPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult, h: { table: TableFn; h2: H2Fn }) {
+  const { doc, colors: C } = c;
+  const T = pdfText;
+  const W = () => doc.page.width - 80;
+  const B = r.battery!, bat = d.battery!, spec = bat.spec, inv = d.inverter, port = inv.battery, bk = inv.backup;
+  const { table, h2 } = h;
+  const f2 = (x: number) => x.toFixed(2);
+  const pk = bat.series * bat.parallel;
+  const outK = Math.sqrt(B.eff.batteryRoundTripPct / 100) * (B.eff.inverterPct / 100);
+  const chem = (x: string) => ({ LFP: "Lithium (LFP)", LEAD_ACID_TUBULAR: "Tubular lead-acid", LEAD_ACID_VRLA: "Sealed lead-acid (VRLA)" } as Record<string, string>)[x] ?? x;
+  const checkList = (list: { level: "ok" | "warn" | "fail"; title: string; detail: string }[], title: string) => {
+    for (const ch of list) {
+      const hh = doc.font("Helvetica").fontSize(8.2).heightOfString(T(ch.detail), { width: W() - 18 }) + 13;
+      if (doc.y + hh > doc.page.height - 50) { doc.addPage(); c.header(title); }
+      const y = doc.y;
+      doc.circle(45, y + 5, 3.2).fill(LEVEL[ch.level]);
+      const t = ch.title.replace(/^Battery: /, "");
+      doc.fill(C.INK).font("Helvetica-Bold").fontSize(8.6).text(T(t.charAt(0).toUpperCase() + t.slice(1)), 56, y, { width: W() - 18 });
+      doc.fill(C.MUTED).font("Helvetica").fontSize(8.2).text(T(ch.detail), 56, doc.y + 1, { width: W() - 18 });
+      doc.y += 4;
+    }
+  };
+
+  // ---------------------------------------------------------------- E1: spec, sizing, checks
+  const tE1 = "Battery & backup";
+  const OG = d.systemType === "OFF_GRID" || B.grid === false;
+  doc.addPage({ size: "A4", layout: "portrait", margin: 40 });
+  c.header(tE1);
+  doc.font("Helvetica-Bold").fontSize(17).fill(C.INK).text(T(`${f2(B.nomKwh)} kWh ${chem(spec.chem)} battery · ${bat.series} × ${bat.parallel}`), 40, doc.y);
+  doc.moveDown(0.2).font("Helvetica").fontSize(9.5).fill(C.MUTED).text(T(`${OG ? `Off-grid system: no grid, the whole site runs on PV and the battery, which may use its full charge window every day. Sized to carry ${B.backup.criticalKw.toFixed(1)} kW of essential load for ${B.backup.hours} h from a full battery` : `Hybrid system: ${STRATEGY_TEXT[B.strategy]}. Sized to carry ${B.backup.criticalKw.toFixed(1)} kW of critical load for ${B.backup.hours} h (power cuts: ${B.backup.cuts})`}. PVsyst method for the battery pack and the self-consumption with storage; typical days, not 8760 hours.`), { width: W() });
+  doc.moveDown(0.6);
+
+  h2("Battery pack and the inverter's battery side", tE1);
+  const pr: string[][] = [
+    ["Make & model", `${spec.make} ${spec.model} × ${pk}`, `${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${inv.make} ${inv.model}`],
+    ["Type", `${chem(spec.chem)} · ${spec.bus === "LV" ? "48 V class (LV)" : "high-voltage stack (HV)"}`, port ? `${port.chems.map(chem).join(", ")} · ${port.bus}` : "no battery input"],
+    ["Arrangement", `${bat.series} in series × ${bat.parallel} in parallel (max ${spec.seriesMax} × ${spec.parallelMax})`, `parallel units up to ${inv.parallelMax ?? 1}`],
+    ["Voltage", `${B.packVMin.toFixed(1)} / ${B.packV.toFixed(1)} / ${B.packVMax.toFixed(1)} V (empty / nominal / full)`, port ? `${port.vMin}–${port.vMax} V${port.vNom ? `, nominal ${port.vNom} V` : ""}` : "-"],
+    ["Energy", `${f2(B.nomKwh)} kWh nominal · ${f2(B.usableKwh)} kWh usable (SOC ${B.socMinPct}–${B.socMaxPct} %)`, ""],
+    ["Depth of discharge", `${spec.dodPct} % (maker's figure)`, ""],
+    ["Charge", `${(bat.parallel * spec.maxChargeA).toFixed(0)} A pack · ${f2(B.chargeKw)} kW used (${f2(B.cRateCharge)}C)`, port ? `${port.maxChargeA} A · ${port.maxChargeKw} kW` : "-"],
+    ["Discharge", `${(bat.parallel * spec.maxDischargeA).toFixed(0)} A pack · ${f2(B.dischargeKw)} kW used (${f2(B.cRateDischarge)}C)`, port ? `${port.maxDischargeA} A · ${port.maxDischargeKw} kW` : "-"],
+    ["Efficiency", `round trip ${spec.rtePct} % (battery alone)`, `charger ${B.eff.chargerPct} % · battery to AC ${B.eff.inverterPct} % · AC to AC ${B.eff.acToAcPct} %`],
+    ["Cycles & calendar life", `${spec.cycles} cycles at ${spec.cyclesAtDodPct} % · ${spec.calendarYears} y at ${spec.calendarRefC} °C`, ""],
+    ["Warranty", `${spec.warrantyYears} y, ${spec.eolPct} % capacity left`, ""],
+    ["BMS", spec.bms ? `yes · ${spec.bmsComm.filter((x) => x !== "NONE").join(" / ") || "no data link"}` : "none", port ? port.bmsComm.filter((x) => x !== "NONE").join(" / ") || "none" : "-"],
+    ["Backup output", "", bk && bk.port !== "none" ? `${bk.kw} kW ${bk.port}${bk.peakKva ? ` · surge ${bk.peakKva} kVA${bk.peakS ? ` for ${bk.peakS} s` : ""}` : ""} · change-over ${bk.switchMs} ms` : "none"],
+    ["Grid charging", "", port ? (port.gridCharge ? "yes (top-up to the reserve)" : "no") : "-"],
+    ["Temperature", `${spec.tempMinC}–${spec.tempMaxC} °C; room ${bat.tempC ?? 30} °C`, ""],
+    ...(spec.weightKg || spec.widthMm ? [["Size & weight", `${spec.widthMm ? `${spec.widthMm} × ${spec.heightMm ?? "?"} × ${spec.depthMm ?? "?"} mm` : ""}${spec.weightKg ? ` · ${spec.weightKg} kg each` : ""}${spec.ip ? ` · ${spec.ip}` : ""}`, ""]] : []),
+    ...(spec.source === "generic" || spec.note ? [["Data", spec.note ?? "Typical values – enter the maker's datasheet before quoting", inv.source === "generic" ? "Typical values – enter the maker's datasheet before quoting" : ""]] : []),
+  ];
+  table([{ h: "", w: 105 }, { h: "Battery pack", w: 215 }, { h: "Inverter battery side", w: 200 }], pr, { title: tE1, tint: (i) => (pr[i][0] === "Data" ? "#fef3c7" : null) });
+
+  h2("How the battery is sized", tE1);
+  const sz = B.sizing;
+  const rows: string[][] = [
+    ["1. Energy for one power cut", d.backup?.criticalLoads?.length ? `Sum of the critical loads: watts × number × hours` : `${B.backup.criticalKw.toFixed(2)} kW × ${B.backup.hours} h`, `${f2(sz.needKwh)} kWh`],
+    ["2. Battery needed (PVsyst §8.4)", sz.formula.split(" → ")[0], `${sz.recommendedSeries} × ${sz.recommendedParallel} recommended`],
+    ["3. Chosen bank", `${bat.series} × ${bat.parallel} × ${spec.kwh} kWh`, `${f2(B.nomKwh)} kWh`],
+    ["4. Usable energy", `${f2(B.nomKwh)} kWh × (${B.socMaxPct} % − ${B.socMinPct} %)`, `${f2(B.usableKwh)} kWh`],
+    ...(OG ? [
+      ["5. Lowest daily charge", "Off-grid: no reserve is kept; the battery may go down to its minimum every day", `${B.socMinPct} %`],
+      ["6. Autonomy from full", "the essential load from a full battery (row 7)", `${B.backupHoursFull.toFixed(1)} h`],
+    ] : [
+      [B.strategy === "BACKUP" ? "5. Reserve kept for cuts" : "5. Daily floor", B.strategy === "BACKUP" ? `${B.socMinPct} % + ${f2(sz.needKwh)} kWh ÷ (${f2(B.nomKwh)} kWh × ${f2(outK)} battery and inverter efficiency)` : "Normal use stops here; a power cut may go down to the minimum", `${B.reservePct} %`],
+      [B.strategy === "BACKUP" ? "6. Backup, guaranteed" : "6. Backup from the floor", `(${B.reservePct} % − ${B.socMinPct} %) × ${f2(B.nomKwh)} kWh × ${f2(outK)} ÷ ${B.backup.criticalKw.toFixed(2)} kW`, `${B.backupHoursGuaranteed.toFixed(1)} h`],
+    ]),
+    ["7. Backup from full", `(${B.socMaxPct} % − ${B.socMinPct} %) × ${f2(B.nomKwh)} kWh × ${f2(outK)} ÷ ${B.backup.criticalKw.toFixed(2)} kW`, `${B.backupHoursFull.toFixed(1)} h`],
+    ["8. At end of warranty", `${B.backupHoursFull.toFixed(1)} h × ${spec.eolPct} %`, `${B.backupHoursEol.toFixed(1)} h`],
+    ["9. Battery DC current", `1.25 × ${f2(B.dischargeKw)} kW ÷ (${B.packVMin.toFixed(1)} V empty × ${B.eff.inverterPct} %)`, `${B.dcDesignA.toFixed(1)} A`],
+    ["10. Battery cable & breaker", `breaker ≥ design current; cable rated ≥ breaker, drop ≤ 1 % over ${bat.runM} m`, `${B.cable.mm2} mm² · ${B.breaker.match(/(\d+) A/)?.[1] ?? ""} A · ${B.cable.dropPct.toFixed(2)} %`],
+    ...(B.eps ? [["11. Backup (EPS) output", `${B.eps.kw} kW ÷ ${inv.phase === 3 ? "(3 × 230 V)" : "230 V"} × 1.25`, `MCB ${B.eps.mcbA} A · ${B.eps.cable.mm2} mm²`]] : []),
+  ];
+  table([{ h: "Step", w: 140 }, { h: "Working", w: 280 }, { h: "Result", w: 100, align: "right" }], rows, { title: tE1 });
+  doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Sizing for the end-of-warranty capacity (× ${0.8}); lead-acid discharged faster than its 10-hour rating gives about 15 % less. Battery efficiency = square root of the round trip each way. Charging stops at ${B.socMaxPct} %; ${OG ? `off-grid the battery may go down to ${B.socMinPct} % every day.` : `${B.strategy === "BACKUP" ? `with the grid up the battery stops at the ${B.reservePct} % reserve, ` : `with the grid up daily use stops at the ${B.reservePct} % floor, `}in a power cut it may go down to ${B.socMinPct} %.`}`), 40, doc.y - 4, { width: W() });
+  doc.moveDown(0.6);
+
+  h2("System information (PVsyst style)", tE1);
+  const I = B.info;
+  table([{ h: "", w: 200 }, { h: "", w: 120, align: "right" }, { h: "", w: 200 }], [
+    ["PV power (Pnom)", `${I.pvKwp.toFixed(2)} kWp`, ""],
+    ["PV on a clear day (best month)", I.clearDayPvKwh !== null ? `${I.clearDayPvKwh} kWh` : "-", I.clearDayPvKwh !== null ? "" : "needs the energy estimate"],
+    ["Site use", `${B.load.monthlyUnits} units a month`, B.load.source === "design" ? "from the design" : B.load.source === "survey" ? "from the site survey" : B.load.source === "finance" ? "from the savings inputs" : "unknown: assumed equal to the PV output"],
+    ["Highest / average use", `${I.maxUserKw.toFixed(2)} / ${I.avgUserKw.toFixed(2)} kW`, "busiest hour × 2 / year average"],
+    ["Charging time in full sun", I.chargeHoursFullSun !== null ? `${I.chargeHoursFullSun} h` : "-", "usable energy ÷ charge power"],
+    ["Discharge at average use", I.dischargeHoursAvgLoad !== null ? `${I.dischargeHoursAvgLoad} h` : "-", "usable energy ÷ average use"],
+    ["Discharge at the critical load", `${I.dischargeHoursCritical} h`, `usable energy ÷ ${B.backup.criticalKw.toFixed(2)} kW`],
+  ], { title: tE1 });
+
+  h2("Battery checks", tE1);
+  checkList(B.checks, tE1);
+
+  // ---------------------------------------------------------------- E2: the battery's year and day
+  const tE2 = "Battery & backup: energy flows";
+  doc.addPage({ size: "A4", layout: "portrait", margin: 40 });
+  c.header(tE2);
+  const sim = B.sim;
+  if (!sim) {
+    doc.font("Helvetica").fontSize(10).fill(C.INK).text(T("The energy flows need the energy estimate of the design. Process the 3D model to see the battery's year, its day and the storage losses."), 40, doc.y, { width: W() });
+    doc.moveDown(0.8);
+  } else {
+    h2("Energy flows by month (kWh)", tE2);
+    const r0 = (x: number) => Math.round(x).toLocaleString("en-IN");
+    const mrow = (label: string, m: import("@/lib/engineering/types").StorageFlows, efc: number) => [label, r0(m.pvKwh), r0(m.loadKwh), r0(m.directKwh), r0(m.batInAcKwh), r0(m.batOutKwh), r0(m.exportKwh), r0(m.importKwh), r0(m.gridChargeKwh), `${Math.round(m.selfConsumptionPct)}`, `${Math.round(m.solarFractionPct)}`, efc.toFixed(1)];
+    const fr = [...sim.months.map((m) => mrow(MONTHS3[m.month - 1], m, m.efc)), mrow("Year", sim.annual, sim.annual.efcPerYear)];
+    table([{ h: "Month", w: 34 }, { h: "PV", w: 40, align: "right" }, { h: "Load", w: 40, align: "right" }, { h: "Direct", w: 40, align: "right" }, { h: "Bat. in", w: 40, align: "right" }, { h: "Bat. out", w: 42, align: "right" }, { h: "Export", w: 40, align: "right" }, { h: "Import", w: 40, align: "right" }, { h: "Grid chg", w: 42, align: "right" }, { h: "Self-use %", w: 44, align: "right" }, { h: "Solar %", w: 38, align: "right" }, { h: "Cycles", w: 36, align: "right" }],
+      fr, { title: tE2, bold: (i) => i === 12 });
+    const nb = sim.noBattery;
+    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Self-use % = PV used on site (directly or through the battery) ÷ PV. Solar % (solar fraction) = share of the site's use met by solar. Without the battery: self-use ${Math.round(nb.selfConsumptionPct)} %, solar fraction ${Math.round(nb.solarFractionPct)} %, import ${r0(nb.importKwh)} kWh a year (PVsyst: E_user = min(PV, load) every half-hour). Cycles = equivalent full cycles.`), 40, doc.y - 4, { width: W() });
+    doc.moveDown(0.6);
+
+    h2("State of charge through a typical day", tE2);
+    const cy = doc.y + 16;
+    socChart(doc, sim, { x: 75, y: cy, w: W() - 120, h: 120, lines: SOC_LINES, floorLabel: B.strategy === "BACKUP" ? "reserve" : "floor" });
+    doc.y = cy + 140;
+    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Typical day of January, April, July and October after the battery has settled (the day repeats until the charge at midnight stops changing). ${OG ? "Off-grid: no grid, so no power cuts are shaded; the whole load runs on PV and the battery." : `Shaded: power cuts (${B.backup.cuts}); only the critical load runs then.`}`), 40, doc.y, { width: W() });
+    doc.moveDown(0.6);
+
+    // where the site's use comes from, month by month
+    h2("Where the site's use comes from", tE2);
+    {
+      const x0 = 75, y0 = doc.y + 14, cw = W() - 60, ch = 90;
+      const parts = sim.months.map((m) => [m.directKwh, m.batOutKwh, Math.max(0, m.importKwh - m.gridChargeKwh), m.unservedKwh]);
+      const cols = ["#f59e0b", "#0e7490", "#94a3b8", "#dc2626"];
+      const max = Math.max(1, ...parts.map((p) => p.reduce((a, b) => a + b, 0)));
+      const top = niceTop(max);
+      doc.font("Helvetica").fontSize(7.5);
+      for (let k = 0; k <= 4; k++) {
+        const gy = y0 + ch - (ch * k) / 4;
+        doc.moveTo(x0, gy).lineTo(x0 + cw, gy).lineWidth(0.5).strokeColor(k === 0 ? "#9ca3af" : C.RULE).stroke();
+        doc.fill(C.MUTED).text(Math.round((top * k) / 4).toLocaleString("en-IN"), x0 - 36, gy - 3.5, { width: 32, align: "right", lineBreak: false });
+      }
+      const slot = cw / 12, bw = slot * 0.55;
+      parts.forEach((p, i) => {
+        let yy = y0 + ch;
+        p.forEach((v, j) => { const hh = (ch * v) / top; if (hh > 0.2) doc.rect(x0 + i * slot + (slot - bw) / 2, yy - hh, bw, hh).fill(cols[j]); yy -= hh; });
+        doc.fill(C.MUTED).text(MONTHS3[i], x0 + i * slot, y0 + ch + 3, { width: slot, align: "center", lineBreak: false });
+      });
+      let lx = x0;
+      ["Solar, directly", "Battery", "Grid", "Not served"].forEach((t, j) => {
+        if (j === 3 && !sim.annual.unservedKwh) return;
+        doc.rect(lx, y0 - 12, 9, 6).fill(cols[j]);
+        doc.fill("#374151").text(t, lx + 12, y0 - 13, { lineBreak: false });
+        lx += 22 + doc.widthOfString(t);
+      });
+      doc.y = y0 + ch + 18;
+    }
+
+    h2("Storage losses (after the PV chain's grid output; the PV P50 is unchanged)", tE2);
+    table([{ h: "Item", w: 190 }, { h: "% of PV", w: 55, align: "right" }, { h: "kWh", w: 55, align: "right" }, { h: "Note", w: 220 }],
+      B.storageLosses.map((x) => [x.label.replace("ΔSOC", "change of charge"), x.key === "split" || x.key === "unserved" ? "" : `${x.pct.toFixed(2)} %`, x.kwh.toLocaleString("en-IN"), x.note]), { title: tE2 });
+  }
+
+  h2("Battery life", tE2);
+  const L = B.life;
+  table([{ h: "", w: 170 }, { h: "", w: 110, align: "right" }, { h: "", w: 240 }], [
+    ["Calendar life at the room temperature", `${L.calendarYears.toFixed(1)} y`, `${spec.calendarYears} y at ${spec.calendarRefC} °C; halves for every +10 °C (PVsyst); room ${bat.tempC ?? 30} °C`],
+    ["Cycle life at this use", L.efcPerYear > 0 ? `${L.cycleYears.toFixed(1)} y` : "-", `${spec.cycles} cycles at ${spec.cyclesAtDodPct} % ÷ ${L.efcPerYear.toFixed(0)} full cycles a year`],
+    ["Expected life", `${L.years.toFixed(1)} y`, `limited by ${L.limitedBy === "calendar" ? "age (calendar)" : "cycling"}`],
+    ["Replace around", `year ${Math.max(1, Math.floor(L.years))}`, `warranty ${spec.warrantyYears} y`],
+  ], { title: tE2, bold: (i) => i === 2 });
+  if (sim?.assumptions.length) {
+    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED);
+    for (const a of sim.assumptions) {
+      if (doc.y + doc.heightOfString(`•  ${T(a)}`, { width: W() }) > doc.page.height - 45) { doc.addPage(); c.header(tE2); doc.font("Helvetica").fontSize(7.8).fill(C.MUTED); }
+      doc.text(`•  ${T(a)}`, 40, doc.y, { width: W() }).moveDown(0.2);
     }
   }
 }

@@ -2,12 +2,14 @@
 // Electrical design of a version: pick module & inverter from the equipment list, string the panels onto
 // MPPTs, see every check / loss live, the single line diagram, earthing plan and BOM, then save.
 import { phaseIssue } from "@/lib/engineering/inverter-data";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import { adjustedYield, autoStrings, evaluate, invertersNeeded, panelSizeMatch, poaTable, rankInverters, stringLimits, type ModelPanelSize } from "@/lib/engineering/calc";
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
-import type { EngineeringDesign, InverterSpec, ModuleSpec, OrientationGroup, PvString } from "@/lib/engineering/types";
+import { SYSTEM_TYPE_LABEL, takesBattery, type BatterySpec, type EngineeringDesign, type InverterSpec, type ModuleSpec, type OrientationGroup, type PvString, type SystemType } from "@/lib/engineering/types";
+import { fitBattery as fitBatteryTo, switchSystem, SYSTEM_CHOICES, type Kept } from "@/lib/engineering/battery-pick";
+import { BatteryCard } from "./BatteryCard";
 import { SldView } from "./Sld";
 import { ConnectionView } from "./Connection";
 import { buildConnection } from "@/lib/engineering/connection";
@@ -19,6 +21,7 @@ import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMou
 import { CardHead, Chip } from "@/components/ui/kit";
 import { LossDiagram } from "@/components/viewer/GenerationPanel";
 import { Icon } from "@/components/ui/Icon";
+import { Num } from "./NumInput";
 
 export interface Row<T> { id: string; make: string; model: string; spec: T }
 
@@ -32,24 +35,14 @@ const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
 /** The PVsyst heat-loss factors Uc of the panel groups, e.g. "25" or "20/29". */
 const ucText = (uc?: Record<string, number>) => (uc ? [...new Set(Object.values(uc))].sort((a, b) => a - b).join("/") : "");
 
-function Num({ value, onChange, min, max, step = 1, suffix, id, disabled }: { value: number; onChange: (n: number) => void; min: number; max: number; step?: number; suffix?: string; id?: string; disabled?: boolean }) {
-  const [s, setS] = useState(String(value));
-  const [last, setLast] = useState(value);
-  if (value !== last) { setLast(value); setS(String(value)); }
-  return (
-    <div className="relative">
-      <input id={id} className="input pr-9 tabular-nums" inputMode="decimal" value={s} disabled={disabled}
-        onChange={(e) => { setS(e.target.value); const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n) && n >= min && n <= max) { setLast(n); onChange(n); } }}
-        onBlur={() => setS(String(value))} step={step} />
-      {suffix && <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted">{suffix}</span>}
-    </div>
-  );
-}
-
 export function EngineeringEditor(p: {
   versionId: string; projectId: string; versionNumber: number; locked: boolean; canEdit: boolean;
   lat: number; lng: number; northOffsetDeg: number; energy: EnergyEstimate | null; shadingPct: number | null; panelsAvailable: number;
   groups: OrientationGroup[]; modules: Row<ModuleSpec>[]; inverters: Row<InverterSpec>[];
+  /** Library batteries (hybrid / off-grid designs). */
+  batteries?: Row<BatterySpec>[];
+  /** Monthly units from the project's savings inputs (battery simulation when the design and survey have none). */
+  financeUnits?: number | null;
   initial: EngineeringDesign; saved: boolean; title: { code: string; customer: string; date: string };
   shapes?: { center: number[]; tris: number[]; normal: number[]; bypass?: string }[]; of?: string[];
   /** Design temperatures from the site location. */
@@ -76,7 +69,7 @@ export function EngineeringEditor(p: {
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
   const ss = useMemo(() => (plan && p.shapes ? stringShading(plan, p.shapes, ctx) : null), [plan, p.shapes, ctx]);
-  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply]);
+  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply, monthlyUnits: p.financeUnits ?? null }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply, p.financeUnits]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   // the design's expected units (P50): the estimate's loss chain with this module, mounting, strings, cables and inverter
   const yld = useMemo(() => adjustedYield(p.energy, r, d.inverter), [p.energy, r, d.inverter]);
@@ -84,12 +77,19 @@ export function EngineeringEditor(p: {
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
   const totalPanels = d.groups.reduce((a, g) => a + g.count, 0);
   const kwpAll = (totalPanels * d.module.wp) / 1000;
-  const ranked = useMemo(() => rankInverters(p.inverters, kwpAll || r.dcKwp, d.groups.length).slice(0, 3), [p.inverters, kwpAll, r.dcKwp, d.groups.length]);
+  const sys: SystemType = d.systemType ?? "ON_GRID";
+  const batteries = useMemo(() => p.batteries ?? [], [p.batteries]);
+  const ranked = useMemo(() => rankInverters(p.inverters, kwpAll || r.dcKwp, d.groups.length, sys).slice(0, 3), [p.inverters, kwpAll, r.dcKwp, d.groups.length, sys]);
 
   const update = (fn: (x: EngineeringDesign) => EngineeringDesign) => { setD((x) => fn(structuredClone(x))); setDirty(true); setMsg(null); };
   const restring = (x: EngineeringDesign) => ({ ...x, mppts: autoStrings(x.groups, x.module, x.inverter, x.inverterCount, x.site) });
   const pickModule = (id: string) => { const m = p.modules.find((x) => x.id === id); if (m) update((x) => restring({ ...x, moduleId: m.id, module: { ...m.spec } })); };
-  const pickInverter = (id: string) => { const i = p.inverters.find((x) => x.id === id); if (i) update((x) => restring({ ...x, inverterId: i.id, inverter: { ...i.spec }, acCores: i.spec.phase === x.inverter.phase ? x.acCores : null, inverterCount: invertersNeeded(i.spec, (x.groups.reduce((a, g) => a + g.count, 0) * x.module.wp) / 1000) })); };
+  const sw = useMemo(() => ({ inverters: p.inverters, batteries, supply: p.supply, financeUnits: p.financeUnits }), [p.inverters, batteries, p.supply, p.financeUnits]);
+  const fitBattery = (x: EngineeringDesign) => fitBatteryTo(x, sw);
+  const pickInverter = (id: string) => { const i = p.inverters.find((x) => x.id === id); if (i) update((x) => fitBattery(restring({ ...x, inverterId: i.id, inverter: { ...i.spec }, acCores: i.spec.phase === x.inverter.phase ? x.acCores : null, inverterCount: invertersNeeded(i.spec, (x.groups.reduce((a, g) => a + g.count, 0) * x.module.wp) / 1000) }))); };
+  // the battery, backup and load set while hybrid, kept for a switch back from on-grid
+  const stash = useRef<Kept>({});
+  const setSystem = (st: SystemType) => update((x) => { const o = switchSystem(x, st, sw, stash.current); stash.current = o.kept; return o.design; });
 
   const wps = [...new Set(p.modules.map((m) => m.spec.wp))].sort((a, b) => a - b);
   const modList = p.modules.filter((m) => !wpFilter || String(m.spec.wp) === wpFilter || m.id === d.moduleId);
@@ -185,6 +185,22 @@ export function EngineeringEditor(p: {
           )}
         </section>
 
+        <section className="card p-5" data-system-type>
+          <CardHead icon="home" tone="navy" title="System type" subtitle={p.supply?.systemType ? `The site survey asks for: ${SYSTEM_TYPE_LABEL[p.supply.systemType]}` : "On-grid unless the customer wants backup in power cuts"}
+            chip={p.supply?.systemType && p.supply.systemType !== sys ? <Chip tone="sun">Survey: {SYSTEM_CHOICES.find((c) => c.value === p.supply!.systemType)?.label}</Chip> : undefined} />
+          <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="System type">
+            {SYSTEM_CHOICES.map((c) => (
+              <button key={c.value} type="button" role="radio" aria-checked={sys === c.value} disabled={ro} onClick={() => setSystem(c.value)}
+                className={`rounded-xl border p-2.5 text-left transition ${sys === c.value ? "border-brand-500 bg-brand-50 ring-2 ring-brand-500/15" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+                <div className="text-sm font-semibold text-ink">{c.label}</div>
+                <div className="mt-0.5 text-[11px] leading-snug text-muted">{c.hint}</div>
+              </button>
+            ))}
+          </div>
+          {sys !== "ON_GRID" && !p.inverters.some((i) => takesBattery(i.spec)) && <p className="mt-2 rounded-xl bg-alert-50 p-2.5 text-xs text-alert-600">The Library has no hybrid inverter or solar PCU yet. An admin can add one in the Library.</p>}
+          {sys !== "ON_GRID" && !batteries.length && <p className="mt-2 rounded-xl bg-alert-50 p-2.5 text-xs text-alert-600">The Library has no batteries yet. An admin can add them in Library → Batteries.</p>}
+        </section>
+
         <section className="card p-5">
           <CardHead icon="bolt" tone="energy" title="Inverter" subtitle={`Recommended for ${f1(kwpAll)} kWp and ${d.groups.length} direction${d.groups.length === 1 ? "" : "s"}`} chip={<Chip tone="energy">{d.inverter.mpptCount} MPPT</Chip>} />
           <div className="mt-4 grid gap-2 sm:grid-cols-3">
@@ -207,7 +223,7 @@ export function EngineeringEditor(p: {
             <div>
               <label className="label" htmlFor="inv">All inverters</label>
               <SearchSelect id="inv" value={d.inverterId ?? ""} disabled={ro} onChange={pickInverter} placeholder="Search make, model, kW, phase…" emptyLabel={`${d.inverter.make} ${d.inverter.model} (saved)`}
-                options={invMakes.flatMap((mk) => p.inverters.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.acKw} kW · ${m.model}`, hint: `${m.spec.phase === 1 ? "1-ph" : "3-ph"}${phaseIssue(m.spec) ? " (phase? check data)" : ""}${p.supply?.phase && p.supply.phase !== m.spec.phase ? ` · site is ${p.supply.phase}-ph` : ""} · ${m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · ${m.spec.maxInputA} A` })))} />
+                options={invMakes.flatMap((mk) => p.inverters.filter((m) => m.make === mk).map((m) => ({ value: m.id, group: mk, label: `${m.spec.acKw} kW · ${m.model}`, hint: `${m.spec.phase === 1 ? "1-ph" : "3-ph"}${m.spec.topology === "hybrid" ? " · hybrid" : m.spec.topology === "off-grid-pcu" ? " · solar PCU" : ""}${phaseIssue(m.spec) ? " (phase? check data)" : ""}${p.supply?.phase && p.supply.phase !== m.spec.phase ? ` · site is ${p.supply.phase}-ph` : ""} · ${m.spec.mpptCount === 1 ? "single MPPT" : `${m.spec.mpptCount} MPPT`} · ${m.spec.maxInputA} A` })))} />
             </div>
             <div>
               <label className="label" htmlFor="ninv">How many</label>
@@ -220,6 +236,8 @@ export function EngineeringEditor(p: {
             ))}
           </dl>
         </section>
+
+        {sys !== "ON_GRID" && <BatteryCard d={d} r={r} update={update} ro={ro} batteries={batteries} surveyRunM={p.supply?.backup?.batteryToInverterM ?? null} />}
 
         <section className="card p-5">
           <CardHead icon="grid" tone="navy" title="Strings on each MPPT" subtitle={`Voc at ${d.site.minC} °C ${f1(L.vocCold)} V/panel · Vmp at ${L.cellHotC.toFixed(0)} °C ${f1(L.vmpHot)} V/panel`} chip={!ro ? <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => update(restring)}>Auto-string</button> : undefined} />
@@ -537,6 +555,13 @@ export function EngineeringEditor(p: {
                 <div className="text-[11px] text-muted">{n0(yld.base)} before the design&apos;s own losses (module data, strings, inverter)</div>
               </div>
             )}
+            {r.battery && (
+              <div className="mt-3 rounded-xl bg-money-50 p-3" data-battery-summary>
+                <div className="text-[11px] text-money-600">Battery {r.battery.nomKwh.toFixed(2)} kWh · {r.battery.usableKwh.toFixed(2)} kWh usable</div>
+                <div className="num text-2xl font-bold text-ink">{r.battery.backupHoursGuaranteed.toFixed(1)}<span className="ml-1 text-xs font-semibold text-muted">h backup at {r.battery.backup.criticalKw} kW</span></div>
+                <div className="text-[11px] text-muted">{r.battery.backupHoursFull.toFixed(1)} h from full{r.battery.sim ? ` · load met by solar ${Math.round(r.battery.sim.annual.solarFractionPct)} %` : ""}</div>
+              </div>
+            )}
           </div>
           {!ro && (
             <div className="border-t border-slate-100 px-5 py-4">
@@ -609,7 +634,9 @@ export function EngineeringEditor(p: {
           <div>
             <h3 className="text-sm font-semibold text-ink">Protection</h3>
             <dl className="mt-2 divide-y divide-slate-100 text-[13px]">
-              {([["DC isolator", r.protection.dcIsolator], ...(r.protection.fuses ? [["String fuses", r.protection.fuses]] : []), ["DC SPD", r.protection.dcSpd], ["AC MCB", r.protection.acMcb], ["AC SPD", r.protection.acSpd], ["RCCB", r.protection.rccb]] as [string, string][]).map(([k, v]) => (
+              {([["DC isolator", r.protection.dcIsolator], ...(r.protection.fuses ? [["String fuses", r.protection.fuses]] : []), ["DC SPD", r.protection.dcSpd], ["AC MCB", r.protection.acMcb], ["AC SPD", r.protection.acSpd], ["RCCB", r.protection.rccb],
+                ...(r.protection.batteryBreaker ? [["Battery breaker", r.protection.batteryBreaker]] : []), ...(r.protection.backupMcb ? [["Backup MCB", r.protection.backupMcb]] : []),
+                ...(r.protection.backupRccb ? [["Backup RCCB", r.protection.backupRccb]] : []), ...(r.protection.changeover ? [["Changeover", r.protection.changeover]] : [])] as [string, string][]).map(([k, v]) => (
                 <div key={k} className="flex gap-3 py-1.5"><dt className="w-24 shrink-0 text-muted">{k}</dt><dd className="text-ink">{v}</dd></div>
               ))}
             </dl>

@@ -31,9 +31,11 @@ import { Icon } from "@/components/ui/Icon";
 import { Liquid } from "@/components/ui/charts";
 import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
-import { electricalLossPct, electricalView, savedEngineering } from "@/lib/engineering/store";
+import { electricalLossPct, electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
-import { financeInputs, monthlyKwh, projectFinance } from "@/lib/finance/view";
+import { financeInputs, monthlyKwh, profileOf, projectFinance } from "@/lib/finance/view";
+import { batterySplit } from "@/lib/finance/model";
+import { canEditPrices, getSettings } from "@/modules/configurator-quote/server/settings";
 import { SavingsCard } from "./SavingsCard";
 import type { StorageProvider } from "@/lib/storage/types";
 import { createHash } from "node:crypto";
@@ -121,7 +123,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const canEdit = user.role !== "SALES";
   const noPanels = ready?.detectedPanelCount === 0;
   // the customer gets the design only with its electrical design (string-wise shading, SLD)
-  const readyEng = ready ? savedEngineering(p, ready) : null;
+  const readyEng = ready ? await projectEngineering(p, ready) : null;
   // one generation figure everywhere: the design-adjusted P50 for the kWp in the design's strings (else the estimate
   // for the project's size), the same as the customer link, the PDF and the savings
   const fin = ready ? finalEstimate(p, ready, { engineering: readyEng }) : null;
@@ -137,7 +139,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."
     : busy ? "The 3D view and report are being prepared." : ready ? (readyEng ? "The design is ready to send to the customer." : "Processed. Do the electrical design, then send it to the customer.") : "Start by designing the system or uploading a model.";
   const genMonths = monthlyKwh(est, kwp);
-  const savings = projectFinance(p, est, kwp);
+  const savings = projectFinance(p, est, kwp, readyEng?.result.battery);
   const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
 
   return (
@@ -194,7 +196,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               energySource={fin?.source}
               liveFactor={liveFactor}
               details={projectDetails({ ...p, designDraft: null }, ready)}
-              electrical={electricalView(p, ready, addressCustomer(p))}
+              electrical={electricalView(p, ready, addressCustomer(p), readyEng)}
               savings={savings}
               heightMarks={(ready.layout as unknown as Layout | null)?.heightMarks ?? null}
               satellite={ready.designJson ? { tileUrl: imageryFor(ready.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null}
@@ -229,7 +231,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               </div>
             </section>
           )}
-          {genMonths && kwp ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={kwp} monthlyKwh={genMonths} canEdit /> : null}
+          {genMonths && kwp ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={kwp} monthlyKwh={genMonths} canEdit
+            profile={profileOf(est)} battery={batterySplit(readyEng?.result.battery)} canEditPrice={canEditPrices(await getSettings(), user.role)} /> : null}
           <section className="card p-5">
             <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
             <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with a code sent on WhatsApp to {p.customerMobile}.</p>

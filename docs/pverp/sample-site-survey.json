@@ -100,6 +100,21 @@
     "inverterLocation": "Ground floor, stair wall",
     "acCableRunM": 12
   },
+  "backup": {
+    "cutsPerDay": 2,
+    "cutHoursPerDay": 1.5,
+    "cutTimes": ["EVENING"],
+    "backupHoursWanted": 4,
+    "criticalLoadW": null,
+    "criticalLoads": [
+      { "what": "Fan", "watts": 75, "qty": 4, "hours": 4 },
+      { "what": "Fridge", "watts": 200, "qty": 1, "hours": 4 }
+    ],
+    "existingInverterBattery": true,
+    "existingDg": false,
+    "batteryLocation": "Under the ground-floor stairs",
+    "batteryToInverterM": 2
+  },
   "notes": "Owner wants the panels away from the water tank. Roof was waterproofed in 2025.",
   "additional": {
     "Roof access": "Through the staircase",

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
-import { inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
+import { EQUIPMENT_KINDS, ratingFor, specSchemaFor } from "@/lib/engineering/schema";
 
 import { scheduleLibraryResync } from "@/modules/configurator-quote/server/library-sync";
 
@@ -10,10 +10,10 @@ export const runtime = "nodejs";
 
 // overwrite: replace entries that are already in the list. Without it they are left as they are ("exists"),
 // so a re-upload never changes saved data unless the person said yes to it.
-const body = z.object({ items: z.array(z.object({ kind: z.enum(["module", "inverter"]), spec: z.unknown() })).min(1).max(500), overwrite: z.boolean().optional() });
+const body = z.object({ items: z.array(z.object({ kind: z.enum(EQUIPMENT_KINDS), spec: z.unknown() })).min(1).max(500), overwrite: z.boolean().optional() });
 
 /**
- * Admin: add or update many modules / inverters at once (bulk .PAN / .OND import). An entry with the same
+ * Admin: add or update many modules / inverters / batteries at once (bulk .PAN / .OND / battery .json import). An entry with the same
  * kind, make and model is updated (shown again if it was hidden) only with overwrite: true; others are added.
  */
 export async function POST(req: Request) {
@@ -27,11 +27,11 @@ export async function POST(req: Request) {
   const byKey = new Map(existing.map((e) => [key(e.kind, e.make, e.model), e.id]));
   const results: { make: string; model: string; status: "added" | "updated" | "exists" | "error"; error?: string }[] = [];
   for (const it of p.data.items) {
-    const s = (it.kind === "module" ? moduleSpecSchema : inverterSpecSchema).safeParse(it.spec);
+    const s = specSchemaFor(it.kind).safeParse(it.spec);
     const raw = it.spec as { make?: string; model?: string };
     if (!s.success) { results.push({ make: String(raw?.make ?? ""), model: String(raw?.model ?? ""), status: "error", error: s.error.issues[0]?.message ?? "Invalid values" }); continue; }
-    const spec = s.data as { make: string; model: string; wp?: number; acKw?: number };
-    const data = { spec: s.data as object, make: spec.make, model: spec.model, rating: it.kind === "module" ? spec.wp! : spec.acKw! * 1000, seeded: false, active: true };
+    const spec = s.data as { make: string; model: string; wp?: number; acKw?: number; kwh?: number };
+    const data = { spec: s.data as object, make: spec.make, model: spec.model, rating: ratingFor(it.kind, spec), seeded: false, active: true };
     const k = key(it.kind, spec.make, spec.model);
     const id = byKey.get(k);
     if (id && !p.data.overwrite) { results.push({ make: spec.make, model: spec.model, status: "exists" }); continue; }
