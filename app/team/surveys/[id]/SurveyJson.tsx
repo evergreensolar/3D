@@ -24,7 +24,8 @@ function Value({ v, linkOk, kind }: { v: unknown; linkOk: (u: string) => boolean
   return <span className="break-words whitespace-pre-line">{String(v)}</span>;
 }
 
-function Node({ v, linkOk, depth }: { v: unknown; linkOk: (u: string) => boolean; depth: number }): ReactNode {
+/** Any JSON value as label / value rows, lists and galleries (also used for "Other fields" in SurveyReport). */
+export function Node({ v, linkOk, depth }: { v: unknown; linkOk: (u: string) => boolean; depth: number }): ReactNode {
   if (scalar(v)) return <Value v={v} linkOk={linkOk} />;
   if (depth > 8) return <span className="text-muted">…</span>;
   if (Array.isArray(v)) {

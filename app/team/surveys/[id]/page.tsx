@@ -12,6 +12,8 @@ import { urlBlocked } from "@/lib/erp/guard";
 import { SurveyJson } from "./SurveyJson";
 import { PverpSurvey } from "./PverpSurvey";
 import { pverpView } from "@/lib/erp/pverp-view";
+import { surveyReport } from "@/lib/erp/survey-report";
+import { SurveyReport } from "./SurveyReport";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
 import { AssignSelect } from "../AssignControls";
@@ -48,6 +50,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
     user.role === "SALES" ? Promise.resolve([]) : user.role === "DESIGNER" ? assignableDesigners(user) : db.user.findMany({ where: { active: true, role: { in: [...DESIGN_ROLES, "ADMIN"] } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
   ]);
   const pv = live?.ok && !live.parsed ? pverpView(live.raw) : null;
+  // neither the agreed format nor PVERP's own report layout: read leniently, laid out like PVERP's PDF report
+  const report = live?.ok && !live.parsed && !pv ? surveyReport(live.raw) : null;
   // the final package (made by job erp_final once the customer approves): its page link, gaps and errors
   const finalJob = ["APPROVED", "FINAL_READY"].includes(s.status)
     ? await db.job.findFirst({ where: { type: "erp_final", payload: { path: "$.surveyId", equals: s.id } }, orderBy: { createdAt: "desc" }, select: { status: true, attempts: true, lastError: true, runAfter: true } })
@@ -103,10 +107,10 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
                 <>
                   {pv
                     ? <details className="mt-3 rounded-xl bg-canvas p-3"><summary className="cursor-pointer text-xs font-semibold text-brand-600">All fields from PVERP, as sent</summary><SurveyJson raw={live.raw} linkOk={linkOk} /></details>
-                    : <SurveyJson raw={live.raw} linkOk={linkOk} />}
+                    : report ? <SurveyReport rep={report} linkOk={linkOk} /> : null}
                   {!pv && live.issues.length > 0 && (
                     <details className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
-                      <summary className="cursor-pointer font-semibold">Shown as PVERP sent it — not in the portal&apos;s survey format yet ({live.issues.length} notes for PVERP&apos;s developer)</summary>
+                      <summary className="cursor-pointer font-semibold">Not in the portal&apos;s survey format yet, so checks and AI drafting are off ({live.issues.length} notes for PVERP&apos;s developer; see docs/pverp/SURVEY-GAPS.md)</summary>
                       <ul className="mt-1 list-disc pl-4">{live.issues.slice(0, 30).map((i, k) => <li key={k}><code>{i.field}</code> {i.message}</li>)}</ul>
                     </details>
                   )}
