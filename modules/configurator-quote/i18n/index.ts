@@ -305,6 +305,8 @@ const S = {
   // savings
   "sav.title": { en: "Your savings", bn: "আপনার সাশ্রয়" },
   "sav.units": { en: "≈ {u} units a month", bn: "মাসে ≈ {u} ইউনিট" },
+  "sav.p90": { en: "Poor year (about 1 in 10, P90): at least ≈ {u} units a year", bn: "খারাপ বছরে (মোটামুটি ১০ বছরে ১ বার, P90): বছরে অন্তত ≈ {u} ইউনিট" },
+  "sav.basis": { en: "Units for an average year (P50), with the panels' first-year settling (LID) included, on an unshaded, south-facing roof. An estimate, not a guarantee.", bn: "একটি সাধারণ (গড়) বছরের হিসাব (P50), প্রথম বছরে প্যানেলের শুরুর ক্ষয় (LID) ধরে, ছায়াহীন দক্ষিণমুখী ছাদ ধরে। আনুমানিক হিসাব, গ্যারান্টি নয়।" },
   "sav.monthly": { en: "≈ {amt} saved a month", bn: "মাসে ≈ {amt} সাশ্রয়" },
   "sav.payback": { en: "Pays for itself in ≈ {y} years", bn: "≈ {y} বছরে খরচ উঠে আসবে" },
   "sav.emi": { en: "EMI from {amt}/month ({months} months)", bn: "মাসিক কিস্তি {amt} থেকে ({months} মাস)" },

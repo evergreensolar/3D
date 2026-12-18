@@ -85,7 +85,8 @@ export function pdfText(lang: PdfLang) {
     noScheme: (v: number) => `This quotation is made without the PM Surya Ghar subsidy. If you apply under the scheme, you could get about ${m(v)} back for this size.`,
     needsDcr: "No subsidy with these panels: PM Surya Ghar needs DCR panels (cells made in India). Choose a DCR panel to get the subsidy.",
     savingsHead: "Your savings, in simple words",
-    p1: (kwp: number, mu: number, yu: number) => `Your ${n(kwp)} kWp system will make about ${n(mu)} units of electricity a month (${n(yu)} units a year).`,
+    p1: (kwp: number, mu: number, yu: number) => `Your ${n(kwp)} kWp system will make about ${n(mu)} units of electricity a month (${n(yu)} units in an average year).`,
+    p90: (u: number) => `In a poor year (about 1 year in 10, P90) it still makes at least about ${n(u)} units.`,
     p2: (t: number, ms: number, ys: number) => `At ${r(t)} a unit, your electricity bill goes down by about ${m(ms)} every month - ${m(ys)} a year.`,
     p3sub: (g: number, s: number, net: number) => `You pay ${m(g)}; the government gives back ${m(s)} under PM Surya Ghar, so your real cost is ${m(net)}.`,
     p3: (net: number) => `Your cost is ${m(net)}.`,
@@ -100,7 +101,7 @@ export function pdfText(lang: PdfLang) {
     chartHow: "Each bar: total saved on bills by the end of that year. The dashed line: what you pay. Where the bars cross the line, your money is back.",
     legendPay: (v: number) => `You pay ${m(v)}`, legendBack: (y: number) => `Money back in ~${n(y)} years`, legendSaved: (v: number, yrs: number) => `${m(v)} saved in ${n(yrs)} years`,
     year: "Year", lakh: "L", thousand: "K",
-    estimate: (u: number, t: number, rise: number, deg: number) => `Estimate, not a guarantee: ${n(u)} units per kWp a day (yearly average), ${r(t)} a unit${rise ? ` rising ${n(rise)}% a year` : " (today's rate, kept the same)"}, panels lose about ${n(deg)}% output a year. Real generation depends on weather, shade, dust and how often the panels are cleaned.`,
+    estimate: (u: number, t: number, rise: number, deg: number) => `Estimate, not a guarantee: ${n(u)} units per kWp a day, the yearly average of an average year (P50), with the panels' first-year settling (LID) included, for an unshaded, south-facing roof; ${r(t)} a unit${rise ? ` rising ${n(rise)}% a year` : " (today's rate, kept the same)"}; panels lose about ${n(deg)}% output a year. Real generation depends on the weather of each year, shade, dust and how often the panels are cleaned.`,
     ourWork: "Our work", terms: "Terms", link: "Customize your quote in 3D: ", page: (i: number, c: number) => `Page ${n(i)} of ${n(c)}`,
   };
   if (lang === "en") return E;
@@ -143,7 +144,8 @@ export function pdfText(lang: PdfLang) {
     noScheme: (v: number) => `এই কোটেশন পিএম সূর্য ঘর ভর্তুকি ছাড়া। প্রকল্পে আবেদন করলে এই মাপের সিস্টেমে প্রায় ${m(v)} ফেরত পেতে পারেন।`,
     needsDcr: "এই প্যানেলে ভর্তুকি পাওয়া যাবে না: পিএম সূর্য ঘর প্রকল্পে DCR প্যানেল (ভারতে তৈরি সেল) লাগে। ভর্তুকির জন্য DCR প্যানেল বেছে নিন।",
     savingsHead: "সহজ কথায় আপনার লাভ",
-    p1: (kwp: number, mu: number, yu: number) => `আপনার ${n(kwp)} কিলোওয়াট সিস্টেম মাসে প্রায় ${n(mu)} ইউনিট বিদ্যুৎ তৈরি করবে (বছরে ${n(yu)} ইউনিট)।`,
+    p1: (kwp: number, mu: number, yu: number) => `আপনার ${n(kwp)} কিলোওয়াট সিস্টেম মাসে প্রায় ${n(mu)} ইউনিট বিদ্যুৎ তৈরি করবে (সাধারণ বছরে ${n(yu)} ইউনিট)।`,
+    p90: (u: number) => `খারাপ বছরেও (মোটামুটি ১০ বছরে ১ বার, P90) বছরে অন্তত প্রায় ${n(u)} ইউনিট তৈরি হবে।`,
     p2: (t: number, ms: number, ys: number) => `প্রতি ইউনিট ${r(t)} ধরলে প্রতি মাসে বিদ্যুতের বিল প্রায় ${m(ms)} কমবে — বছরে ${m(ys)}।`,
     p3sub: (g: number, s: number, net: number) => `আপনি দেবেন ${m(g)}; পিএম সূর্য ঘর প্রকল্পে সরকার ${m(s)} ফেরত দেবে, তাই আপনার আসল খরচ ${m(net)}।`,
     p3: (net: number) => `আপনার খরচ ${m(net)}।`,
@@ -158,7 +160,7 @@ export function pdfText(lang: PdfLang) {
     chartHow: "প্রতিটি দাগ: ওই বছরের শেষে বিলে মোট কত বাঁচল। ড্যাশ লাইন: আপনার খরচ। যেখানে দাগ লাইন ছাড়িয়ে যায়, সেখানে আপনার টাকা ফেরত।",
     legendPay: (v: number) => `আপনার খরচ ${m(v)}`, legendBack: (y: number) => `~${n(y)} বছরে টাকা ফেরত`, legendSaved: (v: number, yrs: number) => `${n(yrs)} বছরে ${m(v)} সাশ্রয়`,
     year: "বছর", lakh: "লাখ", thousand: "হাজার",
-    estimate: (u: number, t: number, rise: number, deg: number) => `এটা আনুমানিক হিসাব, গ্যারান্টি নয়: প্রতি কিলোওয়াটে দিনে গড়ে ${n(u)} ইউনিট, প্রতি ইউনিট ${r(t)}${rise ? `, প্রতি বছর ${n(rise)}% বাড়বে ধরে` : " (আজকের দামে)"}, প্যানেলের উৎপাদন বছরে প্রায় ${n(deg)}% কমে। আসল উৎপাদন আবহাওয়া, ছায়া, ধুলো আর পরিষ্কারের উপর নির্ভর করে।`,
+    estimate: (u: number, t: number, rise: number, deg: number) => `এটা আনুমানিক হিসাব, গ্যারান্টি নয়: প্রতি কিলোওয়াটে দিনে গড়ে ${n(u)} ইউনিট — একটি সাধারণ (গড়) বছরের হিসাব (P50), প্রথম বছরে প্যানেলের শুরুর ক্ষয় (LID) ধরে, ছায়াহীন দক্ষিণমুখী ছাদ ধরে; প্রতি ইউনিট ${r(t)}${rise ? `, প্রতি বছর ${n(rise)}% বাড়বে ধরে` : " (আজকের দামে)"}; প্যানেলের উৎপাদন বছরে প্রায় ${n(deg)}% কমে। আসল উৎপাদন প্রতি বছরের আবহাওয়া, ছায়া, ধুলো আর পরিষ্কারের উপর নির্ভর করে।`,
     ourWork: "আমাদের কাজ", terms: "শর্তাবলি", link: "3D-তে আপনার কোটেশন বদলান: ", page: (i: number, c: number) => `পৃষ্ঠা ${n(i)} / ${n(c)}`,
   };
   return {
@@ -200,7 +202,8 @@ export function pdfText(lang: PdfLang) {
     noScheme: (v: number) => `यह कोटेशन पीएम सूर्य घर सब्सिडी के बिना है। योजना में आवेदन करने पर इस साइज़ के सिस्टम पर लगभग ${m(v)} वापस मिल सकते हैं।`,
     needsDcr: "इन पैनलों पर सब्सिडी नहीं मिलेगी: पीएम सूर्य घर योजना में DCR पैनल (भारत में बने सेल) चाहिए। सब्सिडी के लिए DCR पैनल चुनें।",
     savingsHead: "आसान शब्दों में आपका फ़ायदा",
-    p1: (kwp: number, mu: number, yu: number) => `आपका ${n(kwp)} किलोवाट सिस्टम हर महीने लगभग ${n(mu)} यूनिट बिजली बनाएगा (साल में ${n(yu)} यूनिट)।`,
+    p1: (kwp: number, mu: number, yu: number) => `आपका ${n(kwp)} किलोवाट सिस्टम हर महीने लगभग ${n(mu)} यूनिट बिजली बनाएगा (औसत साल में ${n(yu)} यूनिट)।`,
+    p90: (u: number) => `खराब साल में भी (लगभग 10 में 1 साल, P90) साल में कम से कम लगभग ${n(u)} यूनिट बनेगी।`,
     p2: (t: number, ms: number, ys: number) => `${r(t)} प्रति यूनिट के हिसाब से आपका बिजली बिल हर महीने लगभग ${m(ms)} कम होगा — साल में ${m(ys)}।`,
     p3sub: (g: number, s: number, net: number) => `आप ${m(g)} देंगे; पीएम सूर्य घर योजना में सरकार ${m(s)} वापस देगी, इसलिए आपकी असली लागत ${m(net)} है।`,
     p3: (net: number) => `आपकी लागत ${m(net)} है।`,
@@ -215,7 +218,7 @@ export function pdfText(lang: PdfLang) {
     chartHow: "हर बार: उस साल के अंत तक बिल में कुल कितनी बचत हुई। डैश लाइन: आपकी लागत। जहाँ बार लाइन को पार करते हैं, वहाँ आपका पैसा वापस।",
     legendPay: (v: number) => `आपकी लागत ${m(v)}`, legendBack: (y: number) => `~${n(y)} साल में पैसा वापस`, legendSaved: (v: number, yrs: number) => `${n(yrs)} साल में ${m(v)} की बचत`,
     year: "साल", lakh: "लाख", thousand: "हज़ार",
-    estimate: (u: number, t: number, rise: number, deg: number) => `यह अनुमान है, गारंटी नहीं: हर किलोवाट पर रोज़ औसतन ${n(u)} यूनिट, ${r(t)} प्रति यूनिट${rise ? `, हर साल ${n(rise)}% बढ़ोतरी मानकर` : " (आज की दर पर)"}, पैनल का उत्पादन हर साल लगभग ${n(deg)}% घटता है। असली उत्पादन मौसम, छाया, धूल और सफ़ाई पर निर्भर करता है।`,
+    estimate: (u: number, t: number, rise: number, deg: number) => `यह अनुमान है, गारंटी नहीं: हर किलोवाट पर रोज़ औसतन ${n(u)} यूनिट — एक औसत साल का हिसाब (P50), पहले साल में पैनल की शुरुआती गिरावट (LID) शामिल, बिना छाया वाली दक्षिणमुखी छत मानकर; ${r(t)} प्रति यूनिट${rise ? `, हर साल ${n(rise)}% बढ़ोतरी मानकर` : " (आज की दर पर)"}; पैनल का उत्पादन हर साल लगभग ${n(deg)}% घटता है। असली उत्पादन हर साल के मौसम, छाया, धूल और सफ़ाई पर निर्भर करता है।`,
     ourWork: "हमारा काम", terms: "शर्तें", link: "3D में अपना कोटेशन बदलें: ", page: (i: number, c: number) => `पृष्ठ ${n(i)} / ${n(c)}`,
   };
 }

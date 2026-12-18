@@ -16,6 +16,7 @@ import type { PanelsFile } from "@/lib/scene/panels";
 import { designStringShade, projectSupply, savedEngineering } from "@/lib/engineering/store";
 import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
+import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
 import { env } from "@/lib/env";
 
 /** A version left "processing" this long (closed browser, crashed worker) can be claimed again. */
@@ -115,14 +116,17 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
 
   const appUrl = env.appUrl;
   const processedAt = new Date();
+  const row = { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount, layout: r.layout };
+  const eng = engineering ? savedEngineering(project, row, await projectSupply(project.id)) : null;
+  // one figure for the whole report and its savings: the design's P50 for the kWp in its strings
+  const final = finalOf(project, row, eng);
   const pdf = await buildReportPdf({
     project, version: { ...version, processedAt }, images, summary: r.summary,
     liveUrl: `${appUrl}/p/${project.shareToken}`, detectedPanelCount: r.panelCount, energy: r.energy, layout: r.layout,
-    engineering: engineering
-      ? savedEngineering(project, { engineering: engineering as unknown as Prisma.JsonValue, energyEstimate: r.energy as unknown as Prisma.JsonValue, shadingSummary: r.summary as unknown as Prisma.JsonValue, detectedPanelCount: r.panelCount, layout: r.layout }, await projectSupply(project.id))
-      : null,
+    engineering: eng,
     panels: r.panelsFile.panels,
-    finance: projectFinance(project, r.energy),
+    final,
+    finance: projectFinance(project, final?.estimate ?? r.energy, final?.kwp),
   });
   const panelsKey = keys.panels(project.id, version.number);
   await s.put(panelsKey, Buffer.from(JSON.stringify(r.panelsFile)), { contentType: "application/json" });
@@ -156,15 +160,30 @@ export async function rebuildReport(versionId: string) {
     if (jpeg) images.push({ label: meta.label, kind: meta.kind, jpeg, shadedPct: meta.shadedPct, shadedPanels: meta.shadedPanels });
   }
   const appUrl = env.appUrl;
+  const energy = readEstimate(v.energyEstimate)!;
+  const eng = savedEngineering(v.project, v, await projectSupply(v.project.id));
+  const final = finalOf(v.project, v, eng);
   const pdf = await buildReportPdf({
     project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
     liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,
-    energy: readEstimate(v.energyEstimate)!, layout: v.layout as unknown as Layout,
-    engineering: savedEngineering(v.project, v, await projectSupply(v.project.id)),
+    energy, layout: v.layout as unknown as Layout,
+    engineering: eng,
     panels: v.panelsKey ? await s.get(v.panelsKey).then((b) => (JSON.parse(b.toString("utf8")) as PanelsFile).panels).catch(() => null) : null,
-    finance: projectFinance(v.project, readEstimate(v.energyEstimate)!),
+    final,
+    finance: projectFinance(v.project, final?.estimate ?? energy, final?.kwp),
   });
   const reportKey = v.reportKey ?? keys.report(v.project.id, v.number);
   await s.put(reportKey, pdf, { contentType: "application/pdf" });
   if (!v.reportKey) await db.designVersion.update({ where: { id: versionId }, data: { reportKey } });
+}
+
+/** The report's one generation figure (design P50 for the kWp in strings, else the estimate for the system size); null if it cannot be made. */
+function finalOf(project: Parameters<typeof finalEstimate>[0], row: Parameters<typeof finalEstimate>[1], eng: ReturnType<typeof savedEngineering>): FinalEstimate | null {
+  try {
+    const f = finalEstimate(project, row, { engineering: eng });
+    return f.estimate ? f : null;
+  } catch (e) {
+    console.error("[report] final estimate", e);
+    return null;
+  }
 }

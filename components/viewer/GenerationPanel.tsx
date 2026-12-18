@@ -1,39 +1,58 @@
 "use client";
-// Generation estimate: headline numbers, monthly bars (cleaned vs not cleaned — 2 series, legend +
-// hover tooltip, selected month outlined), a typical-day output curve for the selected month with
-// the current time marked, and a table view.
+// Generation estimate: headline numbers (P50 expected year, P90 poor year, never cleaned, lost to shade, PR), monthly
+// bars (cleaned vs not cleaned — 2 series, legend + hover tooltip, selected month outlined), a typical-day output
+// curve for the selected month with the current time marked, a table view and the PVsyst-style loss diagram.
 import { useState } from "react";
-import type { EnergyEstimate } from "@/lib/energy/model";
+import { cleanSoilingPct, type EnergyEstimate, type LossStep } from "@/lib/energy/model";
+import { p90Factor, sigmaPct } from "@/lib/energy/losschain";
 import { MONTHS, formatHour } from "@/lib/time";
 
 const CLEAN = "#2563eb";
 const DIRTY = "#f5a300";
 const AVG = "#64748b";
 const fmt = (n: number) => Math.round(n).toLocaleString("en-IN");
+const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
-export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
+export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, notice }: {
   energy: EnergyEstimate;
   kwp: number | null;
   month: number;
   hour: number;
   onMonth: (m: number) => void;
+  /** "design": the figures include the saved electrical design (module, strings, inverter); "base": the estimate alone. */
+  source?: "design" | "base";
+  /** A line shown above the figures (e.g. an approved package's own yearly figure differs from today's model). */
+  notice?: string | null;
 }) {
   const k = kwp ?? 1;
   const unit = kwp ? "units" : "units per kWp";
+  const a = energy.assumptions;
+  const terms = a.uncertainty?.length ? a.uncertainty : undefined;
   const yrClean = energy.annual.clean * k, yrDirty = energy.annual.dirty * k, yrFree = energy.annual.noShade * k;
+  const yrP90 = (energy.annual.p90 ?? energy.annual.clean * p90Factor(terms)) * k;
+  const sigma = energy.pxx?.sigmaPct ?? sigmaPct(terms);
+  const pr = energy.normalized?.pr ?? energy.performanceRatio;
   const m = energy.months[month - 1];
+  const dirtyRange = a.soilingDirtyPct?.length ? `${Math.min(...a.soilingDirtyPct)}–${Math.max(...a.soilingDirtyPct)}` : null;
+  const cleanMonthly = a.soilingCleanMonthlyPct?.length ? `${Math.min(...a.soilingCleanMonthlyPct)}–${Math.max(...a.soilingCleanMonthlyPct)}% by month, about ${a.soilingCleanPct}% a year` : `${a.soilingCleanPct}%`;
+  const step = (key: LossStep["key"]) => energy.lossChain?.find((x) => x.key === key);
+  const pctOf = (key: LossStep["key"]) => { const x = step(key); return x ? f1(x.pct) : null; };
 
   return (
     <div className="space-y-5">
       {!kwp && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">Panel rating not set — figures are per kWp.</p>}
+      {notice ? <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-800">{notice}</p> : null}
+      {energy.migratedFrom ? <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">Figures converted from the older model; re-process the design for final figures.</p> : null}
       <div className="grid grid-cols-2 gap-2">
-        <Stat label="Per year, cleaned regularly" value={fmt(yrClean)} unit={unit} strong />
-        <Stat label="Per year, never cleaned" value={fmt(yrDirty)} unit={unit} note={`${fmt(yrClean - yrDirty)} less (−${(((yrClean - yrDirty) / yrClean) * 100).toFixed(0)}%)`} />
-        <Stat label="Average per day" value={(yrClean / 365).toFixed(1)} unit={unit} />
+        <Stat label="Expected year (P50)" value={fmt(yrClean)} unit={unit} strong note={`Average year, cleaned regularly${source === "design" ? " · with the electrical design" : ""}`} />
+        <Stat label="Poor year (P90)" value={fmt(yrP90)} unit={unit} note={`1 year in 10 is below this (−${f1(((yrClean - yrP90) / Math.max(1e-9, yrClean)) * 100)}%)`} />
+        <Stat label="Never cleaned" value={fmt(yrDirty)} unit={unit} note={`${fmt(yrClean - yrDirty)} less (−${(((yrClean - yrDirty) / Math.max(1e-9, yrClean)) * 100).toFixed(0)}%)`} />
         <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={yrFree > 0 ? `${(((yrFree - yrClean) / yrFree) * 100).toFixed(1)}% of possible` : undefined} />
+        <Stat label="Average per day" value={(yrClean / 365).toFixed(1)} unit={unit} note="Expected year (P50)" />
+        <Stat label="Performance ratio (PR)" value={pr ? pr.toFixed(2) : "–"} unit="" note="Units at the meter ÷ sunlight on the panels" />
       </div>
 
-      <DustCompare cleanUnits={m.clean * k} dirtyUnits={m.dirty * k} lossPct={energy.assumptions.soilingDirtyPct[month - 1]} cleanPct={energy.assumptions.soilingCleanPct} monthName={MONTHS[month - 1]} unit={unit} />
+      <DustCompare cleanUnits={m.clean * k} dirtyUnits={m.dirty * k} lossPct={a.soilingDirtyPct[month - 1]} cleanPct={cleanSoilingPct(a, month)} monthName={MONTHS[month - 1]} unit={unit} />
 
       <MonthlyBars energy={energy} k={k} month={month} onMonth={onMonth} />
 
@@ -49,19 +68,27 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
         <DayCurve energy={energy} k={k} month={month} hour={hour} />
       </div>
 
+      {energy.lossChain?.length ? (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-slate-600">Loss diagram — from sunlight to units at the meter</summary>
+          <LossDiagram chain={energy.lossChain} kwp={kwp} />
+        </details>
+      ) : null}
+
       <details className="text-xs">
         <summary className="cursor-pointer text-slate-600">Show monthly table</summary>
         <table className="mt-2 w-full text-right tabular-nums">
           <thead className="text-slate-500">
-            <tr><th className="text-left font-medium">Month</th><th className="font-medium">Cleaned</th><th className="font-medium">Not cleaned</th><th className="font-medium">Per day</th></tr>
+            <tr><th className="text-left font-medium">Month</th><th className="font-medium">Cleaned</th><th className="font-medium">Not cleaned</th><th className="font-medium">Per day</th>{energy.months.some((x) => x.pr !== undefined) && <th className="font-medium">PR</th>}</tr>
           </thead>
           <tbody>
             {energy.months.map((x, i) => (
               <tr key={i} className={i % 2 ? "" : "bg-slate-50"}>
                 <td className="text-left">{MONTHS[i]}</td><td>{fmt(x.clean * k)}</td><td>{fmt(x.dirty * k)}</td><td>{((x.clean * k) / x.days).toFixed(1)}</td>
+                {energy.months.some((y) => y.pr !== undefined) && <td>{x.pr !== undefined ? x.pr.toFixed(2) : "–"}</td>}
               </tr>
             ))}
-            <tr className="font-semibold"><td className="text-left">Year</td><td>{fmt(yrClean)}</td><td>{fmt(yrDirty)}</td><td>{(yrClean / 365).toFixed(1)}</td></tr>
+            <tr className="font-semibold"><td className="text-left">Year</td><td>{fmt(yrClean)}</td><td>{fmt(yrDirty)}</td><td>{(yrClean / 365).toFixed(1)}</td>{energy.months.some((x) => x.pr !== undefined) && <td>{pr ? pr.toFixed(2) : "–"}</td>}</tr>
           </tbody>
         </table>
       </details>
@@ -69,12 +96,62 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth }: {
         <summary className="cursor-pointer text-slate-600">How this is estimated</summary>
         <p className="mt-2">{energy.method}</p>
         <ul className="mt-2 list-disc space-y-0.5 pl-4">
-          <li>Cleaned: panels washed every 1–2 weeks ({energy.assumptions.soilingCleanPct}% dust loss).</li>
-          <li>Not cleaned: dust loss {Math.min(...energy.assumptions.soilingDirtyPct)}–{Math.max(...energy.assumptions.soilingDirtyPct)}% by month (rain washes panels in the monsoon).</li>
-          <li>Panel heat {energy.assumptions.tempCoeffPctPerC}%/°C, inverter {energy.assumptions.inverterEffPct}%, other losses {energy.assumptions.otherLossPct}%. Performance ratio {energy.performanceRatio}.</li>
-          <li>Average weather; actual units vary year to year (±10%).</li>
+          <li>Expected year (P50): the units of an average year — half of all years make more, half less. Poor year (P90): only 1 year in 10 makes less (year-to-year weather and model uncertainty together ±{f1(sigma)}%).</li>
+          <li>Cleaned: panels washed every 1–2 weeks (dust loss {cleanMonthly}).</li>
+          {dirtyRange && <li>Not cleaned: dust loss {dirtyRange}% by month (rain washes panels in the monsoon).</li>}
+          <li>Shade: from the 3D model, sun by sun through the year (direct light) and the share of the sky each panel can see (diffuse light).</li>
+          <li>Reflection at the glass (IAM, anti-reflective glass){pctOf("iam") ? `: ${pctOf("iam")}%` : ""}; weak morning and evening light{pctOf("irrLevel") ? `: ${pctOf("irrLevel")}%` : ""}.</li>
+          <li>Panel heat ({a.tempCoeffPctPerC}%/°C; cooling by mounting: {a.ucFlush ?? 20} W/m²K flush, {a.ucLow ?? 25} low rack, {a.ucRaised ?? 29} raised){pctOf("temperature") ? `: ${pctOf("temperature")}%` : ""}.</li>
+          <li>First-year settling of the panels (LID) {pctOf("lid") ?? a.lidPct ?? 2}%, module mismatch {pctOf("mismatch") ?? a.mismatchPct ?? 2}%, DC cables {pctOf("dcOhmic") ?? "≈ " + f1((a.dcOhmicStcPct ?? 1.5) / 2)}%.</li>
+          <li>Inverter {pctOf("invEff") ? `${pctOf("invEff")}% (efficiency curve${source === "design" ? " of the chosen inverter" : `, Euro ${a.inverterEffPct}%`})` : `Euro efficiency ${a.inverterEffPct}%`}{pctOf("invClip") && Number(pctOf("invClip")) > 0 ? `, clipping ${pctOf("invClip")}%` : ""}; AC cables {pctOf("acOhmic") ?? "≈ " + f1((a.acOhmicStcPct ?? 1) / 2)}%; grid outages and downtime {pctOf("unavailability") ?? a.unavailabilityPct ?? 2}%.</li>
+          <li>Performance ratio {pr ? pr.toFixed(2) : "–"} (units at the meter ÷ sunlight on the panels before shade).</li>
+          <li>Panels lose about {a.degradationPctYr ?? 0.5}% output a year after the first year.</li>
         </ul>
       </details>
+    </div>
+  );
+}
+
+const SOURCE: Record<LossStep["source"], string> = { pvsyst: "PVsyst default", model: "model", "ray-traced": "3D model", pan: "PAN file", ond: "OND file", design: "design" };
+
+/**
+ * The PVsyst-style loss diagram as horizontal bars: balance points (sunlight on the ground, on the panels, after
+ * reflection and dust, at the array, at the meter) as full bars, each loss as the slice it takes off, gains in green.
+ * Values are per year: kWh/m² for sunlight, kWh per kWp for energy (1 kW/m² ↔ 1 kWp, so the bars share one scale).
+ */
+export function LossDiagram({ chain, kwp }: { chain: LossStep[]; kwp: number | null }) {
+  const rows = chain.filter((s) => s.kind === "level" || Math.abs(s.pct) >= 0.05);
+  const max = Math.max(1, ...chain.map((s) => s.value));
+  let prev = rows[0]?.value ?? 0;
+  const pctW = (v: number) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
+  return (
+    <div className="mt-2 space-y-1">
+      {rows.map((s) => {
+        const before = s.kind === "level" ? s.value : prev;
+        prev = s.value;
+        const level = s.kind === "level";
+        const gain = s.kind === "gain" || (s.kind === "loss" && s.pct < 0);
+        const unit = s.unit === "kWh/m2" ? "kWh/m²" : "kWh/kWp";
+        return (
+          <div key={s.key} title={s.note ?? undefined}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={`min-w-0 truncate ${level ? "font-semibold text-ink" : "text-slate-600"}`}>{s.label}{!level && s.source !== "model" ? <span className="ml-1 text-[10px] text-slate-400">{SOURCE[s.source]}</span> : null}</span>
+              <span className={`shrink-0 tabular-nums ${level ? "font-semibold text-ink" : gain ? "text-money-600" : "text-alert-600"}`}>
+                {level ? `${fmt(s.value)} ${unit}${s.key === "eGrid" && kwp ? ` · ${fmt(s.value * kwp)} units` : ""}${s.key === "globInc" && s.pct ? ` (${s.pct > 0 ? "+" : "−"}${f1(Math.abs(s.pct))}%)` : ""}`
+                  : `${gain ? "+" : "−"}${f1(Math.abs(s.pct))}%`}
+              </span>
+            </div>
+            <div className="relative mt-0.5 h-2 overflow-hidden rounded-full bg-slate-100">
+              {level ? <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: pctW(s.value), background: s.key === "eGrid" ? "#16a34a" : s.unit === "kWh/m2" ? "#f5a300" : CLEAN }} />
+                : <>
+                  <div className="absolute inset-y-0 left-0 rounded-full bg-slate-300" style={{ width: pctW(Math.min(before, s.value)) }} />
+                  <div className="absolute inset-y-0" style={{ left: pctW(Math.min(before, s.value)), width: pctW(Math.abs(before - s.value)), background: gain ? "#16a34a" : "#ef4444" }} />
+                </>}
+            </div>
+          </div>
+        );
+      })}
+      <p className="pt-1 text-[11px] text-slate-500">Per year. Sunlight in kWh/m², energy in kWh per kWp of panels; each loss is a share of what is left after the ones above it. Steps at 0% are not shown.</p>
     </div>
   );
 }

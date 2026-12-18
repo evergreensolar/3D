@@ -143,7 +143,15 @@ test("module temperature: hotter site and flush mounting lose more; TOPCon loses
   const topcon = defaultModules().find((m) => /TOPCon/.test(m.tech))!;
   const r3 = evaluate(suggestDesign(groups, topcon, dual), ctx(10));
   assert.ok(r3.thermal.annualLossPct < r1.thermal.annualLossPct);
-  assert.ok(r1.thermal.hotDay.cellC > 65);
+  // PVsyst thermal model: Tc = Ta + 0.9 · G · (1 − η) / Uc; height unknown → Uc 25, flush → 20 (NOCT only for comparison)
+  const eta = mod.wp / ((mod.lengthMm * mod.widthMm) / 1e6 * 1000);
+  assert.ok(Math.abs(r1.thermal.hotDay.cellC - (base.site.maxAmbC + (0.9 * 1000 * (1 - eta)) / 25)) < 0.01, `hot day ${r1.thermal.hotDay.cellC}`);
+  assert.ok(r1.thermal.hotDay.cellC > 60, "a 42 °C day still means hot cells");
+  assert.ok(r2.thermal.hotDay.cellC > r1.thermal.hotDay.cellC + 5);
+  assert.deepEqual([Object.values(r1.thermal.uc!), Object.values(r2.thermal.uc!)], [[25], [20]]);
+  assert.ok(r1.thermal.noctLossPct! > 3 && r1.thermal.noctLossPct! < 15, `NOCT comparison ${r1.thermal.noctLossPct}`);
+  assert.ok(r1.thermal.modelLossPct > 3 && r1.thermal.modelLossPct < 15, `estimate's own model ${r1.thermal.modelLossPct}`);
+  assert.equal(r1.thermal.months.length, 12);
 });
 
 test("PVsyst .PAN and .OND files are read into module / inverter specs", async () => {
@@ -353,6 +361,15 @@ test("PAN extras: IAM, low light, diode model and tolerance feed the losses", as
   assert.ok(l.lowLightPct > 0.3 && l.lowLightPct < 2, `low light ${l.lowLightPct}`);
   assert.equal(l.qualityPct, -0.5);
   assert.equal(l.iamSource, "pan");
+  // without a PAN profile: PVsyst's default "Fresnel, AR coating" (not ASHRAE b0 = 0.05)
+  assert.equal(iamAt({}, 60), 0.963);
+  assert.equal(iamAt({}, 0), 1);
+  const typical = moduleLosses({ ...m, iam: undefined, lowLight: undefined, diode: undefined, tolUpPct: undefined }, g, { lat: 22.57, lng: 88.36, northOffsetDeg: 0 });
+  assert.equal(typical.iamSource, "typical");
+  assert.equal(typical.lowLightSource, "typical");
+  assert.ok(typical.iamPct > 2 && typical.iamPct < 4, `Fresnel AR IAM ${typical.iamPct}`);
+  assert.ok(l.iamPct < typical.iamPct, "this PAN profile reflects less than the default");
+  assert.equal(typical.lidPct, 2, "p-type default LID");
 });
 
 test("mixed mounting: tin-shed (flush) and raised panels become their own groups with their own answers", async () => {

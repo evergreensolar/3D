@@ -16,12 +16,12 @@ import { consentText } from "@/lib/approval";
 import { videoProvider } from "@/lib/video";
 import { joinableNow } from "@/lib/meetings";
 import type { ShadingSummary } from "@/lib/scene/shading";
-import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { OtpGate } from "./OtpGate";
 import { projectDetails } from "@/lib/details";
-import { electricalView } from "@/lib/engineering/store";
+import { electricalView, savedEngineering } from "@/lib/engineering/store";
+import { finalEstimate } from "@/lib/engineering/yield";
 import { projectFinance } from "@/lib/finance/view";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +59,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
   const approval = await db.approval.findFirst({ where: { versionId: version.id }, orderBy: { approvedAt: "desc" } });
   const video = videoProvider();
   const panelsUrl = version.panelsKey ? await storage().getUrl(version.panelsKey, { expiresInSec: 6 * 3600 }) : null;
+  // the same generation figure as the team page and the PDF: design-adjusted P50 for the kWp in the design's strings
+  const fin = finalEstimate(project, version, { engineering: savedEngineering(project, version) });
+  const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
 
   return (
     <div className="flex h-dvh flex-col">
@@ -92,12 +95,14 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
             satellite: version.designJson ? { tileUrl: imageryFor(version.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null,
             summary: version.shadingSummary as unknown as ShadingSummary | null,
-            energy: readEstimate(version.energyEstimate),
-            kwp: project.systemSizeKw,
+            energy: fin.estimate,
+            kwp: fin.kwp,
+            energySource: fin.source,
+            liveFactor,
             details: projectDetails(project, version),
             electrical: electricalView(project, version, addressCustomer(project)),
             heightMarks: (version.layout as unknown as Layout | null)?.heightMarks ?? null,
-            savings: projectFinance(project, readEstimate(version.energyEstimate)),
+            savings: projectFinance(project, fin.estimate, fin.kwp),
             reportUrl: version.reportKey ? `/api/p/${token}/report` : undefined,
             comments: { endpoint: `/api/p/${token}/comments`, team: false, locked: !!version.lockedAt },
           }}

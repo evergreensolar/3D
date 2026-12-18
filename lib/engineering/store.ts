@@ -3,18 +3,18 @@ import type { DesignVersion, Project } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
-import type { ShadingSummary } from "@/lib/scene/shading";
+import { readEstimate } from "@/lib/energy/model";
+import { chainFactor, type LossKey } from "@/lib/energy/losschain";
 import { defaultInverters, defaultModules } from "./catalog";
-import { adjustedYield, evaluate, orientationGroups } from "./calc";
+import { adjustedYield, orientationGroups } from "./calc";
 import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
 import type { EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec, OrientationGroup } from "./types";
 import type { ModelPanelSize, Supply } from "./calc";
 import { stringShading, type StringShade } from "./stringshade";
-import { DEFAULT_REAR, mountingSummary } from "./bifacial";
-import type { Layout } from "@/lib/scene/layout";
+import { mountingSummary } from "./bifacial";
 import { planFromPanels } from "./stringplan";
+import { evaluateSaved } from "./yield";
 
 /** Long and short side (m) of a panel's top surface: smallest rectangle around its corners in the panel plane. */
 function panelSides(tris: ArrayLike<number>): { long: number; short: number } | null {
@@ -152,22 +152,17 @@ export async function projectSupply(projectId: string): Promise<Supply | null> {
 }
 
 export function savedEngineering(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown }, supply?: Supply | null): { design: EngineeringDesign; result: EngineeringResult } | null {
-  const raw = v.engineering as unknown as EngineeringDesign | null;
-  if (!raw?.module || !raw.inverter) return null;
-  // designs saved before the bifacial gain: panel height and mounting from the 3D model
-  const lay = v.layout as Layout | null | undefined;
-  const design: EngineeringDesign = raw.rear ? raw : {
-    ...raw,
-    rear: { ...DEFAULT_REAR, heightM: lay?.frontClearM != null && lay.backClearM != null ? Math.round(((lay.frontClearM + lay.backClearM) / 2) * 10) / 10 : null },
-    mounting: raw.mounting ?? (lay?.mount === "flush" ? "flush" : raw.mounting),
-  };
-  const result = evaluate(design, {
-    lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg,
-    energy: readEstimate(v.energyEstimate), panelsAvailable: v.detectedPanelCount ?? 0,
-    shadingPct: (v.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? null,
-    supply,
-  });
-  return { design, result };
+  return evaluateSaved(p, v, supply);
+}
+
+/** Steps of the chain that belong to the electrical design (strings, cables, inverter). */
+const ELECTRICAL_STEPS: LossKey[] = ["mismatchStrings", "dcOhmic", "invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"];
+
+/** The design's electrical losses (%) from its chain: strings, DC and AC cables, inverter; null without a chain. */
+export function electricalLossPct(r: Pick<EngineeringResult, "chain">) {
+  const steps = (r.chain ?? []).filter((s) => ELECTRICAL_STEPS.includes(s.key));
+  if (!steps.length) return null;
+  return (1 - steps.reduce((k, s) => k * chainFactor(s), 1)) * 100;
 }
 
 export interface ElectricalView {
@@ -184,11 +179,13 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
   if (!eng) return null;
   const { design: d, result: r } = eng;
   const used = r.mppts.filter((m) => m.strings > 0);
+  const y = adjustedYield(readEstimate(v.energyEstimate), r, d.inverter);
+  const elec = electricalLossPct(r);
   return {
     sld: buildSld(d, r, { code: p.code, customer: customer ?? p.customerName, date: d.savedAt?.slice(0, 10) }),
     connection: buildConnection(d, r, {
       code: p.code, customer: customer ?? p.customerName, discom: discomFor(p.latitude, p.longitude),
-      unitsYear: (() => { const y = adjustedYield(readEstimate(v.energyEstimate), r, d.inverter); return y ? Math.round(y.adjusted) : null; })(),
+      unitsYear: y ? Math.round(y.adjusted) : null,
     }),
     rows: [
       { label: "Solar modules", value: `${r.panelsUsed} × ${d.module.make} ${d.module.wp} Wp${d.module.dcr ? " (DCR)" : ""}` },
@@ -196,7 +193,10 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "Inverter type", value: `${d.inverter.acKw} kW · ${d.inverter.phase === 1 ? "single" : "three"} phase · ${d.inverter.mpptCount === 1 ? "single MPPT" : `${d.inverter.mpptCount} MPPT`}` },
       { label: "Strings", value: used.map((m) => `${m.strings} × ${m.seriesMax}`).join(" + ") + ` on ${used.length} MPPT${used.length > 1 ? "s" : ""}` },
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
-      { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
+      ...(y && y.adjusted > 0 ? [{ label: "Expected generation", value: `${Math.round(y.p50).toLocaleString("en-IN")} units a year (P50, average year) · poor year, 1 in 10 (P90): ${Math.round(y.p90).toLocaleString("en-IN")}${y.pr ? ` · PR ${y.pr.toFixed(2)}` : ""}` }] : []),
+      elec !== null
+        ? { label: "Electrical losses", value: `${elec.toFixed(1)} % (string mismatch, DC & AC cables, inverter, clipping, voltage window)` }
+        : { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
       ...(r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
       ...(mountingSummary(d) ? [{ label: "Mounting", value: mountingSummary(d)! }] : []),
       ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below${r.bifacial.parts?.some((x) => x.flush) ? "; raised panels only" : ""})` }] : []),

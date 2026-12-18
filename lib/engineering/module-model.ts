@@ -1,47 +1,44 @@
 // How one module behaves away from STC, using everything a PVsyst .PAN file gives (hand-entered modules
 // fall back to typical crystalline-silicon behaviour):
-//  • incidence angle modifier (IAM) — reflection off the glass when the sun is low on the panel,
+//  • incidence angle modifier (IAM) — reflection off the glass when the sun is low on the panel
+//    (PVsyst's default "Fresnel, AR coating" profile when the module has none),
 //  • low-light efficiency — how much efficiency drops at 200–800 W/m²,
 //  • the one-diode model — module Voc / Vmp at any cell temperature and irradiance,
-//  • power tolerance — the "module quality" gain of a positive-only sorted module.
-import { irradianceTable } from "@/lib/energy/model";
+//  • power tolerance — the "module quality" gain of a positive-only sorted module,
+//  • the array's DC side over a year (`dcRun`): IAM → dust → low light → PVsyst cell temperature → LID →
+//    mismatch → DC wiring, on the same clear / cloudy day mixture as the generation estimate. The electrical design
+//    runs it twice on the same sky — once with the estimate's own assumptions, once with this module and mounting —
+//    and applies only the ratio to the estimate, so nothing is counted twice.
+import { clearSkyAt, irradianceTable, PROFILE_HOURS, STEP_H, type IrradianceAt } from "@/lib/energy/model";
+import {
+  ambientAt, brandemuehlAngles, cellTemp as pvsystCellTemp, CLOUDY_K, dayMixture, FRESNEL_AR, iam as iamOf, lowLightPct,
+  SOILING_CLEAN_MONTHLY, TYPICAL_LOW_LIGHT, UC_TIERS,
+} from "@/lib/energy/losschain";
+import { SIM_YEAR } from "@/lib/scene/sun";
+import { istDate } from "@/lib/time";
 import type { ModuleSpec, OrientationGroup } from "./types";
 
+/** Typical crystalline module efficiency change at low light (%), when the module has no data (one source: lib/energy/losschain). */
+export { TYPICAL_LOW_LIGHT };
+
 const K_B = 8.617333e-5; // Boltzmann constant / q (V/K)
-const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const D2R = Math.PI / 180;
 
-/** Typical anti-reflective glass when the module has no IAM profile (ASHRAE, b0 = 0.05). */
-const ASHRAE_B0 = 0.05;
-/** Typical crystalline module efficiency change at low light (%), when the module has no data. */
-export const TYPICAL_LOW_LIGHT: [number, number][] = [[800, -0.4], [600, -0.9], [400, -1.6], [200, -3.0]];
+const sorted = (pts: [number, number][]) => [...pts].sort((a, b) => a[0] - b[0]);
 
-const interp = (pts: [number, number][], x: number) => {
-  const p = [...pts].sort((a, b) => a[0] - b[0]);
-  if (x <= p[0][0]) return p[0][1];
-  for (let i = 1; i < p.length; i++) if (x <= p[i][0]) return p[i - 1][1] + ((p[i][1] - p[i - 1][1]) * (x - p[i - 1][0])) / (p[i][0] - p[i - 1][0]);
-  return p[p.length - 1][1];
-};
+/** The module's IAM profile (its PAN file's), else PVsyst's default "Fresnel, AR coating". */
+export function iamTable(m: Pick<ModuleSpec, "iam">): [number, number][] {
+  return m.iam && m.iam.length >= 3 ? sorted(m.iam) : FRESNEL_AR;
+}
 
 /** Fraction of light that gets through the glass at an angle of incidence (degrees). */
 export function iamAt(m: Pick<ModuleSpec, "iam">, deg: number) {
-  if (deg >= 90) return 0;
-  if (m.iam && m.iam.length >= 3) return Math.max(0, Math.min(1, interp(m.iam, deg)));
-  const c = Math.cos(deg * D2R);
-  return Math.max(0, Math.min(1, 1 - ASHRAE_B0 * (1 / Math.max(c, 1e-3) - 1)));
+  return iamOf(deg, iamTable(m));
 }
 
 /** Efficiency change (%) against STC at an irradiance (W/m²). 0 at 1000 W/m² and above. */
 export function relEffAt(m: Pick<ModuleSpec, "lowLight">, g: number) {
-  if (g >= 1000) return 0;
-  const pts: [number, number][] = [...(m.lowLight?.length ? m.lowLight : TYPICAL_LOW_LIGHT), [1000, 0]];
-  const lo = Math.min(...pts.map((p) => p[0]));
-  if (g < lo) {
-    // below the lowest point efficiency falls away faster; extend the last slope, at most double
-    const y = interp(pts, lo);
-    return Math.max(2 * y, y * (1 + (lo - g) / lo));
-  }
-  return interp(pts, g);
+  return lowLightPct(g, m.lowLight?.length ? m.lowLight : TYPICAL_LOW_LIGHT);
 }
 
 // ---------------------------------------------------------------- one-diode model
@@ -128,11 +125,193 @@ export function diodeLowLight(m: ModuleSpec): [number, number][] | null {
   return [800, 600, 400, 200].map((g) => [g, Math.round(((diodePoint(m, 25, g)!.pmp / ((m.wp * g) / 1000)) - 1) * 10000) / 100]);
 }
 
-// ---------------------------------------------------------------- optical and low-light losses over a year
+// ---------------------------------------------------------------- module data the DC model needs
 
-/** Effective incidence angles of sky and ground light for a tilt (Brandemuehl & Beckman). */
-const skyAngle = (tilt: number) => 59.7 - 0.1388 * tilt + 0.001497 * tilt * tilt;
-const groundAngle = (tilt: number) => 90 - 0.5788 * tilt + 0.002693 * tilt * tilt;
+/** Module efficiency (%) from its power and size (the PVsyst thermal balance uses it); null when the size is unknown. */
+export function moduleEtaPct(m: Pick<ModuleSpec, "wp" | "lengthMm" | "widthMm">): number | null {
+  const area = (m.lengthMm * m.widthMm) / 1e6;
+  const eta = area > 0 ? (m.wp / (area * 1000)) * 100 : NaN;
+  return Number.isFinite(eta) && eta >= 8 && eta <= 27 ? eta : null;
+}
+
+/** n-type cells (TOPCon, HJT, IBC) have no boron-oxygen LID. */
+export const isNType = (m: Pick<ModuleSpec, "tech">) => /topcon|hjt|hetero|n[- ]?type|\bibc\b/i.test(m.tech ?? "");
+
+/**
+ * Light-induced degradation (%) of the first months: the PAN file's value, else PVsyst's proposed 2 % for p-type
+ * (PERC), 0.5 % for n-type (no B-O LID; a small UV-induced allowance).
+ */
+export function moduleLid(m: Pick<ModuleSpec, "lidPct" | "tech">): { pct: number; source: "pan" | "typical" } {
+  if (typeof m.lidPct === "number" && Number.isFinite(m.lidPct) && m.lidPct >= 0) return { pct: m.lidPct, source: "pan" };
+  return { pct: isNType(m) ? 0.5 : 2, source: "typical" };
+}
+
+/** The module's low-light table: its PAN file's, else from its diode model, else typical crystalline. */
+export function lowLightTable(m: ModuleSpec): { table: [number, number][]; source: "pan" | "diode" | "typical" } {
+  if (m.lowLight?.length) return { table: m.lowLight, source: "pan" };
+  const d = diodeLowLight(m);
+  return d ? { table: d, source: "diode" } : { table: TYPICAL_LOW_LIGHT, source: "typical" };
+}
+
+// ---------------------------------------------------------------- the array's DC side over a year
+
+/** The site's sky on the 21st of each month at every half hour: the long-term average day and a clear day. */
+export interface DesignSky {
+  /** [month 0–11][half hour] */
+  avg: IrradianceAt[][];
+  clear: IrradianceAt[][];
+}
+const skyCache = new Map<string, DesignSky>();
+export function designSky(ctx: { lat: number; lng: number; northOffsetDeg: number }): DesignSky {
+  const key = `${ctx.lat.toFixed(4)},${ctx.lng.toFixed(4)},${(ctx.northOffsetDeg ?? 0).toFixed(2)}`;
+  const hit = skyCache.get(key);
+  if (hit) return hit;
+  const sky: DesignSky = { avg: [], clear: [] };
+  for (let mo = 1; mo <= 12; mo++) {
+    sky.avg.push(irradianceTable(ctx.lat, ctx.lng, ctx.northOffsetDeg, mo));
+    sky.clear.push(PROFILE_HOURS.map((h) => clearSkyAt(ctx.lat, ctx.lng, ctx.northOffsetDeg, istDate(SIM_YEAR, mo, 21, h), mo)));
+  }
+  if (skyCache.size > 64) skyCache.clear();
+  skyCache.set(key, sky);
+  return sky;
+}
+
+/** Everything the DC side depends on (the estimate's assumptions, or the chosen module and wiring). */
+export interface DcParams {
+  /** IAM profile [angle °, factor]. */
+  iam: [number, number][];
+  /** Low-light efficiency change [W/m², %]. */
+  lowLight: [number, number][];
+  /** Power temperature coefficient, %/°C. */
+  tkPct: number;
+  /** PVsyst thermal balance: absorption and module efficiency (%). */
+  alpha: number;
+  etaPct: number;
+  lidPct: number;
+  mismatchPct: number;
+  /** DC wiring loss at STC (%); the energy loss follows I². */
+  dcOhmicStcPct: number;
+  albedo: number;
+  /** Cleaned-panel soiling (%) per month. */
+  soilPct: number[];
+}
+
+/** One group of panels facing the same way, with its PVsyst heat-loss factor Uc (W/m²K). */
+export interface DcGroup { id?: string; normal: [number, number, number]; count: number; uc: number }
+
+/** Levels of the DC chain: in-plane light (W/m²) up to `geff`, then power (kW per kWp). */
+export const DC_LEVELS = ["glob", "thru", "geff", "ll", "temp", "lid", "mis", "dc"] as const;
+export type DcLevel = (typeof DC_LEVELS)[number];
+export type DcLevels = Record<DcLevel, number>;
+const zero = (): DcLevels => ({ glob: 0, thru: 0, geff: 0, ll: 0, temp: 0, lid: 0, mis: 0, dc: 0 });
+
+/** Day types of the weather mixture: 0 = long-term average day, 1 = clear day, 2 = cloudy day (CLOUDY_K × clear, no +2 °C). */
+export type DayType = 0 | 1 | 2;
+
+export interface DcRun {
+  /** at[dayType][month][half hour]: the panel-weighted average of each level at that instant. */
+  at: DcLevels[][][];
+  /** day[dayType][month]: day sums (kWh/m² for light, kWh/kWp for power). */
+  day: DcLevels[][];
+  /** Clear / cloudy mixture of each month holding the average day's in-plane irradiation. */
+  mix: { fc: number; wClear: number; wCloudy: number }[];
+  /** Year sums on the mixture (kWh/m², kWh/kWp). */
+  year: DcLevels;
+  /** Cell temperature (°C) of the hottest group at the brightest noon of the average day, per month. */
+  noonCellC: number[];
+}
+
+const DAYS_IN = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/**
+ * The array's DC side at every half hour of the average, clear and cloudy day of each month, unshaded, for one set of
+ * parameters (lib/energy/model.ts runs the same physics per panel with the ray-traced shade).
+ */
+export function dcRun(sky: DesignSky, groups: DcGroup[], p: DcParams): DcRun {
+  const gs = groups.filter((g) => g.count > 0).map((g) => {
+    const cosT = Math.max(-1, Math.min(1, g.normal[1]));
+    const ang = brandemuehlAngles(Math.acos(cosT) / D2R);
+    return { ...g, cosT, iamSky: iamOf(ang.sky, p.iam), iamGnd: iamOf(ang.ground, p.iam) };
+  });
+  const n = gs.reduce((s, g) => s + g.count, 0) || 1;
+  const keepLid = 1 - p.lidPct / 100, keepMis = 1 - p.mismatchPct / 100, tk = p.tkPct / 100;
+  const at: DcLevels[][][] = [[], [], []], day: DcLevels[][] = [[], [], []];
+  const noonCellC: number[] = [];
+  for (let mo = 0; mo < 12; mo++) {
+    const keepSoil = 1 - (p.soilPct[mo] ?? 0) / 100;
+    let noonPoa = 0, noonCell = 0;
+    for (const t of [0, 1, 2] as DayType[]) {
+      const tab = t === 0 ? sky.avg[mo] : sky.clear[mo];
+      const scale = t === 2 ? CLOUDY_K : 1;
+      const steps: DcLevels[] = [];
+      const sum = zero();
+      tab.forEach((irr, i) => {
+        const s = zero();
+        if (irr.up) {
+          const h = PROFILE_HOURS[i];
+          // the clear day is 2 °C warmer than the month's mean (clearSkyAt); the cloudy day keeps the mean
+          const amb = ambientAt(t === 2 ? irr.tempC - 2 : irr.tempC, h);
+          for (const g of gs) {
+            const cosI = Math.max(0, g.normal[0] * irr.sun[0] + g.normal[1] * irr.sun[1] + g.normal[2] * irr.sun[2]);
+            const beam = irr.dni * cosI * scale, skyL = (irr.dhi * (1 + g.cosT) / 2) * scale, gnd = (irr.ghi * p.albedo * (1 - g.cosT) / 2) * scale;
+            const glob = beam + skyL + gnd;
+            if (glob <= 0) continue;
+            const thru = beam * iamOf(Math.acos(Math.min(1, cosI)) / D2R, p.iam) + skyL * g.iamSky + gnd * g.iamGnd;
+            const geff = thru * keepSoil;
+            const pLL = (geff / 1000) * (1 + lowLightPct(geff, p.lowLight) / 100);
+            const tc = pvsystCellTemp(amb, glob, g.uc, { alpha: p.alpha, etaPct: p.etaPct, uv: 0 });
+            const pT = Math.max(0, pLL * (1 + tk * (tc - 25)));
+            const pLid = pT * keepLid, pMis = pLid * keepMis;
+            const pDc = Math.max(0, pMis * (1 - (p.dcOhmicStcPct / 100) * pMis));
+            const w = g.count / n;
+            s.glob += glob * w; s.thru += thru * w; s.geff += geff * w;
+            s.ll += pLL * w; s.temp += pT * w; s.lid += pLid * w; s.mis += pMis * w; s.dc += pDc * w;
+            if (t === 0 && Math.abs(h - 12.5) < 0.6 && (glob > noonPoa + 1 || (glob > noonPoa - 1 && tc > noonCell))) { noonPoa = glob; noonCell = tc; }
+          }
+        }
+        steps.push(s);
+        for (const k of DC_LEVELS) sum[k] += (s[k] * STEP_H) / (k === "glob" || k === "thru" || k === "geff" ? 1000 : 1);
+      });
+      at[t].push(steps);
+      day[t].push(sum);
+    }
+    noonCellC.push(noonCell);
+  }
+  const mix = day[0].map((d, mo) => {
+    const m = dayMixture(d.glob, day[1][mo].glob, day[2][mo].glob);
+    return { fc: m.fc, wClear: m.wClear, wCloudy: m.wCloudy };
+  });
+  const year = zero();
+  mix.forEach((m, mo) => { for (const k of DC_LEVELS) year[k] += (m.wClear * day[1][mo][k] + m.wCloudy * day[2][mo][k]) * DAYS_IN[mo]; });
+  return { at, day, mix, year, noonCellC };
+}
+
+/** DC parameters of the generation estimate's assumptions (the "base"). */
+export function baseDcParams(a: {
+  lowLight?: [number, number][]; tempCoeffPctPerC: number; alpha?: number; etaPct?: number; lidPct?: number; mismatchPct?: number;
+  dcOhmicStcPct?: number; albedo?: number; soilingCleanPct?: number; soilingCleanMonthlyPct?: number[]; soilingDirtyPct?: number[];
+}): DcParams {
+  const soil = Array.from({ length: 12 }, (_, i) => {
+    const c = a.soilingCleanMonthlyPct?.[i] ?? a.soilingCleanPct ?? SOILING_CLEAN_MONTHLY[i];
+    const d = a.soilingDirtyPct?.[i];
+    return d === undefined ? c : Math.min(c, d);
+  });
+  return {
+    iam: FRESNEL_AR, lowLight: a.lowLight?.length ? a.lowLight : TYPICAL_LOW_LIGHT, tkPct: a.tempCoeffPctPerC ?? -0.37,
+    alpha: a.alpha ?? 0.9, etaPct: a.etaPct ?? 21, lidPct: a.lidPct ?? 2, mismatchPct: a.mismatchPct ?? 2, dcOhmicStcPct: a.dcOhmicStcPct ?? 1.5,
+    albedo: a.albedo ?? 0.2, soilPct: soil,
+  };
+}
+
+/** The same with this module (its IAM, low light, temperature coefficient, efficiency, LID) and this DC wiring. */
+export function moduleDcParams(m: ModuleSpec, base: DcParams, dcOhmicStcPct = base.dcOhmicStcPct): DcParams {
+  return {
+    ...base, iam: iamTable(m), lowLight: lowLightTable(m).table, tkPct: Number.isFinite(m.tkPmax) ? m.tkPmax : base.tkPct,
+    etaPct: moduleEtaPct(m) ?? base.etaPct, lidPct: moduleLid(m).pct, dcOhmicStcPct,
+  };
+}
+
+// ---------------------------------------------------------------- optical and low-light losses over a year
 
 export interface ModuleLosses {
   iamPct: number;
@@ -141,42 +320,32 @@ export interface ModuleLosses {
   qualityPct: number;
   iamSource: "pan" | "typical";
   lowLightSource: "pan" | "diode" | "typical";
+  /** Light-induced degradation (%) and where it came from. */
+  lidPct?: number;
+  lidSource?: "pan" | "typical";
+}
+
+/** IAM, low-light and tolerance figures of a module from a DC run with its own parameters. */
+export function moduleLossesFromRun(m: ModuleSpec, run: DcRun): ModuleLosses {
+  const y = run.year;
+  const lo = m.tolLowPct ?? 0, up = m.tolUpPct;
+  const lid = moduleLid(m);
+  return {
+    iamPct: y.glob > 0 ? (1 - y.thru / y.glob) * 100 : 0,
+    lowLightPct: y.geff > 0 ? (1 - y.ll / y.geff) * 100 : 0,
+    qualityPct: up !== undefined && up > lo ? -(lo + (up - lo) / 4) : 0,
+    iamSource: m.iam && m.iam.length >= 3 ? "pan" : "typical",
+    lowLightSource: lowLightTable(m).source,
+    lidPct: lid.pct, lidSource: lid.source,
+  };
 }
 
 /**
- * Year-long losses for the array (weighted by panel count and sunlight): reflection at the glass (IAM),
- * lower efficiency in weak light, and the tolerance gain. The generation estimate itself has none of these.
+ * Year-long losses for the array (weighted by panel count and sunlight, on the clear / cloudy day mixture):
+ * reflection at the glass (IAM), lower efficiency in weak light, and the tolerance gain.
  */
 export function moduleLosses(m: ModuleSpec, groups: Pick<OrientationGroup, "normal" | "tilt" | "count">[], ctx: { lat: number; lng: number; northOffsetDeg: number }, albedo = 0.2): ModuleLosses {
-  const ll = m.lowLight?.length ? m.lowLight : diodeLowLight(m) ?? TYPICAL_LOW_LIGHT;
-  const mm = { ...m, lowLight: ll };
-  let poaAll = 0, iamLost = 0, llLost = 0;
-  for (let mo = 0; mo < 12; mo++) {
-    const tab = irradianceTable(ctx.lat, ctx.lng, ctx.northOffsetDeg, mo + 1);
-    tab.forEach((irr) => {
-      if (!irr.up) return;
-      for (const g of groups) {
-        if (!g.count) continue;
-        const n = g.normal;
-        const cosI = Math.max(0, n[0] * irr.sun[0] + n[1] * irr.sun[1] + n[2] * irr.sun[2]);
-        const t = Math.max(-1, Math.min(1, n[1]));
-        const beam = irr.dni * cosI, sky = (irr.dhi * (1 + t)) / 2, gnd = (irr.ghi * albedo * (1 - t)) / 2;
-        const poa = beam + sky + gnd;
-        if (poa <= 0) continue;
-        const thru = beam * iamAt(m, Math.acos(Math.min(1, cosI)) / D2R) + sky * iamAt(m, skyAngle(g.tilt)) + gnd * iamAt(m, groundAngle(g.tilt));
-        const w = g.count * DAYS[mo];
-        poaAll += poa * w;
-        iamLost += (poa - thru) * w;
-        llLost += -relEffAt(mm, thru) / 100 * thru * w;
-      }
-    });
-  }
-  const lo = m.tolLowPct ?? 0, up = m.tolUpPct;
-  return {
-    iamPct: poaAll ? (iamLost / poaAll) * 100 : 0,
-    lowLightPct: poaAll ? (llLost / (poaAll - iamLost)) * 100 : 0,
-    qualityPct: up !== undefined && up > lo ? -(lo + (up - lo) / 4) : 0,
-    iamSource: m.iam && m.iam.length >= 3 ? "pan" : "typical",
-    lowLightSource: m.lowLight?.length ? "pan" : ll === TYPICAL_LOW_LIGHT ? "typical" : "diode",
-  };
+  const base = baseDcParams({ tempCoeffPctPerC: -0.37, albedo });
+  const run = dcRun(designSky(ctx), groups.map((g) => ({ normal: g.normal, count: g.count, uc: UC_TIERS.ucLow })), moduleDcParams(m, base));
+  return moduleLossesFromRun(m, run);
 }

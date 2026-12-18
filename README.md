@@ -370,6 +370,47 @@ check each against the datasheet of the model you buy and edit it.
 
 **Design Studio**: a structure can be made an **East–West structure (tent)** — rows back to back, alternately facing east and west.
 
+## 3f. Generation model (PVsyst-style)
+
+Every generation figure in the portal (project page, customer link, approved-design page, PDF report, ERP package,
+team home) comes from one model, `lib/energy/model.ts` (`MODEL_REV = 4`) with the loss-chain helpers in
+`lib/energy/losschain.ts`. It follows the PVsyst loss diagram.
+
+**The chain** (yearly, per kWp; each step is a row of the loss diagram on the Generation tab and in the PDF):
+GlobHor → GlobInc (plane of the panels) → far shading / horizon → near shading (ray-traced beam shade on each panel,
+plus the sky light each panel's view of the sky loses) → IAM (reflection at the glass) → soiling (dust) → bifacial
+rear gain → **GlobEff** → irradiance level → temperature (PVsyst Uc by panel height: flush under 0.35 m 20, 0.35–1 m 25,
+raised 1 m and up 29 W/m²K) → spectral → shading by strings (the extra over panel-by-panel shade) → module quality →
+LID → module mismatch → mismatch between strings / orientations → DC wiring → **EArray** → inverter efficiency curve →
+clipping → voltage window → power threshold → night use → AC wiring → unavailability → **E_Grid**.
+Weather is NASA POWER monthly data, run as a mixture of a clear and a cloudy day per month (the share of clear days is
+solved so the mixture hits the month's GlobEff). The base estimate (processing) uses the reference module and inverter;
+with a saved electrical design (`lib/engineering/yield.ts` `finalEstimate`, `lib/engineering/sim.ts` `designYield`)
+the module, mounting, strings, cables and inverter steps are replaced by the design's own on the same sky, and the
+inverter / AC / unavailability steps run once from the design's EArray. Each step appears once: no hidden margin and
+no lumped "other losses".
+
+**P50 / P90.** The headline is the **P50** (E_Grid, expected in an average year, regular cleaning). The **P90** (a poor
+year, 1 in 10 below it) is shown next to it: P90 = P50 × (1 − 1.2816 σ), σ = √Σσᵢ² over the uncertainty terms in the
+assumptions (weather 4 %, climate dataset 5 %, model 1.5 %, module 1 %, inverter 0.5 %, soiling and mismatch 1.5 %,
+degradation 1 % → σ ≈ 6.9 %, P90 ≈ 0.911 × P50). P75 and P95 are printed too. Use `p90Factor()`; never hard-code it
+(the quote module imports it). Kolkata, one panel facing south at 15° on a raised structure, unshaded: P50 about
+1,338 kWh/kWp a year, P90 about 1,220, PR 0.77; the same flush on a tin shed about 1,301 (PR 0.75); Siliguri raised
+about 1,271 (PR 0.78).
+
+**Ageing.** A 25-year table: year N = P50 × (1 − d)^(N−1) (year 1 already includes LID), with a second column that also
+takes off the mismatch from modules ageing at different rates, 0.158 % × (N−1). The rate d is the project's finance
+input (degradation % a year) when set, else 0.5 %; the module's warranty line is shown when its datasheet gives one.
+
+**Older estimates (migration).** Estimates are stored on each version with their revision (`rev`). `readEstimate`
+brings an older one up to revision 4 on every read (nothing is rewritten in the database): revisions 1 and 2 first get
+the earlier scalar corrections to revision 3, then revision 3 → 4 uses twelve frozen monthly factors (`K_M_REV3_TO_4`)
+from the reference system above, and the loss chain, P90, ageing and normalised yields are built for it. Converted
+figures are within about 1.5 % of a fresh run and carry `migratedFrom`; the screens, PDF and ERP package then say
+"figures converted from the older model; re-process the design for final figures". Re-processing a version gives the
+full revision-4 run (ray-traced sky shade, per-panel Uc). Already-made PDFs and approved ERP packages keep the figures
+they were made with; the approved-design page shows the approved figure in its header and notes it on the Generation tab.
+
 ## 3e. Channel partners: the flat plan and the selling price
 
 A channel partner (a sales user marked "Channel partner", in Users or from PVERP) sees only their own quotations. The plan is set by price editors in **Prices & rules → Channel partner** (`modules/configurator-quote/engine/cp.ts`, `FLAT_CP_PLAN`):

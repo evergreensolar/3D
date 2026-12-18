@@ -73,6 +73,8 @@ export const engineSettingsSchema = z.object({
   }),
   savings: z.object({
     enabled: z.boolean(), unitsPerKwpPerDay: z.coerce.number().min(0).max(10), tariff: pos,
+    // sizes the system from the bill (default 3.8); kept apart from the P50 generation figure above
+    sizingUnitsPerKwpPerDay: z.coerce.number().min(1).max(10).optional(),
     years: z.coerce.number().int().min(1).max(40).optional(), degradationPct: z.coerce.number().min(0).max(5).optional(),
     tariffRisePct: z.coerce.number().min(0).max(20).optional(), co2KgPerUnit: z.coerce.number().min(0).max(2).optional(),
   }),
@@ -130,9 +132,21 @@ function merge<T>(def: T, saved: unknown): T {
   return out as T;
 }
 
+/**
+ * Settings saved before sizingUnitsPerKwpPerDay existed sized systems with their own unitsPerKwpPerDay: keep sizing
+ * with that value (not the new default), so their recommended sizes and prices stay exactly as they were.
+ */
+function keepSizing(s: CqSettings, saved: unknown) {
+  const sv = (saved as { engine?: { savings?: Record<string, unknown> } } | null | undefined)?.engine?.savings;
+  if (sv && sv.sizingUnitsPerKwpPerDay === undefined && typeof sv.unitsPerKwpPerDay === "number" && sv.unitsPerKwpPerDay >= 1) {
+    s.engine = { ...s.engine, savings: { ...s.engine.savings, sizingUnitsPerKwpPerDay: sv.unitsPerKwpPerDay } };
+  }
+  return s;
+}
+
 export async function getSettings(): Promise<CqSettings> {
   const row = await db.appSetting.findUnique({ where: { key: SETTINGS_KEY } });
-  const s = merge(DEFAULT_SETTINGS, row?.value);
+  const s = keepSizing(merge(DEFAULT_SETTINGS, row?.value), row?.value);
   // Env override for emergencies / rollout: CONFIGURATOR_QUOTE=off hides Mode B for everyone.
   if (process.env.CONFIGURATOR_QUOTE === "off") s.enabledRoles = [];
   return s;

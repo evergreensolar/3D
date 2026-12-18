@@ -6,17 +6,33 @@
 //   • string Voc at the coldest cell temperature must stay below the inverter's max DC voltage,
 //   • string Vmp at the hottest cell temperature must stay above the MPPT minimum,
 //   • DC design current = 1.25 × Isc, string fuses only with ≥ 3 strings in parallel (1.5–2.4 × Isc),
-//   • voltage drop ≤ 1.5 % DC and ≤ 1.5 % AC (cable losses stay inside the 8 % general loss allowance).
-import { irradianceTable, panelPoa, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
+//   • voltage drop ≤ 1.5 % DC and ≤ 1.5 % AC at full power (the energy lost in the cables over a year follows I², so it
+//     is about half of that; it is a step of the loss chain).
+// The generation of the design is the estimate's PVsyst-style chain with this design's module, mounting, strings,
+// cables and inverter (sim.ts designYield): one chain, every step once.
+import { irradianceTable, MODEL_REV, panelPoa, readEstimate, REFERENCE, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
+import { p90Factor, ucFor, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { bifacialResult, FLUSH_MAX_M, mountOf } from "./bifacial";
-import { diodePoint, moduleLosses } from "./module-model";
+import { baseDcParams, designSky, dcRun, diodePoint, isNType, moduleDcParams, moduleLid, moduleLossesFromRun, type DcGroup } from "./module-model";
 import { compassPoint } from "@/lib/scene/sun";
-import { cellTemp, fmtHour, moduleV, mpptVoltage, nominalDcV, thermal, DEFAULT_NOCT } from "./sim";
-import { acAmps, acVolts, derateText, phaseIssue, yearEff } from "./inverter-data";
+import {
+  cellTemp, designYield, estimateAssumptions, fmtHour, moduleV, mpptVoltage, nominalDcV, stepRatios, thermal, DEFAULT_NOCT,
+  type DesignYield, type DesignYieldModel,
+} from "./sim";
+import { acAmps, acVolts, derateText, inverterCurve, phaseIssue, yearEff } from "./inverter-data";
 import type {
   BomLine, CableSize, Check, CheckLevel, EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec,
   MpptInput, MpptResult, OrientationGroup, PvString,
 } from "./types";
+
+declare module "./types" {
+  interface EngineeringResult {
+    /** The design's PVsyst-style loss chain (GlobHor → E_Grid, per kWp, every step once); absent without an energy estimate. */
+    chain?: LossStep[];
+    /** What the design changes in the estimate's energy (applied by adjustedYield to any estimate). */
+    yieldModel?: DesignYieldModel;
+  }
+}
 
 export const RHO_CU = 0.0225; // Ω·mm²/m, copper at ~70 °C
 export const RHO_AL = 0.036; // Ω·mm²/m, aluminium at ~70 °C
@@ -222,7 +238,7 @@ export function mpptMismatch(mp: MpptInput, poa: Record<string, number[][]>, m: 
   return ideal > 0 ? Math.max(0, 1 - act / ideal) : 0;
 }
 
-/** Energy clipped by the inverter (fraction of AC energy), from the average-day output profile. */
+/** Legacy (not used by evaluate): energy clipped on the stored average-day AC profile. The design chain clips half hour by half hour on the clear / cloudy mixture (sim.ts designYield). */
 export function clippingLoss(e: EnergyEstimate | null, kwp: number, acKw: number, sunny = false) {
   if (!e || !kwp || !acKw) return 0;
   const prof = sunny && e.profileClear ? e.profileClear : e.profile;
@@ -300,7 +316,16 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const flushOf: Record<string, boolean> = Object.fromEntries(d.groups.map((g) => [g.id, mountOf(d, g.id).flush]));
   const flush = d.groups.length ? d.groups.some((g) => g.count > 0 && flushOf[g.id]) : d.mounting === "flush"; // the hottest panels set the string limits
   const allFlush = d.groups.length ? d.groups.filter((g) => g.count > 0).every((g) => flushOf[g.id]) : flush;
-  const mpFlush = (mp: MpptInput) => mp.strings.some((s) => s.segments.some((x) => x.count > 0 && flushOf[x.group]));
+  // PVsyst heat-loss factor Uc of each group: this design's mounting, and what the generation estimate used
+  const est = usableEstimate(ctx.energy);
+  const ea = estimateAssumptions(est ?? ctx.energy);
+  const tiers = { ucFlush: ea.ucFlush, ucLow: ea.ucLow, ucRaised: ea.ucRaised };
+  const ucDesign: Record<string, number> = Object.fromEntries(d.groups.map((g) => [g.id, designUc(d, g, tiers)]));
+  const ucModel: Record<string, number> = Object.fromEntries(d.groups.map((g) => [g.id, est?.migratedFrom ? REFERENCE.uc : ucFor(g.heightM ?? null, tiers)]));
+  const mpUc = (mp: MpptInput) => {
+    const us = mp.strings.flatMap((s) => s.segments.filter((x) => x.count > 0).map((x) => ucDesign[x.group] ?? tiers.ucLow));
+    return us.length ? Math.min(...us) : tiers.ucLow;
+  };
   // panels per string for full output all year: Vmp above the MPPT minimum and Voc above the start voltage on hot afternoons
   const vocHot = moduleV(m, cellTemp(d.site.maxAmbC, 1000, m.noct ?? DEFAULT_NOCT, flush), 1000).voc;
   const nRec = Math.min(L.nMax, Math.max(L.nMin, Math.ceil((inv.mpptMinV * 1.1) / L.vmpHot), Math.ceil((inv.startV * 1.1) / vocHot), Math.ceil((nominalDcV(inv) * 0.6) / m.vmp)));
@@ -321,7 +346,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
       index: i, strings: strings.length, seriesMax, vocCold: seriesMax * L.vocCold, vmpHot: seriesMin * L.vmpHot, vmpCold: seriesMax * L.vmpCold,
       impTotal, iscTotal, kwp: (lens.reduce((a, b) => a + b, 0) * m.wp) / 1000, groups, mismatchPct: mismatch * 100,
       fuseA, isolatorA: STD(ISOLATORS, 1.25 * Math.max(m.isc, iscTotal)),
-      volt: strings.length ? mpptVoltage(mp, m, inv, ctx.lat, poa, mpFlush(mp)) : { lossPct: 0, startLossPct: 0, windowLossPct: 0, effLossPct: 0, winterStart: { actual: null, ideal: null }, summerStop: { actual: null, ideal: null }, minVmp: 0 },
+      volt: strings.length ? mpptVoltage(mp, m, inv, ctx.lat, poa, mpUc(mp)) : { lossPct: 0, startLossPct: 0, windowLossPct: 0, effLossPct: 0, winterStart: { actual: null, ideal: null }, summerStop: { actual: null, ideal: null }, minVmp: 0 },
     };
     if (!strings.length) return r;
     const tag = `${nInv > 1 ? `Inverter ${Math.floor(i / inv.mpptCount) + 1} · ` : ""}MPPT ${(i % inv.mpptCount) + 1}`;
@@ -376,7 +401,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     const nStr = Math.ceil(total / perString);
     if (perString < nRec || nStr > inv.stringsPerMppt) continue;
     const parts = split(total, nStr);
-    const alt = mpptVoltage({ strings: parts.map((c) => ({ segments: [{ group: g.id, count: c }] })) }, m, inv, ctx.lat, poa, !!flushOf[g.id]);
+    const alt = mpptVoltage({ strings: parts.map((c) => ({ segments: [{ group: g.id, count: c }] })) }, m, inv, ctx.lat, poa, ucDesign[g.id] ?? tiers.ucLow);
     const now = on.reduce((a, r) => a + r.volt.lossPct * r.kwp, 0) / (on.reduce((a, r) => a + r.kwp, 0) || 1);
     if (now - alt.lossPct < 0.3) continue;
     add("warn", `${g.label}: join the short strings`, `${on.map((r) => `${tagOf(r.index)} has ${r.strings} × ${r.seriesMax}`).join(", ")} panels. Put all ${total} on one MPPT as ${parts.length > 1 ? `${parts.length} strings of ${parts.join(" / ")}` : `one string of ${total}`}: higher voltage, earlier start and about ${(now - alt.lossPct).toFixed(1)} % more energy from these panels. The spare MPPT can stay empty.`);
@@ -392,10 +417,28 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     const bad = inverters.filter((x) => x.ratio < 0.75 || x.ratio > (inv.maxDcKw ? inv.maxDcKw / inv.acKw : 1.4));
     if (bad.length) add("warn", "Inverters unevenly loaded", inverters.map((x) => `Inverter ${x.no}: ${x.kwp.toFixed(2)} kWp (DC/AC ${x.ratio.toFixed(2)})`).join(" · ") + ". Spread the strings so each inverter gets about the same PV power.");
   }
-  // module temperature
-  const th = thermal(m, ctx.lat, poa, groupCount, { flush: flushOf, maxAmbC: d.site.maxAmbC });
+  // DC cable (needed by the DC side of the yield; the cable checks come further down)
+  const strCount = mppts.reduce((a, r) => a + r.strings, 0);
+  const nSer = Math.max(1, ...mppts.map((r) => r.seriesMax));
+  const vStr = nSer * m.vmp;
+  const dcDesignA = 1.25 * m.isc;
+  const dcDrop = (mm2: number) => ((2 * d.dcRunM * m.imp * RHO_CU) / (mm2 * vStr)) * 100;
+  const dcAuto = pickCable(DC_CABLE.slice(0, 3), dcDesignA, dcDrop, 1.5);
+  const dcMm2 = d.dcMm2 && DC_CABLE.some(([s]) => s === d.dcMm2) ? d.dcMm2 : dcAuto;
+
+  // the array's DC side over a year, on the same sky, with the estimate's assumptions and with this design
+  const wired = Object.values(groupCount).some((n) => n > 0);
+  const counts: Record<string, number> = Object.fromEntries(d.groups.map((g) => [g.id, wired ? groupCount[g.id] ?? 0 : g.count]));
+  const sky = designSky(ctx);
+  const baseP = baseDcParams(ea);
+  const designP = moduleDcParams(m, baseP, dcDrop(dcMm2));
+  const grp = (uc: Record<string, number>): DcGroup[] => d.groups.map((g) => ({ id: g.id, normal: g.normal, count: counts[g.id] ?? 0, uc: uc[g.id] ?? tiers.ucLow }));
+  const runBase = dcRun(sky, grp(ucModel), baseP);
+  const runDesign = dcRun(sky, grp(ucDesign), designP);
+  // module temperature (PVsyst thermal model, Uc by mounting)
+  const th = thermal(m, { lat: ctx.lat, design: runDesign, base: runBase, maxAmbC: d.site.maxAmbC, uc: ucDesign, ucModel, counts, poa, flush: flushOf, alpha: ea.alpha });
   add(m.tkPmax < -0.38 && th.hotDay.lossPct > 15 ? "warn" : "ok", "Panel temperature",
-    `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${allFlush ? " (flush on the roof)" : flush ? " (panels flush on the roof / shed)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${th.annualLossPct.toFixed(1)} % with this module (${m.tkPmax} %/°C).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`);
+    `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${allFlush ? " (flush on the roof)" : flush ? " (panels flush on the roof / shed)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${th.annualLossPct.toFixed(1)} % with this module (${m.tkPmax} %/°C, PVsyst thermal model, Uc ${ucText(th.uc, counts)} W/m²K).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`);
   const acKw = inv.acKw * nInv;
   const ratio = acKw ? dcKwp / acKw : 0;
   if (ratio > (inv.maxDcKw ? (inv.maxDcKw * nInv) / acKw : 1.4)) add("fail", "Too much PV for the inverter", `${dcKwp.toFixed(2)} kWp on ${acKw} kW (DC/AC ${ratio.toFixed(2)}) is above the inverter's allowed PV power.`);
@@ -424,20 +467,10 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   }
 
   // losses
-  const kwpTot = dcKwp;
   const totMis = mppts.reduce((a, r) => a + r.mismatchPct * r.kwp, 0) / (mppts.reduce((a, r) => a + r.kwp, 0) || 1);
   const totVolt = mppts.reduce((a, r) => a + r.volt.lossPct * r.kwp, 0) / (mppts.reduce((a, r) => a + r.kwp, 0) || 1);
-  const clip = clippingLoss(ctx.energy, kwpTot, acKw) * 100;
-  const clipSunny = clippingLoss(ctx.energy, kwpTot, acKw, true) * 100;
 
   // cables
-  const strCount = mppts.reduce((a, r) => a + r.strings, 0);
-  const nSer = Math.max(1, ...mppts.map((r) => r.seriesMax));
-  const vStr = nSer * m.vmp;
-  const dcDesignA = 1.25 * m.isc;
-  const dcDrop = (mm2: number) => ((2 * d.dcRunM * m.imp * RHO_CU) / (mm2 * vStr)) * 100;
-  const dcAuto = pickCable(DC_CABLE.slice(0, 3), dcDesignA, dcDrop, 1.5);
-  const dcMm2 = d.dcMm2 && DC_CABLE.some(([s]) => s === d.dcMm2) ? d.dcMm2 : dcAuto;
   const acI = inv.maxAcA;
   const acV = acVolts(inv);
   const acType = AC_CABLE_TYPES[d.acCable ?? "cu"] ?? AC_CABLE_TYPES.cu;
@@ -470,31 +503,12 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   if (dcDrop(dcMm2) > 1.5) add("warn", "DC voltage drop", `${dcDrop(dcMm2).toFixed(2)} % over ${d.dcRunM} m even with ${dcMm2} mm² — shorten the run.`);
   if (acDrop(acMm2) > 1.5) add("warn", "AC voltage drop", `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm² ${acMetal}.`);
 
-  const losses = [
-    { label: "Orientation / string mismatch", pct: totMis, note: totMis < 0.5 ? "Each direction has its own MPPT or equal strings" : "Panels facing different ways share an MPPT or a string" },
-    { label: "Panel temperature", pct: th.annualLossPct, note: `NOCT ${th.noct} °C, ${m.tkPmax} %/°C · ${th.hotDay.cellC.toFixed(0)} °C cells on a ${d.site.maxAmbC} °C day` },
-    { label: "String voltage (start-up, MPPT range, efficiency)", pct: totVolt, note: totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter" },
-    { label: "Inverter clipping (average day)", pct: clip, note: `${clipSunny.toFixed(1)} % on clear sunny days` },
-    (() => { const e = yearEff(inv); return { label: "Inverter conversion", pct: 100 - e.pct, note: e.from === "euro" ? `European weighted efficiency ${e.pct} % (max ${inv.effPct} %)` : e.from === "curve" ? `Weighted from the efficiency curve: ${e.pct} % (max ${inv.effPct} %)` : `${inv.effPct} % max efficiency` }; })(),
-    { label: "DC cable (at full sun)", pct: dcDrop(dcMm2), note: `${d.dcRunM} m of ${dcMm2} mm²` },
-    { label: "AC cable (at full output)", pct: acDrop(acMm2), note: `${d.acRunM} m of ${acMm2} mm² ${acMetal}` },
-  ];
-  // module behaviour from its datasheet / PAN file: glass reflection, weak-light efficiency, power tolerance
-  const wired = Object.values(groupCount).some((n) => n > 0);
-  const ml = moduleLosses(m, d.groups.map((g) => ({ ...g, count: wired ? groupCount[g.id] ?? 0 : g.count })), ctx);
-  losses.splice(1, 0,
-    { label: "Reflection at the glass (incidence angle, IAM)", pct: ml.iamPct, note: ml.iamSource === "pan" ? `Module's own IAM profile from its PAN file${m.frontSurface ? ` (${m.frontSurface})` : ""}` : "Typical glass (ASHRAE b0 = 0.05) — import the PAN file for the module's own profile" },
-    { label: "Low light (efficiency in weak sun)", pct: ml.lowLightPct, note: ml.lowLightSource === "pan" ? `Module's measured efficiency at 200–800 W/m² (${m.lowLight!.map(([g, v]) => `${g}: ${v > 0 ? "+" : ""}${v} %`).join(", ")})` : ml.lowLightSource === "diode" ? "From the module's PVsyst diode model" : "Typical crystalline module — import the PAN file for the module's own data" },
-  );
-  if (ml.qualityPct) losses.splice(3, 0, { label: "Module quality (power tolerance)", pct: ml.qualityPct, note: `Tolerance ${m.tolLowPct ?? 0} / +${m.tolUpPct} % — modules are sorted, so they deliver a little above the label on average (gain)` });
+  // module behaviour from its datasheet / PAN file: glass reflection, weak-light efficiency, power tolerance, LID
+  const ml = moduleLossesFromRun(m, runDesign);
   if (m.diode) add("ok", "Module electrical model", `Panel voltages through the day use the module's PVsyst one-diode model (Rs ${m.diode.rs} Ω, Rsh ${m.diode.rsh} Ω, γ ${m.diode.gamma}) — Vmp ${L.vmpHot.toFixed(1)} V on hot afternoons, ${L.vmpCold.toFixed(1)} V on cold mornings.`);
 
   const ss = ctx.stringShade !== undefined ? ctx.stringShade : d.stringShade ?? null;
   if (ss) {
-    losses.unshift(
-      { label: "Shading — panel by panel", pct: ss.panelLossPct, note: "Ray-traced from the 3D model; each panel loses only its own shaded part" },
-      { label: "Shading — string effect (panels in series)", pct: ss.extraPct, note: ss.extraPct < 0.3 ? "No string is held back by a shaded panel" : "A shaded panel holds back the current of its whole string (or is bypassed)" },
-    );
     for (const row of ss.rows) {
       const extra = row.stringLossPct - row.panelLossPct;
       const tag = `String ${row.no} (${nInv > 1 ? `inverter ${row.inverter}, ` : ""}MPPT ${row.mppt})`;
@@ -502,7 +516,38 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
       if (row.stringLossPct >= 3 && extra >= 1) add("warn", `${tag}: shade costs the whole string ${row.stringLossPct} %`, `${who}. Panel by panel that is only ${row.panelLossPct} %, but in series the string loses ${row.stringLossPct} % a year. Put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.`);
       else if (row.stringLossPct >= 1) add("ok", `${tag}: shading ${row.stringLossPct} %`, `${who}. In series the string loses ${row.stringLossPct} % a year (${row.panelLossPct} % panel by panel).`);
     }
-  } else if (ctx.shadingPct != null) losses.unshift({ label: "Shading (year average)", pct: ctx.shadingPct, note: "Ray-traced from the 3D model" });
+  }
+  const bif = bifacialResult(d);
+
+  // the design's yield: the estimate's chain with this module, mounting, strings, cables and inverter
+  const ic = inverterCurve(inv);
+  const inom = inv.nomAcA && inv.nomAcA > 0 ? inv.nomAcA : acAmps(inv.acKw, inv.phase, acV);
+  const acNomDrop = (mm2: number) => (acDrop(mm2) * inom) / (acI || inom);
+  const lid = moduleLid(m);
+  const yieldModel: DesignYieldModel = {
+    ratio: stepRatios(runDesign, runBase),
+    baseDc: runBase.at.map((days) => days.map((steps) => steps.map((x) => Math.round(x.dc * 1e4) / 1e4))),
+    bifacialPct: bif.gainPct ?? 0, shadeElecPct: ss?.extraPct ?? 0, qualityPct: ml.qualityPct, mismatchStringsPct: totMis, voltagePct: totVolt,
+    inverter: {
+      curve: ic.curve, from: ic.from, euroPct: ic.euroPct, acKw: inv.acKw, kwp: inverters.map((x) => x.kwp),
+      thresholdW: inv.thresholdW ?? 0, nightLossW: inv.nightLossW ?? 0, acOhmicNomPct: acNomDrop(acMm2),
+    },
+    notes: {}, sources: {},
+  };
+  const notes = designNotes({ d, m, inv, ml, lid, th, ss, bif, ic, totMis, totVolt, dcPct: dcDrop(dcMm2), dcMm2, acPct: acNomDrop(acMm2), acMm2, acMetal, nInv });
+  yieldModel.notes = notes.notes; yieldModel.sources = notes.sources;
+  const yld = est ? designYield(est, yieldModel) : null;
+  // without an estimate: the inverter stage on the unshaded sky, for the clipping figure
+  const skyYld = yld ? null : designYield(skyEstimate(runBase, ea), yieldModel);
+  const stepPct = (y: DesignYield | null, k: LossKey) => y?.chain.find((x) => x.key === k)?.pct ?? 0;
+  const clip = stepPct(yld ?? skyYld, "invClip");
+  const clipSunny = (yld ?? skyYld)?.clipSunnyPct ?? 0;
+  const chain = yld?.chain;
+  const losses = chain ? lossRows(chain, notes.rows, !!ss) : fallbackLosses({
+    ss, shadingPct: ctx.energy && ctx.energy.annual?.noShade > 0 ? (1 - ctx.energy.annual.clean / ctx.energy.annual.noShade) * 100 : ctx.shadingPct ?? null,
+    shadingFromEnergy: !!(ctx.energy && ctx.energy.annual?.noShade > 0), ml, th, lid, totMis, totVolt, clip, clipSunny, inv, ic,
+    dcPct: dcOhmicYear(runDesign), acPct: stepPct(skyYld, "acOhmic"), notes: notes.rows, bif, d, m,
+  });
 
   const vocMax = Math.max(0, ...mppts.map((r) => r.vocCold));
   const spdV = [600, 1000, 1200].find((v) => v >= vocMax * 1.2) ?? 1500;
@@ -539,7 +584,6 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { item: "Net meter & solar meter", spec: `As per DISCOM (${inv.phase === 1 ? "1-phase" : "3-phase"})`, qty: 1, unit: "set" },
   ];
 
-  const bif = bifacialResult(d);
   if (bif.bifacial && !bif.flush && bif.parts?.some((x) => x.flush)) add("ok", `Bifacial rear gain +${bif.gainPct} % (raised panels only)`, `${bif.note} ${bif.parts.filter((x) => !x.flush).map((x) => `${d.groups.find((g) => g.id === x.group)?.label ?? x.group}: +${x.gainPct} %`).join(", ")}; flush panels: none.`);
   else if (bif.bifacial && bif.flush) add("warn", "Bifacial module, but flush mounted", `${m.make} ${m.model} is bifacial, but flush on the roof its rear side gets no light — no extra generation. On a raised structure (about 2 m) it would add about ${bif.if2m} %. Otherwise a monofacial module does the same job.`);
   else if (bif.bifacial) add("ok", `Bifacial rear gain +${bif.gainPct} %`, `${bif.note} Bifaciality ${Math.round(bif.phi * 100)} %, roof albedo ${bif.albedo}.${bif.albedo < 0.5 ? ` A white reflective roof coating would make it about +${bif.ifWhite} %.` : ""}${bif.heightM < 1.5 ? ` At 2 m height: about +${bif.if2m} %.` : ""}`);
@@ -551,24 +595,226 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     stringShade: ss,
     bifacial: bif,
     moduleLoss: ml,
+    ...(chain ? { chain } : {}),
+    yieldModel,
   };
 }
 
 const rank = (l: CheckLevel) => (l === "fail" ? 0 : l === "warn" ? 1 : 2);
 
-/** Expected units a year after the extra electrical losses (mismatch above the 1 % already in the model, clipping, inverter). */
-export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, inv: InverterSpec) {
+// ---------------------------------------------------------------- the design's chain and yield
+
+type Tiers = { ucFlush: number; ucLow: number; ucRaised: number };
+
+/**
+ * PVsyst Uc of a panel group with this design's mounting: flush → the flush value; raised → by its height (at least the
+ * low-rack value). A design that says nothing about mounting keeps what the 3D model measured (the estimate's own rule).
+ */
+export function designUc(d: Pick<EngineeringDesign, "mounting" | "rear" | "mounts">, g: Pick<OrientationGroup, "id" | "heightM">, t: Tiers) {
+  if (!d.mounts?.[g.id] && d.mounting === undefined) return ucFor(g.heightM ?? null, t);
+  const mo = mountOf(d, g.id);
+  if (mo.flush) return t.ucFlush;
+  return Math.max(t.ucLow, ucFor(mo.rear?.heightM ?? g.heightM ?? null, t));
+}
+
+/** A revision-4 estimate with its loss chain (older stored figures converted), or null. */
+export function usableEstimate(e: EnergyEstimate | null | undefined): EnergyEstimate | null {
+  if (!e || !Array.isArray(e.months) || e.months.length !== 12) return null;
+  if ((e as { designApplied?: boolean }).designApplied) return null; // already a design's figures (yield.ts finalEstimate)
+  if (e.rev === MODEL_REV && e.lossChain?.length) return e;
+  if (!Array.isArray(e.profile)) return null;
+  try {
+    const r = readEstimate(e);
+    return r && r.rev === MODEL_REV && r.lossChain?.length ? r : null;
+  } catch { return null; }
+}
+
+const ucText = (uc: Record<string, number> | undefined, counts: Record<string, number>) => {
+  const vals = [...new Set(Object.entries(uc ?? {}).filter(([id]) => (counts[id] ?? 0) > 0).map(([, u]) => u))].sort((a, b) => a - b);
+  return vals.length ? vals.join(" / ") : "25";
+};
+
+/** Year DC wiring loss (%) of a DC run (the I² law over the day mixture). */
+const dcOhmicYear = (run: ReturnType<typeof dcRun>) => (run.year.mis > 0 ? (1 - run.year.dc / run.year.mis) * 100 : 0);
+
+/** A stand-in estimate on the unshaded sky (the estimate's assumptions), for designs evaluated before any estimate exists. */
+function skyEstimate(run: ReturnType<typeof dcRun>, a: ReturnType<typeof estimateAssumptions>): EnergyEstimate {
+  const DAYS_M = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return {
+    hours: [], profile: [], annual: { clean: 0, dirty: 0, noShade: 0 }, performanceRatio: 0, assumptions: a, method: "unshaded sky",
+    months: run.mix.map((w, i) => ({ month: i + 1, days: DAYS_M[i], clean: 0, dirty: 0, noShade: 0, poa: 0, eArray: (w.wClear * run.day[1][i].dc + w.wCloudy * run.day[2][i].dc) * DAYS_M[i] })),
+    profileClearDc: run.at[1].map((st) => st.map((x) => x.dc)), profileCloudyDc: run.at[2].map((st) => st.map((x) => x.dc)),
+  };
+}
+
+/** Plain-words labels of the chain steps in the design's loss list. */
+const LOSS_LABEL: Partial<Record<LossKey, string>> = {
+  farShade: "Far shading / horizon",
+  nearShade: "Shading (year average)",
+  iam: "Reflection at the glass (incidence angle, IAM)",
+  soiling: "Dust on the panels (cleaned every 1–2 weeks)",
+  bifacial: "Bifacial rear gain",
+  irrLevel: "Low light (efficiency in weak sun)",
+  temperature: "Panel temperature",
+  spectral: "Spectral correction",
+  shadeElec: "Shading — string effect (panels in series)",
+  quality: "Module quality (power tolerance)",
+  lid: "Light-induced degradation (LID, first months)",
+  mismatch: "Module mismatch",
+  mismatchStrings: "Orientation / string mismatch",
+  dcOhmic: "DC cable (over the year)",
+  invEff: "Inverter conversion",
+  invClip: "Inverter clipping",
+  invVoltage: "String voltage (start-up, MPPT range, efficiency)",
+  invThreshold: "Inverter power threshold",
+  invNight: "Inverter night consumption",
+  acOhmic: "AC cable (over the year)",
+  unavailability: "Grid outages and downtime (unavailability)",
+};
+/** Steps listed only when they do something (the chain keeps them, at 0). */
+const ONLY_IF_ANY = new Set<LossKey>(["farShade", "spectral", "bifacial", "shadeElec", "quality", "invThreshold", "invNight"]);
+
+interface NotesIn {
+  d: EngineeringDesign; m: ModuleSpec; inv: InverterSpec; ml: NonNullable<EngineeringResult["moduleLoss"]>; lid: ReturnType<typeof moduleLid>;
+  th: EngineeringResult["thermal"]; ss: EngineeringResult["stringShade"]; bif: EngineeringResult["bifacial"]; ic: ReturnType<typeof inverterCurve>;
+  totMis: number; totVolt: number; dcPct: number; dcMm2: number; acPct: number; acMm2: number; acMetal: string; nInv: number;
+}
+
+/** Notes and source tags of the design's own steps (chain and loss list). */
+function designNotes(o: NotesIn) {
+  const { d, m, inv, ml, lid, th, ss, bif, ic } = o;
+  const f2 = (x: number) => x.toFixed(2), f1 = (x: number) => x.toFixed(1);
+  const counts = Object.fromEntries(d.groups.map((g) => [g.id, g.count]));
+  const mounts = [...new Set(d.groups.filter((g) => g.count > 0).map((g) => (mountOf(d, g.id).flush ? "flush" : "raised")))].join(" + ") || "raised";
+  const notes: Partial<Record<LossKey, string>> = {
+    nearShade: ss ? "Ray-traced from the 3D model; each panel loses only its own shaded part (direct and sky light)" : "Ray-traced from the 3D model (direct light every 30 min, sky light by each panel's view of the sky)",
+    iam: ml.iamSource === "pan" ? `Module's own IAM profile from its PAN file${m.frontSurface ? ` (${m.frontSurface})` : ""}` : "PVsyst default Fresnel profile (anti-reflective glass) — import the PAN file for the module's own profile",
+    bifacial: bif.bifacial ? (bif.gainPct > 0 ? bif.note : "Bifacial module, but flush mounted: no rear light") : "Monofacial module",
+    irrLevel: ml.lowLightSource === "pan" ? `Module's measured efficiency at 200–800 W/m² (${(m.lowLight ?? []).map(([g, v]) => `${g}: ${v > 0 ? "+" : ""}${v} %`).join(", ")})` : ml.lowLightSource === "diode" ? "From the module's PVsyst one-diode model" : "Typical crystalline module — import the PAN file for the module's own data",
+    temperature: `PVsyst thermal model, Uc ${ucText(th.uc, counts)} W/m²K (${mounts}), ${m.tkPmax} %/°C · ${th.hotDay.cellC.toFixed(0)} °C cells on a ${d.site.maxAmbC} °C day${th.noctLossPct !== undefined ? ` (NOCT ${th.noct} °C model, for comparison: ${f1(th.noctLossPct)} %)` : ""}`,
+    shadeElec: ss ? (ss.extraPct < 0.3 ? "No string is held back by a shaded panel" : `A shaded panel holds back the current of its whole string (or is bypassed): ${f1(ss.panelLossPct)} % panel by panel becomes ${f1(ss.stringLossPct)} % as wired`) : "No string-by-string shade data for this design",
+    quality: ml.qualityPct ? `Tolerance ${m.tolLowPct ?? 0} / +${m.tolUpPct} % — modules are sorted, so they deliver a little above the label on average (gain)` : "No positive-only power tolerance on the datasheet",
+    lid: lid.source === "pan" ? `From the module's PAN file (${lid.pct} %)` : isNType(m) ? "n-type cells: no boron-oxygen LID; 0.5 % allowance for UV-induced loss" : "PVsyst proposed default for p-type (PERC) modules",
+    mismatchStrings: o.totMis < 0.5 ? "Each direction has its own MPPT or equal strings" : "Panels facing different ways share an MPPT or a string (applied in full)",
+    dcOhmic: `${d.dcRunM} m of ${o.dcMm2} mm² Cu: ${f2(o.dcPct)} % at full sun; the loss follows the current squared`,
+    invEff: (ic.from === "ond" ? `Efficiency curve from the OND file (European ${ic.euroPct} %)` : ic.from === "euro" ? `Generic curve scaled to the datasheet's European efficiency ${ic.euroPct} %` : `Generic curve scaled to the ${inv.effPct} % maximum efficiency (European about ${ic.euroPct} %)`) + ", half hour by half hour on clear and cloudy days",
+    invClip: `${o.nInv > 1 ? `${o.nInv} × ` : ""}${inv.acKw} kW AC on clear and cloudy days; clipping within the half hour and at cloud edges is not modelled`,
+    invVoltage: o.totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter",
+    invThreshold: inv.thresholdW ? `Below ${inv.thresholdW} W of PV per inverter it feeds nothing (OND file)` : "No power threshold in the inverter data",
+    invNight: inv.nightLossW ? `${inv.nightLossW} W${o.nInv > 1 ? ` × ${o.nInv} inverters` : ""} drawn from the grid at night (OND file)` : "No night consumption in the inverter data",
+    acOhmic: `${f2(o.acPct)} % at rated output, the loss follows the current squared · ${d.acRunM} m of ${o.acMm2} mm² ${o.acMetal}`,
+  };
+  const sources: Partial<Record<LossKey, LossStep["source"]>> = {
+    iam: ml.iamSource === "pan" ? "pan" : "pvsyst", bifacial: "design", irrLevel: ml.lowLightSource === "typical" ? "model" : "pan", temperature: "design",
+    shadeElec: "ray-traced", quality: ml.qualityPct ? "pan" : "design", lid: lid.source === "pan" ? "pan" : "pvsyst", mismatchStrings: "design", dcOhmic: "design",
+    invEff: ic.from === "ond" ? "ond" : "design", invClip: "design", invVoltage: "design", invThreshold: inv.thresholdW ? "ond" : "design",
+    invNight: inv.nightLossW ? "ond" : "design", acOhmic: "design",
+  };
+  return { notes, sources, rows: notes };
+}
+
+/** The design's loss list (label, % of the step before, why) from its chain: every non-level step once; gains negative. */
+function lossRows(chain: LossStep[], notes: Partial<Record<LossKey, string>>, panelByPanel: boolean): EngineeringResult["losses"] {
+  return chain.filter((s) => s.kind !== "level" && !(ONLY_IF_ANY.has(s.key) && Math.abs(s.pct) < 0.005)).map((s) => ({
+    label: s.key === "nearShade" && panelByPanel ? "Shading — panel by panel" : LOSS_LABEL[s.key] ?? s.label,
+    pct: s.kind === "gain" ? -s.pct : s.pct,
+    note: notes[s.key] ?? s.note ?? "",
+  }));
+}
+
+/** The loss list without an energy estimate (design-side figures on the unshaded sky; no chain yet). */
+function fallbackLosses(o: {
+  ss: EngineeringResult["stringShade"]; shadingPct: number | null; shadingFromEnergy: boolean; ml: NonNullable<EngineeringResult["moduleLoss"]>;
+  th: EngineeringResult["thermal"]; lid: ReturnType<typeof moduleLid>; totMis: number; totVolt: number; clip: number; clipSunny: number;
+  inv: InverterSpec; ic: ReturnType<typeof inverterCurve>; dcPct: number; acPct: number; notes: Partial<Record<LossKey, string>>;
+  bif: EngineeringResult["bifacial"]; d: EngineeringDesign; m: ModuleSpec;
+}): EngineeringResult["losses"] {
+  const n = o.notes;
+  const rows: EngineeringResult["losses"] = [];
+  if (o.ss) rows.push(
+    { label: "Shading — panel by panel", pct: o.ss.panelLossPct, note: "Ray-traced from the 3D model; each panel loses only its own shaded part" },
+    { label: LOSS_LABEL.shadeElec!, pct: o.ss.extraPct, note: n.shadeElec ?? "" },
+  );
+  else if (o.shadingPct != null) rows.push({ label: "Shading (year average)", pct: o.shadingPct, note: o.shadingFromEnergy ? "Ray-traced from the 3D model: energy lost to shade over the year" : "Ray-traced from the 3D model: share of the panel area in shade 9 AM–4 PM (no energy estimate yet)" });
+  rows.push(
+    { label: LOSS_LABEL.iam!, pct: o.ml.iamPct, note: n.iam ?? "" },
+    ...(o.bif.gainPct ? [{ label: LOSS_LABEL.bifacial!, pct: -o.bif.gainPct, note: n.bifacial ?? "" }] : []),
+    { label: LOSS_LABEL.irrLevel!, pct: o.ml.lowLightPct, note: n.irrLevel ?? "" },
+    { label: LOSS_LABEL.temperature!, pct: o.th.annualLossPct, note: n.temperature ?? "" },
+    ...(o.ml.qualityPct ? [{ label: LOSS_LABEL.quality!, pct: o.ml.qualityPct, note: n.quality ?? "" }] : []),
+    { label: LOSS_LABEL.lid!, pct: o.lid.pct, note: n.lid ?? "" },
+    { label: LOSS_LABEL.mismatchStrings!, pct: o.totMis, note: n.mismatchStrings ?? "" },
+    { label: LOSS_LABEL.dcOhmic!, pct: o.dcPct, note: n.dcOhmic ?? "" },
+    (() => { const e = yearEff(o.inv); return { label: LOSS_LABEL.invEff!, pct: 100 - e.pct, note: e.from === "euro" ? `European weighted efficiency ${e.pct} % (max ${o.inv.effPct} %)` : e.from === "curve" ? `Weighted from the efficiency curve: ${e.pct} % (max ${o.inv.effPct} %)` : `${o.inv.effPct} % max efficiency` }; })(),
+    { label: LOSS_LABEL.invClip!, pct: o.clip, note: `${o.clipSunny.toFixed(1)} % on clear sunny days (unshaded sky; no energy estimate yet)` },
+    { label: LOSS_LABEL.invVoltage!, pct: o.totVolt, note: n.invVoltage ?? "" },
+    { label: LOSS_LABEL.acOhmic!, pct: o.acPct, note: n.acOhmic ?? "" },
+  );
+  return rows;
+}
+
+export interface AdjustedYield {
+  /** Units a year of the estimate as it stands × the design's kWp (before this design's own losses). */
+  base: number;
+  /** Units a year of this design = P50 (expected, average year). */
+  adjusted: number;
+  /** The design's loss chain (per kWp; empty when the estimate has no chain). */
+  chain: LossStep[];
+  /** P50 and P90 (poor year, 1 in 10), units a year. */
+  p50: number;
+  p90: number;
+  /** Month by month: kWh per kWp at the array (eArray) and at the meter (eGrid), and units for the system. */
+  months: { month: number; days: number; eArray: number | null; eGrid: number; kwh: number }[];
+  /** kWp the figures are for (the PV connected in strings). */
+  kwp: number;
+  /** P50 per kWp, performance ratio. */
+  perKwp: number;
+  pr: number | null;
+  /** The design's year in detail (null for an estimate without a loss chain). */
+  detail: DesignYield | null;
+}
+
+const yieldCache = new WeakMap<object, { e: EnergyEstimate; y: DesignYield | null }>();
+
+/**
+ * Expected units a year of this design: the estimate's chain with this design's module, mounting, strings, cables and
+ * inverter, every step once (no base inverter, AC or unavailability counted twice). `base` stays the estimate × kWp.
+ */
+export function adjustedYield(e: EnergyEstimate | null, r: EngineeringResult, _inv?: InverterSpec): AdjustedYield | null {
   if (!e) return null;
-  const base = e.annual.clean * r.dcKwp;
-  // the estimate already holds 1 % mismatch and its own temperature model: correct both for this design
-  const thermalK = r.thermal ? (1 - r.thermal.annualLossPct / 100) / (1 - r.thermal.modelLossPct / 100) : 1;
-  // the estimate holds shade panel by panel; series wiring adds the string effect
-  const shadeK = (1 - (r.stringShade?.extraPct ?? 0) / 100) * (1 + (r.bifacial?.gainPct ?? 0) / 100);
-  // reflection, weak-light and tolerance are not in the estimate at all (older saved results lack them)
-  const ml = r.moduleLoss;
-  const modK = ml ? (1 - ml.iamPct / 100) * (1 - ml.lowLightPct / 100) * (1 - ml.qualityPct / 100) : 1;
-  const k = modK * (1 - Math.max(0, r.mismatchPct - 1) / 100) * (1 - r.clippingPct / 100) * Math.min(1, yearEff(inv).pct / 97) * (1 - (r.voltageLossPct ?? 0) / 100) * thermalK * shadeK;
-  return { base, adjusted: base * k };
+  const kwp = r.dcKwp;
+  const base = e.annual.clean * kwp;
+  const est = usableEstimate(e);
+  const a = estimateAssumptions(est ?? e);
+  const p90k = p90Factor(a.uncertainty);
+  if ((e as { designApplied?: boolean }).designApplied) {
+    // already this design's figures (yield.ts finalEstimate): nothing more to apply
+    return {
+      base, adjusted: base, chain: e.lossChain ?? [], p50: base, p90: base * p90k, kwp, perKwp: e.annual.clean, pr: e.performanceRatio ?? null, detail: null,
+      months: e.months.map((m) => ({ month: m.month, days: m.days, eArray: m.eArray ?? null, eGrid: m.clean, kwh: m.clean * kwp })),
+    };
+  }
+  let y: DesignYield | null = null;
+  if (est && r.yieldModel) {
+    const hit = yieldCache.get(r.yieldModel);
+    if (hit && hit.e === est) y = hit.y;
+    else { y = designYield(est, r.yieldModel); yieldCache.set(r.yieldModel, { e: est, y }); }
+  }
+  if (!y) {
+    // an estimate without a loss chain: its figure with the design's own extra factors
+    const ym = r.yieldModel;
+    const k = ym ? (1 + ym.bifacialPct / 100) * (1 - ym.shadeElecPct / 100) * (1 - ym.qualityPct / 100) * (1 - ym.mismatchStringsPct / 100) * (1 - ym.voltagePct / 100) * (1 - r.clippingPct / 100) : 1;
+    const adjusted = base * k;
+    return {
+      base, adjusted, chain: [], p50: adjusted, p90: adjusted * p90k, kwp, perKwp: kwp ? adjusted / kwp : 0, pr: null, detail: null,
+      months: e.months.map((m) => ({ month: m.month, days: m.days, eArray: m.eArray ?? null, eGrid: m.clean * k, kwh: m.clean * k * kwp })),
+    };
+  }
+  const adjusted = y.p50 * kwp;
+  return {
+    base, adjusted, chain: y.chain, p50: adjusted, p90: adjusted * p90k, kwp, perKwp: y.p50, pr: y.pr, detail: y,
+    months: y.months.map((m) => ({ ...m, kwh: m.eGrid * kwp })),
+  };
 }
 
 /** Recommended inverters for a design: fits the PV power and has enough MPPTs for the directions. */

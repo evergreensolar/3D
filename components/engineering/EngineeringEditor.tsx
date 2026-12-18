@@ -17,6 +17,7 @@ import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { stringShading } from "@/lib/engineering/stringshade";
 import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMounts, type BifacialResult, type GroupMount, type RearSurface } from "@/lib/engineering/bifacial";
 import { CardHead, Chip } from "@/components/ui/kit";
+import { LossDiagram } from "@/components/viewer/GenerationPanel";
 import { Icon } from "@/components/ui/Icon";
 
 export interface Row<T> { id: string; make: string; model: string; spec: T }
@@ -28,6 +29,8 @@ const LV = {
 };
 const f1 = (x: number) => x.toFixed(1);
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
+/** The PVsyst heat-loss factors Uc of the panel groups, e.g. "25" or "20/29". */
+const ucText = (uc?: Record<string, number>) => (uc ? [...new Set(Object.values(uc))].sort((a, b) => a - b).join("/") : "");
 
 function Num({ value, onChange, min, max, step = 1, suffix, id, disabled }: { value: number; onChange: (n: number) => void; min: number; max: number; step?: number; suffix?: string; id?: string; disabled?: boolean }) {
   const [s, setS] = useState(String(value));
@@ -75,9 +78,10 @@ export function EngineeringEditor(p: {
   const ss = useMemo(() => (plan && p.shapes ? stringShading(plan, p.shapes, ctx) : null), [plan, p.shapes, ctx]);
   const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
-  const conn = useMemo(() => buildConnection(d, r, { code: p.title.code, customer: p.title.customer, discom: p.discom, unitsYear: adjustedYield(p.energy, r, d.inverter)?.adjusted ? Math.round(adjustedYield(p.energy, r, d.inverter)!.adjusted) : null }), [d, r, p.title, p.discom, p.energy]);
+  // the design's expected units (P50): the estimate's loss chain with this module, mounting, strings, cables and inverter
+  const yld = useMemo(() => adjustedYield(p.energy, r, d.inverter), [p.energy, r, d.inverter]);
+  const conn = useMemo(() => buildConnection(d, r, { code: p.title.code, customer: p.title.customer, discom: p.discom, unitsYear: yld?.adjusted ? Math.round(yld.adjusted) : null }), [d, r, p.title, p.discom, yld]);
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
-  const yld = adjustedYield(p.energy, r, d.inverter);
   const totalPanels = d.groups.reduce((a, g) => a + g.count, 0);
   const kwpAll = (totalPanels * d.module.wp) / 1000;
   const ranked = useMemo(() => rankInverters(p.inverters, kwpAll || r.dcKwp, d.groups.length).slice(0, 3), [p.inverters, kwpAll, r.dcKwp, d.groups.length]);
@@ -455,7 +459,7 @@ export function EngineeringEditor(p: {
         </section>
 
         <section className="card p-5">
-          <CardHead icon="sun" tone="sun" title="Panel temperature & heat loss" subtitle={`${d.module.make} ${d.module.wp} Wp · ${d.module.tkPmax} %/°C · NOCT ${r.thermal.noct} °C`} chip={<Chip tone={r.thermal.annualLossPct > 8 ? "alert" : "sun"}>−{f1(r.thermal.annualLossPct)} % a year</Chip>} />
+          <CardHead icon="sun" tone="sun" title="Panel temperature & heat loss" subtitle={`${d.module.make} ${d.module.wp} Wp · ${d.module.tkPmax} %/°C${ucText(r.thermal.uc) ? ` · cooling Uc ${ucText(r.thermal.uc)} W/m²K` : ""} · NOCT ${r.thermal.noct} °C`} chip={<Chip tone={r.thermal.annualLossPct > 8 ? "alert" : "sun"}>−{f1(r.thermal.annualLossPct)} % a year</Chip>} />
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             {[
               ["Rated (25 °C cell, lab)", `${d.module.wp} W`, "Datasheet power at STC"],
@@ -478,8 +482,22 @@ export function EngineeringEditor(p: {
               );
             })}
           </div>
-          <p className="mt-2 text-[11px] text-muted">Bars: % of energy lost to heat each month. Numbers below: cell temperature at noon. Panels run 20–30 °C hotter than the air; every °C above 25 °C costs {Math.abs(d.module.tkPmax)} % of power.</p>
+          <p className="mt-2 text-[11px] text-muted">Bars: % of energy lost to heat each month. Numbers below: cell temperature at noon. Panels run 20–30 °C hotter than the air; every °C above 25 °C costs {Math.abs(d.module.tkPmax)} % of power.
+            {" "}PVsyst thermal model: cell = air + 0.9 × sunlight × (1 − efficiency) ÷ Uc, with Uc by mounting (flush 20, low rack 25, raised 29 W/m²K){r.thermal.noctLossPct !== undefined ? `; the NOCT model would give ${f1(r.thermal.noctLossPct)} % (comparison only)` : ""}.</p>
         </section>
+
+        {yld && yld.chain.length > 0 && (
+          <section className="card p-5">
+            <CardHead icon="layers" tone="energy" title="Loss diagram" subtitle="From sunlight on the ground to units at the meter, per kWp a year, in PVsyst order — every loss counted once" chip={<Chip tone="energy">PR {yld.pr !== null ? yld.pr.toFixed(2) : "–"}</Chip>} />
+            <div className="mt-3 text-sm"><LossDiagram chain={yld.chain} kwp={yld.kwp} /></div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              {[["Expected year (P50)", `${n0(yld.p50)} units`, `${n0(yld.perKwp)} per kWp`], ["Poor year (P90)", `${n0(yld.p90)} units`, "1 year in 10 makes less"], ["Before the design", `${n0(yld.base)} units`, "the estimate × this kWp"]].map(([k, v, sub]) => (
+                <div key={k} className="rounded-xl bg-slate-50 p-3"><div className="text-[11px] text-muted">{k}</div><div className="num text-lg font-bold text-ink">{v}</div><div className="text-[11px] text-muted">{sub}</div></div>
+              ))}
+            </div>
+            {p.energy?.migratedFrom ? <p className="mt-2 text-[11px] text-sun-600">Figures converted from the older model; re-process the design for final figures.</p> : null}
+          </section>
+        )}
       </div>
 
       {/* ------------------------------------------------ right: live result */}
@@ -513,9 +531,10 @@ export function EngineeringEditor(p: {
             )}
             {yld && (
               <div className="mt-3 rounded-xl bg-energy-50 p-3">
-                <div className="text-[11px] text-energy-600">Expected generation after electrical losses</div>
+                <div className="text-[11px] text-energy-600">Expected generation (P50, an average year)</div>
                 <div className="num text-2xl font-bold text-ink">{n0(yld.adjusted)}<span className="ml-1 text-xs font-semibold text-muted">units / year</span></div>
-                <div className="text-[11px] text-muted">≈ {n0(yld.adjusted / 12)} a month · {n0(yld.base)} before mismatch & clipping</div>
+                <div className="text-[11px] text-muted">≈ {n0(yld.adjusted / 12)} a month · poor year, 1 in 10 (P90): {n0(yld.p90)}{yld.pr !== null ? ` · PR ${yld.pr.toFixed(2)}` : ""}</div>
+                <div className="text-[11px] text-muted">{n0(yld.base)} before the design&apos;s own losses (module data, strings, inverter)</div>
               </div>
             )}
           </div>

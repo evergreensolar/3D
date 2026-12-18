@@ -13,7 +13,6 @@ import { formatIST } from "@/lib/time";
 import { projectDetails, kwLabel } from "@/lib/details";
 import { addressCustomer } from "@/lib/notify/address";
 import type { ShadingSummary } from "@/lib/scene/shading";
-import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
@@ -32,7 +31,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Liquid } from "@/components/ui/charts";
 import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
-import { electricalView, savedEngineering } from "@/lib/engineering/store";
+import { electricalLossPct, electricalView, savedEngineering } from "@/lib/engineering/store";
+import { finalEstimate } from "@/lib/engineering/yield";
 import { financeInputs, monthlyKwh, projectFinance } from "@/lib/finance/view";
 import { SavingsCard } from "./SavingsCard";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -122,17 +122,22 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const noPanels = ready?.detectedPanelCount === 0;
   // the customer gets the design only with its electrical design (string-wise shading, SLD)
   const readyEng = ready ? savedEngineering(p, ready) : null;
-  const est = readEstimate(ready?.energyEstimate);
+  // one generation figure everywhere: the design-adjusted P50 for the kWp in the design's strings (else the estimate
+  // for the project's size), the same as the customer link, the PDF and the savings
+  const fin = ready ? finalEstimate(p, ready, { engineering: readyEng }) : null;
+  const est = fin?.estimate ?? null;
+  const kwp = fin?.kwp ?? p.systemSizeKw;
+  const liveFactor = fin?.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
   const shading = ready?.shadingSummary as unknown as ShadingSummary | null;
-  const unitsYear = est && p.systemSizeKw ? Math.round(est.annual.clean * p.systemSizeKw) : 0;
+  const unitsYear = fin?.annualKwh ?? 0;
   const shadePct = shading ? shading.annualPct : null;
   const sentence = p.status === "APPROVED" ? "The customer has approved this design on video."
     : p.status === "COMMENTS_PENDING" ? "The customer left comments that need a reply."
     : p.status === "MEETING_BOOKED" ? "A video meeting with the customer is booked."
     : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."
     : busy ? "The 3D view and report are being prepared." : ready ? (readyEng ? "The design is ready to send to the customer." : "Processed. Do the electrical design, then send it to the customer.") : "Start by designing the system or uploading a model.";
-  const genMonths = monthlyKwh(est, p.systemSizeKw);
-  const savings = projectFinance(p, est);
+  const genMonths = monthlyKwh(est, kwp);
+  const savings = projectFinance(p, est, kwp);
   const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
 
   return (
@@ -142,8 +147,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         title={p.customerName}
         sentence={<>{p.address}. {sentence}</>}
         right={<StatStrip stats={[
-          { label: "System", value: p.systemSizeKw ?? 0, decimals: 2, unit: "kWp", context: p.panelCount ? `${p.panelCount} panels` : "size pending" },
-          { label: "Units a year", value: unitsYear, unit: "kWh", context: unitsYear ? `≈ ${Math.round(unitsYear / 12).toLocaleString("en-IN")} a month` : "after processing" },
+          { label: "System", value: p.systemSizeKw ?? 0, decimals: 2, unit: "kWp", context: p.panelCount ? `${p.panelCount} panels${fin?.source === "design" && kwp && p.systemSizeKw && Math.abs(kwp - p.systemSizeKw) >= 0.005 ? ` · ${kwp.toFixed(2)} kWp in strings` : ""}` : "size pending" },
+          { label: "Units a year (P50)", value: unitsYear, unit: "kWh", context: unitsYear ? `≈ ${Math.round(unitsYear / 12).toLocaleString("en-IN")} a month · poor year (P90) ${(fin?.p90Kwh ?? 0).toLocaleString("en-IN")}` : "after processing" },
           { label: "Shade", value: shadePct ?? 0, decimals: 1, unit: "%", context: shadePct === null ? "after processing" : shadePct < 3 ? "almost none" : "of panel area, year avg." },
         ]} />}
       />
@@ -184,8 +189,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               comments={{ endpoint: `/api/team/projects/${p.id}/comments`, versionId: ready.id, team: true, locked: !!ready.lockedAt }}
               lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
               summary={ready.shadingSummary as unknown as ShadingSummary | null}
-              energy={readEstimate(ready.energyEstimate)}
-              kwp={p.systemSizeKw}
+              energy={est}
+              kwp={kwp}
+              energySource={fin?.source}
+              liveFactor={liveFactor}
               details={projectDetails({ ...p, designDraft: null }, ready)}
               electrical={electricalView(p, ready, addressCustomer(p))}
               savings={savings}
@@ -215,13 +222,14 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               <div className="mt-4 flex items-center gap-4">
                 <Liquid value={100 - shading.annualPct} tone="sun" size={112} label="in sun" />
                 <div className="min-w-0 text-xs text-muted">
-                  {est && p.systemSizeKw ? <p><b className="text-ink">{Math.round(est.months[monthNow].clean * p.systemSizeKw).toLocaleString("en-IN")} kWh</b> expected in {MONTHS[monthNow]} with regular cleaning; <b className="text-ink">{Math.round(est.months[monthNow].dirty * p.systemSizeKw).toLocaleString("en-IN")}</b> if never cleaned.</p> : null}
+                  {est && kwp ? <p><b className="text-ink">{Math.round(est.months[monthNow].clean * kwp).toLocaleString("en-IN")} kWh</b> expected in {MONTHS[monthNow]} (average year) with regular cleaning; <b className="text-ink">{Math.round(est.months[monthNow].dirty * kwp).toLocaleString("en-IN")}</b> if never cleaned.</p> : null}
+                  {est?.migratedFrom ? <p className="mt-2 text-amber-700">Figures converted from the older model; re-process the design for final figures.</p> : null}
                   <p className="mt-2">Worst month: <b className="text-ink">{MONTHS[[...shading.months].sort((a, b) => b.shadedPct - a.shadedPct)[0].month - 1]}</b> ({[...shading.months].sort((a, b) => b.shadedPct - a.shadedPct)[0].shadedPct.toFixed(1)}% shade).</p>
                 </div>
               </div>
             </section>
           )}
-          {genMonths && p.systemSizeKw ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={p.systemSizeKw} monthlyKwh={genMonths} canEdit /> : null}
+          {genMonths && kwp ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={kwp} monthlyKwh={genMonths} canEdit /> : null}
           <section className="card p-5">
             <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
             <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with a code sent on WhatsApp to {p.customerMobile}.</p>
@@ -270,7 +278,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           />
 
           {ready && (() => {
-            const eng = savedEngineering(p, ready);
+            const eng = readyEng;
             if (!eng) return (
               <section className="card p-5">
                 <CardHead icon="bolt" tone="energy" title="Electrical design" subtitle="Inverter, strings, SLD, earthing, BOM" chip={<Chip tone="sun">Not done</Chip>} />
@@ -283,7 +291,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               <section className="card p-5">
                 <CardHead icon="bolt" tone="energy" title="Electrical design" subtitle={`${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${d.inverter.make} ${d.inverter.model}`} chip={<Chip tone={r.score === "ok" ? "money" : r.score === "warn" ? "sun" : "alert"}>{r.score === "ok" ? "All pass" : r.score === "warn" ? "Notes" : "Fix needed"}</Chip>} />
                 <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-                  {[["DC", `${r.dcKwp.toFixed(2)} kWp`], ["AC", `${r.acKw} kW`], ["Loss", `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} %`]].map(([k, v]) => (
+                  {[["DC", `${r.dcKwp.toFixed(2)} kWp`], ["AC", `${r.acKw} kW`], ["Loss", `${(electricalLossPct(r) ?? r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} %`]].map(([k, v]) => (
                     <div key={k} className="rounded-xl bg-slate-50 py-2"><dt className="text-[11px] text-muted">{k}</dt><dd className="text-sm font-semibold tabular-nums text-ink">{v}</dd></div>
                   ))}
                 </dl>

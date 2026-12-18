@@ -49,17 +49,30 @@ test("sample model: layout measurement and generation estimate", async () => {
   assert.ok(layout.structureHeightM! >= 2.0 && layout.structureHeightM! <= 2.4, `structure ${layout.structureHeightM} m`);
   assert.equal(layout.structureType, "Elevated structure");
 
+  const { panelHeights } = await import("@/lib/scene/layout");
+  const { panelSkyShade } = await import("@/lib/scene/shading");
+  const { ucFor } = await import("@/lib/energy/losschain");
+  const heights = panelHeights(panels, engine);
+  const sky = panelSkyShade(engine);
+  assert.equal(sky.length, panels.length);
+  assert.ok(sky.every((x) => x >= 0 && x < 0.5), `sky-view loss per panel ${sky}`);
+  assert.ok(heights.every((h) => h === null || ucFor(h) === 29), `elevated structure → Uc 29 (${heights})`);
   const e = estimateEnergy({
     lat: LAT, lng: LNG, northOffsetDeg: 0,
-    panels: panels.map((p) => ({ normal: [p.normal.x, p.normal.y, p.normal.z] as [number, number, number] })),
+    panels: panels.map((p, i) => ({ normal: [p.normal.x, p.normal.y, p.normal.z] as [number, number, number], skyShade: sky[p.index], uc: ucFor(heights[i]) })),
     shadeAt: (m, h) => engine.panelShading(sunState(istDate(SIM_YEAR, m, 21, h), LAT, LNG).direction),
   });
-  // West Bengal: roughly 3.6–4.3 units per kWp per day
-  assert.ok(e.annual.clean > 1100 && e.annual.clean < 1450, `clean ${e.annual.clean} (conservative rev 3)`);
+  // West Bengal: roughly 3.4–3.9 units per kWp per day (P50, average year)
+  assert.ok(e.annual.clean > 1100 && e.annual.clean < 1450, `clean ${e.annual.clean} (P50 rev 4)`);
   assert.ok(e.annual.dirty < e.annual.clean && e.annual.clean <= e.annual.noShade, JSON.stringify(e.annual));
   assert.ok(e.annual.clean / e.annual.dirty > 1.04, "cleaning is worth several percent");
   assert.ok(e.months[3].clean > e.months[6].clean, "April generates more than monsoon July");
   assert.equal(e.profile[0][0], 0, "no output at 5 AM in January");
+  assert.equal(e.rev, 4);
+  assert.ok(e.lossChain && e.lossChain.length > 10, "loss chain stored");
+  assert.ok(e.annual.p90! < e.annual.clean, `P90 ${e.annual.p90} below P50 ${e.annual.clean}`);
+  assert.ok(e.performanceRatio > 0.7 && e.performanceRatio < 0.85, `PR ${e.performanceRatio}`);
+  console.log("sample P50", e.annual.clean, "P90", e.annual.p90, "PR", e.performanceRatio, "sky-view loss", sky.slice(0, 4), "heights", heights.slice(0, 4));
 });
 
 test("panels are found by shape when nothing is named 'Solar Panel'", async () => {

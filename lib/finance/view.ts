@@ -7,14 +7,24 @@ export function financeInputs(p: Pick<Project, "finance">): FinanceInputs | null
   return p.finance ? { ...DEFAULT_FINANCE, ...(p.finance as unknown as Partial<FinanceInputs>) } : null;
 }
 
-/** First-year generation of each month, kWh (cleaned panels). */
+/** First-year generation of each month, kWh (cleaned panels, P50: expected in an average year). */
 export function monthlyKwh(est: EnergyEstimate | null, kwp: number | null) {
-  return est && kwp ? est.months.map((m) => m.clean * kwp) : null;
+  if (!est || !kwp) return null;
+  // the months are rounded figures; scale them to add up to the yearly P50, so savings use the headline units exactly
+  const sum = est.months.reduce((s, m) => s + m.clean, 0);
+  const k = sum > 0 && est.annual?.clean > 0 ? est.annual.clean / sum : 1;
+  return est.months.map((m) => m.clean * k * kwp);
 }
 
-export function projectFinance(p: Pick<Project, "finance" | "systemSizeKw">, est: EnergyEstimate | null): { inputs: FinanceInputs; result: FinanceResult } | null {
+/**
+ * Savings from the saved finance inputs. `est` is per kWp; `kwp` is the size the figures are for — pass the final
+ * estimate's (lib/engineering/yield.ts finalEstimate: the kWp in the design's strings) so the savings use the same
+ * units a year as every other figure. Without it, the project's system size.
+ */
+export function projectFinance(p: Pick<Project, "finance" | "systemSizeKw">, est: EnergyEstimate | null, kwp?: number | null): { inputs: FinanceInputs; result: FinanceResult } | null {
   const inputs = financeInputs(p);
-  const months = monthlyKwh(est, p.systemSizeKw);
-  if (!inputs || !months || !p.systemSizeKw) return null;
-  return { inputs, result: computeFinance(inputs, p.systemSizeKw, months) };
+  const size = kwp && kwp > 0 ? kwp : p.systemSizeKw;
+  const months = monthlyKwh(est, size);
+  if (!inputs || !months || !size) return null;
+  return { inputs, result: computeFinance(inputs, size, months) };
 }

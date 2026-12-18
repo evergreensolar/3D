@@ -24,6 +24,9 @@ import { engineeringPages, pdfText } from "./engineering";
 import { planFromPanels } from "@/lib/engineering/stringplan";
 import { discomFor } from "@/lib/engineering/connection";
 import { adjustedYield } from "@/lib/engineering/calc";
+import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
+import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { estimateAssumptions } from "@/lib/engineering/sim";
 import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
 
 export interface ReportImage {
@@ -44,6 +47,73 @@ const CLEAN = "#2563eb";
 const DIRTY = "#b45309";
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
 
+/** What the report shows for generation: one estimate (per kWp), the kWp it is for, P50 and P90 units a year. */
+export interface ReportFinal {
+  estimate: EnergyEstimate;
+  kwp: number | null;
+  annualKwh: number | null;
+  p90Kwh: number | null;
+  source: "design" | "base";
+}
+
+/**
+ * The report's one generation figure: the final estimate (lib/engineering/yield.ts) — with a saved electrical design,
+ * the design's P50 for the kWp in its strings; without one, the estimate for the system size. Every page (summary,
+ * generation, savings, electrical pages) uses it. An estimate that cannot be put through it (an incomplete one, as in
+ * old tests) falls back to the design factor on the estimate as it stands.
+ */
+export function reportFinal(o: {
+  project: Pick<Project, "latitude" | "longitude" | "northOffsetDeg" | "systemSizeKw"> & { finance?: unknown };
+  energy: EnergyEstimate;
+  engineering?: { design: EngineeringDesign; result: EngineeringResult } | null;
+  final?: FinalEstimate | null;
+}): ReportFinal {
+  const pack = (f: FinalEstimate): ReportFinal | null => (f.estimate ? { estimate: f.estimate, kwp: f.kwp, annualKwh: f.annualKwh, p90Kwh: f.p90Kwh, source: f.source } : null);
+  if (o.final) { const r = pack(o.final); if (r) return r; }
+  try {
+    const f = finalEstimate(o.project, { engineering: null, energyEstimate: o.energy as never, shadingSummary: null, detectedPanelCount: null }, { engineering: o.engineering ?? null });
+    const r = pack(f);
+    if (r) return r;
+  } catch { /* an incomplete estimate: below */ }
+  const E = o.energy;
+  const k90 = p90Factor(estimateAssumptions(E).uncertainty);
+  let kwp = o.project.systemSizeKw ?? null, scale = 1, source: ReportFinal["source"] = "base";
+  if (o.engineering) {
+    try {
+      const y = adjustedYield(E, o.engineering.result, o.engineering.design.inverter);
+      if (y && y.base > 0 && o.engineering.result.dcKwp > 0) { kwp = o.engineering.result.dcKwp; scale = y.adjusted / y.base; source = "design"; }
+    } catch { /* no yield */ }
+  }
+  const estimate: EnergyEstimate = scale === 1 ? E : {
+    ...E,
+    months: E.months.map((m) => ({ ...m, clean: m.clean * scale, dirty: m.dirty * scale, noShade: m.noShade * scale })),
+    annual: { clean: E.annual.clean * scale, dirty: E.annual.dirty * scale, noShade: E.annual.noShade * scale },
+  };
+  const annual = kwp ? Math.round(estimate.annual.clean * kwp) : null;
+  return { estimate, kwp, annualKwh: annual, p90Kwh: annual !== null ? Math.round((estimate.annual.p90 ?? estimate.annual.clean * k90) * kwp!) : null, source };
+}
+
+/** The customer's seven-line loss summary: sunlight on the panels → … → the meter, each group's share of what reached it. */
+const SUMMARY_GROUPS: { label: string; keys: LossKey[] }[] = [
+  { label: "Shade from the roof and its surroundings", keys: ["farShade", "nearShade", "shadeElec"] },
+  { label: "Glass reflection and dust", keys: ["iam", "soiling"] },
+  { label: "Heat (panels make less when hot)", keys: ["temperature"] },
+  { label: "Panels and DC wiring (weak sun, settling, mismatch, cables)", keys: ["bifacial", "irrLevel", "spectral", "quality", "lid", "mismatch", "mismatchStrings", "dcOhmic"] },
+  { label: "Inverter and AC wiring", keys: ["invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"] },
+  { label: "Grid availability (outages, trips, upkeep)", keys: ["unavailability"] },
+];
+export function lossSummary(chain: LossStep[]): { start: number; rows: { label: string; pct: number; after: number }[]; end: number } | null {
+  const gi = chain.find((s) => s.key === "globInc"), eg = chain.find((s) => s.key === "eGrid");
+  if (!gi || !eg || !(gi.value > 0)) return null;
+  let v = gi.value;
+  const rows = SUMMARY_GROUPS.map((g) => {
+    const k = chain.filter((s) => g.keys.includes(s.key)).reduce((t, s) => t * chainFactor(s), 1);
+    v *= k;
+    return { label: g.label, pct: (1 - k) * 100, after: v };
+  });
+  return { start: gi.value, rows, end: eg.value };
+}
+
 export async function buildReportPdf(o: {
   project: Project;
   version: DesignVersion;
@@ -56,10 +126,15 @@ export async function buildReportPdf(o: {
   engineering?: { design: EngineeringDesign; result: EngineeringResult } | null;
   /** panels.json entries, for the string layout drawing. */
   panels?: { center: number[]; normal: number[]; tris: number[] }[] | null;
-  /** Bill savings from the saved tariff and consumption. */
+  /** Bill savings from the saved tariff and consumption (worked out from `final`'s figures). */
   finance?: { inputs: FinanceInputs; result: FinanceResult } | null;
+  /** The one generation figure (lib/engineering/yield.ts finalEstimate); worked out here when not given. */
+  final?: FinalEstimate | null;
 }): Promise<Buffer> {
   const { project: p, version: v, summary } = o;
+  const F = reportFinal({ project: p, energy: o.energy, engineering: o.engineering, final: o.final });
+  const FE = F.estimate;
+  const migratedNote = FE.migratedFrom ? "Figures converted from the older model; re-process the design for final figures." : null;
   const doc = new PDFDocument({ size: "A4", margin: 40, bufferPages: true, info: { Title: `Solar design report ${p.code} v${v.number}`, Author: "Evergreen Solar" } });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
@@ -113,14 +188,16 @@ export async function buildReportPdf(o: {
     ...(o.engineering ? [["Inverter", pdfText(`${o.engineering.design.inverterCount > 1 ? `${o.engineering.design.inverterCount} × ` : ""}${o.engineering.design.inverter.make} ${o.engineering.design.inverter.model} · ${o.engineering.design.inverter.acKw} kW · ${o.engineering.design.inverter.mpptCount} MPPT`)] as [string, string]] : []),
     ["Tilt & direction", o.detectedPanelCount ? `${o.layout.tiltDeg}° facing ${compassPoint(o.layout.azimuthDeg)} (${o.layout.azimuthDeg}°)` : "No panels found in the model"],
     ...(o.detectedPanelCount ? structureLines(o.layout).map((x) => [x.label === "Structure" ? "Mounting structure" : x.label, pdfText(x.value)] as [string, string]) : [["Mounting structure", o.layout.structureType] as [string, string]]),
-    ["Expected generation", !o.detectedPanelCount ? "Not available (no panels found)" : p.systemSizeKw ? `about ${n0(o.energy.annual.clean * p.systemSizeKw)} units (kWh) per year` : `about ${n0(o.energy.annual.clean)} units per kWp per year`],
+    ["Expected generation (P50, average year)", !o.detectedPanelCount ? "Not available (no panels found)" : F.annualKwh !== null ? `about ${n0(F.annualKwh)} units (kWh) per year${F.kwp && p.systemSizeKw && Math.abs(F.kwp - p.systemSizeKw) > 0.005 ? ` (${F.kwp.toFixed(2)} kWp connected in the design)` : ""}` : `about ${n0(FE.annual.clean)} units per kWp per year`],
+    ...(o.detectedPanelCount ? [["Poor year, 1 in 10 (P90)", F.p90Kwh !== null ? `at least about ${n0(F.p90Kwh)} units (kWh)` : `at least about ${n0(FE.annual.p90 ?? FE.annual.clean * p90Factor(estimateAssumptions(FE).uncertainty))} units per kWp`] as [string, string]] : []),
+    ...(o.detectedPanelCount && migratedNote ? [["Note", migratedNote] as [string, string]] : []),
     ["Annual shading (9 AM–4 PM)", `${summary.annualPct}% of panel area on average`],
   ];
   const tableTop = doc.y;
   const colW = pageW - 150;
   let y = tableTop;
   for (const [k, val] of rows) {
-    const h = Math.max(16, doc.font("Helvetica").fontSize(10).heightOfString(val, { width: colW - 150 }) + 6);
+    const h = Math.max(16, doc.font("Helvetica").fontSize(10).heightOfString(val, { width: colW - 150 }) + 6, doc.fontSize(9).heightOfString(k, { width: 140 }) + 6);
     doc.font("Helvetica").fontSize(9).fill(MUTED).text(k, 40, y + 3, { width: 140 });
     doc.font("Helvetica").fontSize(10).fill(INK).text(val, 180, y + 3, { width: colW - 150 });
     y += h;
@@ -240,26 +317,29 @@ export async function buildReportPdf(o: {
 
   // ---------------- Page 5: generation estimate
   {
-    const E = o.energy, k = p.systemSizeKw ?? 1, unit = p.systemSizeKw ? "units" : "units per kWp";
+    const E = FE, k = F.kwp ?? 1, unit = F.kwp ? "units" : "units per kWp";
+    const p90 = F.p90Kwh !== null ? F.p90Kwh : (E.annual.p90 ?? E.annual.clean * p90Factor(estimateAssumptions(E).uncertainty)) * k;
     doc.addPage();
     header("Expected generation");
-    doc.font("Helvetica-Bold").fontSize(13).fill(INK).text(`Estimated electricity generation${p.systemSizeKw ? ` of the ${p.systemSizeKw} kWp system` : ""}`, 40, doc.y);
+    doc.font("Helvetica-Bold").fontSize(13).fill(INK).text(`Estimated electricity generation${F.kwp ? ` of the ${+F.kwp.toFixed(2)} kWp system` : ""}`, 40, doc.y);
     doc.moveDown(0.6);
     const tiles: [string, string, string][] = [
-      ["Per year, cleaned regularly", n0(E.annual.clean * k), unit],
+      ["Per year, expected (P50, average year)", n0(E.annual.clean * k), `${unit}, panels cleaned regularly`],
+      ["Poor year, 1 in 10 (P90)", n0(p90), `${unit} at least`],
       ["Per year, never cleaned", n0(E.annual.dirty * k), `${unit} (${n0((E.annual.clean - E.annual.dirty) * k)} less)`],
       ["Average per day", ((E.annual.clean * k) / 365).toFixed(1), unit],
       ["Lost to shade per year", n0((E.annual.noShade - E.annual.clean) * k), unit],
+      ["Performance ratio (PR)", Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(2) : "-", "share of the sunlight on the panels that reaches your meter"],
     ];
-    const tw = (pageW - 3 * 10) / 4, ty0 = doc.y;
+    const tw = (pageW - 2 * 10) / 3, ty0 = doc.y;
     tiles.forEach(([label, val, u], i) => {
-      const x = 40 + i * (tw + 10);
-      doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#fff7e6" : "#f5f7fb");
-      doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty0 + 8, { width: tw - 16 });
-      doc.fill(INK).font("Helvetica-Bold").fontSize(16).text(val, x + 8, ty0 + 21, { width: tw - 16 });
-      doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty0 + 41, { width: tw - 16 });
+      const x = 40 + (i % 3) * (tw + 10), ty = ty0 + Math.floor(i / 3) * 66;
+      doc.roundedRect(x, ty, tw, 58, 6).fill(i === 0 ? "#fff7e6" : "#f5f7fb");
+      doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty + 8, { width: tw - 16 });
+      doc.fill(INK).font("Helvetica-Bold").fontSize(16).text(val, x + 8, ty + 21, { width: tw - 16 });
+      doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty + 41, { width: tw - 16, lineBreak: false });
     });
-    doc.y = ty0 + 74;
+    doc.y = ty0 + 2 * 66 + 8;
 
     if (o.detectedPanelCount === 0 || !(E.annual.clean > 0)) {
       doc.font("Helvetica").fontSize(11).fill("#92400e").text(
@@ -273,7 +353,7 @@ export async function buildReportPdf(o: {
     const ly = doc.y - 11;
     doc.rect(40 + pageW - 170, ly + 2, 8, 8).fill(CLEAN); doc.fill(INK).font("Helvetica").fontSize(8.5).text("Cleaned regularly", 40 + pageW - 158, ly + 2);
     doc.rect(40 + pageW - 75, ly + 2, 8, 8).fill(DIRTY); doc.fill(INK).text("Not cleaned", 40 + pageW - 63, ly + 2);
-    const cx = 75, cy = doc.y + 10, cw = pageW - 40, ch = 170;
+    const cx = 75, cy = doc.y + 10, cw = pageW - 40, ch = 120;
     const maxV = Math.max(...E.months.map((m) => m.clean * k));
     const raw = maxV / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), stp = (raw / mag <= 1 ? 1 : raw / mag <= 2 ? 2 : raw / mag <= 5 ? 5 : 10) * mag;
     const topV = Math.ceil(maxV / stp) * stp;
@@ -310,14 +390,39 @@ export async function buildReportPdf(o: {
       r.forEach((c, i) => { doc.text(String(c), xx, ty, { width: cwid[i], align: i ? "right" : "left" }); xx += cwid[i]; });
       ty += 12;
     });
-    doc.y = ty + 10;
-    const a = E.assumptions;
+    doc.y = ty + 8;
+    // where the sunlight goes: seven lines from the sunlight on the panels to the meter
+    const ls = E.lossChain?.length ? lossSummary(E.lossChain) : null;
+    if (ls) {
+      doc.font("Helvetica-Bold").fontSize(10).fill(INK).text("Where the sunlight goes (average year)", 40, doc.y);
+      let ly2 = doc.y + 3;
+      const line = (label: string, pct: string, val: string, bold = false) => {
+        doc.fill(bold ? INK : MUTED).font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8).text(label, 40, ly2, { width: 300, lineBreak: false });
+        doc.fill(bold ? INK : "#b91c1c").text(pct, 340, ly2, { width: 60, align: "right", lineBreak: false });
+        doc.fill(INK).text(val, 410, ly2, { width: pageW - 370, align: "right", lineBreak: false });
+        ly2 += 11;
+      };
+      line("Sunlight on the panels (what a perfect system would make)", "", `${n0(ls.start * k)} ${unit}`, true);
+      ls.rows.forEach((r) => line(`- ${r.label}`, Math.abs(r.pct) < 0.05 ? "0.0 %" : r.pct > 0 ? `-${r.pct.toFixed(1)} %` : `+${(-r.pct).toFixed(1)} %`, `${n0(r.after * k)} ${unit}`));
+      line("Units at your meter, average year (P50)", "", `${n0(E.annual.clean * k)} ${unit}`, true);
+      doc.y = ly2 + 6;
+    }
+    const a = estimateAssumptions(E);
+    const cleanTxt = a.soilingCleanMonthlyPct?.length
+      ? `about ${a.soilingCleanPct}% dust loss over the year, ${Math.min(...a.soilingCleanMonthlyPct)}-${Math.max(...a.soilingCleanMonthlyPct)}% by month`
+      : `${a.soilingCleanPct}% dust loss`;
+    const k90 = E.annual.clean > 0 ? p90 / (E.annual.clean * k) : p90Factor(a.uncertainty);
     doc.font("Helvetica").fontSize(8).fill(MUTED);
     [
       E.method,
-      `Cleaned: panels washed every 1-2 weeks (${a.soilingCleanPct}% dust loss). Not cleaned: dust loss ${Math.min(...a.soilingDirtyPct)}-${Math.max(...a.soilingDirtyPct)}% depending on the month; monsoon rain partly cleans the panels.`,
-      `Panel temperature ${a.tempCoeffPctPerC}%/°C, inverter ${a.inverterEffPct}%, other losses ${a.otherLossPct}%. Performance ratio ${E.performanceRatio}. Figures are for an average year; actual generation varies with weather (about ±10%).`,
-    ].forEach((t) => doc.text(`•  ${t}`, 40, doc.y, { width: pageW }).moveDown(0.25));
+      `Cleaned: panels washed every 1-2 weeks (${cleanTxt}). Not cleaned: dust loss ${Math.min(...a.soilingDirtyPct)}-${Math.max(...a.soilingDirtyPct)}% depending on the month; monsoon rain partly cleans the panels.`,
+      `Expected (P50) is the generation of an average year: half of all years give more, half less. In a poor year, 1 in 10 (P90), it is at least ${n0(p90)} ${unit} (${Math.round((1 - k90) * 1000) / 10}% less), from the year-to-year weather and the uncertainty of the weather data and the model. Performance ratio ${Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(3) : "-"}. The first-year settling of the panels (LID) is included; panels age about ${a.degradationPctYr}% a year after that.`,
+      ...(migratedNote ? [migratedNote] : []),
+    ].forEach((t) => {
+      // a long method text must not spill onto a page without its header
+      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > doc.page.height - 45) { doc.addPage(); header("Expected generation"); doc.font("Helvetica").fontSize(8).fill(MUTED); }
+      doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25);
+    });
     }
   }
 
@@ -397,7 +502,7 @@ export async function buildReportPdf(o: {
     [
       `Without solar this electricity would cost about ${rsL(fr.billWithoutTotal)} over ${fr.years.length} years.`,
       `Tariff Rs. ${fi.tariff}/unit rising ${fi.tariffEscalationPct}% a year; ${fi.monthlyUnits ? `use ${n0(fi.monthlyUnits)} units a month; units beyond the year's use credited at Rs. ${fi.exportRate}/unit (net metering); ` : "every solar unit counted at the tariff; "}panel output falls ${fi.degradationPct}% a year. Fixed/demand charges and taxes on the bill are not included.`,
-      "Generation is for an average year with regular cleaning; actual savings vary with weather, use and tariff changes.",
+      `Generation is the expected figure of an average year (P50) with regular cleaning: ${n0(fr.firstYearUnits)} units in year 1. In a poor year, 1 in 10 (P90), it can be about ${Math.round((1 - (F.annualKwh && F.p90Kwh ? F.p90Kwh / F.annualKwh : p90Factor(estimateAssumptions(FE).uncertainty))) * 100)}% lower; actual savings vary with weather, use and tariff changes.`,
       ...(fi.monthlyUnits ? ["The month table settles each month on its own; with net metering, units left over in one month carry forward, so the yearly saving above can be a little higher than the sum of the months."] : []),
     ].forEach((t) => doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25));
   }
@@ -407,9 +512,10 @@ export async function buildReportPdf(o: {
     engineeringPages({
       doc, header, code: p.code, customer: addressCustomer(p), date: formatIST(v.processedAt ?? new Date(), { dateStyle: "medium" }),
       energy: o.detectedPanelCount ? o.energy : null, colors: { INK, MUTED, RULE, BRAND: GREEN, ACCENT: AMBER },
+      final: o.detectedPanelCount ? F : null,
       plan: o.panels?.length ? planFromPanels(o.panels, o.engineering.design, p.northOffsetDeg) : null,
       discom: discomFor(p.latitude, p.longitude),
-      unitsYear: o.detectedPanelCount ? Math.round(adjustedYield(o.energy, o.engineering.result, o.engineering.design.inverter)?.adjusted ?? 0) || null : null,
+      unitsYear: o.detectedPanelCount ? F.annualKwh : null,
     }, o.engineering.design, o.engineering.result);
   }
 

@@ -10,6 +10,8 @@ import { datasheetCheck, datasheetFor, type DsKind } from "@/lib/engineering/dat
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
 import { mountingSummary } from "@/lib/engineering/bifacial";
+import { agingTable, chainFactor, p90Factor, pxx as pxxOf, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { estimateAssumptions } from "@/lib/engineering/sim";
 
 /** Standard PDF fonts only have WinAnsi glyphs: swap the few symbols they lack. */
 export const pdfText = (s: string) =>
@@ -29,12 +31,32 @@ export interface EngPdfCtx {
   /** Grid operator for the connection diagram and expected units a year. */
   discom?: string;
   unitsYear?: number | null;
+  /**
+   * The one generation figure of the report (lib/engineering/yield.ts finalEstimate): per kWp, with this design's
+   * loss chain, months, P50/P90 and ageing; `kwp` is the PV in strings. Without it the pages work it out from `energy`.
+   */
+  final?: { estimate: EnergyEstimate | null; kwp: number | null; annualKwh: number | null; p90Kwh: number | null } | null;
 }
 
 const MONTHS3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LEVEL = { ok: "#16a34a", warn: "#d97706", fail: "#dc2626" } as const;
 const f1 = (x: number) => x.toFixed(1);
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
+
+/** Steps between the array and the meter: what the electrical design decides. */
+const ELECTRICAL_STEPS: LossKey[] = ["mismatchStrings", "dcOhmic", "invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"];
+/** Steps listed only when they do something (the chain keeps them at 0). */
+const ONLY_IF_ANY = new Set<LossKey>(["farShade", "spectral", "bifacial", "shadeElec", "quality", "mismatchStrings", "invVoltage", "invThreshold", "invNight"]);
+export const SOURCE_TAG: Record<LossStep["source"], string> = { pvsyst: "PVsyst", model: "model", "ray-traced": "3D model", pan: "PAN file", ond: "OND file", design: "design" };
+/** A step's loss in % (gains negative), 0 when the chain does not have it. */
+const stepPct = (chain: LossStep[], key: LossKey) => {
+  const s = chain.find((x) => x.key === key);
+  return s ? (1 - chainFactor(s)) * 100 : 0;
+};
+const shownSteps = (chain: LossStep[]) => chain.filter((s) => !(ONLY_IF_ANY.has(s.key) && Math.abs(s.pct) < 0.005));
+const signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "-" : ""}${Math.abs(x).toFixed(1)} %`;
+/** A loss / gain row as PVsyst prints it: −3.0 % for a loss, +3.9 % for a gain. */
+const lossText = (s: Pick<LossStep, "kind" | "pct">) => signed((chainFactor(s) - 1) * 100);
 
 export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult) {
   const { doc, colors: C } = c;
@@ -103,12 +125,18 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   doc.moveDown(0.6);
 
   // tiles
-  const yld = adjustedYield(c.energy, r, inv);
+  const yld = c.energy && !(c.energy as { designApplied?: boolean }).designApplied ? adjustedYield(c.energy, r, inv) : null;
+  // the design's chain: from the evaluated yield, else the final estimate's, else the result's own
+  const chain: LossStep[] = yld?.chain.length ? yld.chain : c.final?.estimate?.lossChain?.length ? c.final.estimate.lossChain : r.chain ?? [];
+  const elecSteps = chain.filter((s) => ELECTRICAL_STEPS.includes(s.key));
+  const elecPct = elecSteps.length ? (1 - elecSteps.reduce((k, s) => k * chainFactor(s), 1)) * 100 : null;
   const status = r.score === "ok" ? "All checks pass" : r.score === "warn" ? "Pass, with notes" : "Needs changes";
   const tiles: [string, string, string, string?][] = [
     ["DC capacity", `${r.dcKwp.toFixed(2)} kWp`, `${r.panelsUsed} × ${m.wp} Wp`],
     ["AC capacity", `${r.acKw} kW`, `DC/AC ratio ${r.dcAcRatio.toFixed(2)}`],
-    ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct + r.voltageLossPct)} %`, `mismatch ${f1(r.mismatchPct)} · voltage ${f1(r.voltageLossPct)} · clipping ${f1(r.clippingPct)} %`],
+    elecPct !== null
+      ? ["Electrical losses", `${f1(elecPct)} %`, `strings ${f1(stepPct(chain, "mismatchStrings"))} · cables ${f1(stepPct(chain, "dcOhmic") + stepPct(chain, "acOhmic"))} · inverter ${f1(stepPct(chain, "invEff") + stepPct(chain, "invClip") + stepPct(chain, "invVoltage"))} %`]
+      : ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct + r.voltageLossPct)} %`, `mismatch ${f1(r.mismatchPct)} · voltage ${f1(r.voltageLossPct)} · clipping ${f1(r.clippingPct)} %`],
     ["Design check", status, `${r.checks.filter((x) => x.level === "fail").length} fail · ${r.checks.filter((x) => x.level === "warn").length} note`, LEVEL[r.score]],
   ];
   const tw = (W() - 30) / 4, ty0 = doc.y;
@@ -243,11 +271,26 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     doc.moveDown(0.7);
   }
 
-  h2("Losses from the electrical design", tA);
-  table([{ h: "Loss", w: 170 }, { h: "%", w: 50, align: "right" }, { h: "Why", w: 280 }], r.losses.map((l) => [l.label, f1(l.pct), l.note]), { title: tA });
-  if (yld) {
-    doc.font("Helvetica").fontSize(9).fill(C.INK).text(T(`Expected generation after these losses: about ${n0(yld.adjusted)} units (kWh) a year`), 40, doc.y, { width: W(), continued: true })
-      .fill(C.MUTED).text(T(`  (${n0(yld.base)} before glass reflection, low light, mismatch and clipping${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`));
+  // the year's figure of this design: the final estimate when given, else the evaluated yield
+  const kwpF = c.final?.kwp ?? (yld ? yld.kwp : r.dcKwp);
+  const p50Kwh = c.final?.annualKwh ?? (yld ? Math.round(yld.adjusted) : null);
+  const p90Kwh = c.final?.p90Kwh ?? (yld ? Math.round(yld.p90) : null);
+  if (chain.length) {
+    h2("Loss chain of this design (PVsyst order, year, per kWp)", tA);
+    const rows = shownSteps(chain);
+    table([{ h: "Step", w: 190 }, { h: "%", w: 48, align: "right" }, { h: "After", w: 60, align: "right" }, { h: "Source", w: 58 }, { h: "Why", w: 218 }],
+      rows.map((s) => [s.label, s.kind === "level" ? (s.key === "globHor" ? "" : signed(s.pct)) : lossText(s), f1(s.value), SOURCE_TAG[s.source] ?? s.source, s.note ?? ""]),
+      { title: tA, bold: (i) => rows[i].kind === "level", tint: (i) => (rows[i].kind === "level" ? "#eef2ff" : null) });
+    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T("After: kWh/m² down to the effective irradiation, kWh/kWp from there (1 kWp makes 1 kWh from 1 kWh/m² at STC). Losses in % of the row before; gains marked +. Every step is counted once: the inverter, AC cable and unavailability start from this design's array energy, never from the estimate's. Rows that are zero for this design (far shading, spectral, power threshold, night use) are left out; the loss diagram page shows the whole chain."), 40, doc.y - 4, { width: W() });
+    doc.moveDown(0.6);
+  } else {
+    h2("Losses from the electrical design", tA);
+    table([{ h: "Loss", w: 170 }, { h: "%", w: 50, align: "right" }, { h: "Why", w: 280 }], r.losses.map((l) => [l.label, f1(l.pct), l.note]), { title: tA });
+  }
+  if (p50Kwh) {
+    doc.font("Helvetica").fontSize(9).fill(C.INK).text(T(`Expected generation (P50, average year): about ${n0(p50Kwh)} units (kWh) a year for ${kwpF.toFixed(2)} kWp${p90Kwh ? `; poor year, 1 in 10 (P90): at least ${n0(p90Kwh)}` : ""}.`), 40, doc.y, { width: W(), continued: !!yld })
+      .fill(C.MUTED);
+    if (yld) doc.text(T(`  (${n0(yld.base)} with the estimate's standard assumptions, before this design's own module data, strings, cables and inverter${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`));
     doc.moveDown(0.6);
   }
 
@@ -283,7 +326,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   h2("Panel temperature & heat loss", tA);
   {
     const th = r.thermal;
-    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(`${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${mountingSummary(d) ? (r.bifacial.parts?.some((x) => x.flush) ? " (the flush-mounted ones)" : "") : d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C, NOCT ${th.noct} °C).`), 40, doc.y, { width: W() });
+    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(`${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${mountingSummary(d) ? (r.bifacial.parts?.some((x) => x.flush) ? " (the flush-mounted ones)" : "") : d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C; ${th.uc && Object.keys(th.uc).length ? `PVsyst thermal model, Uc ${[...new Set(Object.values(th.uc))].join(" / ")} W/m²K by mounting${th.noctLossPct !== undefined ? `; the NOCT ${th.noct} °C model would give ${th.noctLossPct.toFixed(1)} %` : ""}` : `NOCT ${th.noct} °C`}).`), 40, doc.y, { width: W() });
     doc.moveDown(0.4);
     table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
       ["Air (day)", ...th.months.map((x) => `${x.ambC}°`)],
@@ -301,6 +344,13 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     doc.fill(C.INK).font("Helvetica-Bold").fontSize(8.6).text(T(ch.title), 56, y, { width: W() - 18 });
     doc.fill(C.MUTED).font("Helvetica").fontSize(8.2).text(T(ch.detail), 56, doc.y + 1, { width: W() - 18 });
     doc.y += 4;
+  }
+
+  // ---------------------------------------------------------------- Pages G: PVsyst-style generation report
+  {
+    // per kWp: the final estimate (this design's months, chain, P50/P90, ageing), else the estimate as it stands
+    const E = c.final?.estimate ?? c.energy;
+    if (E && E.annual?.clean > 0) generationPages(c, { estimate: E, chain: E.lossChain?.length ? E.lossChain : chain, kwp: kwpF, module: m });
   }
 
   // ---------------------------------------------------------------- Page A2: string layout
@@ -379,6 +429,318 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     r.bom.map((b, i) => [String(i + 1), b.item, b.spec, `${b.qty} ${b.unit}`]), { title: tD });
   if (doc.y > doc.page.height - 75) { doc.addPage({ size: "A4", layout: "portrait", margin: 40 }); c.header(tD); }
   doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Designed by ${d.savedBy ?? "Evergreen Solar"}${d.savedAt ? ` on ${d.savedAt.slice(0, 10)}` : ""}. Equipment ratings are from the Evergreen equipment list; final values follow the manufacturer datasheets. This BOM is indicative: the final BOM is prepared after the project is confirmed.`), 40, doc.y, { width: W() });
+}
+
+// ---------------------------------------------------------------- PVsyst-style generation pages
+const LOSS_RED = "#dc2626", GAIN_GREEN = "#16a34a", FLOW = "#c7d2fe";
+/** A round axis top with four equal steps (1, 2, 2.5, 5 × 10ⁿ). */
+function niceTop(max: number) {
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), r = raw / mag;
+  return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * mag * 4;
+}
+
+/**
+ * Loss diagram, "Balances and main results", normalised production with the monthly PR, P50 / P90 and the
+ * 25-year ageing table. Each page is left out when the estimate lacks its data (an estimate made before the
+ * loss chain has no chain, irradiation columns or normalised yields).
+ */
+export function generationPages(c: EngPdfCtx, o: { estimate: EnergyEstimate; chain: LossStep[]; kwp: number; module?: { degr1Pct?: number; degrYrPct?: number } }) {
+  const { doc, colors: C } = c;
+  const T = pdfText;
+  const W = () => doc.page.width - 80;
+  const E = o.estimate, kwp = o.kwp > 0 ? o.kwp : 1;
+  const a = estimateAssumptions(E);
+  const p50 = E.annual.clean;
+  const months = E.months ?? [];
+  const migrated = E.migratedFrom
+    ? `Figures converted from the older model (revision ${E.migratedFrom}); re-process the design for final figures.`
+    : null;
+  const newPage = (title: string) => {
+    doc.addPage({ size: "A4", layout: "portrait", margin: 40 });
+    c.header(title);
+  };
+  const para = (t: string, size = 8.4, color = C.MUTED) => {
+    doc.font("Helvetica").fontSize(size).fill(color).text(T(t), 40, doc.y, { width: W() });
+    doc.moveDown(0.4);
+  };
+  const note = () => { if (migrated) para(migrated, 8.4, "#92400e"); };
+  /** A small table (rows of cells), drawn in one go; returns nothing. */
+  const grid = (cols: { h: string; w: number; align?: "left" | "right" | "center" }[], rows: string[][], bold?: (i: number) => boolean, title?: string) => {
+    const total = cols.reduce((t, x) => t + x.w, 0), k = W() / total, ws = cols.map((x) => x.w * k);
+    let y = doc.y;
+    const two = cols.some((col) => col.h.includes("\n")), hh = two ? 23 : 15;
+    const head = () => {
+      doc.rect(40, y - 3, W(), hh).fill("#eef1f7");
+      doc.font("Helvetica-Bold").fontSize(7.6).fill(C.MUTED);
+      let x = 40;
+      cols.forEach((col, i) => {
+        col.h.split("\n").forEach((part, j) => doc.text(T(part), x + 3, y + 1 + j * 8.5, { width: ws[i] - 6, align: col.align ?? "left", lineBreak: false }));
+        x += ws[i];
+      });
+      y += hh;
+    };
+    head();
+    rows.forEach((row, ri) => {
+      if (y + 12 > doc.page.height - 50) { newPage(title ?? "Generation"); y = doc.y; head(); }
+      if (ri % 2 === 1) doc.rect(40, y - 2, W(), 12).fill("#f8fafc");
+      doc.fill(C.INK).font(bold?.(ri) ? "Helvetica-Bold" : "Helvetica").fontSize(7.9);
+      let x = 40;
+      row.forEach((cell, i) => { doc.text(T(cell), x + 3, y, { width: ws[i] - 6, align: cols[i].align ?? "left", lineBreak: false }); x += ws[i]; });
+      y += 12;
+    });
+    doc.moveTo(40, y).lineTo(40 + W(), y).lineWidth(0.5).strokeColor(C.RULE).stroke();
+    doc.y = y + 8;
+  };
+  /** Monthly bars (stacked series), y axis from 0 with 4 grid lines. */
+  const bars = (x: number, y: number, w: number, h: number, series: { values: number[]; color: string }[], fmt: (v: number) => string, top?: number, labelTop = false) => {
+    const sums = months.map((_, i) => series.reduce((t, s) => t + Math.max(0, s.values[i] ?? 0), 0));
+    const maxV = top ?? niceTop(Math.max(1e-9, ...sums) * 1.1);
+    doc.font("Helvetica").fontSize(7.2);
+    for (let t = 0; t <= 4; t++) {
+      const v = (maxV * t) / 4, gy = y + h - (h * t) / 4;
+      doc.moveTo(x, gy).lineTo(x + w, gy).lineWidth(0.5).strokeColor(t === 0 ? "#9ca3af" : C.RULE).stroke();
+      doc.fill(C.MUTED).text(fmt(v), x - 36, gy - 3.5, { width: 32, align: "right", lineBreak: false });
+    }
+    const slot = w / 12, bw = slot * 0.56;
+    months.forEach((_, i) => {
+      const bx = x + i * slot + (slot - bw) / 2;
+      let base = y + h;
+      for (const s of series) {
+        const bh = (h * Math.max(0, s.values[i] ?? 0)) / maxV;
+        if (bh > 0.2) doc.rect(bx, base - bh, bw, bh).fill(s.color);
+        base -= bh;
+      }
+      if (labelTop) doc.fill(C.INK).fontSize(7).text(fmt(sums[i]), bx - 8, base - 10, { width: bw + 16, align: "center", lineBreak: false });
+      doc.fill(C.MUTED).fontSize(7.2).text(MONTHS3[i], bx - 6, y + h + 3, { width: bw + 12, align: "center", lineBreak: false });
+    });
+    doc.y = y + h + 18;
+  };
+  /** The text cut to fit a width at the current font (no wrapping). */
+  const fit = (t: string, w: number) => {
+    let x = T(t);
+    if (doc.widthOfString(x) <= w) return x;
+    while (x.length > 1 && doc.widthOfString(`${x}...`) > w) x = x.slice(0, -1);
+    return `${x.trimEnd()}...`;
+  };
+  const legend = (items: [string, string][]) => {
+    let x = 40;
+    const y = doc.y;
+    for (const [col, label] of items) {
+      doc.rect(x, y + 1, 8, 8).fill(col);
+      doc.fill(C.INK).font("Helvetica").fontSize(8).text(T(label), x + 12, y + 1, { lineBreak: false });
+      x += 22 + doc.widthOfString(T(label));
+    }
+    doc.y = y + 14;
+  };
+
+  // ---- 1. loss diagram
+  if (o.chain.length) {
+    newPage("Loss diagram");
+    doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Loss diagram over the whole year"), 40, doc.y);
+    para(`From the sunshine on the ground to the units at the meter, step by step in PVsyst's order. Irradiation in kWh/m², energy in kWh per kWp (1 kWp makes 1 kWh from 1 kWh/m² at STC, so the two scales line up). Losses in % of the row before; gains in green. ${kwp.toFixed(2)} kWp.`);
+    note();
+    const rows = shownSteps(o.chain);
+    const top = doc.y + 4, bottom = doc.page.height - 78;
+    const rowH = Math.min(27, (bottom - top) / Math.max(1, rows.length));
+    const maxV = Math.max(...rows.map((s) => s.value), 1);
+    const lx = 40, lw = 205, bx = 250, bwMax = 170, px = bx + bwMax + 6, tx = px + 46;
+    let prev: number | null = null;
+    rows.forEach((s, i) => {
+      const y = top + i * rowH;
+      const level = s.kind === "level";
+      const wv = (bwMax * s.value) / maxV;
+      if (level) {
+        doc.rect(lx, y + 1, W(), rowH - 2).fill("#f5f7fb");
+        doc.rect(bx, y + 3, wv, rowH - 6).fill(C.BRAND);
+        doc.fill(C.INK).font("Helvetica-Bold").fontSize(8.6);
+        doc.text(fit(s.label, lw - 8), lx + 4, y + rowH / 2 - 5, { lineBreak: false });
+        const unit = s.unit === "kWh/m2" ? "kWh/m²" : "kWh/kWp";
+        doc.font("Helvetica-Bold").fontSize(8.6).fill(C.INK).text(T(`${f1(s.value)} ${unit}`), px, y + rowH / 2 - 5, { width: 120, lineBreak: false });
+        if (s.key === "globInc" && Math.abs(s.pct) > 0.005) doc.font("Helvetica").fontSize(7.2).fill(C.MUTED).text(T(`${signed(s.pct)} by the tilt`), px, y + rowH / 2 + 4, { width: 120, lineBreak: false });
+        if (s.key === "eGrid") doc.font("Helvetica").fontSize(7.2).fill(C.MUTED).text(T(`= ${n0(p50 * kwp)} kWh a year (P50)`), px, y + rowH / 2 + 4, { width: 140, lineBreak: false });
+      } else {
+        const pw = prev !== null ? (bwMax * prev) / maxV : wv;
+        // the flow carried on, and what this step takes away (red) or adds (green)
+        doc.rect(bx, y + rowH / 2 - 1.5, Math.min(wv, pw), 3).fill(FLOW);
+        const d = Math.abs(pw - wv);
+        if (d > 0.05) doc.rect(bx + Math.min(wv, pw), y + 4, Math.max(0.8, d), rowH - 8).fill(wv < pw ? LOSS_RED : GAIN_GREEN);
+        const gain = chainFactor(s) > 1;
+        doc.fill(C.INK).font("Helvetica").fontSize(8);
+        doc.text(fit(s.label, lw - 18), lx + 14, y + rowH / 2 - 4.5, { lineBreak: false });
+        doc.font("Helvetica-Bold").fontSize(8.4).fill(Math.abs(s.pct) < 0.005 ? C.MUTED : gain ? GAIN_GREEN : LOSS_RED).text(T(lossText(s)), px, y + rowH / 2 - 4.5, { width: 42, align: "right", lineBreak: false });
+        const tag = SOURCE_TAG[s.source] ?? s.source;
+        doc.font("Helvetica").fontSize(6.8);
+        const tw = doc.widthOfString(tag) + 8;
+        doc.roundedRect(tx, y + rowH / 2 - 5.5, tw, 11, 3).fill("#eef1f7");
+        doc.fill(C.MUTED).text(tag, tx + 4, y + rowH / 2 - 3.5, { lineBreak: false });
+        if (s.note && rowH >= 22) {
+          doc.font("Helvetica").fontSize(6.4).fill(C.MUTED);
+          doc.text(fit(s.note, lw - 18), lx + 14, y + rowH / 2 + 4, { lineBreak: false });
+        }
+      }
+      prev = s.value;
+    });
+    doc.y = top + rows.length * rowH + 8;
+    const pr = E.performanceRatio;
+    para(`${Number.isFinite(pr) ? `Performance ratio PR = E_Grid / (GlobInc x 1 kWp) = ${pr.toFixed(3)}. ` : ""}Source tags: PVsyst = PVsyst's default value; 3D model = ray-traced from the uploaded model; PAN / OND file = the manufacturer's PVsyst file; design = this electrical design; model = the irradiance model. Zero rows of this design are left out. Clipping within the half hour and at cloud edges is not modelled.`, 7.8);
+  }
+
+  // ---- 2. balances and main results
+  const hasBal = months.length === 12 && months.every((x) => x.globHor !== undefined && x.globInc !== undefined);
+  if (hasBal) {
+    newPage("Balances and main results");
+    doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Balances and main results"), 40, doc.y);
+    para(`Month by month for ${kwp.toFixed(2)} kWp. GlobHor and DiffHor: global and diffuse sunshine on flat ground; T_Amb: daytime mean air temperature; GlobInc: sunshine on the panel plane before any shade; GlobEff: after shade, glass reflection and dust; EArray: DC energy of the array; E_Grid: AC energy to the grid (P50); PR: performance ratio.`);
+    note();
+    const effChain = o.chain.find((s) => s.key === "globEff")?.value;
+    const effSum = months.reduce((t, x) => t + (x.globEff ?? 0), 0);
+    const kEff = effChain && effSum > 0 ? effChain / effSum : 1;
+    const days = months.reduce((t, x) => t + x.days, 0) || 365;
+    const sum = (f: (x: EnergyEstimate["months"][number]) => number | undefined) => months.reduce((t, x) => t + (f(x) ?? 0), 0);
+    const hasT = months.every((x) => x.tAmb !== undefined);
+    const rows = months.map((x, i) => [
+      MONTHS3[i], f1(x.globHor ?? 0), x.diffHor !== undefined ? f1(x.diffHor) : "-", x.tAmb !== undefined ? f1(x.tAmb) : "-", f1(x.globInc ?? 0),
+      x.globEff !== undefined ? f1(x.globEff * kEff) : "-", x.eArray !== undefined ? n0(x.eArray * kwp) : "-", n0(x.clean * kwp),
+      x.globInc ? ((x.clean / x.globInc)).toFixed(3) : "-",
+    ]);
+    const gInc = sum((x) => x.globInc);
+    rows.push([
+      "Year", f1(sum((x) => x.globHor)), months.every((x) => x.diffHor !== undefined) ? f1(sum((x) => x.diffHor)) : "-",
+      hasT ? f1(sum((x) => (x.tAmb ?? 0) * x.days) / days) : "-", f1(gInc),
+      months.every((x) => x.globEff !== undefined) ? f1(sum((x) => x.globEff) * kEff) : "-",
+      months.every((x) => x.eArray !== undefined) ? n0(sum((x) => x.eArray) * kwp) : "-", n0(sum((x) => x.clean) * kwp),
+      gInc > 0 ? (sum((x) => x.clean) / gInc).toFixed(3) : "-",
+    ]);
+    grid([
+      { h: "", w: 40 }, { h: "GlobHor\nkWh/m²", w: 62, align: "right" }, { h: "DiffHor\nkWh/m²", w: 62, align: "right" }, { h: "T_Amb\n°C", w: 48, align: "right" },
+      { h: "GlobInc\nkWh/m²", w: 62, align: "right" }, { h: "GlobEff\nkWh/m²", w: 62, align: "right" }, { h: "EArray\nkWh", w: 60, align: "right" },
+      { h: "E_Grid\nkWh", w: 60, align: "right" }, { h: "PR\n", w: 44, align: "right" },
+    ], rows, (i) => i === 12, "Balances and main results");
+    para("PR uses the sunshine on the panel plane before any shade (PVsyst's definition), so shade on the roof lowers it. T_Amb is the daytime mean, about 2-3 °C above the 24-hour mean.", 7.8);
+    // energy by month
+    const p90k = p90Factor(a.uncertainty);
+    doc.moveDown(0.3);
+    doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T("Energy to the grid by month (kWh, average year P50)"), 40, doc.y);
+    para(`Poor year, 1 in 10 (P90): about ${n0(p50 * p90k * kwp)} kWh over the year (${Math.round((1 - p90k) * 1000) / 10} % below P50; yearly value only).`, 7.8);
+    if (doc.y + 170 < doc.page.height - 50) bars(80, doc.y + 8, W() - 50, 140, [{ values: months.map((x) => x.clean * kwp), color: C.BRAND }], (v) => n0(v), undefined, true);
+  }
+
+  // ---- 3. normalised production
+  const norm = months.map((x) => {
+    const days = x.days || 30;
+    const yr = x.yr ?? (x.globInc !== undefined ? x.globInc / days : undefined);
+    const ya = x.ya ?? (x.eArray !== undefined ? x.eArray / days : undefined);
+    const yf = x.yf ?? x.clean / days;
+    return { yr, ya, yf };
+  });
+  if (months.length === 12 && norm.every((x) => x.yr !== undefined && x.ya !== undefined)) {
+    newPage("Normalised production");
+    doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Normalised production and performance ratio"), 40, doc.y);
+    para("Per kWp and per day. Yr: reference yield (sunshine on the panel plane, kWh/m² per day = hours of full sun). Ya: array yield (DC). Yf: final yield to the grid. Lc = Yr - Ya: collection losses (shade, glass, dust, low light, heat, module and DC cable). Ls = Ya - Yf: system losses (inverter, AC cable, unavailability). PR = Yf / Yr.");
+    note();
+    const rows = norm.map((x, i) => {
+      const yr = x.yr!, ya = x.ya!, yf = x.yf;
+      return [MONTHS3[i], yr.toFixed(2), ya.toFixed(2), yf.toFixed(2), (yr - ya).toFixed(2), (ya - yf).toFixed(2), yr > 0 ? (yf / yr).toFixed(3) : "-"];
+    });
+    const days = months.reduce((t, x) => t + x.days, 0) || 365;
+    const Y = (f: (x: (typeof norm)[number], m: EnergyEstimate["months"][number]) => number) => norm.reduce((t, x, i) => t + f(x, months[i]) * months[i].days, 0) / days;
+    const yr = Y((x) => x.yr!), ya = Y((x) => x.ya!), yf = Y((x) => x.yf);
+    rows.push(["Year", yr.toFixed(2), ya.toFixed(2), yf.toFixed(2), (yr - ya).toFixed(2), (ya - yf).toFixed(2), yr > 0 ? (yf / yr).toFixed(3) : "-"]);
+    grid([{ h: "", w: 50 }, { h: "Yr", w: 60, align: "right" }, { h: "Ya", w: 60, align: "right" }, { h: "Yf", w: 60, align: "right" }, { h: "Lc", w: 60, align: "right" }, { h: "Ls", w: 60, align: "right" }, { h: "PR", w: 60, align: "right" }], rows, (i) => i === 12, "Normalised production");
+    doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T("Normalised production (kWh/kWp/day)"), 40, doc.y);
+    doc.moveDown(0.3);
+    legend([[C.BRAND, "Yf: produced useful energy"], [C.ACCENT, "Ls: system loss (inverter, AC)"], [LOSS_RED, "Lc: collection loss (PV array)"]]);
+    bars(80, doc.y + 4, W() - 50, 130, [
+      { values: norm.map((x) => x.yf), color: C.BRAND },
+      { values: norm.map((x) => x.ya! - x.yf), color: C.ACCENT },
+      { values: norm.map((x) => x.yr! - x.ya!), color: LOSS_RED },
+    ], (v) => v.toFixed(1));
+    if (doc.y + 170 > doc.page.height - 50) newPage("Normalised production");
+    doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T(`Performance ratio by month (year ${(yr > 0 ? yf / yr : 0).toFixed(3)})`), 40, doc.y);
+    doc.moveDown(0.3);
+    bars(80, doc.y + 4, W() - 50, 120, [{ values: norm.map((x) => (x.yr! > 0 ? x.yf / x.yr! : 0)), color: GAIN_GREEN }], (v) => v.toFixed(2), 1, true);
+  }
+
+  // ---- 4. P50 / P90
+  const px = E.pxx ?? pxxOf(p50, a.uncertainty);
+  newPage("Expected generation: P50 and P90");
+  doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Expected generation: P50, P75, P90, P95"), 40, doc.y);
+  para("P50 is the expected yield of an average year: half of all years do better, half worse. Px is the yield exceeded in x % of years. The year-to-year uncertainties below are independent, so they combine as the square root of the sum of their squares (sigma); Px = P50 x (1 - z x sigma), PVsyst's Gaussian convention. Yearly values only: single months vary much more.");
+  note();
+  grid([{ h: "Uncertainty (one year)", w: 380 }, { h: "sigma %", w: 80, align: "right" }],
+    [...px.terms.map((t) => [t.label, t.pct.toFixed(1)]), ["Combined (square root of the sum of squares)", px.sigmaPct.toFixed(2)]], (i) => i === px.terms.length, "Expected generation: P50 and P90");
+  doc.moveDown(0.4);
+  const prob: [string, string, number, number][] = [
+    ["P50", "expected, average year", 0, px.p50], ["P75", "3 years in 4 at least", 0.6745, px.p75],
+    ["P90", "poor year, 1 in 10", 1.2816, px.p90], ["P95", "1 year in 20 below", 1.645, px.p95],
+  ];
+  grid([{ h: "", w: 50 }, { h: "Meaning", w: 150 }, { h: "z", w: 50, align: "right" }, { h: "kWh/kWp a year", w: 90, align: "right" }, { h: `kWh a year (${kwp.toFixed(2)} kWp)`, w: 110, align: "right" }, { h: "of P50", w: 60, align: "right" }],
+    prob.map(([k, mean, z, v]) => [k, mean, z ? z.toFixed(3) : "0", f1(v), n0(v * kwp), `${((v / Math.max(1e-9, px.p50)) * 100).toFixed(1)} %`]), (i) => i === 0 || i === 2, "Expected generation: P50 and P90");
+  {
+    // the four values on one bar each
+    const y0 = doc.y + 6, h = 16, maxV = px.p50 * 1.05;
+    prob.forEach(([k, , , v], i) => {
+      const y = y0 + i * (h + 6);
+      doc.font("Helvetica-Bold").fontSize(8.4).fill(C.INK).text(k, 40, y + 4, { width: 40, lineBreak: false });
+      doc.rect(80, y, ((W() - 160) * v) / maxV, h).fill(i === 0 ? C.BRAND : i === 2 ? C.ACCENT : "#94a3b8");
+      doc.font("Helvetica").fontSize(8).fill(C.INK).text(`${n0(v * kwp)} kWh`, 80 + ((W() - 160) * v) / maxV + 6, y + 4, { lineBreak: false });
+    });
+    doc.y = y0 + 4 * (h + 6) + 8;
+  }
+  para("The weather terms are for one year. Over many years the average comes close to P50, so the 25-year totals below use P50 with ageing.", 7.8);
+
+  // ---- 5. ageing over 25 years
+  const aging = E.aging?.length ? E.aging : agingTable(p50, { degradationPctYr: a.degradationPctYr, degr1Pct: o.module?.degr1Pct, degrYrPct: o.module?.degrYrPct });
+  newPage("Ageing over 25 years");
+  const dPct = aging.length > 1 && aging[0].factor > 0 ? (1 - aging[1].factor / aging[0].factor) * 100 : a.degradationPctYr;
+  doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Ageing: generation year by year"), 40, doc.y);
+  para(`Year 1 is P50 (the first-year settling of the panels, LID, is already in it). From year 2 the output falls ${dPct.toFixed(2)} % a year. "With dispersion" adds the mismatch that grows as modules age at slightly different rates (PVsyst: about 1.4 % after 10 years); it is shown for engineering, the kWh columns use the average ageing.${aging.some((x) => x.warranty !== undefined) ? " The warranty floor is the module maker's guarantee for one module (share of the label power), not the expected average." : ""}`);
+  note();
+  const hasW = aging.some((x) => x.warranty !== undefined);
+  grid([
+    { h: "Year", w: 40, align: "right" }, { h: "Factor", w: 60, align: "right" }, { h: "With dispersion", w: 80, align: "right" },
+    ...(hasW ? [{ h: "Warranty floor", w: 75, align: "right" as const }] : []),
+    { h: "kWh/kWp", w: 65, align: "right" }, { h: "kWh a year", w: 75, align: "right" }, { h: "Total kWh", w: 85, align: "right" },
+  ], (() => {
+    // kWh from the unrounded P50, so year 1 equals the report's yearly figure
+    let cum = 0;
+    return aging.map((x) => {
+      cum += p50 * x.factor * kwp;
+      return [String(x.year), x.factor.toFixed(4), x.withDispersion.toFixed(4), ...(hasW ? [x.warranty !== undefined ? x.warranty.toFixed(4) : "-"] : []), f1(p50 * x.factor), n0(p50 * x.factor * kwp), n0(cum)];
+    });
+  })(), undefined, "Ageing over 25 years");
+  {
+    if (doc.y + 150 > doc.page.height - 50) newPage("Ageing over 25 years");
+    const x0 = 80, y0 = doc.y + 10, w = W() - 50, h = 110;
+    const lines: { color: string; label: string; v: (x: (typeof aging)[number]) => number | undefined }[] = [
+      { color: C.BRAND, label: "Average ageing", v: (x) => x.factor },
+      { color: "#64748b", label: "With dispersion", v: (x) => x.withDispersion },
+      ...(hasW ? [{ color: C.ACCENT, label: "Warranty floor (one module)", v: (x: (typeof aging)[number]) => x.warranty }] : []),
+    ];
+    const all = aging.flatMap((x) => lines.map((l) => l.v(x)).filter((v): v is number => v !== undefined));
+    const lo = Math.floor(Math.min(...all) * 20) / 20, hi = 1.0;
+    doc.font("Helvetica").fontSize(7.2);
+    for (let t = 0; t <= 4; t++) {
+      const v = lo + ((hi - lo) * t) / 4, gy = y0 + h - (h * t) / 4;
+      doc.moveTo(x0, gy).lineTo(x0 + w, gy).lineWidth(0.5).strokeColor(t === 0 ? "#9ca3af" : C.RULE).stroke();
+      doc.fill(C.MUTED).text(`${Math.round(v * 100)} %`, x0 - 36, gy - 3.5, { width: 32, align: "right", lineBreak: false });
+    }
+    const X = (yr: number) => x0 + ((yr - 1) / Math.max(1, aging.length - 1)) * w;
+    const Yv = (v: number) => y0 + h - ((v - lo) / (hi - lo)) * h;
+    for (const l of lines) {
+      const pts = aging.map((x) => [X(x.year), l.v(x)] as const).filter((p): p is readonly [number, number] => p[1] !== undefined);
+      if (!pts.length) continue;
+      doc.moveTo(pts[0][0], Yv(pts[0][1]));
+      pts.slice(1).forEach(([px2, v]) => doc.lineTo(px2, Yv(v)));
+      doc.lineWidth(1.4).strokeColor(l.color).stroke();
+    }
+    aging.filter((x) => x.year === 1 || x.year % 5 === 0).forEach((x) => doc.fill(C.MUTED).fontSize(7.2).text(String(x.year), X(x.year) - 10, y0 + h + 3, { width: 20, align: "center", lineBreak: false }));
+    doc.y = y0 + h + 16;
+    legend(lines.map((l) => [l.color, l.label] as [string, string]));
+    const last = aging[aging.length - 1];
+    const total = aging.reduce((t, x) => t + p50 * x.factor, 0);
+    para(`Over ${aging.length} years: about ${n0(total * kwp)} kWh (${n0(total)} kWh per kWp); year ${last.year} gives ${(last.factor * 100).toFixed(1)} % of year 1.`, 8.2, C.INK);
+  }
 }
 
 // ---------------------------------------------------------------- string layout drawing

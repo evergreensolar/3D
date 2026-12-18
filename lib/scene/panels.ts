@@ -476,6 +476,8 @@ export interface PanelsFile {
     sizeMm?: number[];
     /** Height of the panel's middle above the roof / shed / ground under it, m (lib/scene/layout panelHeights). */
     heightM?: number | null;
+    /** Share of the sky light this panel's view of the sky loses to nearby objects (0..1), as the estimate used. */
+    skyShade?: number;
     /** Sample → bypass section (see Panel.sampleGroups). */
     sampleGroups?: number[];
     /**

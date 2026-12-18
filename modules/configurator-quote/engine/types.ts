@@ -196,10 +196,15 @@ export interface EngineSettings {
   /** Show prices "inclusive" or "exclusive" of GST. */
   taxDisplay: "INCLUSIVE" | "EXCLUSIVE";
   subsidy: { enabled: boolean; slabs: SubsidySlab[]; maxAmount: number; requiresDcr: boolean; note: Text2 };
-  /** Generation and savings. years / degradationPct / tariffRisePct / co2KgPerUnit are optional (SAVINGS_DEFAULTS). */
-  savings: { enabled: boolean; unitsPerKwpPerDay: number; tariff: number; years?: number; degradationPct?: number; tariffRisePct?: number; co2KgPerUnit?: number };
+  /**
+   * Generation and savings. unitsPerKwpPerDay is the expected (P50, average-year) generation shown and used for savings;
+   * sizingUnitsPerKwpPerDay (optional, default 3.8) sizes the system from the bill, kept apart so a change in the
+   * generation figure does not change recommended sizes and prices. years / degradationPct / tariffRisePct /
+   * co2KgPerUnit are optional (SAVINGS_DEFAULTS).
+   */
+  savings: { enabled: boolean; unitsPerKwpPerDay: number; sizingUnitsPerKwpPerDay?: number; tariff: number; years?: number; degradationPct?: number; tariffRisePct?: number; co2KgPerUnit?: number };
   emi: { enabled: boolean; ratePct: number; months: number; downPaymentPct: number };
-  /** Sizing from the bill: kW = monthly units ÷ (units per kWp per day × 30), rounded up to this step. */
+  /** Sizing from the bill: kW = monthly units ÷ (savings.sizingUnitsPerKwpPerDay × 30), rounded up to this step. */
   sizingStepKw: number;
   /** Free gifts unlocked by the quote value (and, optionally, by chosen options). Default: DEFAULT_OFFERS. */
   offers?: OfferRule[];

@@ -10,6 +10,7 @@ import {
 } from "../engine";
 import type { Answers } from "../engine/recommend";
 import { mft, t, tx, type Lang } from "../i18n";
+import { p90Factor } from "@/lib/energy/losschain";
 import { layoutScene, roofFootprint, type RoofFacing } from "../scene/layout";
 import type { SceneTag } from "../scene/HouseScene";
 import { AnimatedNumber, Brand, HERO_SKY, HeroArt, HeroCard, IntroArt, type ArtFacing } from "./HeroArt";
@@ -789,6 +790,7 @@ function Savings({ f, lang, bd, settings }: { f: FinanceView; lang: Lang; bd: bo
       <div className="font-bold text-ink">{t(lang, "sav.title")}</div>
       {settings.savings.enabled && <>
         <div>☀ {t(lang, "sav.units", { u: N(f.monthlyUnits) })}</div>
+        <div className="text-xs text-muted">🌧 {t(lang, "sav.p90", { u: N(f.yearlyUnitsP90 ?? Math.round(f.yearlyUnits * p90Factor())) })}</div>
         <div>💰 {t(lang, "sav.monthly", { amt: fmt(f.monthlySaving) })}</div>
         {f.paybackYears && <div>⏱ {t(lang, "sav.payback", { y: N(f.paybackYears) })}</div>}
         {f.lifetimeProfit !== undefined && f.lifetimeProfit > 0 && f.years && <div>📈 {t(lang, "sav.profit", { amt: fmt(f.lifetimeProfit), y: N(f.years) })}</div>}
@@ -798,6 +800,7 @@ function Savings({ f, lang, bd, settings }: { f: FinanceView; lang: Lang; bd: bo
       {f.scheme === "NONE" && (f.subsidyPossible ?? 0) > 0 && <p className="mt-1 text-xs text-muted">{t(lang, "sav.noScheme", { amt: fmt(f.subsidyPossible ?? 0) })}</p>}
       {f.subsidyBlocked === "DCR" && <p className="mt-1 text-xs font-semibold text-alert-600">{t(lang, "sav.needsDcr")}</p>}
       {settings.subsidy.enabled && f.subsidy > 0 && <p className="mt-1 text-xs text-muted">{tx(lang, settings.subsidy.note)}</p>}
+      {settings.savings.enabled && <p className="mt-1 text-[11px] text-muted">{t(lang, "sav.basis")}</p>}
     </div>
   );
 }

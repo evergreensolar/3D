@@ -9,12 +9,12 @@ import { formatIST, MONTHS, IST_OFFSET_MIN } from "@/lib/time";
 import { HeroScene } from "@/components/home/HeroScene";
 import { ClockChip, AutoRefresh } from "@/components/home/live";
 import { greetingFor } from "@/lib/greeting";
-import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import { PageHeader, StatStrip, CardHead, Chip, Progress, rv } from "@/components/ui/kit";
 import { IconTile, Icon } from "@/components/ui/Icon";
 import { Bars, Ring, AreaNow } from "@/components/ui/charts";
 import { SalesHome } from "./SalesHome";
 import { memo } from "@/lib/memo";
+import { finalEstimate } from "@/lib/engineering/yield";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Home" };
@@ -31,16 +31,28 @@ function ago(d: Date, now: number) {
   return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
-/** Expected generation by month (kWh) over every project in scope: each project's latest READY estimate × its kWp.
- *  Reading every estimate's JSON is slow, and the page refreshes every 45 s, so the sum is kept for 5 minutes. */
+/** Expected generation by month (kWh) over every project in scope: each project's latest READY version, the same
+ *  final figure (P50) as its project page — with the saved electrical design (kWp in strings) when there is one, else
+ *  the processing estimate × the project's size. Reading every estimate's JSON is slow, and the page refreshes every
+ *  45 s, so the sum is kept for 5 minutes. */
 function expectedMonthly(scope: Prisma.ProjectWhereInput) {
   return memo(`home:gen:${JSON.stringify(scope)}`, 5 * 60000, async () => {
-    const rows = await db.project.findMany({ where: { ...scope, systemSizeKw: { gt: 0 } }, select: { systemSizeKw: true,
-      versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { energyEstimate: true } } } });
+    const rows = await db.project.findMany({
+      where: { ...scope, versions: { some: { status: "READY" } } },
+      select: { latitude: true, longitude: true, northOffsetDeg: true, systemSizeKw: true, finance: true,
+        versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1,
+          select: { energyEstimate: true, engineering: true, shadingSummary: true, detectedPanelCount: true, layout: true } } },
+    });
     const monthly = Array(12).fill(0) as number[];
     for (const p of rows) {
-      const e = readEstimate(p.versions[0]?.energyEstimate);
-      if (e && p.systemSizeKw) e.months.forEach((m, i) => { monthly[i] += m.clean * p.systemSizeKw!; });
+      const v = p.versions[0];
+      if (!v) continue;
+      try {
+        const f = finalEstimate(p, v);
+        if (f.estimate && f.kwp) f.estimate.months.forEach((m, i) => { monthly[i] += m.clean * f.kwp!; });
+      } catch {
+        // a damaged stored estimate leaves this project out of the sum, not the whole home page
+      }
     }
     return monthly;
   });
@@ -91,7 +103,7 @@ export default async function HomePage() {
   const count = (s: ProjectStatus) => projects.filter((p) => p.status === s).length;
   const total = projects.length;
   const kwp = projects.reduce((s, p) => s + (p.systemSizeKw ?? 0), 0);
-  // Expected generation from each design's own estimate (per kWp × kWp, cleaned regularly).
+  // Expected generation: each project's final P50 (the project page's figure: design kWp in strings when designed).
   const unitsYear = monthly.reduce((a, b) => a + b, 0);
   const bestM = monthly.indexOf(Math.max(...monthly)), worstM = monthly.indexOf(Math.min(...monthly));
   const approved = count("APPROVED");
@@ -203,7 +215,7 @@ export default async function HomePage() {
 
         {/* today's output */}
         <section {...rv(7)} className="reveal card card-hover p-6 lg:col-span-7">
-          <CardHead icon="sun" tone="sun" title="Expected generation" subtitle={`All ${kwp.toFixed(1)} kWp designed · by month, from the design estimates`} chip={<Chip tone="sun">Per year</Chip>} />
+          <CardHead icon="sun" tone="sun" title="Expected generation" subtitle={`All ${kwp.toFixed(1)} kWp designed · by month, each project's expected generation (P50, average year)`} chip={<Chip tone="sun">Per year</Chip>} />
           <div className="mt-5 grid grid-cols-3 gap-3 sm:gap-4">
             <div><div className="text-[11px] text-muted">A year</div><div className="num text-xl font-bold sm:text-3xl text-ink">{Math.round(unitsYear / 1000).toLocaleString("en-IN")}<span className="ml-1 text-xs font-semibold text-muted">MWh</span></div><div className="text-[11px] text-muted">≈ ₹{(unitsYear * 7.5 / 100000).toFixed(1)} lakh of power at ₹7.5/unit</div></div>
             <div><div className="text-[11px] text-muted">Best month</div><div className="num text-xl font-bold sm:text-3xl text-ink">{Math.round(monthly[bestM]).toLocaleString("en-IN")}<span className="ml-1 text-xs font-semibold text-muted">kWh</span></div><div className="text-[11px] text-muted">{unitsYear ? MONTHS[bestM] : "—"}</div></div>
@@ -218,7 +230,7 @@ export default async function HomePage() {
           <div className="mt-2 flex gap-4 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-4 rounded bg-sun-500" />Up to this month</span>
             <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-4 border-t-2 border-dashed border-sun-500/60" />Rest of the year</span>
-            <span>· panels cleaned regularly</span>
+            <span>· panels cleaned regularly · estimate before each electrical design</span>
           </div>
         </section>
 

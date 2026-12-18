@@ -9,6 +9,8 @@ import { loadModel } from "@/lib/scene/load";
 import { DesignStage, VIEWS, type ViewName } from "@/lib/scene/stage";
 import { bearingVector, sunState, SIM_YEAR } from "@/lib/scene/sun";
 import { estimateEnergy, PROFILE_HOURS } from "@/lib/energy/model";
+import { ucFor } from "@/lib/energy/losschain";
+import { panelSkyShade } from "@/lib/scene/shading";
 import { measureLayout, panelHeights } from "@/lib/scene/layout";
 import { serializePanels, wpFromName } from "@/lib/scene/panels";
 import { istDate } from "@/lib/time";
@@ -108,12 +110,20 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
     await note(`Year-average shading ${summary.annualPct}%`);
     await note("Measuring tilt, direction and structure height");
     const layout = measureLayout(stage.panels, stage.engine, p.northOffsetDeg);
+    // each panel's height above the roof: tells panels on a tin shed (flush) from those on a raised structure,
+    // and sets how well the panel is cooled (PVsyst Uc)
+    const heights = panelHeights(stage.panels, stage.engine);
+    await note("Measuring each panel's view of the sky (shade on sky light)");
+    const skyShade = panelSkyShade(stage.engine);
     await note("Estimating generation for every month");
     // shade on each panel's bypass sections at every step, for the string-wise shading loss
     const bypass = stage.panels.map(() => new Array<string>(12 * PROFILE_HOURS.length).fill("000"));
     const energy = estimateEnergy({
       lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg,
-      panels: stage.panels.map((x) => ({ normal: [x.normal.x, x.normal.y, x.normal.z] as [number, number, number], weight: x.wp ?? 1 })),
+      panels: stage.panels.map((x, i) => ({
+        normal: [x.normal.x, x.normal.y, x.normal.z] as [number, number, number], weight: x.wp ?? 1,
+        skyShade: skyShade[x.index] ?? 0, uc: ucFor(heights[i]),
+      })),
       shadeAt: (month, hour) => {
         const r = stage.engine.panelShadingDetail(sunState(istDate(SIM_YEAR, month, 21, hour), p.lat, p.lng, p.northOffsetDeg).direction);
         const k = (month - 1) * PROFILE_HOURS.length + PROFILE_HOURS.indexOf(hour);
@@ -122,10 +132,9 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
       },
     });
     const panelsFile = serializePanels(stage.panels);
-    // each panel's height above the roof: tells panels on a tin shed (flush) from those on a raised structure
-    const heights = panelHeights(stage.panels, stage.engine);
-    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); x.heightM = heights[i]; });
-    await note(`About ${Math.round(energy.annual.clean)} kWh per kWp per year`);
+    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); x.heightM = heights[i]; x.skyShade = Math.round((skyShade[stage.panels[i].index] ?? 0) * 1e4) / 1e4; });
+    const skyAvg = skyShade.length ? skyShade.reduce((a, b) => a + b, 0) / skyShade.length : 0;
+    await note(`About ${Math.round(energy.annual.clean)} kWh per kWp per year (P50, average year; poor year P90 ${Math.round(energy.annual.p90 ?? 0)}), PR ${energy.performanceRatio}, sky light shaded ${Math.round(skyAvg * 1000) / 10}%`);
     return { glb, snapshots, summary, energy, layout, totalWp, panelsFile, panelCount: stage.panels.length, bbox: { min: stage.bbox.min.toArray(), max: stage.bbox.max.toArray() }, log };
   } finally {
     renderer.dispose();

@@ -18,6 +18,7 @@ import { CommentsPanel } from "./CommentsPanel";
 import type { CommentDTO } from "@/lib/comments";
 import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
+import { ucFor } from "@/lib/energy/losschain";
 import { deserializePanels, type Panel, type PanelsFile } from "@/lib/scene/panels";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false });
@@ -32,10 +33,17 @@ export interface DesignViewerProps {
   lng: number;
   northOffsetDeg: number;
   summary: ShadingSummary | null;
-  /** Per-kWp generation estimate from processing. */
+  /** Per-kWp generation estimate: the final one (lib/engineering/yield.ts finalEstimate) — with the saved electrical
+   *  design when there is one, else the estimate from processing. */
   energy?: EnergyEstimate | null;
-  /** System size; null until the panel rating is known. */
+  /** System size the figures are for (the design's kWp in strings, else the project's size); null until known. */
   kwp?: number | null;
+  /** Whether `energy` includes the electrical design ("design") or is the processing estimate alone ("base"). */
+  energySource?: "design" | "base";
+  /** Live output at a moment: the processing model's kW × this factor (design P50 ÷ base P50 per kWp; default 1). */
+  liveFactor?: number | null;
+  /** A line at the top of the Generation tab (e.g. the approved package's own yearly figure). */
+  energyNotice?: string | null;
   details: { label: string; value: string }[];
   reportUrl?: string;
   /** Extra panel content (e.g. team actions) shown in the "Details" tab. */
@@ -167,12 +175,19 @@ export function DesignViewer(p0: DesignViewerProps) {
   const [weights, setWeights] = useState<number[]>([]);
   // undefined = still loading panels.json; null = none (detect from model)
   const [panels, setPanels] = useState<Panel[] | null | undefined>(p.panelsUrl ? undefined : null);
+  // each panel's cooling (Uc from its height) and sky-view loss, as the generation estimate used them
+  const [panelThermal, setPanelThermal] = useState<{ uc: number[]; sky: number[] } | null>(null);
   useEffect(() => {
+    setPanelThermal(null);
     if (!p.panelsUrl) { setPanels(null); return; }
     const ac = new AbortController();
     fetchFile(p.panelsUrl, { signal: ac.signal, tries: 4, stallMs: 20_000 })
       .then((buf) => JSON.parse(new TextDecoder().decode(buf)) as PanelsFile)
-      .then((j) => { if (!ac.signal.aborted) setPanels(j?.panels?.length ? deserializePanels(j) : null); })
+      .then((j) => {
+        if (ac.signal.aborted) return;
+        setPanels(j?.panels?.length ? deserializePanels(j) : null);
+        if (j?.panels?.length) setPanelThermal({ uc: j.panels.map((x) => ucFor(x.heightM)), sky: j.panels.map((x) => x.skyShade ?? 0) });
+      })
       .catch(() => { if (!ac.signal.aborted) setPanels(null); }); // the model can still find its panels itself
     return () => ac.abort();
   }, [p.panelsUrl]);
@@ -258,9 +273,17 @@ export function DesignViewer(p0: DesignViewerProps) {
   const light = useMemo(() => dayLight(SIM_YEAR, month, day, p.lat, p.lng), [month, day, p.lat, p.lng]);
   const date = useMemo(() => istDate(SIM_YEAR, month, day, hour), [month, day, hour]);
   const opts = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
+  // the processing model's instantaneous output, scaled by what the electrical design changes (module, strings, inverter)
+  const liveK = p.liveFactor && Number.isFinite(p.liveFactor) && p.liveFactor > 0 ? p.liveFactor : 1;
+  const thermal = panelThermal && panelThermal.uc.length === normals.length ? panelThermal : null;
   const out = (sky: "clear" | "average", cleaned = true) =>
     sun && p.kwp && normals.length
-      ? instantOutputKw({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, normals, weights, fractions: sun.fractions, kwp: p.kwp, sky, cleaned })
+      ? instantOutputKw({
+        lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, normals, weights, fractions: sun.fractions, kwp: p.kwp, sky, cleaned,
+        // the same panel cooling, sky-view loss and assumptions as the stored estimate (panels.json is in the same order)
+        ...(thermal ? { uc: thermal.uc, skyShade: thermal.sky } : {}),
+        assumptions: p.energy?.assumptions,
+      }) * liveK
       : null;
   const sunnyKw = out("clear"), sunnyDustyKw = out("clear", false), avgKw = out("average");
   const activePreset = DATE_PRESETS.find((d) => d.month === month && d.day === day)?.id;
@@ -478,7 +501,7 @@ export function DesignViewer(p0: DesignViewerProps) {
           )}
 
           {tab === "energy" && (
-            p.energy ? <GenerationPanel energy={p.energy} kwp={p.kwp ?? null} month={month} hour={hour} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); }} />
+            p.energy ? <GenerationPanel energy={p.energy} kwp={p.kwp ?? null} source={p.energySource} notice={p.energyNotice} month={month} hour={hour} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); }} />
               : <p className="text-sm text-slate-500">The generation estimate is not available for this version yet. Re-process it to calculate.</p>
           )}
 

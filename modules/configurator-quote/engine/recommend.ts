@@ -51,7 +51,10 @@ export interface Recommendation {
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
-/** kW from the bill: units ÷ (units per kWp per day × 30), rounded up to the sizing step. */
+/** Units per kWp per day used to size a system from the bill when Settings has no sizingUnitsPerKwpPerDay. */
+export const SIZING_UNITS_PER_KWP_PER_DAY = 3.8;
+
+/** kW from the bill: units ÷ (sizing units per kWp per day × 30), rounded up to the sizing step. */
 export function sizeFromUsage(a: Answers, cat: Catalog): { kw: number; reason: Text2 } {
   const s = cat.settings;
   const units = a.monthlyUnits && a.monthlyUnits > 0 ? a.monthlyUnits
@@ -60,7 +63,9 @@ export function sizeFromUsage(a: Answers, cat: Catalog): { kw: number; reason: T
     const kw = clamp(3, s.minKw, s.maxKw);
     return { kw, reason: { en: `A ${kw} kW system suits most homes; tell us your monthly units for an exact size.`, bn: `বেশিরভাগ বাড়ির জন্য ${kw} কিলোওয়াট উপযুক্ত; সঠিক মাপের জন্য মাসিক ইউনিট জানান।` } };
   }
-  const perKw = s.savings.unitsPerKwpPerDay * 30;
+  // Sizing has its own figure (default 3.8, as before), so the P50 generation figure does not change sizes or prices.
+  const sizing = s.savings.sizingUnitsPerKwpPerDay ?? SIZING_UNITS_PER_KWP_PER_DAY;
+  const perKw = (sizing > 0 ? sizing : SIZING_UNITS_PER_KWP_PER_DAY) * 30;
   const raw = units / perKw;
   const step = s.sizingStepKw > 0 ? s.sizingStepKw : 1;
   const kw = clamp(Math.ceil(raw / step - 1e-6) * step, s.minKw, s.maxKw);

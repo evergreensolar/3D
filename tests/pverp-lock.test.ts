@@ -147,18 +147,38 @@ test("structure tables are described with their tiers", async () => {
   assert.match(lines[0], /^2 × 2-tier portrait table: 2 × 3 \(6 panels of 550 Wp\), 15° tilt facing S/);
 });
 
-test("electrical summary: conservative generation, dust scenario and caveats", async () => {
+test("electrical summary: P50 / P90 generation, losses from the loss chain, dust scenario and caveats", async () => {
   const { electricalOf } = await import("@/lib/erp/final-package");
   const { DEFAULT_ASSUMPTIONS } = await import("@/lib/energy/model");
-  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, days: 30, clean: 100, dirty: 100 * (1 - DEFAULT_ASSUMPTIONS.soilingDirtyPct[i] / 100) / 0.95, noShade: 102, poa: 140 }));
+  const { chainFromValues, p90Factor } = await import("@/lib/energy/losschain");
+  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, days: 30, clean: 100, dirty: 100 * (1 - DEFAULT_ASSUMPTIONS.soilingDirtyPct[i] / 100) / 0.97, noShade: 102, poa: 140 }));
   const sum = (k: "clean" | "dirty" | "noShade") => months.reduce((t, m) => t + m[k], 0);
-  const e = { hours: [], months, profile: [], annual: { clean: sum("clean"), dirty: sum("dirty"), noShade: sum("noShade") }, performanceRatio: 0.7, assumptions: DEFAULT_ASSUMPTIONS, method: "", rev: 3 };
+  // a revision-4 chain (per kWp a year): 2 % shade, 3 % dust, … to E_Grid
+  const v: Record<string, number> = { globHor: 1650, globInc: 1740 };
+  const steps: [string, number][] = [["nearShade", 0.98], ["iam", 0.97], ["soiling", 0.97], ["globEff", 1], ["irrLevel", 0.987], ["temperature", 0.92], ["lid", 0.98], ["mismatch", 0.98], ["dcOhmic", 0.993], ["eArray", 1], ["invEff", 0.973], ["invClip", 1], ["acOhmic", 0.995], ["unavailability", 0.98], ["eGrid", 1]];
+  let x = v.globInc;
+  for (const [k, f] of steps) { x *= f; v[k] = x; }
+  const lossChain = chainFromValues(v, { nearShade: { source: "ray-traced" }, soiling: { source: "pvsyst" } });
+  const p50 = sum("clean");
+  const e = {
+    hours: [], months, profile: [], annual: { clean: p50, dirty: sum("dirty"), noShade: sum("noShade"), p90: p50 * p90Factor() },
+    performanceRatio: 0.76, assumptions: DEFAULT_ASSUMPTIONS, method: "", rev: 4, lossChain,
+  };
   const el = electricalOf({ eng: null, estimate: e as never, kwp: 3, adjusted: null })!;
   assert.equal(el.generation!.cleaned, 3600);
   assert.ok(el.generation!.notCleaned < el.generation!.cleaned);
+  assert.ok(el.generation!.p90! < el.generation!.cleaned, "poor year (P90) below the expected year (P50)");
+  assert.equal(el.generation!.p90, Math.round(3600 * p90Factor()));
   assert.equal(el.generation!.months[3].dustPct, 24, "April dust without cleaning");
-  assert.ok(el.losses.some((l) => /Dust/.test(l.label) && l.pct === 5));
-  assert.ok(el.losses.some((l) => /margin/i.test(l.label)));
-  assert.ok(el.totalLossPct > 20);
+  assert.ok(el.losses.some((l) => /Dust/.test(l.label) && l.pct === 3));
+  assert.ok(!el.losses.some((l) => /margin/i.test(l.label)), "no hidden margin");
+  assert.equal(el.losses.filter((l) => /shad/i.test(l.label) && !/string/i.test(l.label)).length, 1, "shade once");
+  assert.ok(el.totalLossPct > 18 && el.totalLossPct < 26, `total ${el.totalLossPct}`);
   assert.ok(el.caveats.some((c) => /not final or guaranteed/.test(c)) && el.caveats.some((c) => /15–20 %/.test(c)));
+  assert.ok(el.caveats.some((c) => /P50/.test(c) && /P90/.test(c)));
+  assert.ok(!el.caveats.some((c) => /margin for a weaker/.test(c)));
+  assert.ok(el.caveats.some((c) => /allow about 3 %/.test(c)), "dust allowance from the soiling setting");
+  // an estimate converted from an older model carries the note
+  const old = electricalOf({ eng: null, estimate: { ...e, migratedFrom: 3 } as never, kwp: 3, adjusted: null })!;
+  assert.ok(old.caveats.some((c) => /re-process the design/.test(c)));
 });

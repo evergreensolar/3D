@@ -339,7 +339,13 @@ async function sendProgress(d: { eventId: string; event: string; surveyId: strin
 export interface Deliverable { kind: string; fileName: string; mimeType: string; sizeBytes: number; sha256: string; key: string }
 export interface Deliverables {
   version: number; approvedAt: string | null; recordHash: string | null;
-  summary: { capacityKwp: number | null; panelCount: number | null; annualGenerationKwh: number | null; structure: string | null };
+  summary: {
+    capacityKwp: number | null; panelCount: number | null;
+    /** Units a year, P50 (expected in an average year): the design's figure for the kWp in strings. */
+    annualGenerationKwh: number | null; structure: string | null;
+    /** Poor year, 1 in 10 (P90), units a year; performance ratio; specific yield kWh/kWp a year. Absent in older deliverables. */
+    annualGenerationP90Kwh?: number | null; performanceRatio?: number | null; specificYield?: number | null;
+  };
   files: Deliverable[];
   /** The approved-design package (facts, survey text, public page link) — newer approvals only. */
   pkg?: { facts: import("./final-package").PackageFacts; survey: import("./final-package").SurveySnapshot | null; link: string };
@@ -384,20 +390,23 @@ export async function buildFinal(surveyId: string) {
 
   const { savedEngineering } = await import("@/lib/engineering/store");
   const { buildSld, sldSvgString } = await import("@/lib/engineering/sld");
-  const { adjustedYield } = await import("@/lib/engineering/calc");
+  const { finalEstimate } = await import("@/lib/engineering/yield");
   let eng: ReturnType<typeof savedEngineering> = null;
   try { eng = savedEngineering(p, v); } catch (e) { problems.push(`engineering: ${(e as Error).message}`); }
   const { readEstimate } = await import("@/lib/energy/model");
-  // older estimates are brought to the current (conservative) model revision before anything is quoted
+  // one figure: the design's P50 for the kWp in its strings (older estimates are converted to the current model first)
   let estimate: import("@/lib/energy/model").EnergyEstimate | null = null;
-  try { estimate = readEstimate(v.energyEstimate); } catch (e) { problems.push(`generation: ${(e as Error).message}`); }
-  let annual: number | null = null;
-  let adjusted: number | null = null;
-  if (eng && estimate) {
-    try { const y = adjustedYield(estimate, eng.result, eng.design.inverter); adjusted = y ? y.adjusted : null; } catch { /* no yield */ }
+  let annual: number | null = null, p90: number | null = null, kwp: number | null = p.systemSizeKw;
+  try {
+    const f = finalEstimate(p, v, { engineering: eng });
+    estimate = f.estimate; kwp = f.kwp; annual = f.annualKwh; p90 = f.p90Kwh;
+  } catch (e) {
+    problems.push(`generation: ${(e as Error).message}`);
+    try { estimate = readEstimate(v.energyEstimate); } catch { /* none */ }
+    if (estimate && p.systemSizeKw) annual = Math.round(estimate.annual.clean * p.systemSizeKw);
   }
-  if (adjusted == null && estimate && p.systemSizeKw) adjusted = estimate.annual.clean * p.systemSizeKw;
-  if (adjusted != null) annual = Math.round(adjusted);
+  const performanceRatio = estimate && Number.isFinite(estimate.performanceRatio) ? Math.round(estimate.performanceRatio * 1000) / 1000 : null;
+  const specificYield = annual != null && kwp ? Math.round(annual / kwp) : null;
 
   // the package: approval, design, BOM, survey — and the page PVERP opens without a sign-in
   const { packageFacts, packagePdf, surveySnapshot, electricalOf } = await import("./final-package");
@@ -405,7 +414,8 @@ export async function buildFinal(surveyId: string) {
   const publicToken = s.publicToken ?? randomBytes(24).toString("base64url");
   const link = `${env.appUrl}/d/${publicToken}`;
   const facts = packageFacts({ designId: s.code, project: p, version: v, approval, consent: approval ? consentText(p, v.number) : null, eng, annualKwh: annual,
-    electrical: (() => { try { return electricalOf({ eng, estimate, kwp: p.systemSizeKw, adjusted }); } catch (e) { problems.push(`electrical: ${(e as Error).message}`); return null; } })() });
+    annualP90Kwh: p90, performanceRatio, migratedFrom: estimate?.migratedFrom ?? null,
+    electrical: (() => { try { return electricalOf({ eng, estimate, kwp, adjusted: annual, p90 }); } catch (e) { problems.push(`electrical: ${(e as Error).message}`); return null; } })() });
   let survey: import("./final-package").SurveySnapshot | null = null;
   if (s.liveDetails && s.erpClient) {
     try {
@@ -429,7 +439,10 @@ export async function buildFinal(surveyId: string) {
   const layout = v.layout as { structureType?: string } | null;
   const d: Deliverables = {
     version: v.number, approvedAt: approval ? iso(approval.approvedAt) : null, recordHash: approval ? `sha256:${approval.recordHash}` : null,
-    summary: { capacityKwp: facts.capacityKw ?? p.systemSizeKw, panelCount: facts.panelCount, annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null },
+    summary: {
+      capacityKwp: facts.capacityKw ?? p.systemSizeKw, panelCount: facts.panelCount, annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null,
+      annualGenerationP90Kwh: p90, performanceRatio, specificYield,
+    },
     files, pkg: { facts, survey, link }, problems,
   };
   await db.surveyRequest.update({ where: { id: s.id }, data: { deliverables: d as unknown as Prisma.InputJsonValue, publicToken } });
@@ -463,7 +476,12 @@ export function designPushUrl(c: Pick<ErpClient, "baseUrl">, designId: string) {
 /** The electrical summary PVERP keeps with the design: generation scenarios, every loss, and the caveats. */
 export function electricalSummary(el: import("./final-package").Electrical) {
   return {
-    generation: el.generation ? { cleanedKwhPerYear: el.generation.cleaned, notCleanedKwhPerYear: el.generation.notCleaned, kwhPerKwp: el.generation.perKwp, estimate: "conservative, not guaranteed" } : null,
+    generation: el.generation ? {
+      cleanedKwhPerYear: el.generation.cleaned, notCleanedKwhPerYear: el.generation.notCleaned, kwhPerKwp: el.generation.perKwp,
+      ...(el.generation.p90 != null ? { p90KwhPerYear: el.generation.p90 } : {}),
+      ...(el.generation.performanceRatio != null ? { performanceRatio: el.generation.performanceRatio } : {}),
+      estimate: el.generation.p90 != null ? "P50 (expected, average year), not guaranteed" : "conservative, not guaranteed",
+    } : null,
     losses: el.losses.map((l) => ({ label: l.label, pct: l.pct, inTotal: l.inTotal })),
     totalLossPct: el.totalLossPct,
     electrical: [...el.params, ...el.mppts, ...el.cables, ...el.protection].map((r) => ({ label: r.label, value: r.value })),
@@ -483,7 +501,7 @@ export async function designPushForm(surveyId: string, eventId: string) {
     f?.panelCount ? `${f.panelCount} × ${f.module ?? "panels"}` : d.summary.panelCount ? `${d.summary.panelCount} panels` : null,
     f?.inverter ? `inverter ${f.inverter}` : null,
     ...(f?.structures.length ? f.structures : d.summary.structure ? [`${d.summary.structure} structure`] : []),
-    d.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh a year` : null,
+    d.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh a year${d.summary.annualGenerationP90Kwh != null ? ` expected (P50), at least ${d.summary.annualGenerationP90Kwh.toLocaleString("en-IN")} in a poor year (P90)` : ""}` : null,
     d.recordHash ? `approval record ${d.recordHash}` : null,
   ].filter(Boolean).join(" · ");
   const bom = f?.bom.length ? f.bom.map((b) => ({ name: b.spec ? `${b.item} (${b.spec})` : b.item, quantity: b.qty, unit: b.unit })) : undefined;
@@ -498,6 +516,9 @@ export async function designPushForm(surveyId: string, eventId: string) {
     summary: {
       capacityKw: kw, panelCount: f?.panelCount ?? d.summary.panelCount, module: f?.module ?? null, inverter: f?.inverter ?? null,
       structure: d.summary.structure, structureTables: f?.structures ?? [], annualGenerationKwh: d.summary.annualGenerationKwh,
+      ...(d.summary.annualGenerationP90Kwh != null ? { annualGenerationP90Kwh: d.summary.annualGenerationP90Kwh } : {}),
+      ...(d.summary.performanceRatio != null ? { performanceRatio: d.summary.performanceRatio } : {}),
+      ...(d.summary.specificYield != null ? { specificYield: d.summary.specificYield } : {}),
       approvedAt: d.approvedAt, approvedBy: f?.approval?.name ?? null, approvalRecord: d.recordHash,
       ...(f?.electrical ? electricalSummary(f.electrical) : {}),
     },

@@ -16,6 +16,7 @@ import QRCode from "qrcode";
 import type { Quote3D, Quote3DVersion } from "@prisma/client";
 import { addressCustomer } from "@/lib/notify/address";
 import { formatIST } from "@/lib/time";
+import { p90Factor } from "@/lib/energy/losschain";
 import { financeFor, type CatalogOption, type CatalogSlot, type FinanceView, type PriceResult, type Selection } from "../engine";
 import type { CqSettings } from "./settings";
 import { printLogo } from "@/lib/brand/logo";
@@ -349,6 +350,8 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       ensure(150);
       heading(L.savingsHead, 12);
       point("1", L.p1(r.dcKwp, f.monthlyUnits, f.yearlyUnits));
+      // poor year (P90): stored with the quote; older quotes get it from their P50 with the design model's factor
+      point("~", L.p90(f.yearlyUnitsP90 ?? Math.round(f.yearlyUnits * p90Factor())));
       point("2", L.p2(tariff, f.monthlySaving, f.yearlySaving));
       point("3", subsidyOn ? L.p3sub(f.gross, f.subsidy, f.net) : L.p3(f.net));
       if (f.paybackYears) point("4", L.p4(f.paybackYears, subsidyOn ? f.paybackYearsNoSubsidy ?? null : null));
@@ -405,7 +408,11 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
         y = y0 + 28;
       }
       ensure(34);
-      doc.font(F.reg).fontSize(7.6).fillColor(MUTED).text(T(L.estimate(sv.unitsPerKwpPerDay, tariff, sv.tariffRisePct ?? 0, sv.degradationPct ?? 0.5)), 40, y, { width: W });
+      // the basis the figures were priced with (stored with the quote); older quotes: today's Settings, with the units
+      // per kWp a day read back from the stored units (so the footnote matches the figures above it)
+      const storedDaily = r.dcKwp > 0 && f.yearlyUnits > 0 ? Math.round((f.yearlyUnits / (r.dcKwp * 365)) * 100) / 100 : null;
+      const basis = f.basis ?? { unitsPerKwpPerDay: storedDaily ?? sv.unitsPerKwpPerDay, tariffRisePct: sv.tariffRisePct ?? 0, degradationPct: sv.degradationPct ?? 0.5 };
+      doc.font(F.reg).fontSize(7.6).fillColor(MUTED).text(T(L.estimate(basis.unitsPerKwpPerDay, tariff, basis.tariffRisePct, basis.degradationPct)), 40, y, { width: W });
       y = doc.y + 2;
     }
 

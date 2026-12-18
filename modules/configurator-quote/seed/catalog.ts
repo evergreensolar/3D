@@ -54,9 +54,14 @@ export const SEED_SETTINGS: EngineSettings = {
     note: t("Subsidy is paid by the government to your bank account after commissioning, under PM Surya Ghar. Amount as per current scheme rules.",
       "পিএম সূর্য ঘর প্রকল্পে চালু হওয়ার পর সরকার ভর্তুকি সরাসরি আপনার ব্যাংক অ্যাকাউন্টে দেয়। পরিমাণ বর্তমান প্রকল্পের নিয়ম অনুযায়ী।"),
   },
-  // West Bengal: ~4 units per kWp per day (yearly average). Edit to your measured figure.
-  // Long run: 25 years, panels lose ~0.5 % output a year, tariff kept at today's rate (conservative), ~0.71 kg CO₂ per unit (CEA grid).
-  savings: { enabled: true, unitsPerKwpPerDay: 3.8, tariff: 7.5, years: 25, degradationPct: 0.5, tariffRisePct: 0, co2KgPerUnit: 0.71 },
+  // Generation: ~3.7 units per kWp per day (yearly average, P50 = an average year) — the design model's figure for an
+  // unshaded, south-facing roof in Kolkata at 10–15° tilt, cleaned regularly, first-year settling (LID) included
+  // (north Bengal, e.g. Siliguri, ≈ 3.55). Edit to your measured figure.
+  // Sizing from the bill keeps its own figure (sizingUnitsPerKwpPerDay, 3.8 as before), so recommended sizes and
+  // therefore prices do not change with the generation figure.
+  // Long run: 25 years, panels lose ~0.5 % output a year, tariff kept at today's rate (conservative),
+  // 0.716 kg CO₂ per unit (CEA grid baseline, the same factor as the design reports).
+  savings: { enabled: true, unitsPerKwpPerDay: 3.7, sizingUnitsPerKwpPerDay: 3.8, tariff: 7.5, years: 25, degradationPct: 0.5, tariffRisePct: 0, co2KgPerUnit: 0.716 },
   emi: { enabled: true, ratePct: 9.5, months: 60, downPaymentPct: 10 },
   sizingStepKw: 1,
   // PLACEHOLDER: GI pipe + fixing per metre of lightning-arrester mast extension.

@@ -179,6 +179,11 @@ export function AdminConsole() {
             OTP limits, access-code option, branding, the Standard Offering badges and the pricing engine (DC/AC band, three-phase threshold, floors → cable metres,
             GST %, subsidy slabs, savings, EMI). Every field is validated on save.
           </p>
+          <p className="text-xs text-muted">
+            Savings: <code>unitsPerKwpPerDay</code> is the expected generation (P50, an average year) shown on quotes and used for the savings;
+            the poor-year (P90) line follows from it. <code>sizingUnitsPerKwpPerDay</code> (next to it) only sizes the system from the bill, so
+            changing the generation figure does not change recommended sizes or prices. <code>co2KgPerUnit</code>: 0.716 is the CEA grid factor.
+          </p>
           <CustomerLogin onMsg={setMsg} onSaved={() => void load("settings")} />
           <textarea value={settings} onChange={(e) => setSettings(e.target.value)} rows={30} spellCheck={false} className="w-full rounded-xl bg-slate-50 p-3 font-mono text-xs ring-1 ring-slate-200" aria-label="Settings JSON" />
           <button type="button" className="btn btn-primary" onClick={() => { try { void save(JSON.parse(settings), "settings"); } catch { setMsg({ ok: false, text: "Not valid JSON" }); } }}>Save settings</button>

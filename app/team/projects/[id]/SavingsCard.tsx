@@ -67,6 +67,7 @@ export function SavingsCard({ projectId, saved, kwp, monthlyKwh, canEdit }: { pr
       )}
       {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
       <p className="mt-2 text-[11px] text-muted">Leave &quot;Units used&quot; empty if the bill isn&apos;t known — then every solar unit counts as a saving.</p>
+      <p className="mt-1 text-[11px] text-muted">Savings use the expected generation of {kwp.toFixed(2)} kWp in an average year (P50), the same units as the Generation tab and the PDF; a poor year (1 in 10) makes less.</p>
     </section>
   );
 }

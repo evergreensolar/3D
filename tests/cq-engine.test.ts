@@ -7,6 +7,7 @@ import {
 } from "../modules/configurator-quote/engine";
 import { SEED_CATALOG, SEED_RECOMMEND_RULES } from "../modules/configurator-quote/seed/catalog";
 import { selectionSchema, createQuoteSchema } from "../modules/configurator-quote/server/schema";
+import { p90Factor } from "../lib/energy/losschain";
 
 const cat: Catalog = structuredClone(SEED_CATALOG);
 cat.settings.sizePricing = "PANEL"; // these cases describe the older per-panel size pricing; by watt-peak is tested in cq-size-wp.test.ts
@@ -286,6 +287,22 @@ test("PM Surya Ghar slabs: pro-rata, capped; DCR required", () => {
   assert.equal(financeFor(r, cat.settings, { panelIsDcr: false }).subsidy, 0);
   assert.equal(f.yearlyUnits, Math.round(3.3 * cat.settings.savings.unitsPerKwpPerDay * 365));
   assert.ok(f.paybackYears! > 1 && f.paybackYears! < 10);
+  // poor year (P90) from the design model's factor, never hard-coded; the basis is stored with the figures
+  assert.equal(f.yearlyUnitsP90, Math.round(f.yearlyUnits * p90Factor()));
+  assert.ok(f.yearlyUnitsP90! < f.yearlyUnits && f.yearlyUnitsP90! > f.yearlyUnits * 0.85);
+  assert.deepEqual(f.basis, { unitsPerKwpPerDay: cat.settings.savings.unitsPerKwpPerDay, degradationPct: 0.5, tariffRisePct: 0 });
+});
+
+test("generation P50 3.7 units/kWp/day; sizing keeps 3.8, so recommended sizes (and prices) do not change", () => {
+  assert.equal(SEED_CATALOG.settings.savings.unitsPerKwpPerDay, 3.7);
+  assert.equal(SEED_CATALOG.settings.savings.sizingUnitsPerKwpPerDay, 3.8);
+  assert.equal(SEED_CATALOG.settings.savings.co2KgPerUnit, 0.716);
+  // 340 units a month: 340 / (3.8 × 30) = 2.98 → 3 kW, as before (3.7 would have given 3.06 → 4 kW)
+  assert.equal(recommend(cat, { monthlyUnits: 340 }, SEED_RECOMMEND_RULES).selection.requestedKw, 3);
+  const noSizing: Catalog = structuredClone(cat);
+  delete noSizing.settings.savings.sizingUnitsPerKwpPerDay;
+  assert.equal(recommend(noSizing, { monthlyUnits: 340 }, SEED_RECOMMEND_RULES).selection.requestedKw, 3);
+  assert.match(recommend(cat, { monthlyUnits: 340 }, SEED_RECOMMEND_RULES).kwReason.en, /about 114 units a month/);
 });
 
 test("PM Surya Ghar chosen per quote: with / without subsidy, worked out by panel kWp", () => {
@@ -371,7 +388,7 @@ test("presets apply on top of the selection", () => {
 
 test("recommendation: tin shed, 2 floors, 400 units, walkway → sized and explained", () => {
   const rec = recommend(cat, { monthlyUnits: 400, roofType: "TIN_SHED", floors: 2, walkway: "YES", roofAccess: "STAIRS", budget: "GOOD" }, SEED_RECOMMEND_RULES);
-  assert.equal(rec.selection.requestedKw, 4); // 400 / 120 = 3.33 → 4
+  assert.equal(rec.selection.requestedKw, 4); // 400 / (3.8 × 30 = 114) = 3.51 → 4
   assert.equal(rec.selection.choices.structure, "tin_rail");
   assert.equal(rec.selection.choices.walkway, "walkway");
   assert.ok(rec.reasons.structure.bn.length > 0);

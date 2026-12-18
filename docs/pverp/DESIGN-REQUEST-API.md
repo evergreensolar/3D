@@ -277,12 +277,24 @@ Content-Type: multipart/form-data
           "approvalVideoUrl":"https://design.evergreensolar.co.in/d/<token>#approval",
           "summary":{"capacityKw":3.3,"panelCount":6,"module":"Waaree … · 550 Wp · Mono PERC","inverter":"Growatt … · 3 kW · single phase",
                      "structure":"Elevated structure","structureTables":["2-tier portrait table: 2 × 3 (6 panels of 550 Wp), 15° tilt facing S, 2.1 m clear height"],
-                     "annualGenerationKwh":4700,"approvedAt":"…","approvedBy":"…","approvalRecord":"sha256:…",
-                     "generation":{"cleanedKwhPerYear":4700,"notCleanedKwhPerYear":4250,"kwhPerKwp":1130,"estimate":"conservative, not guaranteed"},
+                     "annualGenerationKwh":4380,"annualGenerationP90Kwh":3990,"performanceRatio":0.762,"specificYield":1327,
+                     "approvedAt":"…","approvedBy":"…","approvalRecord":"sha256:…",
+                     "generation":{"cleanedKwhPerYear":4380,"notCleanedKwhPerYear":3960,"kwhPerKwp":1327,"p90KwhPerYear":3990,
+                                   "performanceRatio":0.762,"estimate":"P50 (expected, average year), not guaranteed"},
                      "losses":[{"label":"Shade on the panels (3D model, panel by panel)","pct":0.5,"inTotal":true},
+                               {"label":"Reflection at the glass (incidence angle)","pct":3,"inTotal":true},
+                               {"label":"Dust with regular cleaning","pct":3.1,"inTotal":true},
+                               {"label":"Low light (weak sun)","pct":1.3,"inTotal":true},
+                               {"label":"Panel temperature","pct":7.8,"inTotal":true},
                                {"label":"String effect of shade (series wiring)","pct":0.8,"inTotal":true},
-                               {"label":"Dust with regular cleaning","pct":5,"inTotal":true}, …],
-                     "totalLossPct":34.6,
+                               {"label":"First-year settling of the panels (LID)","pct":2,"inTotal":true},
+                               {"label":"Module mismatch","pct":2,"inTotal":true},
+                               {"label":"DC cables (over the year)","pct":0.4,"inTotal":true},
+                               {"label":"Inverter conversion","pct":2.4,"inTotal":true},
+                               {"label":"Inverter clipping (output above its rating)","pct":0,"inTotal":true},
+                               {"label":"AC cable (over the year)","pct":0.6,"inTotal":true},
+                               {"label":"Grid outages and downtime","pct":2,"inTotal":true}],
+                     "totalLossPct":23.8,
                      "electrical":[{"label":"DC/AC ratio","value":"1.10"},{"label":"MPPT 1","value":"1 string × up to 9 panels · …"}, …],
                      "caveats":["These are engineering estimates, not final or guaranteed figures. …", …]},
           "bom":[{"name":"Solar module (Waaree 550 Wp)","quantity":6,"unit":"nos"}, …],
@@ -292,7 +304,12 @@ Content-Type: multipart/form-data
 ```
 
 - **`designLink` is the approved-design page.** It opens with the link alone, with no sign-in and no OTP. It shows the 3D design, the customer's approval video and record, what was designed, the BOM and the site survey's details. The link is a long random token made at approval, is not indexed, and stops working if the request is cancelled. Anyone holding the link can open it, so share it only within your team.
-- **Generation and losses.** `annualGenerationKwh` is a conservative estimate with the panels cleaned every 1–2 weeks; it already holds a 5 % margin for a weaker-than-average year. `generation.notCleanedKwhPerYear` is the same system never cleaned (dust takes 15–24 % in the dry months). `losses` lists every loss from sunlight on the panels to units at the meter (3D shade, the string effect of shade, dust, glass reflection, low light, temperature, MPPT voltage, clipping, inverter, cables, other losses, the weak-year margin). `inTotal: false` rows (cable drop at full sun) are shown but not counted again in `totalLossPct`. These figures are estimates, not a guarantee: show the `caveats` with them. The package PDF and the approved-design page carry the same tables, the electrical parameters (strings, MPPT voltages, cables, protection, earthing) and a month-by-month table.
+- **Generation and losses.** `annualGenerationKwh` is **P50**: the expected units of an average year with the panels cleaned every 1–2 weeks, for the kWp actually connected in the design's strings (a PVsyst-style loss chain; there is no hidden margin any more). New optional fields, absent in packages made before this change:
+  - `annualGenerationP90Kwh` (also `generation.p90KwhPerYear`): **P90**, a poor year that comes about 1 year in 10; it is about 9 % below P50.
+  - `performanceRatio` (also `generation.performanceRatio`): units at the meter ÷ (sunlight on the panel plane before any shade × kWp), PVsyst's definition, usually 0.72–0.80.
+  - `specificYield`: P50 kWh per kWp a year.
+
+  `generation.notCleanedKwhPerYear` is the same system never cleaned (dust takes 15–24 % in the dry months). `losses` lists every step from the sunlight on the panel plane to units at the meter, **each once**, in PVsyst's order: shade on the panels (listed once), reflection at the glass, dust, low light, panel temperature, string effect of shade, module quality, first-year settling of the panels (LID), module mismatch, mismatch between strings, DC cables, inverter conversion, clipping, string voltage, AC cable, grid outages and downtime. Steps that are zero for a design (far shading, spectral, power threshold, night use, bifacial on a monofacial module) are left out. A gain (bifacial rear side, a positive-sorted module) has a negative `pct`. The labels changed with this release: the "Other losses" row and the "Safety margin for a weak year" row are gone, and "Shading (year average)" no longer appears next to the panel-by-panel shade. All rows are `inTotal: true`; `totalLossPct` is all of them combined (1 − performance ratio). These figures are estimates, not a guarantee: show the `caveats` with them (one of them explains P50 and P90; a design whose figures were converted from the older model carries a "re-process the design for final figures" caveat). The package PDF and the approved-design page carry the same tables, the electrical parameters (strings, MPPT voltages, cables, protection, earthing) and a month-by-month table.
 - **Files.** At most 10, at most 25 MB each. The package PDF is always first.
 - **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**.
 - **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, the multipart upload is signed over `"<X-Timestamp>."` (an empty body), as PVERP's guide asks.

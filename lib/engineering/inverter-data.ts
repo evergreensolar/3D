@@ -1,5 +1,6 @@
 // Facts about an inverter that follow from its ratings: is it really single or three phase (from its AC
 // current), its AC voltage, and its efficiency over the day (from the PVsyst efficiency curve).
+import { GENERIC_INV_CURVE, scaleCurve } from "@/lib/energy/losschain";
 import type { InverterSpec } from "./types";
 
 const SQRT3 = Math.sqrt(3);
@@ -60,6 +61,21 @@ export function yearEff(inv: Pick<InverterSpec, "effPct" | "euroEffPct" | "effCu
   if (inv.euroEffPct && inv.euroEffPct > 80) return { pct: inv.euroEffPct, from: "euro" };
   if (inv.effCurve && inv.effCurve.length >= 3) return { pct: euroFromCurve(inv.effCurve), from: "curve" };
   return { pct: inv.effPct, from: "max" };
+}
+
+/**
+ * The efficiency curve the energy calculation runs the inverter on, [% of rated AC output, %]: the OND file's own
+ * curve; else the generic string-inverter curve scaled to the datasheet's European efficiency; else scaled to its
+ * maximum efficiency (generic peak 97.6 %).
+ */
+export function inverterCurve(inv: Pick<InverterSpec, "effPct" | "euroEffPct" | "effCurve">): { curve: [number, number][]; from: "ond" | "euro" | "max"; euroPct: number } {
+  if (inv.effCurve && inv.effCurve.length >= 3) {
+    const curve = [...inv.effCurve].filter(([x, y]) => x > 0 && y > 0).sort((a, b) => a[0] - b[0]);
+    if (curve.length >= 3) return { curve, from: "ond", euroPct: euroFromCurve(curve) };
+  }
+  if (inv.euroEffPct && inv.euroEffPct > 80) return { curve: scaleCurve(GENERIC_INV_CURVE, inv.euroEffPct), from: "euro", euroPct: inv.euroEffPct };
+  const curve = scaleCurve(GENERIC_INV_CURVE, inv.effPct > 80 ? inv.effPct : 97.6, true);
+  return { curve, from: "max", euroPct: euroFromCurve(curve) };
 }
 
 /** Plain-words derating from the file: full / rated / limited power by temperature. */

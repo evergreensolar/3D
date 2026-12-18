@@ -342,9 +342,9 @@ The CP sees a live **Channel partner earnings** card on their quotation (admins 
   bending knees and swinging arms. An admin's uploaded person (.glb) is shown instead only while it is switched on
   (Voice guide → 3D person → "Show the uploaded model"; stored as `use` on the SCENE_MODEL rule). A new upload is
   switched on; uploads from before this switch are off.
-- **Energy model** (`lib/energy/model.ts`, `MODEL_REV = 2`): irradiance lowered 7.5%, other losses 10%, dust loss on never-washed panels 4–24% by month (3% when washed). Kolkata now gives about 1,384 kWh/kWp/year washed and about 11% less if never washed. Estimates stored by the older model are rescaled when read (`readEstimate`), so old projects show the lower numbers without reprocessing.
+- **Energy model** (`lib/energy/model.ts`, `MODEL_REV = 4`): the design portal's PVsyst-style loss chain (see the main README, "Generation model (PVsyst-style)"). The figure shown is the **P50** (expected, average year) with the **P90** (poor year, 1 in 10) next to it; there is no hidden margin or lumped "other losses" any more. Kolkata, south 15° on a raised structure, gives about 1,338 kWh/kWp/year washed (P90 about 1,220) and about 11% less if never washed. Estimates stored by older revisions are converted when read (`readEstimate`), so old projects show the new figures without reprocessing.
 - **Dust panel** (`components/viewer/GenerationPanel.tsx` `DustCompare`): washed and unwashed panels side by side for the picked month.
-- The quotation's savings figure uses the admin setting `unitsPerKwpPerDay` (seed default now 3.8); an existing database keeps its own value until changed in Settings.
+- The quotation's generation and savings use the admin setting `unitsPerKwpPerDay` (the P50; seed default 3.7, about 1,350 units/kWp a year), and the quote shows the P90 next to it (`yearlyUnitsP90`, the same P90 factor as the design model, `p90Factor`). Sizing from the bill uses its own `sizingUnitsPerKwpPerDay` (seed 3.8, the old figure), so recommended sizes and prices do not move. An existing database keeps its own values until changed in Settings.
 
 ## Structures from the Library
 
@@ -501,7 +501,7 @@ The slabs and the cap are in Settings: check them against pmsuryaghar.gov.in whe
 `savings.years` (default 25) with panels losing `degradationPct` (default 0.5 %) a year and the tariff rising
 `tariffRisePct` (default 0: today's rate, conservative). From that: payback from the running total (with and
 without subsidy), total saved, profit after the cost (`lifetimeProfit`), the first-year saving as a % of the cost
-("like a bank paying X % a year") and CO₂ avoided (`co2KgPerUnit`, default 0.71). All four new values are optional
+("like a bank paying X % a year") and CO₂ avoided (`co2KgPerUnit`, default 0.716, CEA grid emission factor). All four new values are optional
 in Settings → `engine.savings`.
 
 **The PDF** (`server/pdf.ts`) is the whole quotation three times: first all pages in **English**, then all in

@@ -175,3 +175,36 @@ export class ShadingEngine {
 }
 
 const round1 = (x: number) => Math.round(x * 10) / 10;
+
+/**
+ * `count` directions spread evenly over the sky hemisphere (equal solid angle each, Fibonacci spiral), unit vectors
+ * in model space (y up). Used for each panel's view of the sky.
+ */
+export function skyDirections(count = 33): [number, number, number][] {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  return Array.from({ length: count }, (_, k) => {
+    const y = (k + 0.5) / count; // uniform in sin(elevation) = uniform in solid angle
+    const r = Math.sqrt(1 - y * y), phi = k * golden;
+    return [r * Math.cos(phi), y, r * Math.sin(phi)] as [number, number, number];
+  });
+}
+
+/**
+ * Each panel's sky-view loss for isotropic diffuse light (0..1): the share of the sky in front of the panel,
+ * weighted by the cosine to the panel (n·d > 0, above the horizon only, normalised by the same weights), that the
+ * 3D model blocks. Uses the same ray test as the sun (parapets, tanks, neighbours, the next row of panels).
+ * Indexed by Panel.index.
+ */
+export function panelSkyShade(engine: ShadingEngine, count = 33): number[] {
+  const num = new Array<number>(engine.panels.length).fill(0), den = new Array<number>(engine.panels.length).fill(0);
+  for (const d of skyDirections(count)) {
+    const f = engine.panelShadingDetail(d).fractions;
+    for (const p of engine.panels) {
+      const w = p.normal.x * d[0] + p.normal.y * d[1] + p.normal.z * d[2];
+      if (w <= 0) continue;
+      num[p.index] += w * f[p.index];
+      den[p.index] += w;
+    }
+  }
+  return num.map((x, i) => (den[i] > 0 ? Math.round((x / den[i]) * 1000) / 1000 : 0));
+}

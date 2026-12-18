@@ -10,9 +10,9 @@ import { storage } from "@/lib/storage";
 import { Logo } from "@/components/Logo";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { projectDetails } from "@/lib/details";
-import { electricalView } from "@/lib/engineering/store";
+import { electricalView, savedEngineering } from "@/lib/engineering/store";
+import { finalEstimate } from "@/lib/engineering/yield";
 import { addressCustomer } from "@/lib/notify/address";
-import { readEstimate } from "@/lib/energy/model";
 import { mapTiles } from "@/lib/map";
 import { imageryFor } from "@/lib/design/imagery";
 import { formatIST } from "@/lib/time";
@@ -37,7 +37,7 @@ function Rows({ rows }: { rows: { label: string; value: string }[] }) {
   );
 }
 
-function ElectricalCard({ el }: { el: Electrical }) {
+function ElectricalCard({ el, p50 }: { el: Electrical; p50: boolean }) {
   const g = el.generation;
   const groups: [string, { label: string; value: string }[]][] = [["Electrical parameters", el.params], ["Strings and MPPT", el.mppts], ["Cables", el.cables], ["Protection", el.protection], ["Earthing", el.earthing]];
   return (
@@ -64,7 +64,7 @@ function ElectricalCard({ el }: { el: Electrical }) {
       ) : null}
       {g && (
         <div className="mt-5">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted">Generation estimate (conservative)</h3>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-muted">{p50 ? "Generation estimate (P50, expected in an average year)" : "Generation estimate (conservative)"}</h3>
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
             <div className="rounded-xl bg-emerald-50 p-3"><div className="text-xs text-emerald-800">Cleaned every 1–2 weeks</div><div className="text-lg font-bold text-emerald-900">≈ {g.cleaned.toLocaleString("en-IN")} kWh / year</div><div className="text-xs text-emerald-800">{g.perKwp.toLocaleString("en-IN")} kWh per kWp</div></div>
             <div className="rounded-xl bg-amber-50 p-3"><div className="text-xs text-amber-800">Never cleaned</div><div className="text-lg font-bold text-amber-900">≈ {g.notCleaned.toLocaleString("en-IN")} kWh / year</div><div className="text-xs text-amber-800">{Math.round((1 - g.notCleaned / Math.max(1, g.cleaned)) * 100)} % less: dust</div></div>
@@ -107,13 +107,29 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
   const modelUrl = models?.modelUrl ?? null, modelGzUrl = models?.modelGzUrl ?? null;
   const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName }) })));
   const facts = d?.pkg?.facts ?? null;
+  // packages made with the P50/P90 model carry the poor-year figure; older ones stay as they were (conservative)
+  const p90Kwh = (d?.summary as { annualGenerationP90Kwh?: number | null } | undefined)?.annualGenerationP90Kwh ?? null;
+  const p50 = p90Kwh !== null || !!facts?.electrical?.caveats.some((c) => /\bP50\b/.test(c));
+  // the 3D view's Generation tab: the same final estimate as the team page and the customer link
+  const fin = finalEstimate(p, v, { engineering: savedEngineering(p, v) });
+  const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
+  // a package approved before the P50/P90 model keeps its own (conservative) yearly figure in the header; the
+  // Generation tab shows today's model, so say which one was approved
+  const approvedKwh = d?.summary.annualGenerationKwh ?? null;
+  const energyNotice = approvedKwh && p90Kwh === null && !p50
+    ? `The approved yearly figure is the one above (about ${approvedKwh.toLocaleString("en-IN")} kWh, a conservative estimate made with the earlier model). The figures below are today's model (P50 / P90) for the same design.`
+    : null;
   const survey = d?.pkg?.survey ?? null;
   const top = [
     ["Capacity", facts?.capacityKw != null ? `${facts.capacityKw} kWp` : p.systemSizeKw ? `${p.systemSizeKw} kWp` : null],
     ["Panels", facts ? [facts.panelCount != null ? `${facts.panelCount} ×` : null, facts.module].filter(Boolean).join(" ") || null : null],
     ["Inverter", facts?.inverter ?? null],
     ["Structure", facts?.structure ?? null],
-    ["Yearly generation", d?.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh with regular cleaning (conservative estimate)` : null],
+    ["Yearly generation", d?.summary.annualGenerationKwh
+      ? p50
+        ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh with regular cleaning (P50, expected in an average year)${p90Kwh ? ` · poor year, 1 in 10 (P90): ${p90Kwh.toLocaleString("en-IN")} kWh` : ""}`
+        : `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh with regular cleaning (conservative estimate)`
+      : null],
   ].filter((x): x is [string, string] => !!x[1]);
 
   return (
@@ -140,7 +156,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   modelUrl={modelUrl} modelGzUrl={modelGzUrl} panelsUrl={panelsUrl}
                   lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
                   summary={v.shadingSummary as unknown as ShadingSummary | null}
-                  energy={readEstimate(v.energyEstimate)} kwp={p.systemSizeKw}
+                  energy={fin.estimate} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice}
                   details={projectDetails(p, v)}
                   electrical={electricalView(p, v, addressCustomer(p))}
                   annotations={v.annotations as unknown as Measure[] | null}
@@ -207,7 +223,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
           ) : null}
         </div>
 
-        {facts?.electrical && <ElectricalCard el={facts.electrical} />}
+        {facts?.electrical && <ElectricalCard el={facts.electrical} p50={p50} />}
 
         {survey && (
           <section className="card p-5">

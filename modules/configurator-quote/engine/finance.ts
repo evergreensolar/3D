@@ -1,4 +1,7 @@
 // PM Surya Ghar subsidy, savings & payback, and EMI — all driven by admin settings (no scheme values in code).
+// Generation is the P50 figure (expected, average year); the poor-year P90 next to it uses the same P90 factor as the
+// design model (lib/energy/losschain.ts), so nothing here hard-codes it.
+import { p90Factor } from "@/lib/energy/losschain";
 import { roundRupee } from "./format";
 import type { EngineSettings, PriceResult } from "./types";
 
@@ -34,16 +37,25 @@ export function subsidyBreakdown(kw: number, s: EngineSettings["subsidy"]): { st
  *  choice). Unset = the scheme when subsidy is enabled in Settings (quotes made before the choice existed). */
 export type SubsidyScheme = "PM_SURYA_GHAR" | "NONE";
 
-/** Long-run figures (defaults when Settings has none): 25 years, panels lose 0.5 % a year, tariff unchanged. */
-export const SAVINGS_DEFAULTS = { years: 25, degradationPct: 0.5, tariffRisePct: 0, co2KgPerUnit: 0.71 } as const;
+/** Long-run figures (defaults when Settings has none): 25 years, panels lose 0.5 % a year, tariff unchanged,
+ *  0.716 kg CO₂ per unit (CEA grid baseline, the factor the design reports use). */
+export const SAVINGS_DEFAULTS = { years: 25, degradationPct: 0.5, tariffRisePct: 0, co2KgPerUnit: 0.716 } as const;
+
+/** The generation and savings basis a quotation was priced with (printed with its figures, even if Settings change). */
+export interface GenerationBasis { unitsPerKwpPerDay: number; degradationPct: number; tariffRisePct: number }
 
 export interface FinanceView {
   gross: number;
   subsidy: number;
   subsidyEligible: boolean;
   net: number;
+  /** Units a year: P50, the expected figure for an average year. */
   yearlyUnits: number;
   monthlyUnits: number;
+  /** Poor year, 1 in 10 (P90): yearlyUnits × the design model's P90 factor. Absent on quotes priced before it existed. */
+  yearlyUnitsP90?: number;
+  /** Generation basis at pricing time (absent on older quotes: the current Settings are printed then). */
+  basis?: GenerationBasis;
   yearlySaving: number;
   monthlySaving: number;
   paybackYears: number | null;
@@ -120,6 +132,8 @@ export function financeFor(res: PriceResult, s: EngineSettings, o: { panelIsDcr:
   return {
     gross, subsidy, subsidyEligible, net,
     yearlyUnits, monthlyUnits: Math.round(yearlyUnits / 12),
+    yearlyUnitsP90: Math.round(yearlyUnits * p90Factor()),
+    basis: { unitsPerKwpPerDay: s.savings.unitsPerKwpPerDay, degradationPct: sv.degradationPct, tariffRisePct: sv.tariffRisePct },
     yearlySaving, monthlySaving: roundRupee(yearlySaving / 12),
     paybackYears: on ? paybackFrom(cumulative, net) : null,
     emi: s.emi.enabled ? { monthly: emi(loan, s.emi.ratePct, s.emi.months), months: s.emi.months, ratePct: s.emi.ratePct, downPayment, loan } : null,
