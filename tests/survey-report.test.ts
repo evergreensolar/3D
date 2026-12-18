@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { leafPaths, normKey, surveyReport, unitFlag, unitOf, LIMITS, type SurveyReport } from "@/lib/erp/survey-report";
+import { feetOf, leafPaths, normKey, surveyReport, unitFlag, unitOf, LIMITS, type SurveyReport } from "@/lib/erp/survey-report";
 import { surveySchema } from "@/lib/erp/schema";
 
 // Invented sample shaped like what PVERP now sends: close to the agreed format, but parapet converted from
@@ -92,16 +92,17 @@ test("the sample reads into PVERP's report order, with flags and nothing changed
   assert.equal(row(rep, "Roof type")?.value, "RCC");
   assert.equal(row(rep, "Roof type (as in PVERP)")?.value, "RCC (WITH ROOF THICKNESS)");
   assert.equal(row(rep, "Roof slope")?.value, "—");
-  assert.equal(row(rep, "Floor height")?.value, "2.44 m");
+  assert.equal(row(rep, "Floor height")?.value, "8 ft (2.44 m)"); // feet first, as PVERP's report shows it
   assert.equal(row(rep, "Floor height")?.flag, undefined);
-  assert.equal(row(rep, "Parapet height")?.value, "243.84 m"); // shown as sent
-  assert.match(row(rep, "Parapet height")!.flag!, /243\.84 m looks like 800 entered as feet; 800 mm = 0\.80 m is likely — check with PVERP/);
+  assert.equal(row(rep, "Parapet height")?.value, "800 ft (243.84 m)"); // metres as sent, feet as typed
+  assert.match(row(rep, "Parapet height")!.flag!, /800 ft \(= 243\.84 m\) looks like 800 mm written as feet; 800 mm = 0\.80 m is likely — check with PVERP/);
   assert.equal(row(rep, "Shadow notes")?.value, "no shadow");
   // measurements: as PVERP's surveyor wrote them, flagged; tank and staircase missing from obstacles
   assert.equal(row(rep, "Parapet wall")?.value, "800 ft high x 150 ft wide");
   assert.match(row(rep, "Parapet wall")!.flag!, /800 mm = 0\.80 m/);
   assert.equal(row(rep, "Water tank")?.value, "1.5 ft high × 1.25 ft wide");
   assert.equal(row(rep, "Staircase")?.value, "2.5 ft high × 2.9 ft wide");
+  assert.match(row(rep, "Staircase")!.flag!, /Staircase height: 2\.5 ft \(= 0\.76 m\) is less than the usual 1\.8 m; 2\.5 m may have been meant — check with PVERP/);
   assert.equal(row(rep, "Obstacles")?.value, "None sent (obstacles is empty)");
   assert.match(rep.sections.find((s) => s.key === "measurements")!.notes[0], /water tank and staircase are in PVERP's measurements but not in obstacles\[\]/);
   // earthing, electrical, cabling
@@ -227,7 +228,7 @@ test("the parapet as the surveyor wrote it: height and thickness both checked, i
 test("numbers are shown exactly as sent (not rounded)", () => {
   const rep = surveyReport({ ...sample(), system: { type: "ON_GRID", capacityKw: 3.725, structureRequired: "STANDARD" }, roof: { ...sample().roof, floorHeightM: 3.048 } });
   assert.equal(row(rep, "Required capacity")?.value, "3.725 kW");
-  assert.equal(row(rep, "Floor height")?.value, "3.048 m");
+  assert.equal(row(rep, "Floor height")?.value, "10 ft (3.048 m)");
 });
 
 test("people: first and last name, extra fields kept, namesakes with different mobiles kept apart", () => {
@@ -267,4 +268,17 @@ test("tank and staircase measured but no obstacles[] at all: still noted; addres
   assert.equal(rep.head.address, "1 Sample Road, Sampletown, 700001");
   assert.match(rep.sections.find((s) => s.key === "measurements")!.notes[0], /^The water tank and staircase are in PVERP's measurements but not in obstacles\[\]/);
   assert.equal(rep.other, undefined);
+});
+
+test("lengths sent in metres are shown in the feet PVERP's surveyor typed, with the metres as sent", () => {
+  // PVERP turns feet into metres rounded to the centimetre: 8 ft → 2.44, 1.5 → 0.46, 1.25 → 0.38, 2.5 → 0.76, 2.9 → 0.88
+  for (const [m, ft] of [[2.44, 8], [0.46, 1.5], [0.38, 1.25], [0.76, 2.5], [0.88, 2.9], [243.84, 800], [45.72, 150], [3.05, 10]] as const) assert.equal(feetOf(m), ft);
+  assert.equal(feetOf(3), null); // 9.84 ft: not something typed in feet, stays in metres
+  assert.equal(feetOf(0), null);
+  const s = sample();
+  const rep = surveyReport({ ...s, additional: { ...s.additional, Measurements: { "Water tank": { heightM: 0.46, widthM: 0.38 }, Staircase: { heightM: 0.76, widthM: 0.88 } } } });
+  assert.equal(row(rep, "Water tank")?.value, "1.5 ft high × 1.25 ft wide (0.46 × 0.38 m)");
+  assert.equal(row(rep, "Water tank")?.flag, undefined);
+  assert.equal(row(rep, "Staircase")?.value, "2.5 ft high × 2.9 ft wide (0.76 × 0.88 m)");
+  assert.match(row(rep, "Staircase")!.flag!, /2\.5 ft \(= 0\.76 m\) is less than the usual 1\.8 m; 2\.5 m may have been meant/);
 });

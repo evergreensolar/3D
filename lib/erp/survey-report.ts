@@ -109,6 +109,9 @@ export const LIMITS = {
   parapet: { max: 3, plausible: [0.1, 2.5] },
   floorHeight: { min: 2, max: 6, plausible: [2.2, 6] },
   tankOrStair: { max: 10, plausible: [0.3, 10] },
+  stair: { max: 10, plausible: [0.3, 10] },
+  /** A stair room (mumty) is at least head height. */
+  stairHeight: { min: 1.8, max: 10, plausible: [1.8, 10] },
   obstacle: { max: 60, plausible: [0.1, 60] },
   edge: { max: 200, plausible: [0.5, 200] },
   run: { max: 300, plausible: [0.5, 300] },
@@ -136,8 +139,30 @@ export function unitFlag(label: string, m: number, lim: Limit, sent?: { n: numbe
     if (m > lim.max && inside(m / 1000, lim.plausible)) return `${said} may be ${round(m)} mm (= ${(m / 1000).toFixed(2)} m) sent as metres — check with PVERP`;
     if (m > lim.max && inside(m / 100, lim.plausible)) return `${said} may be ${round(m)} cm (= ${(m / 100).toFixed(2)} m) sent as metres — check with PVERP`;
   }
-  return m > lim.max ? `${said} is more than the usual ${lim.max} m — check with PVERP` : `${said} is less than the usual ${lim.min} m — check with PVERP`;
+  if (m > lim.max) return `${said} is more than the usual ${lim.max} m — check with PVERP`;
+  // "2.5 ft" for a stair room: perhaps 2.5 m was typed into a feet box
+  return inFeet && inside(sent!.n, lim.plausible)
+    ? `${said} is less than the usual ${lim.min} m; ${round(sent!.n)} m may have been meant — check with PVERP`
+    : `${said} is less than the usual ${lim.min} m — check with PVERP`;
 }
+/**
+ * The feet a metre value most likely came from. PVERP's surveyors enter feet and PVERP sends metres rounded to the
+ * centimetre (8 ft → 2.44 m, 1.5 ft → 0.46 m), so the simplest number of feet that rounds to the same centimetre is
+ * the one they typed: whole feet first, then halves, quarters and tenths (a length that is none of these was not typed in feet:
+ * it stays in metres).
+ */
+export function feetOf(m: number): number | null {
+  if (!Number.isFinite(m) || m <= 0) return null;
+  const lo = (m - 0.0051) / 0.3048, hi = (m + 0.0051) / 0.3048;
+  for (const step of [1, 0.5, 0.25, 0.1]) {
+    const n = Math.ceil(lo / step - 1e-9) * step;
+    if (n <= hi + 1e-9 && n > 0) return Math.round(n * 100) / 100;
+  }
+  return null;
+}
+/** A length sent in metres, written the way PVERP's own report shows it: "8 ft (2.44 m)". */
+export const feetAndMetres = (m: number) => { const f = feetOf(m); return f == null ? `${m} m` : `${round(f)} ft (${m} m)`; }; // metres as sent, not rounded
+
 const toMetres = (v: number, unit: string | null): number | null => (unit === "m" ? v : unit === "ft" ? v * 0.3048 : unit === "mm" ? v / 1000 : unit === "cm" ? v / 100 : null);
 
 // ------------------------------------------------------------------ the reader
@@ -210,11 +235,13 @@ class Reader {
     if (!(scalar(v) || (Array.isArray(v) && v.every(scalar)))) return null;
     this.use(p);
     const unit = o.unit ?? unitOf(String(p[p.length - 1]));
-    const r: ReportRow = { label, value: valueText(v, unit, o), path: pathText(p) };
     const n = num(v);
+    // lengths in metres also in feet, as PVERP's report shows them
+    const r: ReportRow = { label, value: n != null && o.limit && unit === "m" && typeof v !== "string" ? feetAndMetres(n) : valueText(v, unit, o), path: pathText(p) };
     if (n != null && o.limit) {
       const m = toMetres(n, unit);
-      const f = m != null ? unitFlag(label, m, o.limit, unit && unit !== "m" ? { n, unit } : undefined) : null;
+      const ft = unit === "m" ? feetOf(n) : null;
+      const f = m != null ? unitFlag(label, m, o.limit, unit && unit !== "m" ? { n, unit } : ft != null ? { n: ft, unit: "ft" } : undefined) : null;
       if (f) { r.flag = f; this.flags.push({ label, message: f, path: r.path }); }
     }
     if (n != null && o.maxDeg != null && n > o.maxDeg) {
@@ -561,24 +588,30 @@ export function surveyReport(raw: unknown): SurveyReport {
     const given = unitK ? txt(r.get(unitK))?.toLowerCase().replace(/^feet$/, "ft").replace(/^metres?$|^meters?$/, "m") ?? null : null;
     const dims: [string, string[]][] = [["high", ["heightM", "height", "heightFt", "heightMm", "h"]], ["wide", ["widthM", "width", "widthFt", "widthMm", "thickness", "w"]], ["long", ["lengthM", "length", "lengthFt", "depthM", "depth", "l", "d"]]];
     const parts: string[] = [];
+    const inM: string[] = []; // the same sizes in metres, when they were sent in metres and shown in feet
     let flag: string | undefined;
     for (const [word, names] of dims) {
       const dp = r.key(p, names);
       const n = dp ? num(r.get(dp)) : null;
       if (!dp || n == null) continue;
       const unit = unitOf(String(dp[dp.length - 1])) ?? given;
-      parts.push(`${round(n)}${unit ? ` ${unit}` : ""} ${word}`);
+      const ft = unit === "m" ? feetOf(n) : null;
+      parts.push(ft != null ? `${round(ft)} ft ${word}` : `${round(n)}${unit ? ` ${unit}` : ""} ${word}`);
+      if (ft != null) inM.push(round(n));
       r.use(dp);
       const metres = toMetres(n, unit);
       // a parapet's "width" is its thickness; its length is the roof's edge, not checked here
       const parapet = lim === LIMITS.parapet;
       const what = word === "high" ? "height" : word === "wide" ? (parapet ? "thickness" : "width") : "length";
-      const f = metres == null || (parapet && word === "long") ? null : unitFlag(`${label} ${what}`, metres, parapet && word === "wide" ? LIMITS.wallThickness : lim, unit && unit !== "m" ? { n, unit } : undefined);
+      const dimLim = parapet && word === "wide" ? LIMITS.wallThickness : lim === LIMITS.stair && word === "high" ? LIMITS.stairHeight : lim;
+      // sent in metres but typed in feet: say it in feet, as PVERP's report does
+      const sent = unit && unit !== "m" ? { n, unit } : ft != null ? { n: ft, unit: "ft" } : undefined;
+      const f = metres == null || (parapet && word === "long") ? null : unitFlag(`${label} ${what}`, metres, dimLim, sent);
       if (f) { flag = flag ? `${flag}. ${f}` : f; r.flags.push({ label, message: f, path: pathText(dp) }); }
     }
     if (!parts.length) return false;
     if (unitK) r.use(unitK);
-    measurements.rows.push({ label, value: `${parts.join(" × ")}${!given && parts.every((x) => !/ (m|ft|mm|cm) /.test(x)) ? " (unit not sent)" : ""}`, path: pathText(p), flag });
+    measurements.rows.push({ label, value: `${parts.join(" × ")}${inM.length === parts.length ? ` (${inM.join(" × ")} m)` : ""}${!given && parts.every((x) => !/ (m|ft|mm|cm) /.test(x)) ? " (unit not sent)" : ""}`, path: pathText(p), flag });
     return true;
   };
   const measBlock = deep(["measurements", "measurement", "dimensions"]);
@@ -586,7 +619,7 @@ export function surveyReport(raw: unknown): SurveyReport {
   for (const [label, names, lim] of [
     ["Parapet wall", ["parapetWall", "parapet"], LIMITS.parapet],
     ["Water tank", ["waterTank", "tank", "overheadTank"], LIMITS.tankOrStair],
-    ["Staircase", ["staircase", "stairCase", "stairRoom", "staircaseRoom", "stair", "stairs", "mumty"], LIMITS.tankOrStair],
+    ["Staircase", ["staircase", "stairCase", "stairRoom", "staircaseRoom", "stair", "stairs", "mumty"], LIMITS.stair],
   ] as const) {
     const p = r.find(measC, [...names]) ?? deep([...names]);
     if (p) measure(label, p, lim);
