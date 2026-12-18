@@ -136,14 +136,16 @@ Each obstacle needs a photo in slot `OBSTACLE_<n>` (n = its place in the list, f
 ## 5. Photo slot names
 
 PVERP's report labels map to slots like this (DESIGN-REQUEST-API.md B.11). The slot name is checked against a fixed
-list: any other name (for example `PANEL_INSTALLATION_AREA`) is refused, so use `EXTRA_<NAME>` for PVERP's own photos.
+list: any other name (for example `PANEL_INSTALLATION_AREA`) is refused, so use `EXTRA_<NAME>` for PVERP's own photos
+(`<NAME>`: capital letters, digits and `_`, at most 24 characters). The portal shows `EXTRA_PANEL_INSTALLATION_AREA`
+as "Extra: panel installation area".
 
 | PVERP's label | `slot` | `type` |
 | --- | --- | --- |
-| Panel installation area | `EXTRA_PANEL_AREA` (and the four `ROOF_CORNER_1` … `_4` photos, required) | `PHOTO` |
+| Panel installation area | `EXTRA_PANEL_INSTALLATION_AREA` (and the four `ROOF_CORNER_1` … `_4` photos, required) | `PHOTO` |
 | Inverter position | `EXTRA_INVERTER_POSITION` | `PHOTO` |
 | Main switch area | `DB_METER` (required) | `PHOTO` |
-| Earthing installation | `EXTRA_EARTHING` | `PHOTO` |
+| Earthing installation | `EXTRA_EARTHING_INSTALLATION` | `PHOTO` |
 | Lightning arrester position | `EXTRA_LA_POSITION` | `PHOTO` |
 | Compass photo | `COMPASS` (required) | `PHOTO` |
 | Horizon photos north / east / south / west | `HORIZON_NORTH` … `HORIZON_WEST` (required) | `PHOTO` |
@@ -200,7 +202,7 @@ once. If a required photo was not taken, leave it out: the designer sees it list
   "files": [
     { "slot": "ROOF_CORNER_1", "type": "PHOTO", "url": "https://pverp.example.com/f/rc1.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 812345 },
     { "slot": "DB_METER", "type": "PHOTO", "url": "https://pverp.example.com/f/main-switch.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 734521 },
-    { "slot": "EXTRA_PANEL_AREA", "type": "PHOTO", "url": "https://pverp.example.com/f/panel-area.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 901234 },
+    { "slot": "EXTRA_PANEL_INSTALLATION_AREA", "type": "PHOTO", "url": "https://pverp.example.com/f/panel-area.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 901234 },
     { "slot": "EXTRA_INVERTER_POSITION", "type": "PHOTO", "url": "https://pverp.example.com/f/inverter.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 655432 },
     { "slot": "OBSTACLE_1", "type": "PHOTO", "url": "https://pverp.example.com/f/tank.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 600000 },
     { "slot": "OBSTACLE_2", "type": "PHOTO", "url": "https://pverp.example.com/f/stair.jpg?sig=…", "mimeType": "image/jpeg", "sizeBytes": 600000 },

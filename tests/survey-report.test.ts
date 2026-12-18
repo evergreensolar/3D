@@ -131,14 +131,20 @@ test("every field PVERP sent is either in the report or under other fields", () 
   const read = (p: string) => rep.consumed.some((u) => p === u || p.startsWith(`${u}.`) || p.startsWith(`${u}[`));
   const all = leafPaths(raw);
   const notRead = all.filter((p) => !read(p));
-  assert.equal(notRead.length, rep.other === undefined ? 0 : leafPaths(rep.other).length);
+  assert.deepEqual(notRead, rep.other === undefined ? [] : leafPaths(rep.other));
   // and something not understood at all goes to "other", never lost
-  const odd = { ...raw, weird: { nested: [1, 2, { deep: "x" }] }, roof: { ...raw.roof, mystery: "y" } };
+  // a list that lost some entries keeps each one's place as "#n"
+  const placed = (paths: string[]) => paths.map((p) => p.replace(/\.#(\d+)/g, (_, n) => `[${Number(n) - 1}]`)).sort();
+  const odd = {
+    ...raw, weird: { nested: [1, 2, { deep: "x" }] }, roof: { ...raw.roof, mystery: "y" },
+    files: [...raw.files, { slot: "EXTRA_X", note: "no link yet" }, { ...raw.files[0], takenAt: "2026-12-15T10:00:00+05:30" }],
+  };
   const rep2 = surveyReport(odd);
   assert.deepEqual((rep2.other as Record<string, unknown>).weird, { nested: [1, 2, { deep: "x" }] });
   assert.deepEqual((rep2.other as { roof: unknown }).roof, { mystery: "y" });
   const read2 = (p: string) => rep2.consumed.some((u) => p === u || p.startsWith(`${u}.`) || p.startsWith(`${u}[`));
-  assert.equal(leafPaths(odd).filter((p) => !read2(p)).length, leafPaths(rep2.other).length);
+  assert.deepEqual(leafPaths(odd).filter((p) => !read2(p)).sort(), placed(leafPaths(rep2.other)));
+  assert.deepEqual((rep2.other as { files: unknown }).files, { "#7": { slot: "EXTRA_X", note: "no link yet" }, "#8": { takenAt: "2026-12-15T10:00:00+05:30" } });
 });
 
 test("key names: case, snake_case and synonyms; people as text or objects; under data", () => {
@@ -202,5 +208,63 @@ test("PVERP media lists (media.sitePhotos etc.) and plain link lists are grouped
   });
   const g = Object.fromEntries(rep.media.map((m) => [m.key, m.items.map((i) => `${i.label}|${i.kind}`)]));
   assert.deepEqual(g, { photos: ["Main switch area|image"], drawings: ["Drawing 1|image"], voice: ["Remark|audio"], documents: ["Electricity bill|file"] });
+  assert.equal(rep.other, undefined);
+});
+
+test("the parapet as the surveyor wrote it: height and thickness both checked, in the unit written", () => {
+  const rep = surveyReport(sample());
+  const f = row(rep, "Parapet wall")!.flag!;
+  assert.match(f, /Parapet wall height: 800 ft \(= 243\.84 m\) looks like 800 mm written as feet; 800 mm = 0\.80 m is likely — check with PVERP/);
+  assert.match(f, /Parapet wall thickness: 150 ft \(= 45\.72 m\) looks like 150 mm written as feet; 150 mm = 0\.15 m is likely — check with PVERP/);
+  // a sensible one is not flagged
+  const ok = surveyReport({ ...sample(), additional: { Measurements: { "Parapet wall": "0.9 m high x 0.15 m wide" } } });
+  assert.equal(row(ok, "Parapet wall")!.flag, undefined);
+  // sent in feet: no "sent as metres" guess, only the range
+  assert.equal(unitFlag("Floor height", 15 * 0.3048, LIMITS.floorHeight, { n: 15, unit: "ft" }), null);
+  assert.equal(unitFlag("Floor height", 25 * 0.3048, LIMITS.floorHeight, { n: 25, unit: "ft" }), "Floor height: 25 ft (= 7.62 m) is more than the usual 6 m — check with PVERP");
+});
+
+test("numbers are shown exactly as sent (not rounded)", () => {
+  const rep = surveyReport({ ...sample(), system: { type: "ON_GRID", capacityKw: 3.725, structureRequired: "STANDARD" }, roof: { ...sample().roof, floorHeightM: 3.048 } });
+  assert.equal(row(rep, "Required capacity")?.value, "3.725 kW");
+  assert.equal(row(rep, "Floor height")?.value, "3.048 m");
+});
+
+test("people: first and last name, extra fields kept, namesakes with different mobiles kept apart", () => {
+  const rep = surveyReport({
+    customer: { name: "C" },
+    survey: {
+      siteIncharge: { firstName: "Sam", lastName: "Sample", mobile: "9800000011", id: 17, erpUserId: "E-17", joinedOn: "2020-01-01" },
+      surveyTeam: [{ name: "Ravi Helper", mobile: "9800000012" }, { name: "Ravi Helper", mobile: "9800000013" }],
+      salesPerson: { name: "Sunil Sales", role: "Sales", designation: "Executive" },
+    },
+  });
+  const sam = rep.people.find((p) => p.name === "Sam Sample")!;
+  assert.deepEqual([sam.mobile, sam.erpUserId, sam.roles], ["9800000011", "E-17", ["Site incharge"]]);
+  assert.equal(rep.people.filter((p) => p.name === "Ravi Helper").length, 2);
+  assert.deepEqual(rep.people.find((p) => p.name === "Sunil Sales")!.roles, ["Sales", "Executive", "Sales person"]);
+  // what was not shown (a second id, a date) is under "other fields"
+  assert.deepEqual(rep.other, { survey: { siteIncharge: { id: 17, joinedOn: "2020-01-01" } } });
+});
+
+test("media: extra file fields stay visible; a single bill link is found after an empty list", () => {
+  const rep = surveyReport({
+    customer: { name: "M" },
+    files: [{ slot: "SKETCH", type: "SKETCH", url: "https://pverp.example.com/s.jpg", mimeType: "image/jpeg", sizeBytes: 9, takenAt: "2026-12-15T10:00:00+05:30" }],
+    documents: [],
+    additional: { electricityBill: "https://pverp.example.com/bill.pdf" },
+  });
+  const g = Object.fromEntries(rep.media.map((m) => [m.key, m.items.map((i) => i.url)]));
+  assert.deepEqual(g, { drawings: ["https://pverp.example.com/s.jpg"], documents: ["https://pverp.example.com/bill.pdf"] });
+  assert.deepEqual(rep.other, { files: [{ takenAt: "2026-12-15T10:00:00+05:30" }], documents: [] });
+});
+
+test("tank and staircase measured but no obstacles[] at all: still noted; address as parts", () => {
+  const rep = surveyReport({
+    customer: { name: "N", address: { line1: "1 Sample Road", city: "Sampletown", pin: "700001" } },
+    measurements: { waterTank: "1.5 x 1.25", staircase: { heightM: 2.5, widthM: 2.9 } },
+  });
+  assert.equal(rep.head.address, "1 Sample Road, Sampletown, 700001");
+  assert.match(rep.sections.find((s) => s.key === "measurements")!.notes[0], /^The water tank and staircase are in PVERP's measurements but not in obstacles\[\]/);
   assert.equal(rep.other, undefined);
 });

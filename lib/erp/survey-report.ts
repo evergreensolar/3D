@@ -80,7 +80,7 @@ export function whenText(s: string): string {
 function valueText(v: unknown, unit: string | null, o: { enum?: boolean; date?: boolean } = {}): string {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (typeof v === "number") return unit === "₹" ? `₹${v.toLocaleString("en-IN")}` : unit ? `${round(v)}${unit === "°" ? "°" : ` ${unit}`}` : round(v);
+  if (typeof v === "number") return unit === "₹" ? `₹${v.toLocaleString("en-IN")}` : unit ? `${v}${unit === "°" ? "°" : ` ${unit}`}` : String(v); // as sent, not rounded
   if (Array.isArray(v)) return v.map((x) => valueText(x, unit, o)).join(", ");
   const s = String(v).trim();
   if (o.date || /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}|$)/.test(s)) return whenText(s);
@@ -102,19 +102,25 @@ export const LIMITS = {
 const inside = (v: number, [lo, hi]: [number, number]) => v >= lo && v <= hi;
 
 /**
- * A note when a length in metres is outside what is usual for it, with the likely mistake: a value entered as
- * millimetres but converted as feet (800 → 243.84 m), feet sent as metres, or millimetres sent as metres.
- * Never changes the value.
+ * A note when a length is outside what is usual for it, with the likely mistake: a value entered as millimetres but
+ * converted as feet (800 → 243.84 m), feet sent as metres, or millimetres sent as metres. `m` is the length in metres;
+ * `sent` is the number and unit as PVERP sent them when that was not metres ("800 ft high"). Never changes the value.
  */
-export function unitFlag(label: string, m: number, lim: Limit): string | null {
+export function unitFlag(label: string, m: number, lim: Limit, sent?: { n: number; unit: string }): string | null {
   if (!Number.isFinite(m) || (m <= lim.max && (lim.min == null || m >= lim.min))) return null;
-  const said = `${label}: ${round(m)} m`;
-  const n = m / 0.3048, N = Math.round(n);
-  if (N >= 1 && Math.abs(n - N) <= 0.02 && inside(N / 1000, lim.plausible))
-    return `${said} looks like ${N} entered as feet; ${N} mm = ${(N / 1000).toFixed(2)} m is likely — check with PVERP`;
-  if (m > lim.max && inside(m * 0.3048, lim.plausible)) return `${said} may be ${round(m)} ft (= ${(m * 0.3048).toFixed(2)} m) sent as metres — check with PVERP`;
-  if (m > lim.max && inside(m / 1000, lim.plausible)) return `${said} may be ${round(m)} mm (= ${(m / 1000).toFixed(2)} m) sent as metres — check with PVERP`;
-  if (m > lim.max && inside(m / 100, lim.plausible)) return `${said} may be ${round(m)} cm (= ${(m / 100).toFixed(2)} m) sent as metres — check with PVERP`;
+  const inFeet = sent?.unit === "ft";
+  const said = sent && sent.unit !== "m" ? `${label}: ${round(sent.n)} ${sent.unit} (= ${round(m)} m)` : `${label}: ${round(m)} m`;
+  // the number typed, before PVERP turned feet into metres (or as sent, in feet)
+  const n = inFeet ? sent!.n : m / 0.3048, N = Math.round(n);
+  if ((inFeet || !sent || sent.unit === "m") && N >= 1 && Math.abs(n - N) <= 0.02 && inside(N / 1000, lim.plausible))
+    return inFeet
+      ? `${said} looks like ${N} mm written as feet; ${N} mm = ${(N / 1000).toFixed(2)} m is likely — check with PVERP`
+      : `${said} looks like ${N} entered as feet; ${N} mm = ${(N / 1000).toFixed(2)} m is likely — check with PVERP`;
+  if (!sent || sent.unit === "m") {
+    if (m > lim.max && inside(m * 0.3048, lim.plausible)) return `${said} may be ${round(m)} ft (= ${(m * 0.3048).toFixed(2)} m) sent as metres — check with PVERP`;
+    if (m > lim.max && inside(m / 1000, lim.plausible)) return `${said} may be ${round(m)} mm (= ${(m / 1000).toFixed(2)} m) sent as metres — check with PVERP`;
+    if (m > lim.max && inside(m / 100, lim.plausible)) return `${said} may be ${round(m)} cm (= ${(m / 100).toFixed(2)} m) sent as metres — check with PVERP`;
+  }
   return m > lim.max ? `${said} is more than the usual ${lim.max} m — check with PVERP` : `${said} is less than the usual ${lim.min} m — check with PVERP`;
 }
 const toMetres = (v: number, unit: string | null): number | null => (unit === "m" ? v : unit === "ft" ? v * 0.3048 : unit === "mm" ? v / 1000 : unit === "cm" ? v / 100 : null);
@@ -193,7 +199,7 @@ class Reader {
     const n = num(v);
     if (n != null && o.limit) {
       const m = toMetres(n, unit);
-      const f = m != null ? unitFlag(label, m, o.limit) : null;
+      const f = m != null ? unitFlag(label, m, o.limit, unit && unit !== "m" ? { n, unit } : undefined) : null;
       if (f) { r.flag = f; this.flags.push({ label, message: f, path: r.path }); }
     }
     if (n != null && o.maxDeg != null && n > o.maxDeg) {
@@ -213,22 +219,29 @@ const MOBILE_KEYS = ["mobile", "phone", "mobileNumber", "phoneNumber", "contactN
 const ID_KEYS = ["erpUserId", "userId", "employeeId", "empId", "id", "code"];
 const ROLE_KEYS = ["role", "roles", "designation", "title"];
 
-function personOf(v: unknown): Omit<ReportPerson, "roles"> & { roles: string[] } | null {
-  if (typeof v === "string" && v.trim()) return { name: v.trim(), mobile: null, email: null, erpUserId: null, roles: [] };
+/** A person read from text or an object, with the object keys that were shown (the rest stays in "other"). */
+function personOf(v: unknown): (ReportPerson & { keys: string[] }) | null {
+  if (typeof v === "string" && v.trim()) return { name: v.trim(), mobile: null, email: null, erpUserId: null, roles: [], keys: [] };
   if (!isObj(v)) return null;
-  const pick = (keys: string[]) => { for (const k of keys) for (const kk of Object.keys(v)) if (normKey(kk) === normKey(k) && v[kk] != null && v[kk] !== "") return v[kk]; return null; };
-  const name = txt(pick(NAME_KEYS));
+  const keys: string[] = [];
+  const pick = (names: string[]) => {
+    for (const n of names) for (const k of Object.keys(v)) if (normKey(k) === normKey(n) && (typeof v[k] === "number" || (typeof v[k] === "string" && (v[k] as string).trim()))) { keys.push(k); return v[k]; }
+    return null;
+  };
+  // "name" first; else first + last name together
+  const name = txt(pick(NAME_KEYS)) ?? ([txt(pick(["firstName"])), txt(pick(["lastName"]))].filter(Boolean).join(" ") || null);
   const mobile = txt(pick(MOBILE_KEYS));
   const email = txt(pick(["email", "emailId", "mail"]));
   if (!name && !mobile && !email) return null;
-  const role = pick(ROLE_KEYS);
-  const roles = (Array.isArray(role) ? role : typeof role === "string" ? role.split(/\s*[,/]\s*/) : []).map((x) => words(String(x)).trim()).filter(Boolean);
-  return { name, mobile, email, erpUserId: txt(pick(ID_KEYS)), roles };
+  const roles: string[] = [];
+  for (const n of ROLE_KEYS) for (const k of Object.keys(v)) {
+    if (normKey(k) !== normKey(n)) continue;
+    const x = v[k];
+    if (typeof x === "string") { roles.push(...x.split(/\s*[,/]\s*/)); keys.push(k); }
+    else if (Array.isArray(x) && x.every((y) => typeof y === "string")) { roles.push(...(x as string[])); keys.push(k); }
+  }
+  return { name, mobile, email, erpUserId: txt(pick(ID_KEYS)), roles: roles.map((x) => words(x).trim()).filter(Boolean), keys };
 }
-
-/** Is this object a person (every key a person's field)? Then it is read whole. */
-const personKeys = new Set([...NAME_KEYS, ...MOBILE_KEYS, ...ID_KEYS, ...ROLE_KEYS, "email", "emailId", "mail", "firstName", "lastName"].map(normKey));
-const wholePerson = (v: unknown) => isObj(v) && Object.keys(v).every((k) => (personKeys.has(normKey(k)) && scalar(v[k])) || (normKey(k) === "roles" && Array.isArray(v[k]) && (v[k] as unknown[]).every(scalar)));
 
 const PEOPLE: [string, string[]][] = [
   ["Site engineer", ["engineer", "siteEngineer", "surveyEngineer", "surveyor", "surveyedBy"]],
@@ -255,14 +268,20 @@ const extKind = (url: string): ReportMedia["kind"] | null => {
   const e = url.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
   return ["jpg", "jpeg", "png", "webp", "gif", "heic"].includes(e) ? "image" : ["mp4", "mov", "webm", "m4v"].includes(e) ? "video" : ["mp3", "m4a", "aac", "wav", "ogg", "opus"].includes(e) ? "audio" : e === "pdf" ? "file" : null;
 };
-function mediaOf(x: unknown): { url: string; label: string | null; slot: string | null; hint: string } | null {
-  if (isLink(x)) return { url: x, label: null, slot: null, hint: "" };
+/** A link, or a file object ({ url, label, slot, type, mimeType, … }) with the keys that were used for it. */
+function mediaOf(x: unknown): { url: string; label: string | null; slot: string | null; hint: string; keys: string[] } | null {
+  if (isLink(x)) return { url: x, label: null, slot: null, hint: "", keys: [] };
   if (!isObj(x)) return null;
   const k = URL_KEYS.find((kk) => isLink(x[kk]));
   if (!k) return null;
-  const label = [x.label, x.name, x.title, x.caption].map(txt).find(Boolean) ?? null;
-  const slot = txt(x.slot) ?? txt(x.key);
-  return { url: x[k] as string, label, slot, hint: [x.type, x.category, x.mimeType, x.mime, x.kind].map((v) => String(v ?? "")).join(" ").toLowerCase() };
+  const keys = [k];
+  const first = (names: string[]) => { for (const n of names) { const t = txt(x[n]); if (t) { keys.push(n); return t; } } return null; };
+  const label = first(["label", "name", "title", "caption"]);
+  const slot = first(["slot", "key"]);
+  // what it is (for the group and the viewer) and its size: read, not shown on their own
+  const hintKeys = ["type", "category", "mimeType", "mime", "kind"].filter((n) => scalar(x[n]) && x[n] != null);
+  keys.push(...hintKeys, ...["sizeBytes", "size"].filter((n) => typeof x[n] === "number"));
+  return { url: x[k] as string, label, slot, hint: hintKeys.map((n) => String(x[n])).join(" ").toLowerCase(), keys };
 }
 const kindOf = (url: string, hint: string): ReportMedia["kind"] =>
   /video/.test(hint) ? "video" : /audio|voice/.test(hint) ? "audio" : /image|photo|sketch|drawing/.test(hint) ? "image" : /pdf|document/.test(hint) ? (extKind(url) === "image" ? "image" : "file") : extKind(url) ?? "image";
@@ -279,13 +298,20 @@ const slotWords = (slot: string) => slot.replace(/^EXTRA_/, "").replace(/[_-]+/g
 
 // ------------------------------------------------------------------ "other fields"
 
-/** What is left of `v` once the read paths are taken out (empty objects and lists that lost all entries dropped). */
+/** What is left of `v` once the read paths are taken out (empty objects and lists that lost all entries dropped; a list
+ * that lost some entries becomes { "#n": entry } so each keeps its place). */
 function leftover(r: Reader, v: unknown, p: P): unknown {
   if (r.isUsed(p)) return undefined;
   if (Array.isArray(v)) {
     if (!v.length) return v;
-    const out = v.map((x, i) => leftover(r, x, [...p, i])).filter((x) => x !== undefined);
-    return out.length ? out : undefined;
+    const all = v.map((x, i) => leftover(r, x, [...p, i]));
+    const out = all.filter((x) => x !== undefined);
+    if (!out.length) return undefined;
+    if (out.length === v.length) return out;
+    // some entries were shown above: keep each one's place in PVERP's list ("#3" = the third file)
+    const byPlace: O = {};
+    all.forEach((x, i) => { if (x !== undefined) byPlace[`#${i + 1}`] = x; });
+    return byPlace;
   }
   if (isObj(v)) {
     const keys = Object.keys(v);
@@ -337,7 +363,15 @@ export function surveyReport(raw: unknown): SurveyReport {
   if (addrP) {
     const a = r.get(addrP);
     if (typeof a === "string") { address = a; r.use(addrP); }
-    else if (isObj(a)) { const s = r.key(addrP, ["site", "siteAddress", "installation", "full", "text"]); if (s && typeof r.get(s) === "string") { address = r.get(s) as string; r.use(s); } }
+    else if (isObj(a)) {
+      const s = r.key(addrP, ["site", "siteAddress", "installation", "full", "text"]);
+      if (s && typeof r.get(s) === "string") { address = r.get(s) as string; r.use(s); }
+      else {
+        // { line1, city, pin, … }: its plain parts in the order sent
+        const parts = Object.keys(a).filter((k) => typeof a[k] === "string" || typeof a[k] === "number").filter((k) => txt(a[k]));
+        if (parts.length) { address = parts.map((k) => txt(a[k])).join(", "); for (const k of parts) r.use([...addrP, k]); }
+      }
+    }
   }
   const nameP = r.find(cust, ["name", "customerName", "fullName"]) ?? r.key(B, ["customerName"]);
   const name = nameP ? txt(r.get(nameP)) : null;
@@ -374,32 +408,30 @@ export function surveyReport(raw: unknown): SurveyReport {
   const people: ReportPerson[] = [];
   const addPerson = (p: ReturnType<typeof personOf>, role: string | null) => {
     if (!p) return;
-    const same = people.find((x) => (p.name && x.name && normKey(x.name) === normKey(p.name)) || (p.mobile && x.mobile && x.mobile.replace(/\D/g, "").slice(-10) === p.mobile.replace(/\D/g, "").slice(-10)) || (p.erpUserId && x.erpUserId === p.erpUserId));
+    const tel = (m: string | null) => (m ? m.replace(/\D/g, "").slice(-10) : null);
+    const differ = (a: string | null, b: string | null) => !!a && !!b && a !== b;
+    // the same person: same name, mobile or id, and nothing that says otherwise (two "R. Das" with different mobiles stay two)
+    const same = people.find((x) => !differ(tel(x.mobile), tel(p.mobile)) && !differ(x.erpUserId, p.erpUserId) && !differ(x.email?.toLowerCase() ?? null, p.email?.toLowerCase() ?? null)
+      && ((!!p.name && !!x.name && normKey(x.name) === normKey(p.name)) || (!!p.mobile && tel(x.mobile) === tel(p.mobile)) || (!!p.erpUserId && x.erpUserId === p.erpUserId)));
     const roles = [...p.roles, ...(role ? [role] : [])];
     if (same) {
       same.name ??= p.name; same.mobile ??= p.mobile; same.email ??= p.email; same.erpUserId ??= p.erpUserId;
       for (const x of roles) if (!same.roles.some((y) => normKey(y) === normKey(x))) same.roles.push(x);
-    } else people.push({ ...p, roles: roles.filter((x, i) => roles.findIndex((y) => normKey(y) === normKey(x)) === i) });
+    } else people.push({ name: p.name, mobile: p.mobile, email: p.email, erpUserId: p.erpUserId, roles: roles.filter((x, i) => roles.findIndex((y) => normKey(y) === normKey(x)) === i) });
   };
-  /** A person (text or object) or a list of them at p; reads what it understands. */
+  /** A person (text or object) or a list of them at p; marks read only the keys that are shown. */
+  const readOne = (x: unknown, p: P, role: string | null) => {
+    if (typeof x === "string") { if (!x.trim()) return; for (const n of x.split(/\s*[,;\n]\s*/).filter(Boolean)) addPerson(personOf(n), role); r.use(p); return; }
+    const pp = personOf(x);
+    if (!pp) return;
+    addPerson(pp, role);
+    if (Object.keys(x as O).every((k) => pp.keys.includes(k))) r.use(p);
+    else for (const k of pp.keys) r.use([...p, k]);
+  };
   const readPeople = (p: P, role: string | null) => {
     const v = r.get(p);
-    if (typeof v === "string" && v.trim()) { for (const n of v.split(/\s*[,;]\s*/).filter(Boolean)) addPerson(personOf(n), role); r.use(p); return; }
-    if (isObj(v)) {
-      const pp = personOf(v);
-      if (!pp) return;
-      addPerson(pp, role);
-      if (wholePerson(v)) r.use(p);
-      else for (const k of Object.keys(v)) if (personKeys.has(normKey(k)) && scalar(v[k])) r.use([...p, k]);
-      return;
-    }
-    if (Array.isArray(v)) v.forEach((x, i) => {
-      const pp = personOf(x);
-      if (!pp) return;
-      addPerson(pp, role);
-      if (typeof x === "string" || wholePerson(x)) r.use([...p, i]);
-      else for (const k of Object.keys(x as O)) if (personKeys.has(normKey(k)) && scalar((x as O)[k])) r.use([...p, i, k]);
-    });
+    if (Array.isArray(v)) v.forEach((x, i) => readOne(x, [...p, i], role));
+    else readOne(v, p, role);
   };
   // every key for a role, wherever it is (a role may be sent twice, e.g. survey.engineer and additional["Engineer"])
   for (const [role, names] of PEOPLE) for (const p of r.deepAll(names, B)) readPeople(p, role);
@@ -477,7 +509,7 @@ export function surveyReport(raw: unknown): SurveyReport {
       const f = unitFlag(`${label} ${txt(e.label) ?? `${txt(e.from) ?? ""}→${txt(e.to) ?? ""}`}`, len, LIMITS.edge);
       if (f) r.flags.push({ label, message: f, path: pathText([...p, i]) });
       r.use([...p, i]);
-      return `${txt(e.label) ?? `${txt(e.from) ?? "?"}→${txt(e.to) ?? "?"}`} ${round(len)} m`;
+      return `${txt(e.label) ?? `${txt(e.from) ?? "?"}→${txt(e.to) ?? "?"}`} ${len} m`;
     }).filter(Boolean);
     if (!v.length) { r.use(p); roof.rows.push({ label, value: "None sent", path: pathText(p) }); }
     else if (parts.length) roof.rows.push({ label, value: parts.join(" · "), path: pathText(p) });
@@ -485,18 +517,28 @@ export function surveyReport(raw: unknown): SurveyReport {
 
   // ---- measurements and obstacles
   const measurements: ReportSection = { key: "measurements", title: "Measurements & obstacles", rows: [], notes: [] };
-  const found = { tank: false, stair: false };
   const measure = (label: string, p: P, lim: Limit) => {
     const v = r.get(p);
     if (typeof v === "string" || typeof v === "number") {
-      const m = typeof v === "string" ? v.match(/(\d+(?:\.\d+)?)\s*(mm|cm|m|ft|feet|')?\s*(?:high|height|tall|h\b)/i) : null;
-      const unit = m?.[2] ? (m[2] === "feet" || m[2] === "'" ? "ft" : m[2].toLowerCase()) : unitOf(String(p[p.length - 1]));
-      const h = m ? Number(m[1]) : num(v);
-      const metres = h != null ? toMetres(h, unit) : null;
-      const flag = metres != null ? unitFlag(`${label} height`, metres, lim) ?? undefined : undefined;
-      if (flag) r.flags.push({ label, message: flag, path: pathText(p) });
+      // "800 ft high x 150 ft wide": each part checked in the unit written next to it
+      const parts = typeof v === "string" ? [...v.matchAll(/(\d+(?:\.\d+)?)\s*(mm|cm|m|ft|feet|')?\s*(high|height|tall|wide|width|thick|thickness|long|length|deep|depth)\b/gi)] : [];
+      const flags: string[] = [];
+      const check = (what: string, n: number, unit: string | null, l: Limit) => {
+        const metres = toMetres(n, unit);
+        const f = metres != null ? unitFlag(`${label} ${what}`, metres, l, unit && unit !== "m" ? { n, unit } : undefined) : null;
+        if (f) { flags.push(f); r.flags.push({ label, message: f, path: pathText(p) }); }
+      };
+      const parapet = lim === LIMITS.parapet;
+      for (const x of parts) {
+        const unit = x[2] ? (/^(feet|')$/i.test(x[2]) ? "ft" : x[2].toLowerCase()) : unitOf(String(p[p.length - 1]));
+        const w = x[3].toLowerCase();
+        const what = /^(high|height|tall)$/.test(w) ? "height" : /^(wide|width|thick)/.test(w) ? (parapet ? "thickness" : "width") : "length";
+        if (parapet && what === "length") continue; // a parapet's length is the roof's edge
+        check(what, Number(x[1]), unit, parapet && what === "thickness" ? LIMITS.wallThickness : lim);
+      }
+      if (!parts.length && typeof v === "number") check("height", v, unitOf(String(p[p.length - 1])), lim);
       r.use(p);
-      measurements.rows.push({ label, value: valueText(v, unitOf(String(p[p.length - 1]))), path: pathText(p), flag });
+      measurements.rows.push({ label, value: valueText(v, unitOf(String(p[p.length - 1]))), path: pathText(p), flag: flags.join(". ") || undefined });
       return true;
     }
     if (!isObj(v)) return false;
@@ -516,7 +558,7 @@ export function surveyReport(raw: unknown): SurveyReport {
       // a parapet's "width" is its thickness; its length is the roof's edge, not checked here
       const parapet = lim === LIMITS.parapet;
       const what = word === "high" ? "height" : word === "wide" ? (parapet ? "thickness" : "width") : "length";
-      const f = metres == null || (parapet && word === "long") ? null : unitFlag(`${label} ${what}`, metres, parapet && word === "wide" ? LIMITS.wallThickness : lim);
+      const f = metres == null || (parapet && word === "long") ? null : unitFlag(`${label} ${what}`, metres, parapet && word === "wide" ? LIMITS.wallThickness : lim, unit && unit !== "m" ? { n, unit } : undefined);
       if (f) { flag = flag ? `${flag}. ${f}` : f; r.flags.push({ label, message: f, path: pathText(dp) }); }
     }
     if (!parts.length) return false;
@@ -526,13 +568,13 @@ export function surveyReport(raw: unknown): SurveyReport {
   };
   const measBlock = deep(["measurements", "measurement", "dimensions"]);
   const measC = [...at("measurements", "measurement", "report", "dimensions"), ...(measBlock && isObj(r.get(measBlock)) && !at("measurements", "measurement", "dimensions").length ? [measBlock] : [])];
-  for (const [label, names, lim, k] of [
-    ["Parapet wall", ["parapetWall", "parapet"], LIMITS.parapet, null],
-    ["Water tank", ["waterTank", "tank", "overheadTank"], LIMITS.tankOrStair, "tank"],
-    ["Staircase", ["staircase", "stairCase", "stairRoom", "staircaseRoom", "stair", "stairs", "mumty"], LIMITS.tankOrStair, "stair"],
+  for (const [label, names, lim] of [
+    ["Parapet wall", ["parapetWall", "parapet"], LIMITS.parapet],
+    ["Water tank", ["waterTank", "tank", "overheadTank"], LIMITS.tankOrStair],
+    ["Staircase", ["staircase", "stairCase", "stairRoom", "staircaseRoom", "stair", "stairs", "mumty"], LIMITS.tankOrStair],
   ] as const) {
     const p = r.find(measC, [...names]) ?? deep([...names]);
-    if (p && measure(label, p, lim) && k) found[k] = true;
+    if (p) measure(label, p, lim);
   }
   // anything else under a "measurements" block, as label / value rows
   for (const c of measC.filter((c) => /measure|dimension/i.test(String(c[c.length - 1])))) {
@@ -559,28 +601,30 @@ export function surveyReport(raw: unknown): SurveyReport {
       const value = [
         `${nm ?? "—"}${kind ? ` (${words(kind).toLowerCase()})` : ""}`,
         w != null || d != null ? `${w ?? "?"} × ${d ?? "?"} m` : null,
-        h != null ? `h ${round(h)} m` : null,
+        h != null ? `h ${h} m` : null,
         txt(o.heightSource) ? `height ${words(txt(o.heightSource)!).toLowerCase()}` : null,
         dist ? `from corner ${txt(dist.corner) ?? "?"}: ${txt(dist.alongEdgeM) ?? "?"} m along, ${txt(dist.inwardM) ?? "?"} m in` : null,
         o.onRoof === false ? "on the ground" : null,
         txt(o.notes),
       ].filter(Boolean).join(" · ");
-      for (const k of Object.keys(o)) if (known.includes(k) && (scalar(o[k]) || k === "distanceFromCornerM")) r.use([...obsP, i, k]);
+      for (const k of Object.keys(o)) if (known.includes(k) && scalar(o[k])) r.use([...obsP, i, k]);
+      if (dist) for (const k of ["corner", "alongEdgeM", "inwardM"]) if (k in dist && scalar(dist[k])) r.use([...obsP, i, "distanceFromCornerM", k]);
+      if (dist && Object.keys(dist).every((k) => r.isUsed([...obsP, i, "distanceFromCornerM", k]))) r.use([...obsP, i, "distanceFromCornerM"]);
       if (Object.keys(o).every((k) => r.isUsed([...obsP, i, k]))) r.use([...obsP, i]);
-      if (/^TANK/i.test(kind ?? "")) found.tank = true;
-      if (/^STAIR/i.test(kind ?? "")) found.stair = true;
       const f = flags.join(". ") || undefined;
       for (const x of flags) r.flags.push({ label: `Obstacle ${i + 1}`, message: x, path: pathText([...obsP, i]) });
       measurements.rows.push({ label: `Obstacle ${i + 1}`, value, path: pathText([...obsP, i]), flag: f });
     });
-    // a water tank or staircase in PVERP's measurements, but not sent as an obstacle
-    const inMeasure = measurements.rows.filter((x) => /Water tank|Staircase/.test(x.label)).map((x) => x.label.toLowerCase());
-    const asObstacle = obs.filter(isObj).map((o) => `${txt(o.kind) ?? ""} ${txt(o.name) ?? ""}`.toLowerCase());
-    const lost = inMeasure.filter((l) => !asObstacle.some((a) => (l.includes("tank") ? /tank/.test(a) : /stair/.test(a))));
+  }
+  {
+    // a water tank or staircase in PVERP's measurements, but not sent as an obstacle (or no obstacles[] at all)
+    const asObstacle = (Array.isArray(obs) ? obs : []).filter(isObj).map((o) => `${txt(o.kind) ?? ""} ${txt(o.name) ?? ""}`.toLowerCase());
+    const inMeasure = (["water tank", "staircase"] as const).filter((w) => measurements.rows.some((x) => x.label.toLowerCase().startsWith(w)));
+    const lost = inMeasure.filter((l) => !asObstacle.some((a) => (l === "water tank" ? /tank/.test(a) : /stair/.test(a))));
     if (lost.length) {
       const msg = `The ${lost.join(" and ")} ${lost.length > 1 ? "are" : "is"} in PVERP's measurements but not in obstacles[] (as TANK / STAIR with width, depth and height in metres), so the 3D model, shade and AI do not see ${lost.length > 1 ? "them" : "it"} — ask PVERP to send ${lost.length > 1 ? "them" : "it"} as obstacles`;
       measurements.notes.push(msg);
-      r.flags.push({ label: "Obstacles", message: msg, path: pathText(obsP) });
+      r.flags.push({ label: "Obstacles", message: msg, path: obsP ? pathText(obsP) : "obstacles" });
     }
   }
 
@@ -653,7 +697,9 @@ export function surveyReport(raw: unknown): SurveyReport {
     const g = media.find((y) => y.key === groupOf(list, m, kind))!;
     const one = MEDIA_GROUPS.find((y) => y.key === g.key)!.one;
     g.items.push({ url: m.url, kind: g.key === "voice" && kind === "image" ? "audio" : kind, label: m.label ?? (m.slot ? (SLOT_RE.test(m.slot) ? slotLabel(m.slot) : slotWords(m.slot)) : `${one} ${g.items.length + 1}`), path: pathText(p) });
-    r.use(p);
+    // anything else on the file (taken at, notes, …) stays for "Other fields"
+    if (!isObj(x) || Object.keys(x).every((k) => m.keys.includes(k))) r.use(p);
+    else for (const k of m.keys) r.use([...p, k]);
   };
   const walkMedia = (p: P, depth: number) => {
     const v = r.get(p);
@@ -666,7 +712,7 @@ export function surveyReport(raw: unknown): SurveyReport {
   };
   walkMedia(B, 0);
   // a single link under a media-ish key (electricityBill: "https://…")
-  for (const g of MEDIA_GROUPS) for (let p = deep(g.names), n = 0; p && n < 10; p = deep(g.names), n++) { if (!isLink(r.get(p))) break; addMedia(g.key, r.get(p), p); }
+  for (const g of MEDIA_GROUPS) for (const p of r.deepAll(g.names, B)) if (isLink(r.get(p))) addMedia(g.key, r.get(p), p);
 
   const sections = [system, roof, measurements, earthing, electrical, cabling, notes].filter((s) => s.rows.length || s.notes.length);
   const consumed = [...r.used];
