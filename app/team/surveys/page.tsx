@@ -9,6 +9,7 @@ import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
 import { formatIST } from "@/lib/time";
 import { DESIGN_ROLES, designRequestScopeFor, designWorkload } from "@/lib/erp/assign";
 import { AssignSelect, AssignWaitingButton, RotationToggle } from "./AssignControls";
+import { requesterFromNote, requesterLabel, usersByErpId } from "@/lib/erp/requester";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Design requests" };
@@ -61,7 +62,12 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     head ? db.user.findMany({ where: { active: true, role: { in: [...DESIGN_ROLES] } }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
   ]);
   // Only requests with a full survey show the photo count (ERP live surveys open in the ERP).
-  const shapes = await payloadCounts(rows.filter((s) => !s.liveDetails).map((s) => s.id));
+  // Who asked for each design request: the PVERP user id in its note, named from the synced sales team in one query
+  // (the API-log fallback the request page uses is one query per request, so the list does not read the log).
+  const [shapes, sellers] = await Promise.all([
+    payloadCounts(rows.filter((s) => !s.liveDetails).map((s) => s.id)),
+    usersByErpId(rows.filter((s) => s.liveDetails).map((s) => requesterFromNote(s.requestNote)?.erpUserId)),
+  ]);
   const whoName = who === "none" ? "Not assigned" : load?.people.find((x) => x.id === who)?.name;
   const qs = (o: { g?: string; who?: string | null }) => {
     const m = { g: o.g ?? group.key, q, who: o.who === null ? undefined : (o.who ?? who) };
@@ -143,7 +149,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
                   <td className="px-3"><div className="font-medium text-ink">{s.customerName}</div><div className="max-w-[220px] truncate text-[11px] text-muted">{s.address}</div></td>
                   <td className="px-3"><div>{s.roofType.replace(/_/g, " ")} · {s.capacityKw} kW</div><div className="text-[11px] text-muted">{s.aiEligible ? "AI-eligible" : "Designer"}{s.mandatoryReview ? " · review needed" : ""}</div></td>
                   <td className="px-3">{s.liveDetails ? <span className="text-xs text-muted">In {s.erpClient?.name ?? "the ERP"} · opens live</span> : <><span className={have < exp.length ? "text-alert-600" : "text-money-600"}>{have}/{exp.length}</span>{failed > 0 && <div className="text-[11px] text-alert-600">{failed} failed</div>}</>}</td>
-                  <td className="px-3 text-xs">{(s.liveDetails ? s.requestNote?.match(/^Requested by (.+?)(?: \(|$)/m)?.[1] : s.engineer?.name) ?? "—"}</td>
+                  <td className="px-3 text-xs">{(s.liveDetails ? requesterLabel(s.requestNote, sellers) : s.engineer?.name) ?? "—"}</td>
                   <td className="px-3"><Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip>{s.project && <div className="text-[11px] text-muted">{s.project.code}{s.project.designer ? ` · ${s.project.designer.name}` : ""}</div>}</td>
                   <td className="px-3 py-2">
                     {head && !["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status)

@@ -113,6 +113,31 @@ carry all of them:
 - **Contacts:** one entry per person, with their roles and mobile, like PVERP's "Survey contacts" line.
 - The site engineer stays in `survey.engineer` (required).
 
+### The sales person on the design request itself (`requestedBy`)
+
+PVERP's design request (`POST /design-requests`) today sends only the id of the user who asked:
+
+```json
+"requestedBy": { "erpUserId": "00000000-0000-4000-8000-000000000042" }
+```
+
+Please send the name and mobile too, so the designer sees who to call even before the portal knows that user:
+
+```json
+"requestedBy": { "erpUserId": "00000000-0000-4000-8000-000000000042", "name": "Sample Seller", "mobile": "9800000003" }
+```
+
+- `erpUserId` is the same id PVERP uses for that person in the sales-team list (pushed to `POST /api/erp/v1/users`
+  or read by the portal every night).
+- `name` is already in the request format (up to 120 characters). `mobile` is accepted (it is not an error to send it);
+  the portal shows the mobile of its synced account for now.
+- What the portal does now: it keeps the id with the request ("Requested by Sample Seller (PVERP user …)") and
+  matches it to its synced sales team, so the design-request page shows a **Sales person** line with the name, a
+  tap-to-call mobile, Sales / Channel partner and an "inactive" mark. Requests that came before this change are
+  matched from the API log when the id there is readable. An id that is not in the synced team yet shows as
+  "PVERP user … not in the synced sales team yet" until the next nightly sync (Admin → Sales team).
+- People in the survey JSON sent with only an `erpUserId` (no name) are named the same way.
+
 ## 4. Measurements → obstacles
 
 Every thing on the roof that takes space or casts shade is one entry in `obstacles[]`. The kinds are exactly:
@@ -225,6 +250,7 @@ the compass photo.)
       an `OBSTACLE_<n>` photo each.
 - [ ] Sales person `{ erpUserId, name, mobile }`, site incharge, survey team, report submitted by and contacts in
       `additional`.
+- [ ] `requestedBy` on the design request with `erpUserId`, `name` and `mobile` (not only the id).
 - [ ] Requested on, preferred date, capacity in enquiry, shadow notes, earthing type and the cable lengths in
       `additional`, with the unit in the label.
 - [ ] Every photo in a slot from section 5; unknown slot names replaced by `EXTRA_<NAME>`.

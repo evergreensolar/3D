@@ -13,6 +13,7 @@ import { backupRows, backupSchema, canonical, crossCheck, expectedSlots, ROOF_TY
 import { routeSurvey } from "./routing";
 import { signatureHeaders } from "./sign";
 import { erpFetch } from "./apilog";
+import { requesterNoteLine } from "./requester";
 import { urlBlocked } from "./guard";
 import type { SlotView } from "./view";
 import { DEFAULT_SURVEY_PATH, fillIds, pverpHeaders, resolveUrl } from "./pverp";
@@ -75,11 +76,12 @@ export function backupNote(b: DesignRequest["backup"]): string | null {
   return rows.length ? `Backup: ${rows.map(([k, v]) => `${k} ${v}`).join(" · ")}`.slice(0, 1000) : null;
 }
 
-function listFields(r: DesignRequest) {
+/** The list fields of a request. `by`: its "Requested by …" line (requesterNoteLine), kept last in requestNote. */
+function listFields(r: DesignRequest, by: string | null) {
   return {
     erpProjectId: r.erpProjectId ?? null, customerName: r.customer.name, customerMobile: r.customer.mobile, address: r.customer.address,
     latitude: r.customer.lat, longitude: r.customer.lng, roofType: r.roof.type, capacityKw: r.system.capacityKw,
-    requestNote: [r.note, backupNote(r.backup), r.requestedBy?.name ? `Requested by ${r.requestedBy.name}${r.requestedBy.erpUserId ? ` (${r.requestedBy.erpUserId})` : ""}` : null].filter(Boolean).join("\n") || null,
+    requestNote: [r.note, backupNote(r.backup), by].filter(Boolean).join("\n") || null,
   };
 }
 
@@ -104,11 +106,12 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
     if (CLOSED.includes(existing.status)) return { status: 409, body: { error: "The customer has already approved this design", designId: existing.code, status: existing.status } };
     if (existing.payloadHash === hash && existing.status !== "CANCELLED") return { status: 200, body: designBody(existing) };
     const reopen = existing.status === "CANCELLED";
+    const by = await requesterNoteLine(r.requestedBy);
     const status: SurveyStatus = reopen ? (existing.projectId ? "DESIGN_IN_PROGRESS" : fresh) : existing.status;
     const s = await db.surveyRequest.update({
       where: { id: existing.id },
       data: {
-        ...listFields(r), payloadHash: hash, status, cancelledReason: reopen ? null : existing.cancelledReason,
+        ...listFields(r, by), payloadHash: hash, status, cancelledReason: reopen ? null : existing.cancelledReason,
         // the route follows the new roof details until a designer has taken it (an AI draft already running is kept)
         ...(existing.projectId || (!reopen && existing.status !== "ROUTED_TO_HUMAN") ? {} : { route: route.route, routeReason: route.reason, routeNote: route.note, aiEligible: route.aiEligible, mandatoryReview: route.mandatoryReview }),
         events: { create: { status, by: "erp", note: reopen ? "Requested again" : "Request details updated" } },
@@ -119,13 +122,14 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
     return { status: 200, body: designBody(s) };
   }
   const status = fresh;
+  const by = await requesterNoteLine(r.requestedBy);
   for (let attempt = 0; ; attempt++) {
     try {
       const s = await db.surveyRequest.create({
         data: {
           code: await nextDesignCode(), erpClientId: client.id, erpSurveyId: r.erpSurveyId, liveDetails: true, payloadHash: hash,
           status, route: route.route, routeReason: route.reason, routeNote: route.note, aiEligible: route.aiEligible, mandatoryReview: route.mandatoryReview,
-          ...listFields(r),
+          ...listFields(r, by),
           events: { create: [{ status: "RECEIVED", by: "erp", note: "Design request" }, { status, by: "system", note: route.note }] },
         },
       });

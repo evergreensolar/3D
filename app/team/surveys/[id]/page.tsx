@@ -14,6 +14,7 @@ import { PverpSurvey } from "./PverpSurvey";
 import { pverpView } from "@/lib/erp/pverp-view";
 import { surveyReport } from "@/lib/erp/survey-report";
 import { SurveyReport } from "./SurveyReport";
+import { requesterOf, salesPersonOf, usersByErpId } from "@/lib/erp/requester";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
 import { AssignSelect } from "../AssignControls";
@@ -41,6 +42,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   if (user.role === "DESIGNER" && s.assigneeId !== user.id && s.project?.designerId !== user.id) notFound();
   const head = user.role === "ADMIN" || user.role === "DESIGN_HEAD";
   const team = head ? await db.user.findMany({ where: { active: true, role: { in: [...DESIGN_ROLES] } }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
+  // who asked for it in PVERP (requestNote, else the API log); started now, read with the survey
+  const requester = requesterOf(s).catch(() => null);
   // A design request: the survey is read from the ERP now (never stored). An older full survey: stored here.
   const live = s.liveDetails ? await liveSurvey(s, (await searchParams).fresh === "1") : null;
   const p = live ? (live.ok ? live.parsed : null) : (s.payload as unknown as SurveyPayload | null);
@@ -52,6 +55,10 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const pv = live?.ok && !live.parsed ? pverpView(live.raw) : null;
   // neither the agreed format nor PVERP's own report layout: read leniently, laid out like PVERP's PDF report
   const report = live?.ok && !live.parsed && !pv ? surveyReport(live.raw) : null;
+  // one lookup of the portal's users by PVERP user id: the sales person, and report people PVERP sent with only an id
+  const ref = await requester;
+  const known = await usersByErpId([ref?.erpUserId, ...(report?.people ?? []).filter((x) => x.erpUserId && !x.name).map((x) => x.erpUserId)]);
+  const seller = salesPersonOf(ref, known);
   // the final package (made by job erp_final once the customer approves): its page link, gaps and errors
   const finalJob = ["APPROVED", "FINAL_READY"].includes(s.status)
     ? await db.job.findFirst({ where: { type: "erp_final", payload: { path: "$.surveyId", equals: s.id } }, orderBy: { createdAt: "desc" }, select: { status: true, attempts: true, lastError: true, runAfter: true } })
@@ -79,6 +86,23 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             {s.assignedAt && <span className="text-xs text-muted">{s.assignedHow === "ROUND_ROBIN" ? "in turn (round robin)" : "by hand"} · {fmt(s.assignedAt)}</span>}
             {s.workedBy && <Chip tone="meet">worked by {s.workedBy.name}</Chip>}
           </div>
+          {s.liveDetails && s.erpClient && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              <b>Sales person:</b>
+              {!seller ? <span className="text-xs text-muted">{s.erpClient.name} did not say who asked for this design</span>
+                : !seller.unresolved ? (<>
+                  <span className="font-semibold text-ink">{seller.name}</span>
+                  {seller.phone && <a href={`tel:${seller.phone.replace(/[^\d+]/g, "")}`} className="font-semibold text-brand-600">{seller.phone}</a>}
+                  <Chip tone={seller.kind === "CHANNEL_PARTNER" ? "meet" : seller.kind === "SALES" ? "energy" : "navy"}>{seller.kind === "CHANNEL_PARTNER" ? "Channel partner" : seller.kind === "SALES" ? "Sales" : seller.role.replace(/_/g, " ").toLowerCase()}</Chip>
+                  {!seller.active && <Chip tone="alert">Inactive</Chip>}
+                </>) : (<>
+                  {seller.name && <span className="font-semibold text-ink">{seller.name}</span>}
+                  {seller.erpUserId
+                    ? <span className="text-xs text-muted">PVERP user {seller.erpUserId} — not in the synced sales team yet ({user.role === "ADMIN" ? <Link href="/team/sales-team" className="font-semibold text-brand-600">Admin → Sales team</Link> : "Admin → Sales team"}; syncs nightly)</span>
+                    : <span className="text-xs text-muted">(name only: {s.erpClient.name} sent no PVERP user id)</span>}
+                </>)}
+            </div>
+          )}
         </div>
         <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} assigneeId={s.assigneeId} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} />
       </div>
@@ -107,7 +131,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
                 <>
                   {pv
                     ? <details className="mt-3 rounded-xl bg-canvas p-3"><summary className="cursor-pointer text-xs font-semibold text-brand-600">All fields from PVERP, as sent</summary><SurveyJson raw={live.raw} linkOk={linkOk} /></details>
-                    : report ? <SurveyReport rep={report} linkOk={linkOk} /> : null}
+                    : report ? <SurveyReport rep={report} linkOk={linkOk} team={known} /> : null}
                   {!pv && live.issues.length > 0 && (
                     <details className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
                       <summary className="cursor-pointer font-semibold">Not in the portal&apos;s survey format yet, so checks and AI drafting are off ({live.issues.length} notes for PVERP&apos;s developer; see docs/pverp/SURVEY-GAPS.md)</summary>

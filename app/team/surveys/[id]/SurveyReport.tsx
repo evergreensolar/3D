@@ -5,7 +5,7 @@
 // allows are shown.
 import type { ReactNode } from "react";
 import type { ReportMedia, ReportRow, SurveyReport as Report } from "@/lib/erp/survey-report";
-import { leafPaths } from "@/lib/erp/survey-report";
+import { leafPaths, withTeamNames } from "@/lib/erp/survey-report";
 import { Node } from "./SurveyJson";
 
 function Block({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
@@ -59,8 +59,10 @@ function Media({ items, linkOk }: { items: ReportMedia[]; linkOk: (u: string) =>
   );
 }
 
-export function SurveyReport({ rep, linkOk }: { rep: Report; linkOk: (u: string) => boolean }) {
+/** `team`: portal users by PVERP user id (looked up by the page), to name people PVERP sent with only an id. */
+export function SurveyReport({ rep, linkOk, team }: { rep: Report; linkOk: (u: string) => boolean; team?: ReadonlyMap<string, { name: string; phone: string | null }> }) {
   const h = rep.head;
+  const people = team ? withTeamNames(rep.people, team) : rep.people;
   const otherCount = rep.other === undefined ? 0 : leafPaths(rep.other).length;
   return (
     <div className="mt-3 space-y-3 text-sm">
@@ -87,17 +89,17 @@ export function SurveyReport({ rep, linkOk }: { rep: Report; linkOk: (u: string)
 
       <Block title="Survey">
         <Rows rows={rep.survey} />
-        {rep.people.length > 0 && (
+        {people.length > 0 && (
           <div className="mt-3">
             <p className="text-[11px] font-semibold text-muted">Survey people and contacts</p>
             <ul className="mt-1 space-y-1">
-              {rep.people.map((p, i) => (
+              {people.map((p, i) => (
                 <li key={i} className="flex flex-wrap items-baseline gap-x-2">
                   <b className="text-ink">{p.name ?? "—"}</b>
                   {p.roles.length > 0 && <span className="text-muted">({p.roles.join(", ")})</span>}
                   {p.mobile && <a href={`tel:${p.mobile}`} className="font-semibold text-brand-600">{p.mobile}</a>}
                   {p.email && <a href={`mailto:${p.email}`} className="text-brand-600">{p.email}</a>}
-                  {p.erpUserId && <span className="text-[11px] text-muted">PVERP id {p.erpUserId}</span>}
+                  {p.erpUserId && <span className="text-[11px] text-muted">PVERP id {p.erpUserId}{p.fromTeam ? " · name from the portal's sales team" : ""}</span>}
                 </li>
               ))}
             </ul>

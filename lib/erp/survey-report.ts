@@ -14,7 +14,22 @@ type O = Record<string, unknown>;
 type P = (string | number)[];
 
 export interface ReportRow { label: string; value: string; path: string; flag?: string; href?: string }
-export interface ReportPerson { name: string | null; mobile: string | null; email: string | null; erpUserId: string | null; roles: string[] }
+export interface ReportPerson {
+  name: string | null; mobile: string | null; email: string | null; erpUserId: string | null; roles: string[];
+  /** The name (and mobile, when PVERP sent none) came from the portal's synced team, matched by erpUserId. */
+  fromTeam?: boolean;
+}
+
+/**
+ * People PVERP sent with only an id, named from the portal's users (a map by PVERP user id the page looks up in one
+ * query). Pure: returns new objects; a person PVERP named keeps PVERP's name and mobile.
+ */
+export function withTeamNames(people: ReportPerson[], team: ReadonlyMap<string, { name: string; phone: string | null }>): ReportPerson[] {
+  return people.map((p) => {
+    const u = !p.name && p.erpUserId ? team.get(p.erpUserId) : undefined;
+    return u ? { ...p, name: u.name, mobile: p.mobile ?? u.phone, fromTeam: true } : p;
+  });
+}
 export interface ReportMedia { label: string; url: string; kind: "image" | "video" | "audio" | "file"; path: string }
 export type MediaGroupKey = "photos" | "drawings" | "videos" | "voice" | "documents";
 export interface ReportSection { key: string; title: string; rows: ReportRow[]; notes: string[] }
