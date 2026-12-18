@@ -126,7 +126,7 @@ function Lock({ c, busy, call, setNote }: { c: Client; busy: boolean; call: (u: 
       <p className="text-sm text-muted">Every call in must carry this connection&apos;s API key and signature. The lock adds: the portal calls and opens files only on PVERP&apos;s domain, and answers calls only from PVERP&apos;s servers. Everything is written to the <a className="font-semibold text-brand-600" href="/team/logs">API log</a>.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label><span className="label">PVERP&apos;s domain (its subdomains count too)</span><input name="allowedDomain" defaultValue={c.allowedDomain} placeholder="pverp.com" className="input" /></label>
-        <label><span className="label">Other hosts PVERP keeps photos / files on (optional)</span><input name="fileHosts" defaultValue={c.fileHosts.replace(/\n/g, ", ")} placeholder="pverp-files.s3.ap-south-1.amazonaws.com" className="input" /></label>
+        <label><span className="label">Other hosts PVERP keeps photos / files on (optional)</span><input name="fileHosts" defaultValue={c.fileHosts.replace(/\n/g, ", ")} placeholder="pverp.s3.ap-south-1.amazonaws.com, <account>.r2.cloudflarestorage.com" className="input" /></label>
       </div>
       <label className="block"><span className="label">PVERP&apos;s server addresses (IP or range, one per line)</span>
         <textarea value={ips} onChange={(e) => setIps(e.target.value)} rows={2} placeholder={"203.0.113.10\n198.51.100.0/24"} className="input font-mono text-xs" /></label>

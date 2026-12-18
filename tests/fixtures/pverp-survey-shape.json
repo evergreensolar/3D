@@ -1,0 +1,80 @@
+{
+  "designId": "DR-2026-000004",
+  "erpSurveyId": "SV-TEST-04",
+  "customer": { "name": "SAMPLE CUSTOMER", "mobile": "9800000001", "email": "sample@example.com", "address": "SAMPLETOWN, 700001, Sample District", "lat": 22.51, "lng": 88.01 },
+  "system": { "type": "ON_GRID", "capacityKw": 3.72, "structureRequired": "ELEVATED" },
+  "roof": { "type": "RCC", "floors": 2, "floorHeightM": 2.44, "parapetHeightM": 243.84, "edges": [], "diagonals": [] },
+  "obstacles": [],
+  "survey": {
+    "scheduledAt": "2026-12-15T00:00:00.000Z",
+    "completedAt": "2026-12-15T06:12:32.756Z",
+    "engineer": { "erpUserId": "e0000000-0000-4000-8000-000000000001", "name": "Asha Engineer", "mobile": "9800000002" }
+  },
+  "electrical": { "earthingSurface": "SOIL", "lightningArrester": "STANDARD", "discom": "WBSEDCL", "connectionPhase": "SINGLE", "acCableRunM": 6.1 },
+  "additional": {
+    "Roof type (as surveyed)": "RCC (WITH ROOF THICKNESS)",
+    "Structure required (as surveyed)": "Man height",
+    "Shadow details": "no shadow",
+    "Parapet wall width (m)": 45.72,
+    "Water tank": { "Height (m)": 0.46, "Width (m)": 0.38 },
+    "Staircase room": { "Height (m)": 0.76, "Width (m)": 0.88 },
+    "Earthing type": "CABLE",
+    "AC/DC earthing length (m)": 10.36,
+    "AC cable length (m)": 6.1,
+    "DC cable length (m)": 11.58,
+    "Lightning arrester earthing cable (m)": 5.79,
+    "Customer type": "DOMESTIC",
+    "Monthly electricity bill (INR)": 2000,
+    "Subsidy applied": false,
+    "Site address (survey)": "SAMPLETOWN, Sample District, West Bengal",
+    "Survey reference in PVERP": "SV-TEST-04"
+  },
+  "files": [
+    { "slot": "DB_METER", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/mainswitch-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "ELECTRICITY_BILL", "type": "DOCUMENT", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/bill-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "SKETCH", "type": "SKETCH", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/drawingBackView-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "WALKAROUND", "type": "VIDEO", "url": "https://evergreen.example-account.r2.cloudflarestorage.com/pverp-prod/x/site-surveys/y/video_1.mp4?X-Amz-Signature=redacted", "mimeType": "video/mp4", "sizeBytes": 0 },
+    { "slot": "EXTRA_VIDEO_2", "type": "VIDEO", "url": "https://evergreen.example-account.r2.cloudflarestorage.com/pverp-prod/x/site-surveys/y/video_2.mp4?X-Amz-Signature=redacted", "mimeType": "video/mp4", "sizeBytes": 0 },
+    { "slot": "EXTRA_VIDEO_3", "type": "VIDEO", "url": "https://evergreen.example-account.r2.cloudflarestorage.com/pverp-prod/x/site-surveys/y/video_3.mp4?X-Amz-Signature=redacted", "mimeType": "video/mp4", "sizeBytes": 0 },
+    { "slot": "EXTRA_PANEL_AREA", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/panel-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_INVERTER_POSITION", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/inverter-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_EARTHING", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/earthing-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_LA_POSITION", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/laposition-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_SITE_1", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/additional_0-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_SITE_2", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/additional_1-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_SITE_3", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/additional_2-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 },
+    { "slot": "EXTRA_SITE_4", "type": "PHOTO", "url": "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/additional_3-1.jpg?X-Amz-Signature=redacted", "mimeType": "image/jpeg", "sizeBytes": 0 }
+  ],
+  "request": {
+    "reference": "ENQ-00001",
+    "status": "IN_PROGRESS",
+    "requestedAt": "2026-12-15T06:41:58.276Z",
+    "note": null,
+    "requestedBy": "Sunil Sales",
+    "requested": {
+      "roof": { "type": "RCC", "floors": 2 },
+      "system": { "type": "ON_GRID", "capacityKw": 3.72 },
+      "customer": { "lat": 22.51, "lng": 88.01, "name": "SAMPLE CUSTOMER", "email": "sample@example.com", "mobile": "9800000001", "address": "SAMPLETOWN, Sample District, West Bengal" },
+      "erpSurveyId": "SV-TEST-04",
+      "requestedBy": { "erpUserId": "s0000000-0000-4000-8000-000000000077" }
+    }
+  },
+  "quotation": {
+    "number": "QT00000000001",
+    "createdAt": "2026-12-16T04:37:01.515Z",
+    "systemType": null,
+    "capacityKw": null,
+    "warrantyYears": 5,
+    "scopeOfWork": { "customer": null, "ours": null },
+    "items": [
+      { "name": "DCR Sample 620 WP NTYPE TOPCON BIFACIAL DUAL GLASS SOLAR MODULE", "category": "DCR Solar Module", "specification": "620Wp N-Type TOPCon Bifacial | 132 Half-Cut Cells | 22.95% Efficiency", "description": "DCR Sample 620 WP module - 620Wp N-Type TOPCon Bifacial", "quantity": 6, "uom": "Nos", "warrantyMonths": null },
+      { "name": "On-Grid Solar Inverter – 3.6 kWp, 1-Phase(SampleBrand)", "category": "On-Grid Solar Inverter", "specification": "Single-phase grid-connected inverter with 3.6 kWp rated AC output", "description": "On-Grid Solar Inverter – 3.6 kWp, 1-Phase", "quantity": 1, "uom": "Nos", "warrantyMonths": null },
+      { "name": "Module Mounting Structure", "category": "Solar Module Mounting Structure", "specification": "Hot Dip Galvanized mounting structure with minimum 85-micron zinc coating", "description": "Module Mounting Structure", "quantity": 90, "uom": "KG", "warrantyMonths": 12 },
+      { "name": "DC Solar Cable – 4 sq mm (Copper, UV Resistant)", "category": "DC Solar Cable", "specification": "DC Solar Cable – 4 sq mm, 1.5 kV DC", "description": "DC Solar Cable – 4 sq mm", "quantity": 25, "uom": "Mtr", "warrantyMonths": 12 },
+      { "name": "AC Cable – 4 sq mm, 2-Core(ALU ARM)", "category": "AC Power Cable", "specification": "4 sq mm, 2-Core, Aluminium Conductor, Armoured", "description": "AC Cable – 4 sq mm", "quantity": 20, "uom": "Mtr", "warrantyMonths": 12 },
+      { "name": "Copper Bonded Earthing Rod – 2 Meter", "category": "Earthing System", "specification": "16 mm dia and 2 mtr length", "description": "Copper Bonded Earthing Rod", "quantity": 3, "uom": "Nos", "warrantyMonths": 12 },
+      { "name": "Installation Accessories & Minor BOS Items", "category": "Miscellaneous Items", "specification": "lugs, ferrules, nut-bolt sets", "description": "Installation Accessories", "quantity": 1, "uom": "SET", "warrantyMonths": 12 }
+    ]
+  },
+  "generatedAt": "2026-12-18T13:27:07.950Z"
+}

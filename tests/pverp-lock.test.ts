@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { badIpEntries, callerIp, cleanDomain, inboundBlocked, ipInList, urlBlocked } from "@/lib/erp/guard";
+import { badIpEntries, blockedFileHosts, callerIp, cleanDomain, fileHostToAdd, inboundBlocked, ipInList, tooBroadFileHost, urlBlocked } from "@/lib/erp/guard";
 import { bodyForLog, redactText } from "@/lib/erp/apilog";
 
 const lock = (o: Partial<{ allowedDomain: string | null; fileHosts: string | null; allowedIps: string | null; ipLock: boolean }> = {}) =>
@@ -181,4 +181,39 @@ test("electrical summary: P50 / P90 generation, losses from the loss chain, dust
   // an estimate converted from an older model carries the note
   const old = electricalOf({ eng: null, estimate: { ...e, migratedFrom: 3 } as never, kwp: 3, adjusted: null })!;
   assert.ok(old.caveats.some((c) => /re-process the design/.test(c)));
+});
+
+test("PVERP's file links on S3 / R2: blocked by default with the lock on, and the exact host to add is named", () => {
+  const s3 = "https://pverp.s3.ap-south-1.amazonaws.com/pverp-prod/x/site-surveys/panel-1.jpg?X-Amz-Signature=redacted";
+  const r2 = "https://evergreen.example-account.r2.cloudflarestorage.com/pverp-prod/x/video_1.mp4?X-Amz-Signature=redacted";
+  const c = lock();
+  assert.match(urlBlocked(c, s3, true)!, /pverp\.s3\.ap-south-1\.amazonaws\.com is not on pverp\.com/);
+  assert.match(urlBlocked(c, r2, true)!, /not on pverp\.com/);
+  assert.deepEqual(blockedFileHosts(c, [s3, s3, r2, "https://pverp.com/f/a.jpg", "http://other.example/x.jpg"]), [
+    { host: "pverp.s3.ap-south-1.amazonaws.com", add: "pverp.s3.ap-south-1.amazonaws.com", count: 2 },
+    { host: "evergreen.example-account.r2.cloudflarestorage.com", add: "example-account.r2.cloudflarestorage.com", count: 1 },
+  ]);
+  assert.equal(fileHostToAdd("bucket.acc123.r2.cloudflarestorage.com"), "acc123.r2.cloudflarestorage.com");
+  // once the admin adds exactly those, they open; other buckets stay locked out
+  const open = lock({ fileHosts: "pverp.s3.ap-south-1.amazonaws.com\nexample-account.r2.cloudflarestorage.com" });
+  assert.equal(urlBlocked(open, s3, true), null);
+  assert.equal(urlBlocked(open, r2, true), null);
+  assert.deepEqual(blockedFileHosts(open, [s3, r2]), []);
+  assert.match(urlBlocked(open, "https://someone-else.s3.ap-south-1.amazonaws.com/x.jpg", true)!, /not on/);
+  assert.match(urlBlocked(open, "https://other.another-account.r2.cloudflarestorage.com/x.jpg", true)!, /not on/);
+  // a path-style link on S3's shared host, or an address: no entry could let it in (the settings refuse it)
+  assert.deepEqual(blockedFileHosts(c, ["https://s3.ap-south-1.amazonaws.com/pverp/x.jpg", "https://203.0.113.5/x.jpg"]), [
+    { host: "s3.ap-south-1.amazonaws.com", add: null, count: 1 }, { host: "203.0.113.5", add: null, count: 1 },
+  ]);
+  // not locked (no domain): nothing is blocked
+  assert.deepEqual(blockedFileHosts(lock({ allowedDomain: null }), [s3, r2]), []);
+});
+
+test("file hosts that would let in anyone's files are never allowed", () => {
+  for (const h of ["amazonaws.com", "s3.amazonaws.com", "s3.ap-south-1.amazonaws.com", "s3-ap-south-1.amazonaws.com", "r2.cloudflarestorage.com", "cloudflarestorage.com", "r2.dev", "storage.googleapis.com", "blob.core.windows.net", "cloudfront.net"])
+    assert.ok(tooBroadFileHost(h), h);
+  for (const h of ["pverp.s3.ap-south-1.amazonaws.com", "example-account.r2.cloudflarestorage.com", "files.example-cdn.com", "d111111abcdef8.cloudfront.net"])
+    assert.ok(!tooBroadFileHost(h), h);
+  // stored before this check: ignored, the lock stays on
+  assert.match(urlBlocked(lock({ fileHosts: "amazonaws.com" }), "https://anyone.s3.amazonaws.com/x.jpg", true)!, /not on pverp\.com/);
 });

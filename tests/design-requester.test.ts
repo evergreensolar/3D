@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { acceptDesignRequest, designRequestSchema } from "@/lib/erp/live";
 import { canonical } from "@/lib/erp/schema";
-import { requesterFromLogRow, requesterFromNote, requesterLabel, requesterLine, requesterOf, salesPersonFor, salesPersonOf, usersByErpId } from "@/lib/erp/requester";
+import { readFileSync } from "node:fs";
+import { requesterFromLogRow, requesterFromNote, requesterFromSurvey, requesterLabel, requesterLine, requesterOf, salesPersonFor, salesPersonOf, usersByErpId, withSurveyRequester } from "@/lib/erp/requester";
 import { withTeamNames } from "@/lib/erp/survey-report";
 
 const TAG = `rq${Date.now().toString(36)}`;
@@ -182,4 +183,47 @@ test("survey report people sent with only an id are named from the team map", ()
   assert.equal(out[1], people[1]);
   assert.equal(out[2], people[2]);
   assert.equal(people[0].name, null); // the input is not changed
+});
+
+// PVERP's live survey (anonymised copy of the real shape): request.requestedBy is the sales person's name and
+// request.requested.requestedBy.erpUserId their PVERP id.
+const shape = () => JSON.parse(readFileSync(new URL("./fixtures/pverp-survey-shape.json", import.meta.url), "utf8")) as { request: { requestedBy: unknown; requested: { requestedBy: Record<string, unknown> } } };
+
+test("live survey: the sales person's name and PVERP id are read from request", () => {
+  assert.deepEqual(requesterFromSurvey(shape()), { erpUserId: "s0000000-0000-4000-8000-000000000077", name: "Sunil Sales" });
+  assert.deepEqual(requesterFromSurvey({ data: shape() }), { erpUserId: "s0000000-0000-4000-8000-000000000077", name: "Sunil Sales" });
+  const objectForm = shape();
+  objectForm.request.requestedBy = { erpUserId: "u-9", name: "Object Name" };
+  assert.deepEqual(requesterFromSurvey(objectForm), { erpUserId: "u-9", name: "Object Name" });
+  const noId = shape();
+  noId.request.requested.requestedBy = { erpUserId: "…hidden…" };
+  assert.deepEqual(requesterFromSurvey(noId), { erpUserId: null, name: "Sunil Sales" });
+  assert.equal(requesterFromSurvey({ customer: { name: "X" } }), null);
+  assert.equal(requesterFromSurvey(null), null);
+});
+
+test("older requests (note and log say nothing): the live survey names the sales person, resolved from the synced team", async () => {
+  const raw = shape();
+  raw.request.requested.requestedBy.erpUserId = SELLER;
+  // nothing from the note or the log
+  const ref = withSurveyRequester(null, raw);
+  assert.deepEqual(ref, { erpUserId: SELLER, name: "Sunil Sales", source: "survey" });
+  const p = salesPersonOf(ref, await usersByErpId([ref?.erpUserId]));
+  assert.ok(p && !p.unresolved);
+  assert.deepEqual([p.name, p.phone, p.kind, p.source], ["Test Seller", "+919800000012", "SALES", "survey"]);
+  // an id that is not in the synced team: PVERP's name and id are shown as sent
+  const other = withSurveyRequester(null, shape());
+  assert.deepEqual(salesPersonOf(other, await usersByErpId([other?.erpUserId])), { unresolved: true, erpUserId: "s0000000-0000-4000-8000-000000000077", name: "Sunil Sales", source: "survey" });
+  // a note with a name but no id: the survey's id, the note's name
+  assert.deepEqual(withSurveyRequester({ erpUserId: null, name: "Note Name", source: "note" }, raw), { erpUserId: SELLER, name: "Note Name", source: "survey" });
+  // the note / log id wins; no survey read: unchanged
+  const fromNote = { erpUserId: PARTNER, name: null, source: "note" as const };
+  assert.equal(withSurveyRequester(fromNote, raw), fromNote);
+  assert.equal(withSurveyRequester(null, null), null);
+  // a survey with a name only, and nothing else: the name
+  const nameOnly = shape();
+  nameOnly.request.requested.requestedBy = {};
+  assert.deepEqual(withSurveyRequester(null, nameOnly), { erpUserId: null, name: "Sunil Sales", source: "survey" });
+  // ... but a note that already has a name keeps it
+  assert.deepEqual(withSurveyRequester({ erpUserId: null, name: "Note Name", source: "note" }, nameOnly), { erpUserId: null, name: "Note Name", source: "note" });
 });

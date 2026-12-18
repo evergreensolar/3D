@@ -26,10 +26,55 @@ export const hostOn = (host: string, domain: string) => {
   return h === domain || h.endsWith(`.${domain}`);
 };
 
-/** Hosts the portal may call or open files on; null = not locked (no domain set). */
+/**
+ * A file host so wide that anyone can keep files under it (all of S3, all of R2, a whole CDN): never a valid extra file
+ * host, or the lock would open to everybody's buckets. PVERP's own bucket host ("pverp.s3.ap-south-1.amazonaws.com")
+ * or R2 account host ("<account>.r2.cloudflarestorage.com") is fine.
+ */
+export function tooBroadFileHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return /^(amazonaws\.com|s3\.amazonaws\.com|s3[.-][a-z0-9-]+\.amazonaws\.com|s3\.dualstack\.[a-z0-9-]+\.amazonaws\.com|[a-z0-9-]+\.amazonaws\.com|cloudflarestorage\.com|r2\.cloudflarestorage\.com|r2\.dev|cloudfront\.net|googleapis\.com|storage\.googleapis\.com|googleusercontent\.com|blob\.core\.windows\.net|core\.windows\.net|digitaloceanspaces\.com|[a-z0-9-]+\.digitaloceanspaces\.com|backblazeb2\.com|wasabisys\.com|[a-z0-9-]+\.wasabisys\.com|cloudinary\.com|res\.cloudinary\.com|firebasestorage\.app|appspot\.com)$/.test(h);
+}
+
+/** Hosts the portal may call or open files on; null = not locked (no domain set). Too-wide file hosts are ignored. */
 export function allowedHosts(c: Pick<ErpClient, "allowedDomain" | "fileHosts">, files = false): string[] | null {
   if (!c.allowedDomain) return null;
-  return [c.allowedDomain, ...(files ? splitList(c.fileHosts).map((h) => cleanDomain(h)).filter((h): h is string => !!h) : [])];
+  return [c.allowedDomain, ...(files ? splitList(c.fileHosts).map((h) => cleanDomain(h)).filter((h): h is string => !!h && !tooBroadFileHost(h)) : [])];
+}
+
+/**
+ * The extra file host an admin would add for a blocked file link: PVERP's R2 account host for Cloudflare R2
+ * ("bucket.account.r2.cloudflarestorage.com" → "account.r2.cloudflarestorage.com"), else the link's exact host
+ * (an S3 bucket host such as "pverp.s3.ap-south-1.amazonaws.com" is PVERP's bucket alone).
+ */
+export function fileHostToAdd(host: string): string {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  const r2 = h.match(/([a-z0-9-]+)\.r2\.cloudflarestorage\.com$/);
+  return r2 ? `${r2[1]}.r2.cloudflarestorage.com` : h;
+}
+
+/**
+ * File links the lock does not open, by host, with the exact entry an admin would add to "Other hosts PVERP keeps
+ * photos / files on". Only https links on a host that is not allowed are listed (an http link stays refused). `add` is
+ * null when no entry could let it in: a shared host the settings refuse (a path-style S3 link on
+ * "s3.ap-south-1.amazonaws.com"), an IP address or a name that is not a host name.
+ */
+export function blockedFileHosts(c: Pick<ErpClient, "allowedDomain" | "fileHosts"> & Partial<Pick<ErpClient, "testOpenUntil">>, urls: string[]): { host: string; add: string | null; count: number }[] {
+  const out = new Map<string, { host: string; add: string | null; count: number }>();
+  for (const u of urls) {
+    if (!urlBlocked(c, u, true)) continue;
+    let url: URL;
+    try { url = new URL(u); } catch { continue; }
+    if (url.protocol !== "https:") continue;
+    const host = url.hostname.toLowerCase();
+    const want = fileHostToAdd(host);
+    const d = cleanDomain(want); // what the settings would store for it
+    const add = d && !tooBroadFileHost(d) ? d : null;
+    const e = out.get(add ?? `!${host}`) ?? { host, add, count: 0 };
+    e.count++;
+    out.set(add ?? `!${host}`, e);
+  }
+  return [...out.values()];
 }
 
 /** Why a URL may not be called, or null when it may. */

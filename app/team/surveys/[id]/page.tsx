@@ -8,13 +8,13 @@ import { backupRows, type SurveyPayload } from "@/lib/erp/schema";
 import { SURVEY_STATUS_LABEL, SURVEY_STATUS_TONE } from "@/lib/erp/status";
 import { slotViews } from "@/lib/erp/view";
 import { liveSlotViews, liveSurvey } from "@/lib/erp/live";
-import { urlBlocked } from "@/lib/erp/guard";
+import { blockedFileHosts, urlBlocked } from "@/lib/erp/guard";
 import { SurveyJson } from "./SurveyJson";
 import { PverpSurvey } from "./PverpSurvey";
 import { pverpView } from "@/lib/erp/pverp-view";
-import { surveyReport } from "@/lib/erp/survey-report";
+import { parapetMm, parapetText, surveyReport, teamLookupIds } from "@/lib/erp/survey-report";
 import { SurveyReport } from "./SurveyReport";
-import { requesterOf, salesPersonOf, usersByErpId } from "@/lib/erp/requester";
+import { requesterOf, salesPersonOf, usersByErpId, withSurveyRequester } from "@/lib/erp/requester";
 import { formatIST } from "@/lib/time";
 import { SurveyActions } from "./SurveyActions";
 import { AssignSelect } from "../AssignControls";
@@ -55,9 +55,10 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const pv = live?.ok && !live.parsed ? pverpView(live.raw) : null;
   // neither the agreed format nor PVERP's own report layout: read leniently, laid out like PVERP's PDF report
   const report = live?.ok && !live.parsed && !pv ? surveyReport(live.raw) : null;
-  // one lookup of the portal's users by PVERP user id: the sales person, and report people PVERP sent with only an id
-  const ref = await requester;
-  const known = await usersByErpId([ref?.erpUserId, ...(report?.people ?? []).filter((x) => x.erpUserId && !x.name).map((x) => x.erpUserId)]);
+  // one lookup of the portal's users by PVERP user id: the sales person (requestNote / API log, else the live survey's
+  // request.requestedBy), and report people PVERP sent without a name or mobile
+  const ref = withSurveyRequester(await requester, s.liveDetails && s.erpClient && live?.ok ? live.raw : null);
+  const known = await usersByErpId([ref?.erpUserId, ...teamLookupIds(report?.people ?? [])]);
   const seller = salesPersonOf(ref, known);
   // the final package (made by job erp_final once the customer approves): its page link, gaps and errors
   const finalJob = ["APPROVED", "FINAL_READY"].includes(s.status)
@@ -131,7 +132,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
                 <>
                   {pv
                     ? <details className="mt-3 rounded-xl bg-canvas p-3"><summary className="cursor-pointer text-xs font-semibold text-brand-600">All fields from PVERP, as sent</summary><SurveyJson raw={live.raw} linkOk={linkOk} /></details>
-                    : report ? <SurveyReport rep={report} linkOk={linkOk} team={known} /> : null}
+                    : report ? <SurveyReport rep={report} linkOk={linkOk} team={known} admin={user.role === "ADMIN"} erpName={s.erpClient?.name ?? "PVERP"} blocked={s.erpClient ? blockedFileHosts(s.erpClient, report.media.flatMap((g) => g.items.map((i) => i.url))) : []} /> : null}
                   {!pv && live.issues.length > 0 && (
                     <details className="mt-3 rounded-xl bg-energy-50 p-3 text-xs">
                       <summary className="cursor-pointer font-semibold">Not in the portal&apos;s survey format yet, so checks and AI drafting are off ({live.issues.length} notes for PVERP&apos;s developer; see docs/pverp/SURVEY-GAPS.md)</summary>
@@ -154,7 +155,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             <h2 className="font-bold text-ink">Roof and system</h2>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
               {[
-                ["Roof", p.roof.type.replace(/_/g, " ")], ["Floors", `${p.roof.floors} × ${m(p.roof.floorHeightM)}`], ["Parapet", p.roof.parapetHeightM == null ? "None" : m(p.roof.parapetHeightM)],
+                ["Roof", p.roof.type.replace(/_/g, " ")], ["Floors", `${p.roof.floors} × ${m(p.roof.floorHeightM)}`], ["Parapet", p.roof.parapetHeightM == null ? "None" : s.erpClient && parapetMm(p.roof.parapetHeightM) ? parapetText(p.roof.parapetHeightM) : m(p.roof.parapetHeightM)],
                 ["Slope", `${p.roof.slopeDeg}°`], ["North bearing", `${p.roof.northBearingDeg}°`], ["System", `${p.system.capacityKw} kW ${p.system.type.replace(/_/g, "-").toLowerCase()}`],
                 ["Structure", p.system.structureRequired.toLowerCase()], ["Levels", p.roof.multiLevel ? "More than one" : "One"],
                 ["Earthing", p.electrical.earthingSurface.toLowerCase()], ["Lightning arrester", p.electrical.lightningArrester.toLowerCase()], ["DB to roof", m(p.electrical.dbToRoofDistanceM)],

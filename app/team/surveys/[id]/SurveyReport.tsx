@@ -1,10 +1,11 @@
 // PVERP's site survey laid out like PVERP's own "Site survey report": survey and people, system, roof,
-// measurements, earthing, electrical, cabling, then photos, drawings, videos, voice remarks and documents, and last
+// measurements, earthing, electrical, cabling, PVERP's quotation, then photos, drawings, videos, voice remarks and
+// documents, and last
 // every other field PVERP sent. Read by lib/erp/survey-report.ts. Unit checks are notes only: no value is changed.
 // Server component; photos and videos open in the page's viewer (data-media-view); only links the PVERP lock
 // allows are shown.
 import type { ReactNode } from "react";
-import type { ReportMedia, ReportRow, SurveyReport as Report } from "@/lib/erp/survey-report";
+import type { ReportMedia, ReportQuotation, ReportRow, SurveyReport as Report } from "@/lib/erp/survey-report";
 import { leafPaths, withTeamNames } from "@/lib/erp/survey-report";
 import { Node } from "./SurveyJson";
 
@@ -35,10 +36,74 @@ function Rows({ rows }: { rows: ReportRow[] }) {
               {r.href ? <a href={r.href} target="_blank" rel="noopener noreferrer" className="text-brand-600">{r.value}</a> : r.value}
             </dd>
           </div>
+          {r.note && <p className="mt-0.5 text-right text-[11px] text-muted">{r.note}</p>}
           {r.flag && <Flag text={r.flag} />}
         </div>
       ))}
     </dl>
+  );
+}
+
+function Quotation({ q }: { q: ReportQuotation }) {
+  return (
+    <>
+      {q.hint && <p className="mt-2 rounded-lg bg-canvas px-3 py-2 text-sm font-semibold text-ink">{q.hint} <span className="text-[11px] font-normal text-muted">(worked out from the item lines below)</span></p>}
+      {q.notes.map((n, i) => <p key={i} className="mt-1 text-[11px] text-muted">{n}</p>)}
+      <Rows rows={q.rows} />
+      {q.items.length > 0 && (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-300 text-[11px] text-muted">
+                <th className="py-1.5 pr-2 font-semibold">#</th><th className="py-1.5 pr-3 font-semibold">Item</th><th className="py-1.5 pr-3 font-semibold">Category</th>
+                <th className="py-1.5 pr-3 text-right font-semibold">Quantity</th><th className="py-1.5 text-right font-semibold">Warranty</th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.items.map((it, i) => (
+                <tr key={it.path} className="border-b border-dashed border-slate-200 align-top">
+                  <td className="py-1.5 pr-2 text-muted">{i + 1}</td>
+                  <td className="py-1.5 pr-3">
+                    {it.specification || (it.description && it.description !== it.name) ? (
+                      <details>
+                        <summary className="cursor-pointer font-semibold text-ink">{it.name ?? "—"}</summary>
+                        <dl className="mt-1 space-y-0.5 text-[11px] text-muted">
+                          {it.specification && <div><dt className="inline font-semibold">Specification: </dt><dd className="inline">{it.specification.slice(0, 600)}{it.specification.length > 600 ? "…" : ""}</dd></div>}
+                          {it.description && it.description !== it.name && <div><dt className="inline font-semibold">Description: </dt><dd className="inline">{it.description.slice(0, 600)}{it.description.length > 600 ? "…" : ""}</dd></div>}
+                        </dl>
+                      </details>
+                    ) : <span className="font-semibold text-ink">{it.name ?? "—"}</span>}
+                  </td>
+                  <td className="py-1.5 pr-3 text-muted">{it.category ?? "—"}</td>
+                  <td className="py-1.5 pr-3 text-right font-semibold whitespace-nowrap text-ink">{it.quantity ?? "—"}</td>
+                  <td className={`py-1.5 text-right whitespace-nowrap ${it.warranty ? "text-ink" : "text-muted"}`}>{it.warranty ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** File hosts the PVERP lock does not open, with the exact entry to add (lib/erp/guard.ts blockedFileHosts). */
+export interface BlockedHost { host: string; add: string | null; count: number }
+
+function BlockedHosts({ hosts, admin, erpName }: { hosts: BlockedHost[]; admin: boolean; erpName: string }) {
+  if (!hosts.length) return null;
+  const addable = hosts.filter((h) => h.add), shared = hosts.filter((h) => !h.add);
+  const links = (n: number) => `${n} link${n > 1 ? "s" : ""}`;
+  return (
+    <div className="rounded-xl bg-alert-50 p-3 text-xs text-alert-600 ring-1 ring-alert-500/30">
+      <b>{hosts.reduce((a, h) => a + h.count, 0)} photo / video / file links are not opened: their host is not allowed by the lock to {erpName}.</b>
+      {addable.length > 0 && (<>
+        <p className="mt-1">If this is {erpName}&apos;s own storage, an admin adds {addable.length > 1 ? "these entries" : "this entry"} to <b>&quot;Other hosts PVERP keeps photos / files on&quot;</b> under {admin ? <a href="/team/surveys/erp" className="font-semibold text-brand-600">Design requests → ERP connection → Lock to PVERP</a> : "Design requests → ERP connection → Lock to PVERP (admins)"}:</p>
+        <ul className="mt-1 space-y-0.5">{addable.map((h) => <li key={h.add}><code className="rounded bg-white px-1 py-0.5 font-semibold text-ink">{h.add}</code> <span className="text-muted">({links(h.count)}{h.add !== h.host ? `, e.g. ${h.host}` : ""})</span></li>)}</ul>
+        <p className="mt-1 text-muted">Only that exact host is let in; the lock stays on for every other address.</p>
+      </>)}
+      {shared.length > 0 && <p className="mt-1">Cannot be allowed (a shared storage host or an address, open to anyone&apos;s files): {shared.map((h) => `${h.host} (${links(h.count)})`).join(", ")}. Ask {erpName} to send these links on its own bucket host (e.g. https://&lt;bucket&gt;.s3.&lt;region&gt;.amazonaws.com/…).</p>}
+    </div>
   );
 }
 
@@ -47,7 +112,7 @@ function Media({ items, linkOk }: { items: ReportMedia[]; linkOk: (u: string) =>
     <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
       {items.map((m) => (
         <li key={m.path}>
-          {!linkOk(m.url) ? <div className="grid aspect-[4/3] place-items-center rounded-xl bg-canvas p-2 text-center text-[11px] text-alert-600" title={m.url}>Link not on PVERP&apos;s domain — not opened</div>
+          {!linkOk(m.url) ? <div className="grid aspect-[4/3] place-items-center rounded-xl bg-canvas p-2 text-center text-[11px] text-alert-600">Not opened: {hostOf(m.url)} is not allowed by the PVERP lock</div>
             : m.kind === "image" ? <a href={m.url} data-media-view="image" data-label={m.label} target="_blank" rel="noopener noreferrer"><img src={m.url} alt={m.label} loading="lazy" referrerPolicy="no-referrer" className="aspect-[4/3] w-full rounded-xl bg-canvas object-cover ring-1 ring-black/5" /></a>
             : m.kind === "video" ? <a href={m.url} data-media-view="video" data-label={m.label} target="_blank" rel="noopener noreferrer" className="relative block"><video src={`${m.url}#t=0.5`} muted preload="metadata" className="aspect-[4/3] w-full rounded-xl bg-black object-cover" /><span className="absolute inset-0 grid place-items-center text-3xl text-white drop-shadow">▶</span></a>
             : m.kind === "audio" ? <div className="grid aspect-[4/3] place-items-center rounded-xl bg-canvas p-2"><audio src={m.url} controls preload="none" className="w-full" /></div>
@@ -59,8 +124,13 @@ function Media({ items, linkOk }: { items: ReportMedia[]; linkOk: (u: string) =>
   );
 }
 
-/** `team`: portal users by PVERP user id (looked up by the page), to name people PVERP sent with only an id. */
-export function SurveyReport({ rep, linkOk, team }: { rep: Report; linkOk: (u: string) => boolean; team?: ReadonlyMap<string, { name: string; phone: string | null }> }) {
+const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return "the link"; } };
+
+/**
+ * `team`: portal users by PVERP user id (looked up by the page), to name people PVERP sent with only an id and add the
+ * mobile of people it named without one. `blocked`: file hosts the lock does not open, with what an admin would add.
+ */
+export function SurveyReport({ rep, linkOk, team, blocked = [], admin = false, erpName = "PVERP" }: { rep: Report; linkOk: (u: string) => boolean; team?: ReadonlyMap<string, { name: string; phone: string | null }>; blocked?: BlockedHost[]; admin?: boolean; erpName?: string }) {
   const h = rep.head;
   const people = team ? withTeamNames(rep.people, team) : rep.people;
   const otherCount = rep.other === undefined ? 0 : leafPaths(rep.other).length;
@@ -96,10 +166,10 @@ export function SurveyReport({ rep, linkOk, team }: { rep: Report; linkOk: (u: s
               {people.map((p, i) => (
                 <li key={i} className="flex flex-wrap items-baseline gap-x-2">
                   <b className="text-ink">{p.name ?? "—"}</b>
-                  {p.roles.length > 0 && <span className="text-muted">({p.roles.join(", ")})</span>}
+                  {p.roles.length > 0 && <span className="text-muted">· {p.roles.join(", ")}</span>}
                   {p.mobile && <a href={`tel:${p.mobile}`} className="font-semibold text-brand-600">{p.mobile}</a>}
                   {p.email && <a href={`mailto:${p.email}`} className="text-brand-600">{p.email}</a>}
-                  {p.erpUserId && <span className="text-[11px] text-muted">PVERP id {p.erpUserId}{p.fromTeam ? " · name from the portal's sales team" : ""}</span>}
+                  {p.erpUserId && <span className="text-[11px] text-muted">PVERP id {p.erpUserId}{p.fromTeam ? " · name from the portal's sales team" : p.mobileFromTeam ? " · mobile from the portal's sales team" : ""}</span>}
                 </li>
               ))}
             </ul>
@@ -121,6 +191,13 @@ export function SurveyReport({ rep, linkOk, team }: { rep: Report; linkOk: (u: s
         </Block>
       ))}
 
+      {rep.quotation && (
+        <Block title="Quotation in PVERP" note={rep.quotation.items.length ? `${rep.quotation.items.length} items` : undefined}>
+          <Quotation q={rep.quotation} />
+        </Block>
+      )}
+
+      <BlockedHosts hosts={blocked} admin={admin} erpName={erpName} />
       {rep.media.map((g) => (
         <Block key={g.key} title={g.title} note={`${g.items.length}`}>
           <Media items={g.items} linkOk={linkOk} />

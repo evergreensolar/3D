@@ -1,6 +1,6 @@
 // PVERP's site survey read leniently into a report laid out like PVERP's own "Site survey report" PDF: survey
 // (dates, people, location), system, roof, measurements and obstacles, earthing and lightning protection,
-// electrical connection, cabling, then photos, drawings, videos, voice remarks and documents.
+// electrical connection, cabling, PVERP's quotation, then photos, drawings, videos, voice remarks and documents.
 //
 // Used on the design-request page when PVERP's answer is neither in the agreed format (lib/erp/schema.ts) nor in
 // PVERP's native siteSurvey.report layout (lib/erp/pverp-view.ts). Keys are matched without regard to case, "_" or
@@ -13,11 +13,13 @@ import { SLOT_RE, slotLabel } from "./schema";
 type O = Record<string, unknown>;
 type P = (string | number)[];
 
-export interface ReportRow { label: string; value: string; path: string; flag?: string; href?: string }
+export interface ReportRow { label: string; value: string; path: string; flag?: string; href?: string; /** a quiet remark under the value */ note?: string }
 export interface ReportPerson {
   name: string | null; mobile: string | null; email: string | null; erpUserId: string | null; roles: string[];
   /** The name (and mobile, when PVERP sent none) came from the portal's synced team, matched by erpUserId. */
   fromTeam?: boolean;
+  /** PVERP sent the name but no mobile: the mobile is the synced team member's with that erpUserId. */
+  mobileFromTeam?: boolean;
 }
 
 /**
@@ -26,20 +28,39 @@ export interface ReportPerson {
  */
 export function withTeamNames(people: ReportPerson[], team: ReadonlyMap<string, { name: string; phone: string | null }>): ReportPerson[] {
   return people.map((p) => {
-    const u = !p.name && p.erpUserId ? team.get(p.erpUserId) : undefined;
-    return u ? { ...p, name: u.name, mobile: p.mobile ?? u.phone, fromTeam: true } : p;
+    const u = p.erpUserId ? team.get(p.erpUserId) : undefined;
+    if (!u) return p;
+    if (!p.name) return { ...p, name: u.name, mobile: p.mobile ?? u.phone, fromTeam: true };
+    // named by PVERP without a mobile (the sales person on the request): the team's mobile, said so
+    return !p.mobile && u.phone ? { ...p, mobile: u.phone, mobileFromTeam: true } : p;
   });
 }
+/** PVERP user ids the page looks up in the synced team: people sent without a name or without a mobile. */
+export const teamLookupIds = (people: ReportPerson[]) => people.filter((p) => p.erpUserId && (!p.name || !p.mobile)).map((p) => p.erpUserId!);
 export interface ReportMedia { label: string; url: string; kind: "image" | "video" | "audio" | "file"; path: string }
 export type MediaGroupKey = "photos" | "drawings" | "videos" | "voice" | "documents";
 export interface ReportSection { key: string; title: string; rows: ReportRow[]; notes: string[] }
 export interface ReportFlag { label: string; message: string; path: string }
+/** One line of PVERP's quotation. Specification and description are long: the page shows them on demand. */
+export interface QuoteItem { name: string | null; category: string | null; quantity: string | null; warranty: string | null; specification: string | null; description: string | null; path: string }
+/** PVERP's quotation for this customer, as sent, with a computed reading of the panels and inverter. */
+export interface ReportQuotation {
+  rows: ReportRow[];
+  items: QuoteItem[];
+  /** "Panels: 6 × 620 Wp = 3.72 kWp · Inverter: 3.6 kW" when the lines can be read with certainty; else null. */
+  hint: string | null;
+  /** Neutral notes, e.g. the panels add up to a capacity other than the survey's. */
+  notes: string[];
+  path: string;
+}
 export interface SurveyReport {
   head: { name: string | null; address: string | null; reference: string | null; status: string | null; rows: ReportRow[] };
   survey: ReportRow[];
   people: ReportPerson[];
   location: { text: string | null; lat: number | null; lng: number | null; mapUrl: string | null } | null;
   sections: ReportSection[];
+  /** PVERP's quotation (after cabling, before the photos), or null when none was sent. */
+  quotation: ReportQuotation | null;
   media: { key: MediaGroupKey; title: string; items: ReportMedia[] }[];
   flags: ReportFlag[];
   /** Key paths read into the report ("roof.parapetHeightM", "files[3]"); everything under them counts as read. */
@@ -83,6 +104,9 @@ export const words = (s: string) => (/^[A-Z][A-Z0-9_]*$/.test(s) && !ENUM_KEEP.t
 
 /** An ISO date or date-time as Indian time; anything else as it is. */
 export function whenText(s: string): string {
+  // a date picked without a time, stored as midnight UTC ("2026-12-15T00:00:00.000Z"): the date, not "5:30 am IST"
+  const dateOnly = s.match(/^(\d{4}-\d{2}-\d{2})T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/);
+  if (dateOnly) s = dateOnly[1];
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
     const d = new Date(`${s}T12:00:00+05:30`);
     return Number.isNaN(d.getTime()) ? s : formatIST(d, { day: "numeric", month: "short", year: "numeric" });
@@ -163,12 +187,28 @@ export function feetOf(m: number): number | null {
 /** A length sent in metres, written the way PVERP's own report shows it: "8 ft (2.44 m)". */
 export const feetAndMetres = (m: number) => { const f = feetOf(m); return f == null ? `${m} m` : `${round(f)} ft (${m} m)`; }; // metres as sent, not rounded
 
+/**
+ * PVERP's parapet boxes (height, wall width) are in millimetres although PVERP labels them feet and converts them as
+ * feet: 800 (mm) arrives as 243.84 m, 150 (mm) as 45.72 m. When a parapet value is out of range in metres and the
+ * number typed is a plausible size in mm, it is that many mm. Confirmed with the team for PVERP's parapet fields only.
+ */
+export function parapetMm(m: number, lim: Limit = LIMITS.parapet): { mm: number; m: number; note: string } | null {
+  if (!Number.isFinite(m) || m <= lim.max) return null;
+  const typed = feetOf(m);
+  if (typed == null || !Number.isInteger(typed) || !inside(typed / 1000, lim.plausible)) return null;
+  return { mm: typed, m: typed / 1000, note: `PVERP sent ${m} m (${typed} read as feet); PVERP's parapet box is in mm, so shown as ${typed} mm` };
+}
+/** A parapet length from PVERP as it is meant: "800 mm (0.8 m)" when it came as mm read as feet, else in ft and m. */
+export const parapetText = (m: number, lim: Limit = LIMITS.parapet) => { const x = parapetMm(m, lim); return x ? `${x.mm} mm (${x.m} m)` : feetAndMetres(m); };
+
 const toMetres = (v: number, unit: string | null): number | null => (unit === "m" ? v : unit === "ft" ? v * 0.3048 : unit === "mm" ? v / 1000 : unit === "cm" ? v / 100 : null);
 
 // ------------------------------------------------------------------ the reader
 
 class Reader {
   used = new Set<string>();
+  /** Paths of numbers shown without a unit (no unit in the key or the label). */
+  noUnit = new Set<string>();
   flags: ReportFlag[] = [];
   constructor(readonly root: unknown) {}
   get(p: P): unknown {
@@ -229,15 +269,18 @@ class Reader {
     return out;
   }
   /** A label / value row for a plain value (or a list of plain values); null when not there or not plain. */
-  row(label: string, p: P | null, o: { enum?: boolean; date?: boolean; unit?: string; limit?: Limit; maxDeg?: number } = {}): ReportRow | null {
+  row(label: string, p: P | null, o: { enum?: boolean; date?: boolean; unit?: string; limit?: Limit; maxDeg?: number; parapet?: boolean } = {}): ReportRow | null {
     if (!p) return null;
     const v = this.get(p);
     if (!(scalar(v) || (Array.isArray(v) && v.every(scalar)))) return null;
     this.use(p);
     const unit = o.unit ?? unitOf(String(p[p.length - 1]));
     const n = num(v);
+    if (n != null && !unit) this.noUnit.add(pathText(p));
     // lengths in metres also in feet, as PVERP's report shows them
     const r: ReportRow = { label, value: n != null && o.limit && unit === "m" && typeof v !== "string" ? feetAndMetres(n) : valueText(v, unit, o), path: pathText(p) };
+    const mmFix = n != null && o.parapet && o.limit && unit === "m" ? parapetMm(n, o.limit) : null;
+    if (mmFix) { r.value = `${mmFix.mm} mm (${mmFix.m} m)`; r.note = mmFix.note; return r; } // mm, as PVERP's surveyor typed it
     if (n != null && o.limit) {
       const m = toMetres(n, unit);
       const ft = unit === "m" ? feetOf(n) : null;
@@ -338,6 +381,73 @@ function groupOf(list: MediaGroupKey | null, m: { url: string; slot: string | nu
 }
 const slotWords = (slot: string) => slot.replace(/^EXTRA_/, "").replace(/[_-]+/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
+/** Where a slot comes in PVERP's report: panel area, inverter, main switch, earthing, LA, then the rest. */
+const SLOT_ORDER: RegExp[] = [
+  /^EXTRA_PANEL_(INSTALLATION_)?AREA$/, /^ROOF_CORNER_/, /^EXTRA_INVERTER_POSITION$/, /^(DB_METER|EXTRA_MAIN_SWITCH(_AREA)?)$/, /^EXTRA_EARTHING(_INSTALLATION)?$/,
+  /^EXTRA_LA_POSITION$/, /^COMPASS$/, /^HORIZON_/, /^OBSTACLE_/, /^EXTRA_(SITE|ADDITIONAL)_\d+$/,
+  /^SKETCH$/, /^EXTRA_(SKETCH|DRAWING)_\d+$/, /^WALKAROUND$/, /^EXTRA_VIDEO_\d+$/, /^EXTRA_VOICE_\d+$/, /^ELECTRICITY_BILL$/,
+];
+function slotRank(slot: string | null): number {
+  if (!slot) return 1000;
+  const i = SLOT_ORDER.findIndex((re) => re.test(slot));
+  if (i < 0) return 1000;
+  const n = Number(slot.match(/_(\d+)$/)?.[1] ?? 0); // Additional photo 2 before 10
+  return i * 100 + Math.min(n, 99);
+}
+
+// ------------------------------------------------------------------ quotation
+
+/** The one number before "Wp" in a line's text (620 in "620 WP … 620Wp"); null when none, or more than one value. */
+function wattPeak(text: string): number | null {
+  if (/\d\s*(?:\/|-|–|\bor\b|\bto\b)\s*\d{2,4}\s*-?\s*wp\b/i.test(text)) return null; // "540/550 Wp": a range, not one module
+  const all = [...new Set([...text.matchAll(/(?<![\d.])(\d{2,4}(?:\.\d+)?)\s*-?\s*wp\b/gi)].map((m) => Number(m[1])))];
+  return all.length === 1 && all[0] >= 100 && all[0] <= 800 ? all[0] : null;
+}
+/** The one number before "kW" / "kWp" in an inverter line's text; null when none, several, or a kVA rating (not kW). */
+function inverterKw(text: string): number | null {
+  if (/\d\s*-?\s*kva\b/i.test(text)) return null;
+  const all = [...new Set([...text.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*-?\s*kwp?\b/gi)].map((m) => Number(m[1])))];
+  return all.length === 1 && all[0] >= 0.3 && all[0] <= 500 ? all[0] : null;
+}
+// counted one by one ("1 SET" of modules may be the whole array: not read)
+const COUNTED = /^(nos?|numbers?|pcs?|pieces?|units?|ea|each)\.?$/i;
+const k3 = (n: number) => String(Math.round(n * 1000) / 1000);
+
+/**
+ * "Panels: 6 × 620 Wp = 3.72 kWp · Inverter: 3.6 kW" from the quotation's lines, read conservatively: a part is left out
+ * when any module (or inverter) line cannot be read with certainty. A note when the panels add up to a capacity other
+ * than the survey's required capacity.
+ */
+export function quotationHint(lines: { name: string; text: string; category: string; qty: number | null; uom: string | null }[], systemKw: number | null, quoteKw: number | null = null): { hint: string | null; notes: string[] } {
+  const what = (l: (typeof lines)[number]) => `${l.category} ${l.name}`;
+  const counted = (l: (typeof lines)[number]) => l.qty != null && l.qty > 0 && Number.isInteger(l.qty) && (!l.uom || COUNTED.test(l.uom));
+  // lines that only go with a module or inverter (structure, cable, ACDB "for 3.6 kW inverter", "ACDB panel", …)
+  const accessory = /mount|structure|cable|clamp|rail|stand|wire|connector|clean|battery|acdb|dcdb|\bdb\b|\bbox\b|distribution|board|junction|\bajb\b|switch|\bspd\b|\bmcc?b\b|isolator|protect|earthing|\brod\b|\blugs?\b|accessor|\bkit\b|\bbos\b|monitor|wifi|dongle|meter/i;
+  // a module line: "module", or a solar / PV panel (not an electrical panel)
+  const modules = lines.filter((l) => /\bmodules?\b|\b(solar|s?pv)\b[^|]*\bpanels?\b/i.test(what(l)) && !accessory.test(what(l)));
+  const inverters = lines.filter((l) => /\binverters?\b/i.test(what(l)) && !accessory.test(what(l)));
+  const parts: string[] = [];
+  const notes: string[] = [];
+  let panelKw: number | null = null;
+  // a module line that also gives a kW / kWp figure describes the whole array ("3.72 kWp (6 × 620 Wp)"): not read
+  const mods = modules.map((l) => ({ l, wp: /\d\s*-?\s*kwp?\b/i.test(l.text) ? null : wattPeak(l.text) }));
+  if (mods.length && mods.every((m) => m.wp != null && counted(m.l))) {
+    panelKw = mods.reduce((a, m) => a + (m.l.qty! * m.wp!) / 1000, 0);
+    parts.push(`Panels: ${mods.map((m) => `${m.l.qty} × ${m.wp} Wp`).join(" + ")} = ${k3(panelKw)} kWp`);
+  }
+  const invs = inverters.map((l) => ({ l, kw: inverterKw(l.text) }));
+  if (invs.length && invs.every((m) => m.kw != null && counted(m.l))) {
+    const total = invs.reduce((a, m) => a + m.l.qty! * m.kw!, 0);
+    const one = invs.length === 1 && invs[0].l.qty === 1;
+    parts.push(one ? `Inverter: ${invs[0].kw} kW` : `Inverters: ${invs.map((m) => `${m.l.qty} × ${m.kw} kW`).join(" + ")} = ${k3(total)} kW`);
+  }
+  if (panelKw != null && systemKw != null && Math.abs(panelKw - systemKw) > 0.005)
+    notes.push(`The quotation's panels add up to ${k3(panelKw)} kWp; the survey's required capacity is ${systemKw} kW.`);
+  if (panelKw != null && quoteKw != null && Math.abs(panelKw - quoteKw) > 0.005)
+    notes.push(`The quotation's panels add up to ${k3(panelKw)} kWp; the quotation itself says ${quoteKw} kW.`);
+  return { hint: parts.length ? parts.join(" · ") : null, notes };
+}
+
 // ------------------------------------------------------------------ "other fields"
 
 /** What is left of `v` once the read paths are taken out (empty objects and lists that lost all entries dropped; a list
@@ -397,6 +507,35 @@ export function surveyReport(raw: unknown): SurveyReport {
   /** `generic` names ("type") only inside the named blocks; `specific` ones ("roofType") there, at the top, then anywhere. */
   const pick = (blocks: P[], generic: string[], specific: string[]) => r.find(blocks, [...specific, ...generic]) ?? r.key(B, specific) ?? deep(specific);
 
+  // ---- people: every role, then one list with each person's roles together (like PVERP's "Survey contacts")
+  const people: ReportPerson[] = [];
+  const addPerson = (p: ReturnType<typeof personOf>, role: string | null) => {
+    if (!p) return;
+    const tel = (m: string | null) => (m ? m.replace(/\D/g, "").slice(-10) : null);
+    const differ = (a: string | null, b: string | null) => !!a && !!b && a !== b;
+    // the same person: same name, mobile or id, and nothing that says otherwise (two "R. Das" with different mobiles stay two)
+    const same = people.find((x) => !differ(tel(x.mobile), tel(p.mobile)) && !differ(x.erpUserId, p.erpUserId) && !differ(x.email?.toLowerCase() ?? null, p.email?.toLowerCase() ?? null)
+      && ((!!p.name && !!x.name && normKey(x.name) === normKey(p.name)) || (!!p.mobile && tel(x.mobile) === tel(p.mobile)) || (!!p.erpUserId && x.erpUserId === p.erpUserId)));
+    const roles = [...p.roles, ...(role ? [role] : [])];
+    if (same) {
+      same.name ??= p.name; same.mobile ??= p.mobile; same.email ??= p.email; same.erpUserId ??= p.erpUserId;
+      for (const x of roles) if (!same.roles.some((y) => normKey(y) === normKey(x))) same.roles.push(x);
+    } else people.push({ name: p.name, mobile: p.mobile, email: p.email, erpUserId: p.erpUserId, roles: roles.filter((x, i) => roles.findIndex((y) => normKey(y) === normKey(x)) === i) });
+  };
+  /** A person (text or object) or a list of them at p; marks read only the keys that are shown. */
+  const readOne = (x: unknown, p: P, role: string | null) => {
+    if (typeof x === "string") { if (!x.trim()) return; for (const n of x.split(/\s*[,;\n]\s*/).filter(Boolean)) addPerson(personOf(n), role); r.use(p); return; }
+    const pp = personOf(x);
+    if (!pp) return;
+    addPerson(pp, role);
+    if (Object.keys(x as O).every((k) => pp.keys.includes(k))) r.use(p);
+    else for (const k of pp.keys) r.use([...p, k]);
+  };
+  const readPeople = (p: P, role: string | null) => {
+    const v = r.get(p);
+    if (Array.isArray(v)) v.forEach((x, i) => readOne(x, [...p, i], role));
+    else readOne(v, p, role);
+  };
   // ---- head: customer and reference
   const cust = at("customer", "client");
   const custC = [...cust, B];
@@ -431,8 +570,85 @@ export function surveyReport(raw: unknown): SurveyReport {
     ]),
   };
 
+  // ---- customer & request: what PVERP's report has on the customer, and the design request PVERP sent us
+  const nullOk = (label: string, p: P | null, o: Parameters<Reader["row"]>[2] = {}) => {
+    // a value PVERP left empty (null) is read but not shown as a row
+    if (p && r.get(p) === null) { r.use(p); return null; }
+    return r.row(label, p, o);
+  };
+  const customer: ReportSection = {
+    key: "customer", title: "Customer & request", notes: [], rows: rows([
+      r.row("Customer type", pick(cust, ["type", "category"], ["customerType", "consumerType", "customerCategory"]), { enum: true }),
+      r.row("Monthly electricity bill", pick(cust, [], ["monthlyElectricityBillInr", "monthlyElectricityBill", "monthlyElectricityBillRupees", "electricityBillInr"]), { unit: "₹" }),
+      r.row("Subsidy applied", pick(cust, [], ["subsidyApplied", "subsidy", "subsidyApplicable"])),
+      r.row("Site address (as surveyed)", pick(cust, [], ["siteAddressSurvey", "siteAddressAsSurveyed", "surveyAddress", "surveySiteAddress"])),
+    ]),
+  };
+  {
+    // PVERP's own survey reference: shown only when it is not the reference already shown
+    const p = r.key(B, ["surveyReferenceInPverp", "pverpSurveyReference"]) ?? deep(["surveyReferenceInPverp", "pverpSurveyReference"]);
+    if (p && refRow && scalar(r.get(p)) && txt(r.get(p)) === refRow.value) r.use(p);
+    else { const x = r.row("Survey reference in PVERP", p); if (x) customer.rows.push(x); }
+  }
+  // the request block: { reference, status, requestedAt, note, requestedBy: "<sales person's name>", requested: { …as PVERP sent it… } }
+  let requestPerson: (ReportPerson & { keys: string[] }) | null = null;
+  /** The request's requestedBy (and the original request's), read as the sales person: not read again as "Requested by". */
+  const requestPeople = new Set<string>();
+  for (const q of at("request", "designRequest")) {
+    customer.rows.push(...rows([
+      r.row("Request reference", r.key(q, ["reference", "ref", "requestReference", "enquiryReference"])),
+      r.row("Request status", r.key(q, ["status"]), { enum: true }),
+      r.row("Design requested on", r.key(q, ["requestedAt", "requestedOn", "createdAt"]), { date: true }),
+      r.row("Note with the request", r.key(q, ["note", "notes"])),
+    ]));
+    const origP = r.key(q, ["requested", "original", "originalRequest", "requestBody", "payload"]);
+    const orig = origP ? r.get(origP) : null;
+    // who asked: PVERP sends the sales person's name here and their PVERP user id in the original request
+    const byP = r.key(q, ["requestedBy", "salesPerson"]);
+    const idByP = origP && isObj(orig) ? r.key(origP, ["requestedBy", "salesPerson"]) : null;
+    for (const x of [byP, idByP]) if (x) requestPeople.add(pathText(x));
+    const by = byP ? personOf(r.get(byP)) : null;
+    if (byP && by) { if (typeof r.get(byP) === "string" || Object.keys(r.get(byP) as O).every((k) => by.keys.includes(k))) r.use(byP); else for (const k of by.keys) r.use([...byP, k]); }
+    // { erpUserId } (maybe with a name or mobile) in the original request
+    const idBy = idByP ? r.get(idByP) : null;
+    const part = (names: string[]) => { const k = idByP && isObj(idBy) ? r.key(idByP, names) : null; const v = k ? txt(r.get(k)) : null; if (k && v) r.use(k); return v; };
+    const fromOrig = isObj(idBy)
+      ? { erpUserId: part(ID_KEYS), name: part(NAME_KEYS), mobile: part(MOBILE_KEYS) }
+      : { erpUserId: null, name: idByP && typeof idBy === "string" && idBy.trim() ? (r.use(idByP), idBy.trim()) : null, mobile: null };
+    if (idByP && isObj(idBy) && Object.keys(idBy).every((k) => r.isUsed([...idByP, k]))) r.use(idByP);
+    if (by || fromOrig.erpUserId || fromOrig.name) {
+      requestPerson = {
+        name: by?.name ?? fromOrig.name, mobile: by?.mobile ?? fromOrig.mobile, email: by?.email ?? null,
+        erpUserId: by?.erpUserId ?? fromOrig.erpUserId, roles: [], keys: [],
+      };
+    }
+    if (origP && isObj(orig)) {
+      // the original request, compared with the survey: what matches is read; what differs is shown
+      const leaves: P[] = [];
+      const walk = (p: P) => { const v = r.get(p); if (isObj(v) && Object.keys(v).length) for (const k of Object.keys(v)) walk([...p, k]); else leaves.push(p); };
+      walk(origP);
+      const rel = (p: P) => p.slice(origP.length);
+      const same = (a: unknown, b: unknown) => a === b || (num(a) != null && num(a) === num(b)) || (typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase());
+      const g = (...k: string[]) => { const v = r.get([...origP, ...k]); return scalar(v) && v != null ? v : null; };
+      const sysT = g("system", "type"), cap = g("system", "capacityKw"), roofT = g("roof", "type"), floors = g("roof", "floors");
+      const parts = [sysT != null ? words(String(sysT)) : null, cap != null ? `${cap} kW` : null, roofT != null ? words(String(roofT)) : null, floors != null ? `${floors} floor${Number(floors) === 1 ? "" : "s"}` : null].filter(Boolean);
+      const diffs: ReportRow[] = [];
+      for (const p of leaves) {
+        if (r.isUsed(p)) continue;
+        const v = r.get(p);
+        if (!scalar(v) && !(Array.isArray(v) && v.every(scalar))) continue; // left for "Other fields"
+        if (same(v, r.get([...B, ...rel(p)]))) { r.use(p); continue; }
+        // "system capacityKw" → "System capacity" (the unit goes with the value)
+        const lab = rel(p).map((k) => String(k).replace(/([a-z])(Kw|Kwh|M|Mm|Deg|Ft)$/, "$1").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()).join(" ").replace(/^\w/, (c) => c.toUpperCase());
+        const x = r.row(`${lab} (in the request)`, p, { enum: /type$/i.test(String(p[p.length - 1])) });
+        if (x) diffs.push(x);
+      }
+      customer.rows.push({ label: "Original request", path: pathText(origP), value: `${parts.join(" · ") || "Sent"} — ${diffs.length ? `${diffs.length > 1 ? `${diffs.length} values differ` : "1 value differs"} from the survey (below)` : "the same as the survey"}` }, ...diffs);
+    }
+  }
+
   // ---- survey: dates
-  const sv = at("survey", "siteSurvey", "surveyDetails", "request", "meta");
+  const sv = at("survey", "siteSurvey", "surveyDetails", "meta");
   const svC = [...sv, B];
   const svFind = (names: string[]) => r.find(svC, names) ?? deep(names);
   const survey = rows([
@@ -446,37 +662,9 @@ export function surveyReport(raw: unknown): SurveyReport {
   if (refRow) survey.unshift(refRow);
   if (statusRow) survey.push(statusRow);
 
-  // ---- people: every role, then one list with each person's roles together (like PVERP's "Survey contacts")
-  const people: ReportPerson[] = [];
-  const addPerson = (p: ReturnType<typeof personOf>, role: string | null) => {
-    if (!p) return;
-    const tel = (m: string | null) => (m ? m.replace(/\D/g, "").slice(-10) : null);
-    const differ = (a: string | null, b: string | null) => !!a && !!b && a !== b;
-    // the same person: same name, mobile or id, and nothing that says otherwise (two "R. Das" with different mobiles stay two)
-    const same = people.find((x) => !differ(tel(x.mobile), tel(p.mobile)) && !differ(x.erpUserId, p.erpUserId) && !differ(x.email?.toLowerCase() ?? null, p.email?.toLowerCase() ?? null)
-      && ((!!p.name && !!x.name && normKey(x.name) === normKey(p.name)) || (!!p.mobile && tel(x.mobile) === tel(p.mobile)) || (!!p.erpUserId && x.erpUserId === p.erpUserId)));
-    const roles = [...p.roles, ...(role ? [role] : [])];
-    if (same) {
-      same.name ??= p.name; same.mobile ??= p.mobile; same.email ??= p.email; same.erpUserId ??= p.erpUserId;
-      for (const x of roles) if (!same.roles.some((y) => normKey(y) === normKey(x))) same.roles.push(x);
-    } else people.push({ name: p.name, mobile: p.mobile, email: p.email, erpUserId: p.erpUserId, roles: roles.filter((x, i) => roles.findIndex((y) => normKey(y) === normKey(x)) === i) });
-  };
-  /** A person (text or object) or a list of them at p; marks read only the keys that are shown. */
-  const readOne = (x: unknown, p: P, role: string | null) => {
-    if (typeof x === "string") { if (!x.trim()) return; for (const n of x.split(/\s*[,;\n]\s*/).filter(Boolean)) addPerson(personOf(n), role); r.use(p); return; }
-    const pp = personOf(x);
-    if (!pp) return;
-    addPerson(pp, role);
-    if (Object.keys(x as O).every((k) => pp.keys.includes(k))) r.use(p);
-    else for (const k of pp.keys) r.use([...p, k]);
-  };
-  const readPeople = (p: P, role: string | null) => {
-    const v = r.get(p);
-    if (Array.isArray(v)) v.forEach((x, i) => readOne(x, [...p, i], role));
-    else readOne(v, p, role);
-  };
   // every key for a role, wherever it is (a role may be sent twice, e.g. survey.engineer and additional["Engineer"])
-  for (const [role, names] of PEOPLE) for (const p of r.deepAll(names, B)) readPeople(p, role);
+  for (const [role, names] of PEOPLE) for (const p of r.deepAll(names, B)) if (!requestPeople.has(pathText(p))) readPeople(p, role);
+  if (requestPerson) addPerson(requestPerson, "Sales person (requested by)");
   for (const p of r.deepAll(["contacts", "surveyContacts", "siteContacts", "people"], B)) readPeople(p, null);
 
   // ---- location
@@ -509,12 +697,14 @@ export function surveyReport(raw: unknown): SurveyReport {
 
   // ---- system requirement
   const sy = at("system", "systemRequirement", "requirement");
+  let capP: P | null = null;
   const system: ReportSection = {
     key: "system", title: "System requirement", notes: [], rows: rows([
       r.row("System type", pick(sy, ["type"], ["systemType"]), { enum: true }),
-      r.row("Required capacity", pick(sy, ["capacityKw", "capacity"], ["requiredCapacityKw", "requiredCapacity", "systemCapacityKw"]), { unit: "kW" }),
+      r.row("Required capacity", (capP = pick(sy, ["capacityKw", "capacity"], ["requiredCapacityKw", "requiredCapacity", "systemCapacityKw"])), { unit: "kW" }),
       r.row("Capacity in enquiry", pick(sy, [], ["enquiryCapacityKw", "capacityInEnquiry", "capacityInEnquiryKw", "inquiryCapacityKw", "requestedCapacityKw", "enquiryCapacity"]), { unit: "kW" }),
       r.row("Structure required", pick(sy, ["structure"], ["structureRequired", "structureType"]), { enum: true }),
+      r.row("Structure required (as surveyed)", pick(sy, [], ["structureRequiredAsSurveyed", "structureAsSurveyed"])),
       r.row("Structure (as in PVERP)", pick(sy, [], ["structureAsInPverp", "structureLabel", "structureRequiredText"])),
       r.row("Connection", pick(sy, ["connection"], ["customerConnection", "connectionType"]), { enum: true }),
     ]),
@@ -526,12 +716,13 @@ export function surveyReport(raw: unknown): SurveyReport {
   const roof: ReportSection = {
     key: "roof", title: "Roof & building", notes: [], rows: rows([
       r.row("Roof type", pick(rf, ["type"], ["roofType"]), { enum: true }),
+      r.row("Roof type (as surveyed)", pick(rf, [], ["roofTypeAsSurveyed", "roofTypeSurveyed"])),
       r.row("Roof type (as in PVERP)", pick(rf, ["typeDetail", "typeLabel"], ["roofTypeDetail", "roofTypeLabel", "roofTypeName", "roofTypeText", "roofTypeAsInPverp", "roofType"])),
       r.row("Roof slope", pick(rf, ["slopeDeg", "slope"], ["roofSlopeDegrees", "roofSlopeDeg", "roofSlope"]), { unit: "°", maxDeg: 60 }),
       r.row("Number of floors", pick(rf, ["floors"], ["numberOfFloors", "floorCount", "noOfFloors"])),
       r.row("Floor height", pick(rf, [], ["floorHeightM", "floorHeight", "floorHeightFt"]), { limit: LIMITS.floorHeight }),
-      r.row("Parapet height", pick(rf, [], ["parapetHeightM", "parapetHeight", "parapetHeightFt", "parapetHeightMm"]), { limit: LIMITS.parapet }),
-      r.row("Parapet thickness", pick(rf, [], ["parapetThicknessM", "parapetThickness", "parapetThicknessMm"]), { limit: LIMITS.wallThickness }),
+      r.row("Parapet height", pick(rf, [], ["parapetHeightM", "parapetHeight", "parapetHeightFt", "parapetHeightMm"]), { limit: LIMITS.parapet, parapet: true }),
+      r.row("Parapet thickness", pick(rf, [], ["parapetThicknessM", "parapetThickness", "parapetThicknessMm"]), { limit: LIMITS.wallThickness, parapet: true }),
       r.row("North bearing", pick(rf, [], ["northBearingDeg", "northBearing"]), { unit: "°" }),
       r.row("More than one level", pick(rf, [], ["multiLevel", "multipleLevels"])),
       r.row("Shadow-free area", pick(rf, [], ["shadowFreeArea", "shadowFreeAreaSqFt", "shadowFreeAreaSqM"])),
@@ -616,6 +807,26 @@ export function surveyReport(raw: unknown): SurveyReport {
   };
   const measBlock = deep(["measurements", "measurement", "dimensions"]);
   const measC = [...at("measurements", "measurement", "report", "dimensions"), ...(measBlock && isObj(r.get(measBlock)) && !at("measurements", "measurement", "dimensions").length ? [measBlock] : [])];
+  {
+    // the parapet wall's width as PVERP sends it ("Parapet wall width (m)"): its thickness, checked as a wall
+    const p = deep(["parapetWallWidthM", "parapetWallWidth", "parapetWallThicknessM", "parapetWallThickness", "parapetWallWidthMm", "parapetWallThicknessMm", "parapetWidthM", "parapetWidth"]);
+    const n = p ? num(r.get(p)) : null;
+    if (p && n != null && typeof r.get(p) === "number") {
+      const unit = unitOf(String(p[p.length - 1]));
+      const mmFix = unit === "m" ? parapetMm(n, LIMITS.wallThickness) : null;
+      if (mmFix) {
+        r.use(p);
+        measurements.rows.push({ label: "Parapet wall", value: `${mmFix.mm} mm thick (${mmFix.m} m)`, path: pathText(p), note: mmFix.note });
+      } else {
+      const ft = unit === "m" ? feetOf(n) : null;
+      const metres = toMetres(n, unit);
+      const f = metres == null ? null : unitFlag("Parapet wall thickness", metres, LIMITS.wallThickness, unit && unit !== "m" ? { n, unit } : ft != null ? { n: ft, unit: "ft" } : undefined);
+      r.use(p);
+      if (f) r.flags.push({ label: "Parapet wall", message: f, path: pathText(p) });
+      measurements.rows.push({ label: "Parapet wall", value: ft != null ? `${round(ft)} ft thick (${n} m)` : `${n}${unit ? ` ${unit}` : ""} thick${unit ? "" : " (unit not sent)"}`, path: pathText(p), flag: f ?? undefined });
+    }
+    }
+  }
   for (const [label, names, lim] of [
     ["Parapet wall", ["parapetWall", "parapet"], LIMITS.parapet],
     ["Water tank", ["waterTank", "tank", "overheadTank"], LIMITS.tankOrStair],
@@ -715,28 +926,102 @@ export function surveyReport(raw: unknown): SurveyReport {
   // ---- cabling
   const cab = [...at("cable", "cabling", "cables"), ...el];
   const cabFind = (names: string[]) => r.find(cab, names) ?? deep(names);
-  const cabling: ReportSection = {
-    key: "cabling", title: "Cabling", notes: [], rows: rows([
-      r.row("AC cable length", cabFind(["acCableRunM", "acCableLengthM", "acCableLength", "acLength", "acCable", "acCableRun"]), { limit: LIMITS.run }),
-      r.row("DC cable length", cabFind(["dcCableRunM", "dcCableLengthM", "dcCableLength", "dcLength", "dcCable", "dcCableRun"]), { limit: LIMITS.run }),
-      r.row("AC/DC earthing cable", cabFind(["acDcEarthingCable", "acDcEarthingCableM", "acDcEarthingLength", "acDcEarthingCableLength", "acdcEarthing"]) ?? (earthObj ? r.key(earthObj, ["acDcEarthingLength", "earthingCableLength", "cableLength", "length"]) : null), { limit: LIMITS.run }),
-      r.row("Lightning arrester earthing cable", cabFind(["laEarthingCable", "laEarthingCableM", "lightningArresterEarthingCable", "lightningArresterEarthingCableM", "laEarthingCableLength", "laEarthingLength"]) ?? (laObj ? r.key(laObj, ["earthingCableLength", "cableLength"]) : null), { limit: LIMITS.run }),
-      r.row("Extra cable", cabFind(["extraCable", "extraCableLength", "extraLengthSystem", "extraLength"]) ?? (laObj ? r.key(laObj, ["extraCableLength"]) : null), { limit: LIMITS.run }),
-    ]),
+  /** A length, and the same length sent again under another key (electrical.acCableRunM and "AC cable length (m)"): one row when equal. */
+  const cabRows = (label: string, names: string[], also: (() => P | null) | null = null): ReportRow[] => {
+    const first = cabFind(names) ?? also?.() ?? null;
+    const x = r.row(label, first, { limit: LIMITS.run });
+    if (!x || !first) return [];
+    const out = [x];
+    for (let p = cabFind(names); p; p = cabFind(names)) {
+      if (num(r.get(p)) != null && num(r.get(p)) === num(r.get(first))) { r.use(p); continue; }
+      const y = r.row(`${label} (also sent)`, p, { limit: LIMITS.run });
+      if (!y) break;
+      out.push(y);
+    }
+    return out;
   };
-  if (cabling.rows.some((x) => !/ m$/.test(x.value) && x.value !== "—")) cabling.notes.push("PVERP sent these lengths without a unit; PVERP's own report shows them the same way.");
+  const cabling: ReportSection = {
+    key: "cabling", title: "Cabling", notes: [], rows: [
+      ...cabRows("AC cable length", ["acCableRunM", "acCableLengthM", "acCableLength", "acLength", "acCable", "acCableRun"]),
+      ...cabRows("DC cable length", ["dcCableRunM", "dcCableLengthM", "dcCableLength", "dcLength", "dcCable", "dcCableRun"]),
+      ...cabRows("AC/DC earthing cable", ["acDcEarthingCable", "acDcEarthingCableM", "acDcEarthingLengthM", "acDcEarthingLength", "acDcEarthingCableLength", "acDcEarthingCableLengthM", "acdcEarthing"], () => (earthObj ? r.key(earthObj, ["acDcEarthingLength", "earthingCableLength", "cableLength", "length"]) : null)),
+      ...cabRows("Lightning arrester earthing cable", ["laEarthingCable", "laEarthingCableM", "lightningArresterEarthingCable", "lightningArresterEarthingCableM", "laEarthingCableLength", "laEarthingLength", "laEarthingLengthM"], () => (laObj ? r.key(laObj, ["earthingCableLength", "cableLength"]) : null)),
+      ...cabRows("Extra cable", ["extraCable", "extraCableM", "extraCableLength", "extraCableLengthM", "extraLengthSystem", "extraLength"], () => (laObj ? r.key(laObj, ["extraCableLength"]) : null)),
+    ],
+  };
+  // only when a length came without a unit (no "M" / "(m)" in its key)
+  if (cabling.rows.some((x) => r.noUnit.has(x.path))) cabling.notes.push("PVERP sent these lengths without a unit; PVERP's own report shows them the same way.");
 
   // ---- remarks
   const notes: ReportSection = {
     key: "notes", title: "Remarks", notes: [], rows: rows([
       r.row("Engineer's notes", r.find([...at("survey", "siteSurvey", "report"), B], ["notes", "remarks", "engineerNotes", "surveyorNotes", "surveyNotes"]) ?? deep(["engineerNotes", "surveyorNotes", "surveyNotes"])),
-      r.row("With the request", r.find(at("request", "designRequest"), ["note", "notes"])),
       r.row("Customer's remarks", deep(["customerRemarks", "additionalInfo"])),
     ]),
   };
 
+  // ---- PVERP's quotation (after cabling, before the photos)
+  let quotation: ReportQuotation | null = null;
+  const qP = r.key(B, ["quotation", "quote"]);
+  if (qP && isObj(r.get(qP))) {
+    const qCapP = r.key(qP, ["capacityKw", "capacity"]);
+    const qRows = rows([
+      nullOk("Quotation no.", r.key(qP, ["number", "quotationNumber", "quoteNumber", "no", "reference"])),
+      nullOk("Date", r.key(qP, ["createdAt", "date", "quotationDate", "quotedAt"]), { date: true }),
+      (() => {
+        // "5 years" from warrantyYears; a plain "warranty" is shown as sent (its unit is not known)
+        const p = r.key(qP, ["warrantyYears", "warranty"]);
+        const n = p && normKey(String(p[p.length - 1])) === "warrantyyears" ? num(r.get(p)) : null;
+        return n != null && typeof r.get(p!) === "number" ? (r.use(p!), { label: "Warranty", value: `${n} year${n === 1 ? "" : "s"}`, path: pathText(p!) }) : nullOk("Warranty", p);
+      })(),
+      nullOk("System type", r.key(qP, ["systemType", "type"]), { enum: true }),
+      nullOk("Capacity", qCapP, { unit: "kW" }),
+    ]);
+    const scopeP = r.key(qP, ["scopeOfWork", "scope"]);
+    if (scopeP) {
+      const v = r.get(scopeP);
+      if (isObj(v)) {
+        for (const k of Object.keys(v)) {
+          const who = normKey(k) === "ours" || normKey(k) === "company" ? "ours" : k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+          const x = nullOk(`Scope of work: ${who}`, [...scopeP, k]);
+          if (x) qRows.push(x);
+        }
+        if (Object.keys(v).every((k) => r.isUsed([...scopeP, k]))) r.use(scopeP);
+      } else { const x = nullOk("Scope of work", scopeP); if (x) qRows.push(x); }
+    }
+    const items: QuoteItem[] = [];
+    const itemsP = r.key(qP, ["items", "lines", "lineItems", "products"]);
+    const list = itemsP ? r.get(itemsP) : null;
+    const lines: { name: string; text: string; category: string; qty: number | null; uom: string | null }[] = [];
+    if (itemsP && Array.isArray(list)) {
+      if (!list.length) r.use(itemsP);
+      list.forEach((it, i) => {
+        if (!isObj(it)) return;
+        const ip: P = [...itemsP, i];
+        const get = (names: string[]) => { const k = r.key(ip, names); if (!k || !scalar(r.get(k))) return { k: null, v: null }; r.use(k); return { k, v: r.get(k) }; };
+        const name = get(["name", "itemName", "productName", "item", "product"]), cat = get(["category", "itemCategory", "group"]);
+        const spec = get(["specification", "spec", "specifications"]), desc = get(["description", "details"]);
+        const qty = get(["quantity", "qty"]), uom = get(["uom", "unit", "units"]), wm = get(["warrantyMonths"]), wy = get(["warrantyYears", "warranty"]);
+        if (Object.keys(it).every((k) => r.isUsed([...ip, k]))) r.use(ip);
+        const q = num(qty.v), u = txt(uom.v);
+        items.push({
+          name: txt(name.v), category: txt(cat.v),
+          quantity: q != null ? `${q}${u ? ` ${u}` : ""}` : txt(qty.v),
+          warranty: num(wm.v) != null ? `${num(wm.v)} month${num(wm.v) === 1 ? "" : "s"}` : num(wy.v) != null && wy.k && normKey(String(wy.k[wy.k.length - 1])) === "warrantyyears" ? `${num(wy.v)} year${num(wy.v) === 1 ? "" : "s"}` : txt(wm.v) ?? txt(wy.v),
+          specification: txt(spec.v), description: txt(desc.v), path: pathText(ip),
+        });
+        lines.push({ name: txt(name.v) ?? "", text: [txt(name.v), txt(spec.v), txt(desc.v)].filter(Boolean).join(" | "), category: txt(cat.v) ?? "", qty: q, uom: u });
+      });
+    }
+    const sysCap = capP ? num(r.get(capP)) : null;
+    const { hint, notes } = quotationHint(lines, sysCap, qCapP ? num(r.get(qCapP)) : null);
+    quotation = { rows: qRows, items, hint, notes, path: pathText(qP) };
+    if (Object.keys(r.get(qP) as O).every((k) => r.isUsed([...qP, k]))) r.use(qP);
+  }
+
   // ---- media: files[] and media / photo / video lists anywhere
   const media = MEDIA_GROUPS.map((g) => ({ key: g.key, title: g.title, items: [] as ReportMedia[] }));
+  const slotOf = new Map<string, string>();
   const addMedia = (list: MediaGroupKey | null, x: unknown, p: P) => {
     if (r.isUsed(p)) return;
     const m = mediaOf(x);
@@ -745,6 +1030,7 @@ export function surveyReport(raw: unknown): SurveyReport {
     const g = media.find((y) => y.key === groupOf(list, m, kind))!;
     const one = MEDIA_GROUPS.find((y) => y.key === g.key)!.one;
     g.items.push({ url: m.url, kind: g.key === "voice" && kind === "image" ? "audio" : kind, label: m.label ?? (m.slot ? (SLOT_RE.test(m.slot) ? slotLabel(m.slot) : slotWords(m.slot)) : `${one} ${g.items.length + 1}`), path: pathText(p) });
+    if (m.slot) slotOf.set(pathText(p), m.slot);
     // anything else on the file (taken at, notes, …) stays for "Other fields"
     if (!isObj(x) || Object.keys(x).every((k) => m.keys.includes(k))) r.use(p);
     else for (const k of m.keys) r.use([...p, k]);
@@ -762,8 +1048,14 @@ export function surveyReport(raw: unknown): SurveyReport {
   // a single link under a media-ish key (electricityBill: "https://…")
   for (const g of MEDIA_GROUPS) for (const p of r.deepAll(g.names, B)) if (isLink(r.get(p))) addMedia(g.key, r.get(p), p);
 
-  const sections = [system, roof, measurements, earthing, electrical, cabling, notes].filter((s) => s.rows.length || s.notes.length);
+  // photos and videos in the order of PVERP's report (slots it does not name keep the order sent, after those it does)
+  for (const g of media) {
+    const rank = (x: ReportMedia) => slotRank(slotOf.get(x.path) ?? null);
+    g.items = g.items.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map((y) => y.x);
+  }
+
+  const sections = [customer, system, roof, measurements, earthing, electrical, cabling, notes].filter((s) => s.rows.length || s.notes.length);
   const consumed = [...r.used];
   const other = leftover(r, raw, []);
-  return { head, survey, people, location, sections, media: media.filter((g) => g.items.length), flags: r.flags, consumed, other };
+  return { head, survey, people, location, sections, quotation, media: media.filter((g) => g.items.length), flags: r.flags, consumed, other };
 }

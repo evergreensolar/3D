@@ -37,16 +37,29 @@ export const OPTIONAL_SLOTS = ["SKETCH", "WALKAROUND"] as const;
 /** OBSTACLE_1, OBSTACLE_1_B … (n = obstacle's position in `obstacles`, from 1) and EXTRA_<anything>. */
 export const SLOT_RE = /^(ROOF_CORNER_[1-4]|HORIZON_(NORTH|EAST|SOUTH|WEST)|COMPASS|DB_METER|ELECTRICITY_BILL|SKETCH|WALKAROUND|OBSTACLE_\d{1,2}(_[A-Z0-9]{1,8})?|EXTRA_[A-Z0-9_]{1,24})$/;
 
+/** PVERP's photo slots outside the fixed list, as PVERP's "Site survey report" labels them. */
+const PVERP_SLOT_LABELS: Record<string, string> = {
+  EXTRA_PANEL_AREA: "Panel installation area", EXTRA_PANEL_INSTALLATION_AREA: "Panel installation area",
+  EXTRA_INVERTER_POSITION: "Inverter position", EXTRA_EARTHING: "Earthing installation", EXTRA_EARTHING_INSTALLATION: "Earthing installation",
+  EXTRA_LA_POSITION: "Lightning arrester position", EXTRA_MAIN_SWITCH: "Main switch area", EXTRA_MAIN_SWITCH_AREA: "Main switch area",
+};
+
 /** Human labels for the slots (team and engineer screens). */
 export function slotLabel(slot: string): string {
   const fixed: Record<string, string> = {
     ROOF_CORNER_1: "Roof corner 1", ROOF_CORNER_2: "Roof corner 2", ROOF_CORNER_3: "Roof corner 3", ROOF_CORNER_4: "Roof corner 4",
     HORIZON_NORTH: "Horizon — north", HORIZON_EAST: "Horizon — east", HORIZON_SOUTH: "Horizon — south", HORIZON_WEST: "Horizon — west",
-    COMPASS: "Compass", DB_METER: "DB / meter", ELECTRICITY_BILL: "Electricity bill", SKETCH: "Hand sketch", WALKAROUND: "Walk-around video",
+    // as PVERP's own survey report names them
+    COMPASS: "Compass", DB_METER: "Main switch area / DB & meter", ELECTRICITY_BILL: "Electricity bill", SKETCH: "Drawing", WALKAROUND: "Walk-around video",
   };
   if (fixed[slot]) return fixed[slot];
   const named = slotRules().labels[slot];
   if (named) return named;
+  // PVERP's own photo slots (sent as EXTRA_<NAME>), with PVERP's labels
+  const pverp = PVERP_SLOT_LABELS[slot];
+  if (pverp) return pverp;
+  const nth = slot.match(/^EXTRA_(SITE|ADDITIONAL|VIDEO|VOICE|SKETCH|DRAWING)_(\d{1,3})$/);
+  if (nth) return `${({ SITE: "Additional photo", ADDITIONAL: "Additional photo", VIDEO: "Video", VOICE: "Voice remark", SKETCH: "Drawing", DRAWING: "Drawing" } as Record<string, string>)[nth[1]]} ${Number(nth[2])}`;
   const o = slot.match(/^OBSTACLE_(\d+)(?:_(\w+))?$/);
   if (o) return `Obstacle ${o[1]}${o[2] ? ` (${o[2]})` : ""}`;
   const tape = slot.match(/^EXTRA_TAPE_(\d+)$/);

@@ -6,7 +6,7 @@ import { getTeamUser } from "@/lib/auth/session";
 import { hashKey, isTestKey, newApiKey, newSecret } from "@/lib/erp/sign";
 import { syncClient } from "@/lib/erp/sales";
 import type { Prisma } from "@prisma/client";
-import { badIpEntries, cleanDomain, urlBlocked } from "@/lib/erp/guard";
+import { badIpEntries, cleanDomain, tooBroadFileHost, urlBlocked } from "@/lib/erp/guard";
 import { pverpHeaders, resolveUrl, sealToken } from "@/lib/erp/pverp";
 import { erpFetch } from "@/lib/erp/apilog";
 
@@ -64,6 +64,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ cid: s
     const list = fileHosts.split(/[\s,;]+/).filter(Boolean);
     const bad = list.filter((h) => !cleanDomain(h));
     if (bad.length) return NextResponse.json({ error: `Not a host name: ${bad.slice(0, 3).join(", ")}` }, { status: 400 });
+    const wide = list.map((h) => cleanDomain(h)!).filter(tooBroadFileHost);
+    if (wide.length) return NextResponse.json({ error: `Too wide: ${wide.slice(0, 3).join(", ")} would let in anyone's files. Add PVERP's own bucket host, e.g. pverp.s3.ap-south-1.amazonaws.com or <account>.r2.cloudflarestorage.com` }, { status: 400 });
     data.fileHosts = list.map((h) => cleanDomain(h)).join("\n") || null;
   }
   if (allowedIps !== undefined) {

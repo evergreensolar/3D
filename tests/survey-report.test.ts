@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { feetOf, leafPaths, normKey, surveyReport, unitFlag, unitOf, LIMITS, type SurveyReport } from "@/lib/erp/survey-report";
-import { surveySchema } from "@/lib/erp/schema";
+import { readFileSync } from "node:fs";
+import { feetOf, leafPaths, normKey, quotationHint, surveyReport, teamLookupIds, unitFlag, unitOf, withTeamNames, LIMITS, type SurveyReport } from "@/lib/erp/survey-report";
+import { crossCheck, slotLabel, surveySchema } from "@/lib/erp/schema";
 
 // Invented sample shaped like what PVERP now sends: close to the agreed format, but parapet converted from
 // "800 (mm) entered as feet", no obstacles, extra people and the rest of PVERP's report under `additional`.
@@ -66,7 +67,8 @@ test("the sample reads into PVERP's report order, with flags and nothing changed
   assert.equal(rep.head.name, "Sample Customer");
   assert.equal(rep.head.address, "12 Test Lane, Sampletown 700001");
   assert.equal(rep.head.reference, "SV-TEST-01");
-  assert.deepEqual(rep.sections.map((s) => s.key), ["system", "roof", "measurements", "earthing", "electrical", "cabling"]);
+  assert.deepEqual(rep.sections.map((s) => s.key), ["customer", "system", "roof", "measurements", "earthing", "electrical", "cabling"]);
+  assert.equal(row(rep, "Customer type")?.value, "Residential");
   // survey dates (from survey and from additional)
   assert.equal(row(rep, "Requested on")?.value, "14 Dec 2026");
   assert.equal(row(rep, "Preferred date")?.value, "15 Dec 2026");
@@ -94,8 +96,10 @@ test("the sample reads into PVERP's report order, with flags and nothing changed
   assert.equal(row(rep, "Roof slope")?.value, "—");
   assert.equal(row(rep, "Floor height")?.value, "8 ft (2.44 m)"); // feet first, as PVERP's report shows it
   assert.equal(row(rep, "Floor height")?.flag, undefined);
-  assert.equal(row(rep, "Parapet height")?.value, "800 ft (243.84 m)"); // metres as sent, feet as typed
-  assert.match(row(rep, "Parapet height")!.flag!, /800 ft \(= 243\.84 m\) looks like 800 mm written as feet; 800 mm = 0\.80 m is likely — check with PVERP/);
+  // PVERP's parapet box is in mm but PVERP converts it as feet: shown in mm, with a quiet note, no warning
+  assert.equal(row(rep, "Parapet height")?.value, "800 mm (0.8 m)");
+  assert.equal(row(rep, "Parapet height")?.flag, undefined);
+  assert.equal(row(rep, "Parapet height")?.note, "PVERP sent 243.84 m (800 read as feet); PVERP's parapet box is in mm, so shown as 800 mm");
   assert.equal(row(rep, "Shadow notes")?.value, "no shadow");
   // measurements: as PVERP's surveyor wrote them, flagged; tank and staircase missing from obstacles
   assert.equal(row(rep, "Parapet wall")?.value, "800 ft high x 150 ft wide");
@@ -112,9 +116,10 @@ test("the sample reads into PVERP's report order, with flags and nothing changed
   assert.equal(row(rep, "DISCOM")?.value, "WBSEDCL");
   assert.equal(row(rep, "Phase")?.value, "Single");
   assert.deepEqual(["AC cable length", "DC cable length", "AC/DC earthing cable", "Lightning arrester earthing cable"].map((l) => row(rep, l)?.value), ["20", "38", "34", "19"]);
-  // flags: parapet height, parapet wall (height and thickness), obstacles missing
-  assert.ok(rep.flags.length >= 3);
-  assert.ok(rep.flags.some((f) => f.path === "roof.parapetHeightM"));
+  // flags: parapet wall written as "800 ft high x 150 ft wide" (free text: still flagged), obstacles missing;
+  // roof.parapetHeightM is shown in mm with a note instead of a warning
+  assert.ok(rep.flags.length >= 2);
+  assert.ok(!rep.flags.some((f) => f.path === "roof.parapetHeightM"));
   // media in PVERP's groups and labels
   const g = Object.fromEntries(rep.media.map((m) => [m.key, m.items.map((i) => `${i.label}|${i.kind}`)]));
   assert.deepEqual(g.photos, ["Panel installation area|image", "Inverter position|image"]);
@@ -122,8 +127,8 @@ test("the sample reads into PVERP's report order, with flags and nothing changed
   assert.deepEqual(g.documents, ["Electricity bill|image"]);
   assert.deepEqual(g.voice, ["Voice remark 1|audio"]);
   assert.deepEqual(g.videos, ["Walk-around video|video"]);
-  // only what is not shown above is left in "other"
-  assert.deepEqual(rep.other, { additional: { "Customer type": "Residential" } });
+  // everything is shown above: nothing left in "other"
+  assert.equal(rep.other, undefined);
 });
 
 test("every field PVERP sent is either in the report or under other fields", () => {
@@ -281,4 +286,180 @@ test("lengths sent in metres are shown in the feet PVERP's surveyor typed, with 
   assert.equal(row(rep, "Water tank")?.flag, undefined);
   assert.equal(row(rep, "Staircase")?.value, "2.5 ft high × 2.9 ft wide (0.76 × 0.88 m)");
   assert.match(row(rep, "Staircase")!.flag!, /2\.5 ft \(= 0\.76 m\) is less than the usual 1\.8 m; 2\.5 m may have been meant/);
+});
+
+// ------------------------------------------------------------------ PVERP's real answer (anonymised copy)
+
+// The keys and numbers of a real PVERP site-survey answer; names, mobiles, emails and file links are invented.
+const shape = () => JSON.parse(readFileSync(new URL("./fixtures/pverp-survey-shape.json", import.meta.url), "utf8")) as Record<string, unknown>;
+
+test("PVERP's real answer: the agreed format fails only on slope, north bearing and DB-to-roof distance", () => {
+  const p = surveySchema.safeParse(shape());
+  assert.equal(p.success, false);
+  assert.deepEqual(p.error!.issues.map((i) => i.path.join(".")).sort(), ["electrical.dbToRoofDistanceM", "roof.northBearingDeg", "roof.slopeDeg"]);
+});
+
+test("PVERP's real answer: every section and row in PVERP's report order", () => {
+  const rep = surveyReport(shape());
+  const sec = (k: string) => rep.sections.find((s) => s.key === k)!;
+  const rowsOf = (k: string) => sec(k).rows.map((r) => `${r.label}: ${r.value}`);
+  assert.deepEqual(rep.sections.map((s) => s.key), ["customer", "system", "roof", "measurements", "earthing", "electrical", "cabling"]);
+  assert.equal(rep.head.name, "SAMPLE CUSTOMER");
+  assert.equal(rep.head.reference, "SV-TEST-04");
+  // scheduledAt "2026-12-15T00:00:00.000Z" is a date without a time: the date, not "5:30 am IST"
+  assert.deepEqual(rep.survey.map((r) => `${r.label}: ${r.value}`), ["PVERP survey: SV-TEST-04", "Scheduled for: 15 Dec 2026", "Completed on: 15 Dec 2026, 11:42 am IST"]);
+  assert.deepEqual(rowsOf("customer"), [
+    "Customer type: Domestic",
+    "Monthly electricity bill: ₹2,000",
+    "Subsidy applied: No",
+    "Site address (as surveyed): SAMPLETOWN, Sample District, West Bengal",
+    "Request reference: ENQ-00001",
+    "Request status: In progress",
+    "Design requested on: 15 Dec 2026, 12:11 pm IST",
+    "Note with the request: —",
+    "Original request: On grid · 3.72 kW · RCC · 2 floors — 1 value differs from the survey (below)",
+    "Customer address (in the request): SAMPLETOWN, Sample District, West Bengal",
+  ]);
+  assert.deepEqual(rowsOf("system"), ["System type: On grid", "Required capacity: 3.72 kW", "Structure required: Elevated", "Structure required (as surveyed): Man height"]);
+  assert.deepEqual(rowsOf("roof"), [
+    "Roof type: RCC", "Roof type (as surveyed): RCC (WITH ROOF THICKNESS)", "Number of floors: 2", "Floor height: 8 ft (2.44 m)",
+    "Parapet height: 800 mm (0.8 m)", "Shadow notes: no shadow", "Roof edges: None sent", "Diagonals: None sent",
+  ]);
+  assert.match(row(rep, "Parapet height")!.note!, /PVERP sent 243\.84 m \(800 read as feet\)/);
+  // the parapet wall's "width" is its thickness: 45.72 m is 150 (mm) read as feet
+  assert.deepEqual(rowsOf("measurements"), [
+    "Parapet wall: 150 mm thick (0.15 m)", "Water tank: 1.5 ft high × 1.25 ft wide (0.46 × 0.38 m)",
+    "Staircase: 2.5 ft high × 2.9 ft wide (0.76 × 0.88 m)", "Obstacles: None sent (obstacles is empty)",
+  ]);
+  assert.equal(row(rep, "Parapet wall")!.flag, undefined);
+  assert.match(row(rep, "Parapet wall")!.note!, /PVERP sent 45\.72 m \(150 read as feet\)/);
+  assert.match(sec("measurements").notes[0], /water tank and staircase are in PVERP's measurements but not in obstacles\[\]/);
+  assert.deepEqual(rowsOf("earthing"), ["Earthing surface: Soil", "Earthing type: Cable", "Lightning arrester: Standard"]);
+  assert.deepEqual(rowsOf("electrical"), ["DISCOM: WBSEDCL", "Phase: Single"]);
+  // AC cable length sent twice (electrical.acCableRunM and "AC cable length (m)"): one row; keys carry (m): no "without a unit" note
+  assert.deepEqual(rowsOf("cabling"), ["AC cable length: 20 ft (6.1 m)", "DC cable length: 38 ft (11.58 m)", "AC/DC earthing cable: 34 ft (10.36 m)", "Lightning arrester earthing cable: 19 ft (5.79 m)"]);
+  assert.deepEqual(sec("cabling").notes, []);
+  assert.deepEqual(rep.flags.map((f) => f.path), ["additional.Staircase room.Height (m)", "obstacles"]);
+});
+
+test("PVERP's real answer: the sales person who requested is one person with name and PVERP id", () => {
+  const rep = surveyReport(shape());
+  assert.deepEqual(rep.people, [
+    { name: "Asha Engineer", mobile: "9800000002", email: null, erpUserId: "e0000000-0000-4000-8000-000000000001", roles: ["Site engineer"] },
+    { name: "Sunil Sales", mobile: null, email: null, erpUserId: "s0000000-0000-4000-8000-000000000077", roles: ["Sales person (requested by)"] },
+  ]);
+  // the page looks the id up in the synced team, which adds the mobile (the name stays PVERP's)
+  assert.deepEqual(teamLookupIds(rep.people), ["s0000000-0000-4000-8000-000000000077"]);
+  const named = withTeamNames(rep.people, new Map([["s0000000-0000-4000-8000-000000000077", { name: "Team Name", phone: "+919800000013" }]]));
+  assert.deepEqual([named[1].name, named[1].mobile, named[1].mobileFromTeam, named[1].fromTeam], ["Sunil Sales", "+919800000013", true, undefined]);
+  assert.equal(named[0], rep.people[0]);
+  // a sales person sent as their own entry with the same id is merged with the request's
+  const raw = shape();
+  (raw.additional as Record<string, unknown>)["Sales person"] = { erpUserId: "s0000000-0000-4000-8000-000000000077", name: "Sunil Sales", mobile: "9800000003" };
+  const two = surveyReport(raw).people.filter((p) => p.name === "Sunil Sales");
+  assert.equal(two.length, 1);
+  assert.deepEqual([two[0].roles, two[0].mobile], [["Sales person", "Sales person (requested by)"], "9800000003"]);
+});
+
+test("PVERP's real answer: the quotation, with the panels and inverter read from the item names", () => {
+  const q = surveyReport(shape()).quotation!;
+  assert.deepEqual(q.rows.map((r) => `${r.label}: ${r.value}`), ["Quotation no.: QT00000000001", "Date: 16 Dec 2026, 10:07 am IST", "Warranty: 5 years"]); // nulls left out
+  assert.equal(q.hint, "Panels: 6 × 620 Wp = 3.72 kWp · Inverter: 3.6 kW");
+  assert.deepEqual(q.notes, []); // 3.72 kWp = the survey's 3.72 kW
+  assert.equal(q.items.length, 7);
+  assert.deepEqual(q.items.map((i) => [i.category, i.quantity, i.warranty]), [
+    ["DCR Solar Module", "6 Nos", null], ["On-Grid Solar Inverter", "1 Nos", null], ["Solar Module Mounting Structure", "90 KG", "12 months"],
+    ["DC Solar Cable", "25 Mtr", "12 months"], ["AC Power Cable", "20 Mtr", "12 months"], ["Earthing System", "3 Nos", "12 months"], ["Miscellaneous Items", "1 SET", "12 months"],
+  ]);
+  assert.equal(q.items[0].specification, "620Wp N-Type TOPCon Bifacial | 132 Half-Cut Cells | 22.95% Efficiency");
+  // another capacity in the survey: a neutral note
+  const raw = shape();
+  (raw.system as Record<string, unknown>).capacityKw = 4;
+  assert.deepEqual(surveyReport(raw).quotation!.notes, ["The quotation's panels add up to 3.72 kWp; the survey's required capacity is 4 kW."]);
+});
+
+test("quotation hint: left out when a module or inverter line cannot be read with certainty", () => {
+  const l = (name: string, category: string, qty: number | null, uom: string | null = "Nos") => ({ name, text: name, category, qty, uom });
+  assert.equal(quotationHint([l("Module 550 Wp", "Solar Module", 8), l("Inverter 5 kW", "Inverter", 1)], 4.4).hint, "Panels: 8 × 550 Wp = 4.4 kWp · Inverter: 5 kW");
+  assert.equal(quotationHint([l("Module 540/550 Wp", "Solar Module", 8), l("Inverter 5 kW", "Inverter", 1)], null).hint, "Inverter: 5 kW"); // "540/550 Wp": unsure
+  assert.equal(quotationHint([l("Module 550 Wp or 545 Wp", "Solar Module", 8)], null).hint, null);
+  assert.equal(quotationHint([l("Module 550 Wp", "Solar Module", 8, "KG")], null).hint, null); // not counted in pieces
+  assert.equal(quotationHint([l("Module", "Solar Module", 8)], null).hint, null); // no Wp
+  assert.equal(quotationHint([l("Module 550 Wp", "Solar Module", 4), l("Module 400 Wp", "Solar Module", 2), l("Inverter 3 kW", "Inverter", 2)], null).hint, "Panels: 4 × 550 Wp + 2 × 400 Wp = 3 kWp · Inverters: 2 × 3 kW = 6 kW");
+  assert.equal(quotationHint([l("Module Mounting Structure 550 Wp", "Solar Module Mounting Structure", 90, "KG"), l("Inverter stand", "Inverter accessories", 1)], null).hint, null);
+  assert.deepEqual(quotationHint([l("Module 550 Wp", "Solar Module", 8)], 4.4, 5).notes, ["The quotation's panels add up to 4.4 kWp; the quotation itself says 5 kW."]);
+  // lines that only go with the inverter or panels are not counted as one
+  assert.equal(quotationHint([l("Module 550 Wp", "Solar Module", 8), l("Inverter 5 kW", "Inverter", 1), l("ACDB for 5 kW inverter", "ACDB", 1), l("ACDB panel 1-phase", "Electrical panel", 1)], null).hint, "Panels: 8 × 550 Wp = 4.4 kWp · Inverter: 5 kW");
+  // a kVA rating is not kW; a module line with the array's kWp is not one module
+  assert.equal(quotationHint([l("Inverter 5 kVA", "Inverter", 1)], null).hint, null);
+  assert.equal(quotationHint([l("Solar PV module 3.72 kWp (6 × 620 Wp)", "Solar Module", 1)], null).hint, null);
+  assert.equal(quotationHint([l("Solar panel 540 Wp mono PERC", "Solar PV Panel", 10)], null).hint, "Panels: 10 × 540 Wp = 5.4 kWp");
+  // one year of warranty, not "1 years"
+  const raw = shape();
+  (raw.quotation as Record<string, unknown>).warrantyYears = 1;
+  assert.equal(surveyReport(raw).quotation!.rows.find((r) => r.label === "Warranty")!.value, "1 year");
+});
+
+test("PVERP's real answer: photos, drawing, videos and bill under PVERP's labels and in its order", () => {
+  const rep = surveyReport(shape());
+  const g = Object.fromEntries(rep.media.map((m) => [m.key, m.items.map((i) => `${i.label}|${i.kind}`)]));
+  assert.deepEqual(g, {
+    photos: ["Panel installation area|image", "Inverter position|image", "Main switch area / DB & meter|image", "Earthing installation|image", "Lightning arrester position|image",
+      "Additional photo 1|image", "Additional photo 2|image", "Additional photo 3|image", "Additional photo 4|image"],
+    drawings: ["Drawing|image"],
+    videos: ["Walk-around video|video", "Video 2|video", "Video 3|video"],
+    documents: ["Electricity bill|image"],
+  });
+  assert.equal(slotLabel("EXTRA_SITE_12"), "Additional photo 12");
+  assert.equal(slotLabel("EXTRA_PANEL_INSTALLATION_AREA"), "Panel installation area");
+  assert.equal(slotLabel("EXTRA_SOMETHING_ELSE"), "Extra: something else");
+});
+
+test("PVERP's real answer: nothing hidden — every leaf is in the report", () => {
+  const raw = shape();
+  const rep = surveyReport(raw);
+  const read = (p: string) => rep.consumed.some((u) => p === u || p.startsWith(`${u}.`) || p.startsWith(`${u}[`));
+  assert.deepEqual(leafPaths(raw).filter((p) => !read(p)), []);
+  assert.equal(rep.other, undefined);
+  // a field PVERP adds later is never lost: it goes to "other fields"
+  const more = { ...raw, quotation: { ...(raw.quotation as object), discount: 500 }, request: { ...(raw.request as object), requested: { ...((raw.request as { requested: object }).requested), note: "call first" } } };
+  const rep2 = surveyReport(more);
+  assert.deepEqual(rep2.other, { quotation: { discount: 500 } });
+  assert.ok(rep2.sections[0].rows.some((r) => r.label === "Note (in the request)" && r.value === "call first"));
+});
+
+test("cabling: the 'without a unit' note only when a length came without one", () => {
+  const rep = surveyReport({ customer: { name: "U" }, electrical: { acCableRunM: 6.1 }, additional: { "DC cable length": 38 } });
+  assert.deepEqual(rep.sections.find((s) => s.key === "cabling")!.notes, ["PVERP sent these lengths without a unit; PVERP's own report shows them the same way."]);
+  const two = surveyReport({ customer: { name: "U" }, electrical: { acCableRunM: 6.1 }, additional: { "AC cable length (m)": 7.01 } });
+  assert.deepEqual(two.sections.find((s) => s.key === "cabling")!.rows.map((r) => `${r.label}: ${r.value}`), ["AC cable length: 20 ft (6.1 m)", "AC cable length (also sent): 23 ft (7.01 m)"]);
+  assert.deepEqual(two.sections.find((s) => s.key === "cabling")!.notes, []);
+});
+
+test("parapet: mm read as feet by PVERP is shown in mm; a sensible parapet in metres is left alone", async () => {
+  const { parapetMm, parapetText } = await import("@/lib/erp/survey-report");
+  assert.deepEqual(parapetMm(243.84), { mm: 800, m: 0.8, note: "PVERP sent 243.84 m (800 read as feet); PVERP's parapet box is in mm, so shown as 800 mm" });
+  assert.equal(parapetMm(304.8)?.mm, 1000); // 1000 mm read as feet
+  assert.equal(parapetMm(0.9), null); // already metres
+  assert.equal(parapetMm(3.2), null); // too high, but 10.5 ft is not a whole number of mm
+  assert.equal(parapetMm(914.4), null); // 3000 mm is not a parapet: left to the usual warning
+  assert.equal(parapetText(243.84), "800 mm (0.8 m)");
+  assert.equal(parapetText(0.91), "3 ft (0.91 m)");
+  assert.equal(parapetMm(45.72, LIMITS.wallThickness)?.mm, 150);
+});
+
+test("SURVEY-GAPS.md: the corrected example for PVERP passes the agreed format and reads without warnings", () => {
+  const doc = readFileSync("docs/pverp/SURVEY-GAPS.md", "utf8");
+  const sec = doc.slice(doc.indexOf("## 6. Example"), doc.indexOf("## 7. Checklist"));
+  const block = sec.match(/```json\n([\s\S]*?)\n```/);
+  assert.ok(block, "section 6 has a json block");
+  const ex = JSON.parse(block![1]);
+  const parsed = surveySchema.safeParse(ex);
+  assert.ok(parsed.success, JSON.stringify(parsed.success ? null : parsed.error.issues));
+  assert.deepEqual(crossCheck(parsed.data!).errors, []);
+  assert.equal(ex.roof.parapetHeightM, 0.8);
+  assert.equal(ex.request.requestedBy.name, "Sunil Sales");
+  const rep = surveyReport(ex);
+  assert.equal(row(rep, "Parapet height")!.value, "0.8 m");
+  assert.ok(!rep.flags.some((f) => /parapet/i.test(f.path)), JSON.stringify(rep.flags));
 });

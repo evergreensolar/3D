@@ -3,11 +3,13 @@
 //   "Requested by Sample Seller (PVERP user u-102)"  or  "Requested by PVERP user u-102"
 // Requests accepted before that line had the id kept it only in the API log, so the log is read as a fallback.
 // The id is then matched to the portal's synced sales team (User.erpUserId, synced nightly from PVERP).
+// When neither says who asked (requests older than both), the live survey PVERP sends back is read: its
+// request.requestedBy is the sales person's name and request.requested.requestedBy.erpUserId their PVERP id.
 import type { User } from "@prisma/client";
 import { db } from "@/lib/db";
 
 /** What PVERP said about who asked: its user id and/or the name it sent. */
-export interface RequesterRef { erpUserId: string | null; name: string | null; source: "note" | "log" }
+export interface RequesterRef { erpUserId: string | null; name: string | null; source: "note" | "log" | "survey" }
 
 /** A portal user matched by PVERP user id. */
 export interface KnownUser { erpUserId: string; name: string; phone: string | null; email: string | null; kind: "SALES" | "CHANNEL_PARTNER" | "STAFF"; role: User["role"]; active: boolean }
@@ -136,6 +138,38 @@ export async function requesterOf(s: { erpSurveyId: string; code: string; erpCli
   const l = await requesterFromLog(s);
   if (l?.erpUserId || (l?.name && !n)) return { ...l, source: "log" };
   return n ? { ...n, source: "note" } : null;
+}
+
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+/**
+ * Who asked, from PVERP's live site-survey answer: `request.requestedBy` (the sales person's name, or an object with
+ * erpUserId / name) and `request.requested.requestedBy.erpUserId` (the original request's id). Also under data /
+ * survey. Pure; null when the answer names nobody.
+ */
+export function requesterFromSurvey(raw: unknown): Omit<RequesterRef, "source"> | null {
+  const top = obj(raw);
+  const base = [top, obj(top?.data), obj(top?.survey), obj(top?.siteSurvey)].find((b) => b && obj(b.request)) ?? null;
+  const req = obj(base?.request);
+  if (!req) return null;
+  const by = req.requestedBy;
+  const orig = obj(obj(req.requested)?.requestedBy);
+  const byObj = obj(by);
+  const name = clean(typeof by === "string" ? by : byObj?.name, 120) ?? clean(orig?.name, 120);
+  const erpUserId = usableId(byObj?.erpUserId) ?? usableId(orig?.erpUserId);
+  return name || erpUserId ? { erpUserId, name } : null;
+}
+
+/**
+ * The requester from the note / log, completed from the live survey when those gave no PVERP user id (older requests
+ * such as DR-2026-000004): the survey's id, with the name the note / log gave or else the survey's.
+ */
+export function withSurveyRequester(ref: RequesterRef | null, raw: unknown | null): RequesterRef | null {
+  if (ref?.erpUserId || raw == null) return ref;
+  const s = requesterFromSurvey(raw);
+  if (!s) return ref;
+  if (s.erpUserId) return { erpUserId: s.erpUserId, name: ref?.name ?? s.name, source: "survey" };
+  return ref ?? { ...s, source: "survey" };
 }
 
 export function knownUser(u: Pick<User, "erpUserId" | "name" | "phone" | "email" | "role" | "channelPartner" | "active">): KnownUser {
