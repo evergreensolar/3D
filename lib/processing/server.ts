@@ -9,7 +9,7 @@ import { buildReportPdf, type ReportImage } from "@/lib/report/pdf";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { logEvent } from "@/lib/projects";
 import type { SnapshotMeta } from "./types";
-import { PIPELINE_VERSION } from "./version";
+import { PIPELINE_VERSION, REPORT_REV } from "./version";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
@@ -133,6 +133,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
 
   const reportKey = keys.report(project.id, version.number);
   await s.put(reportKey, pdf, { contentType: "application/pdf" });
+  await markReportRev(reportKey);
 
   await db.designVersion.update({
     where: { id: versionId },
@@ -174,7 +175,40 @@ export async function rebuildReport(versionId: string) {
   });
   const reportKey = v.reportKey ?? keys.report(v.project.id, v.number);
   await s.put(reportKey, pdf, { contentType: "application/pdf" });
+  await markReportRev(reportKey);
   if (!v.reportKey) await db.designVersion.update({ where: { id: versionId }, data: { reportKey } });
+}
+
+/** Where the layout revision of a stored PDF is kept. */
+export const reportRevKey = (reportKey: string) => `${reportKey}.rev`;
+async function markReportRev(reportKey: string) {
+  await storage().put(reportRevKey(reportKey), Buffer.from(String(REPORT_REV)), { contentType: "text/plain" })
+    .catch((e) => console.error("[report] could not store the layout revision", e));
+}
+/** The layout revision a stored PDF was made with (0 = before revisions were kept). */
+export async function storedReportRev(reportKey: string): Promise<number> {
+  const b = await storage().get(reportRevKey(reportKey)).catch(() => null);
+  const n = b ? Number(b.toString("utf8").trim()) : 0;
+  return Number.isFinite(n) ? n : 0;
+}
+
+const rebuilding = new Map<string, Promise<void>>();
+/**
+ * Before a stored PDF is opened, downloaded or sent: if an older report layout made it, rebuild it from the saved
+ * version (same data; figures as the saved design gives them now). A customer-approved (locked) version keeps the
+ * PDF it was approved with. Never throws: on a failed rebuild the old PDF is served. One rebuild per version at a time.
+ */
+export async function freshReport(versionId: string, rebuild: (id: string) => Promise<void> = rebuildReport): Promise<"fresh" | "locked" | "rebuilt" | "failed" | "none"> {
+  const v = await db.designVersion.findUnique({ where: { id: versionId }, select: { status: true, reportKey: true, lockedAt: true } });
+  if (!v?.reportKey || v.status !== "READY") return "none";
+  if (v.lockedAt) return "locked";
+  if ((await storedReportRev(v.reportKey)) >= REPORT_REV) return "fresh";
+  let job = rebuilding.get(versionId);
+  if (!job) {
+    job = rebuild(versionId).finally(() => rebuilding.delete(versionId));
+    rebuilding.set(versionId, job);
+  }
+  return job.then(() => "rebuilt" as const, (e) => { console.error("[report] rebuild of an older PDF", e); return "failed" as const; });
 }
 
 /** The report's one generation figure (design P50 for the kWp in strings, else the estimate for the system size); null if it cannot be made. */
