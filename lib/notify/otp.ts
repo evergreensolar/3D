@@ -14,16 +14,19 @@ export const emailConnected = () => { const p = process.env.EMAIL_PROVIDER; retu
 export const codeCanReach = (to: { mobile?: string | null; email?: string | null }) =>
   (whatsappConnected() && !!to.mobile) || (emailConnected() && !!to.email);
 
+/** The code used while nothing can deliver one (team, customers, survey confirmation). */
+export const FIXED_CODE = "111222";
+
 /**
  * While nothing real is connected (WhatsApp and email both on the console), a customer code could never arrive, so
- * it is fixed at 000000. OTP_FIXED_CODE=off disables that; another 6-digit value replaces it. As soon as WhatsApp (or
+ * it is fixed at 111222 (was 000000). OTP_FIXED_CODE=off disables that; another 6-digit value replaces it. As soon as WhatsApp (or
  * email, for someone with an address) is connected, codes are random.
  */
 export function fixedOtpCode(to: { mobile?: string | null; email?: string | null } = {}): string | null {
   const v = process.env.OTP_FIXED_CODE;
   if (v === "off") return null;
   if (v && /^\d{6}$/.test(v)) return v;
-  return codeCanReach(to) ? null : "000000";
+  return codeCanReach(to) ? null : FIXED_CODE;
 }
 
 /** Sends a code by WhatsApp and email (whichever the person has). ok when at least one went out. */

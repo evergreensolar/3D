@@ -1,5 +1,5 @@
 "use client";
-// Admin switch for the master test code (000000): signs in any site engineer and confirms phone-app surveys.
+// Admin switch for the master test code (111222): signs in any site engineer and confirms phone-app surveys.
 import { useState } from "react";
 
 export function MasterOtp({ on: start, envOff, code }: { on: boolean; envOff: boolean; code: string | null }) {
@@ -20,7 +20,7 @@ export function MasterOtp({ on: start, envOff, code }: { on: boolean; envOff: bo
         <div className="min-w-0">
           <p className="font-semibold text-slate-900">Master test code for site engineers {live ? <span className="text-amber-700">· ON ({code})</span> : <span className="text-slate-500">· off</span>}</p>
           <p className="mt-1 text-slate-600">
-            While on, the code {code ?? "111111"} signs in any active site engineer on the survey phone app and confirms a survey without the customer&apos;s code.
+            While on, the code {code ?? "111222"} signs in any active site engineer on the survey phone app and confirms a survey without the customer&apos;s code.
             It never works for customers&apos; design links, approvals, quotations or the team&apos;s password reset.
           </p>
           {live && <p className="mt-1 font-medium text-amber-800">Anyone who knows an engineer&apos;s number can sign in as them. Turn it off once WhatsApp is connected and testing is done.</p>}

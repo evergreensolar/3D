@@ -62,14 +62,14 @@ BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: s
 - `tests/cq-engine.test.ts` — 43 pricing/parsing/subsidy/savings/BOM/recommendation tests (worked examples below)
 - `tests/cq-scene.test.ts` — 3D layout geometry and hotspot anchors
 - `tests/cq-service.test.ts` — needs a database; creates and deletes its own quotes
-- `tests/e2e/cq-happy-path.mjs` — needs a running, seeded app with the console OTP provider (code `000000`)
+- `tests/e2e/cq-happy-path.mjs` — needs a running, seeded app with the console OTP provider (code `111222`)
 
 ### Useful env
 
 | Variable | Effect |
 |---|---|
 | `CONFIGURATOR_QUOTE=off` | Emergency switch: hides Mode B for every role (overrides `enabledRoles`). |
-| `WHATSAPP_PROVIDER` / `EMAIL_PROVIDER` | `console` (default, prints messages; OTP is `000000`), `meta` / `webhook`, `smtp`. Codes go on WhatsApp (+ email when the customer gave one) — **never SMS**. Same as the rest of the portal. |
+| `WHATSAPP_PROVIDER` / `EMAIL_PROVIDER` | `console` (default, prints messages; OTP is `111222`), `meta` / `webhook`, `smtp`. Codes go on WhatsApp (+ email when the customer gave one) — **never SMS**. Same as the rest of the portal. |
 | `OTP_FIXED_CODE` | `off` forces random codes even with the console provider; a 6-digit value fixes the code (dev only). |
 | `DEV_SHOW_OTP=true` | With WhatsApp and email both on the console, returns the code to the browser for local testing. |
 

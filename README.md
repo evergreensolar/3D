@@ -522,7 +522,7 @@ Add them as environment variables on the host, or as extra keys in `~/.evergreen
 link, site engineer sign-in, team "forgot password") goes on WhatsApp to the mobile and by email when there is an
 address — never by SMS (`lib/notify/otp.ts`). Ordinary messages that used to include SMS now go on WhatsApp
 (`SMS_ENABLED=1` brings SMS back for messages only). While WhatsApp and email are both on `console`, customer codes
-are fixed at `000000` (`OTP_FIXED_CODE=off` disables that); a password-reset code is never fixed.
+are fixed at `111222` (`OTP_FIXED_CODE=off` disables that); a password-reset code is never fixed.
 
 **Sales team.** Salespeople open the portal from PVERP (**Connect**); their ID is made on the first click, nobody adds
 it by hand. Their menu has only **My leads** and **Quotes**: their own customer link (`/quote/<code>`, Copy / WhatsApp /

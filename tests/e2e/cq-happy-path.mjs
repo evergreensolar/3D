@@ -1,5 +1,5 @@
 // End-to-end happy path for the 3D quotation (Playwright, headless Chromium).
-// Needs a running app with a seeded DB (npm run db:seed) and the console OTP provider (code 000000).
+// Needs a running app with a seeded DB (npm run db:seed) and the console OTP provider (code 111222).
 //   BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs
 // Sales creates a quote → shares it → customer verifies by OTP → upgrades panels in the list →
 // reviews → confirms → sales sees FINALIZED. Screenshots go to $SHOTS (optional).
@@ -45,7 +45,7 @@ try {
   await cust.goto(link.replace(/^https?:\/\/[^/]+/, BASE));
   await cust.locator("#m").fill(mobile);
   await cust.getByRole("button", { name: /SMS/ }).first().click();
-  await cust.locator("#c").fill("000000");
+  await cust.locator("#c").fill("111222");
   await cust.locator('button[type="submit"]').click();
   await cust.getByRole("button", { name: "Show my system" }).click(); // capacity step, prefilled from the quote
   const list = cust.locator('ul[aria-label="All components"]:visible').first();

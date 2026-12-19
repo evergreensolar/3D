@@ -60,13 +60,13 @@ test("SMS is never used unless switched on; a request for it goes on WhatsApp", 
   if (old === undefined) delete process.env.SMS_ENABLED; else process.env.SMS_ENABLED = old;
 });
 
-test("codes: fixed 000000 only while neither WhatsApp nor email can reach the person; SMS never counts", () => {
+test("codes: fixed 111222 only while neither WhatsApp nor email can reach the person; SMS never counts", () => {
   const keep = { W: process.env.WHATSAPP_PROVIDER, E: process.env.EMAIL_PROVIDER, S: process.env.SMS_PROVIDER, F: process.env.OTP_FIXED_CODE };
   delete process.env.OTP_FIXED_CODE;
   process.env.WHATSAPP_PROVIDER = "console"; process.env.EMAIL_PROVIDER = "console"; process.env.SMS_PROVIDER = "msg91";
-  assert.equal(fixedOtpCode({ mobile: "+919800000000" }), "000000"); // a real SMS provider does not matter
+  assert.equal(fixedOtpCode({ mobile: "+919800000000" }), "111222"); // a real SMS provider does not matter
   process.env.EMAIL_PROVIDER = "smtp";
-  assert.equal(fixedOtpCode({ mobile: "+919800000000" }), "000000"); // email on, but no address
+  assert.equal(fixedOtpCode({ mobile: "+919800000000" }), "111222"); // email on, but no address
   assert.equal(fixedOtpCode({ mobile: "+919800000000", email: "a@b.in" }), null);
   process.env.WHATSAPP_PROVIDER = "meta";
   assert.equal(codeCanReach({ mobile: "+919800000000" }), true);

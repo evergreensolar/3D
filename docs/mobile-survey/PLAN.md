@@ -294,7 +294,7 @@ How it works:
   The server joins the parts on disk (a 300 MB video is never held in memory), checks the size and the first bytes
   (a photo slot takes only a picture, a video slot only a video, the bill a picture or a PDF), and stores it.
 - **The customer's code:** HMAC only, 10 minutes, 5 wrong tries, a new code at most every 45 s and 5 an hour. Changing
-  the customer's mobile / email cancels an old code. Until real WhatsApp / email is connected the code is 000000
+  the customer's mobile / email cancels an old code. Until real WhatsApp / email is connected the code is 111222
   (as everywhere in the portal). WhatsApp template (Meta): `WA_TEMPLATE_SURVEY_OTP`, body params
   {{1}} customer, {{2}} code, {{3}} engineer, {{4}} minutes.
 - **After the code:** the survey on the phone is locked (it can no longer be changed). Before the code, a change is
