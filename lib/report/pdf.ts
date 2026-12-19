@@ -143,6 +143,15 @@ export async function buildReportPdf(o: {
   const done = new Promise<Buffer>((res) => doc.on("end", () => res(Buffer.concat(chunks))));
 
   const pageW = doc.page.width - 80; // content width
+  // the lowest y body text may reach: the footer sits below it (pdfkit would start a page of its own past its margin)
+  const pageBottom = () => doc.page.height - 45;
+  /** A tile's big figure on one line: the font shrinks (down to 10 pt) rather than wrap onto the text under it. */
+  const tileValue = (val: string, x: number, y: number, w: number, size: number) => {
+    doc.font("Helvetica-Bold").fontSize(size);
+    let fs = size;
+    while (fs > 10 && doc.widthOfString(val) > w) doc.fontSize(--fs);
+    doc.text(val, x, y + (size - fs) * 0.7, { width: w, lineBreak: false });
+  };
   const qr = await QRCode.toBuffer(o.liveUrl, { margin: 1, width: 360, color: { dark: "#052e16" } });
   const views = o.images.filter((i) => i.kind === "view");
   const shades = o.images.filter((i) => i.kind === "shading");
@@ -171,15 +180,6 @@ export async function buildReportPdf(o: {
     .text(`Prepared for ${addressCustomer(p)}  ·  ${formatIST(v.processedAt ?? new Date(), { dateStyle: "long" })}`);
   doc.fill(INK).moveDown(0.8);
 
-  const hero = views[0];
-  if (hero) {
-    const y = doc.y;
-    doc.image(hero.jpeg, 40, y, { width: pageW, height: pageW * 0.625 });
-    doc.y = y + pageW * 0.625 + 4;
-    doc.font("Helvetica").fontSize(8).fill(MUTED).text(hero.label, 40, doc.y, { width: pageW, align: "right" }).fill(INK);
-  }
-  doc.moveDown(0.6);
-
   const rows: [string, string][] = [
     ["Customer", `${addressCustomer(p)}`],
     ["Mobile", p.customerMobile],
@@ -203,23 +203,59 @@ export async function buildReportPdf(o: {
       ...(BAT.sim ? [["Solar share of your use", `${Math.round(BAT.sim.annual.solarFractionPct)}% with the battery (${Math.round(BAT.sim.noBattery.solarFractionPct)}% without)`] as [string, string]] : []),
     ] as [string, string][] : []),
   ];
+
+  // The summary table is measured first and the hero picture sized so that picture, table, QR code and live link
+  // all fit on page 1 (a hybrid summary has more rows). If even the smallest picture leaves too little room (a very
+  // long address), the table continues on a "Project summary (continued)" page: nothing is left to pdfkit's own page
+  // breaks, which put each stray line on a page of its own.
+  const keyW = 140, valW = pageW - 300; // label | value | QR column (130) on the right
+  const rowHs = rows.map(([k, val]) => Math.max(16,
+    doc.font("Helvetica").fontSize(10).heightOfString(val, { width: valW }) + 6,
+    doc.fontSize(9).heightOfString(k, { width: keyW }) + 6));
+  const tableH = rowHs.reduce((a, b) => a + b, 0);
+  const QR_BLOCK = 160;
+  const linkLead = "Live 3D design with sun & shadows: ";
+  const linkH = doc.font("Helvetica").fontSize(9).heightOfString(linkLead + o.liveUrl, { width: pageW });
+  const bottom = pageBottom();
+
+  const hero = views[0];
+  if (hero) {
+    const y0 = doc.y;
+    const labelH = doc.font("Helvetica").fontSize(8).heightOfString(hero.label, { width: pageW });
+    const maxH = pageW * 0.625, minH = pageW * 0.38;
+    const room = bottom - y0 - (4 + labelH + 6) - Math.max(tableH, QR_BLOCK) - 10 - linkH;
+    const heroH = Math.max(minH, Math.min(maxH, room));
+    // keep the picture's shape: fill the box (cropping at most a fifth of its height), centred when it is narrower
+    const img = (doc as unknown as { openImage(src: Buffer): PDFKit.Mixins.ImageSrc & { width: number; height: number } }).openImage(hero.jpeg);
+    const aspect = img.width > 0 && img.height > 0 ? img.width / img.height : 1.6;
+    const boxW = Math.min(pageW, heroH * aspect * 1.25);
+    const x = 40 + (pageW - boxW) / 2;
+    doc.save().rect(x, y0, boxW, heroH).clip();
+    doc.image(img, x, y0, { cover: [boxW, heroH], align: "center", valign: "center" });
+    doc.restore();
+    doc.font("Helvetica").fontSize(8).fill(MUTED).text(hero.label, x, y0 + heroH + 4, { width: boxW, align: "right" }).fill(INK);
+    doc.y = y0 + heroH + 4 + labelH + 6;
+  } else doc.moveDown(0.6);
+
   const tableTop = doc.y;
-  const colW = pageW - 150;
-  let y = tableTop;
-  for (const [k, val] of rows) {
-    const h = Math.max(16, doc.font("Helvetica").fontSize(10).heightOfString(val, { width: colW - 150 }) + 6, doc.fontSize(9).heightOfString(k, { width: 140 }) + 6);
-    doc.font("Helvetica").fontSize(9).fill(MUTED).text(k, 40, y + 3, { width: 140 });
-    doc.font("Helvetica").fontSize(10).fill(INK).text(val, 180, y + 3, { width: colW - 150 });
-    y += h;
-    doc.moveTo(40, y).lineTo(40 + colW - 10, y).lineWidth(0.5).strokeColor(RULE).stroke();
-  }
-  // QR block on the right of the table
+  // QR block on the right of the table (page 1 only)
   const qrX = 40 + pageW - 130;
   doc.image(qr, qrX, tableTop, { width: 130 });
   doc.font("Helvetica-Bold").fontSize(9).fill(GREEN).text("See it live in 3D", qrX, tableTop + 134, { width: 130, align: "center" });
   doc.font("Helvetica").fontSize(7.5).fill(MUTED).text("Scan with your phone camera", qrX, tableTop + 146, { width: 130, align: "center" });
-  doc.y = Math.max(y, tableTop + 160) + 10;
-  doc.font("Helvetica").fontSize(9).fill(INK).text("Live 3D design with sun & shadows: ", 40, doc.y, { continued: true })
+  let y = tableTop, firstPage = true, pageTop = -1;
+  const continued = () => { doc.addPage(); header("Project summary (continued)"); firstPage = false; return (pageTop = doc.y); };
+  rows.forEach(([k, val], i) => {
+    if (y + rowHs[i] > bottom && y !== pageTop) y = continued();
+    const h = Math.min(rowHs[i], bottom - y); // a value taller than a whole page is cut short (with "...")
+    doc.font("Helvetica").fontSize(9).fill(MUTED).text(k, 40, y + 3, { width: keyW, height: h - 3, ellipsis: true });
+    doc.font("Helvetica").fontSize(10).fill(INK).text(val, 180, y + 3, { width: valW, height: h - 3, ellipsis: true });
+    y += h;
+    doc.moveTo(40, y).lineTo(40 + pageW - 160, y).lineWidth(0.5).strokeColor(RULE).stroke();
+  });
+  let linkY = (firstPage ? Math.max(y, tableTop + QR_BLOCK) : y) + 10;
+  if (linkY + linkH > bottom) linkY = continued();
+  doc.font("Helvetica").fontSize(9).fill(INK).text(linkLead, 40, linkY, { width: pageW, continued: true })
     .fill(GREEN).text(o.liveUrl, { link: o.liveUrl, underline: true });
   doc.fill(INK);
 
@@ -244,6 +280,7 @@ export async function buildReportPdf(o: {
     const half = (pageW - 12) / 2;
     let yy = doc.y;
     for (let i = 0; i < rest.length; i += 2) {
+      if (yy + half * 0.625 + 34 > pageBottom()) { doc.addPage(); header("3D model views (continued)"); yy = doc.y; }
       const h1 = gridImg(rest[i], 40, yy, half);
       const h2 = rest[i + 1] ? gridImg(rest[i + 1], 40 + half + 12, yy, half) : 0;
       yy += Math.max(h1, h2) + 2;
@@ -263,6 +300,7 @@ export async function buildReportPdf(o: {
     const summer = shades.filter((s) => s.label.startsWith("Summer"));
     const winter = shades.filter((s) => s.label.startsWith("Winter"));
     for (let i = 0; i < 3; i++) {
+      if (yy + colW2 * 0.625 + 34 > pageBottom()) { doc.addPage(); header("Shading at key times (continued)"); yy = doc.y; }
       const hs = summer[i] ? gridImg(summer[i], 40, yy, colW2) : 0;
       const hw = winter[i] ? gridImg(winter[i], 40 + colW2 + 12, yy, colW2) : 0;
       yy += Math.max(hs, hw) + 4;
@@ -323,7 +361,10 @@ export async function buildReportPdf(o: {
     "This report is generated from the design model and is indicative. The installation follows the design version approved by the customer.",
   ];
   doc.font("Helvetica").fontSize(8.5).fill(MUTED);
-  notes.forEach((n) => doc.text(`•  ${n}`, 40, doc.y, { width: pageW }).moveDown(0.3));
+  notes.forEach((n) => {
+    if (doc.y + doc.heightOfString(`•  ${n}`, { width: pageW }) > pageBottom()) { doc.addPage(); header("Yearly shading summary (continued)"); doc.font("Helvetica").fontSize(8.5).fill(MUTED); }
+    doc.text(`•  ${n}`, 40, doc.y, { width: pageW }).moveDown(0.3);
+  });
 
   // ---------------- Page 5: generation estimate
   {
@@ -346,7 +387,7 @@ export async function buildReportPdf(o: {
       const x = 40 + (i % 3) * (tw + 10), ty = ty0 + Math.floor(i / 3) * 66;
       doc.roundedRect(x, ty, tw, 58, 6).fill(i === 0 ? "#fff7e6" : "#f5f7fb");
       doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty + 8, { width: tw - 16 });
-      doc.fill(INK).font("Helvetica-Bold").fontSize(16).text(val, x + 8, ty + 21, { width: tw - 16 });
+      doc.fill(INK); tileValue(val, x + 8, ty + 21, tw - 16, 16);
       doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty + 41, { width: tw - 16, lineBreak: false });
     });
     doc.y = ty0 + 2 * 66 + 8;
@@ -358,12 +399,35 @@ export async function buildReportPdf(o: {
         40, doc.y, { width: pageW },
       );
     } else {
+    const ls = E.lossChain?.length ? lossSummary(E.lossChain) : null;
+    const a = estimateAssumptions(E);
+    const cleanTxt = a.soilingCleanMonthlyPct?.length
+      ? `about ${a.soilingCleanPct}% dust loss over the year, ${Math.min(...a.soilingCleanMonthlyPct)}-${Math.max(...a.soilingCleanMonthlyPct)}% by month`
+      : `${a.soilingCleanPct}% dust loss`;
+    const k90 = E.annual.clean > 0 ? p90 / (E.annual.clean * k) : p90Factor(a.uncertainty);
+    const genNotes = [
+      E.method,
+      `Cleaned: panels washed every 1-2 weeks (${cleanTxt}). Not cleaned: dust loss ${Math.min(...a.soilingDirtyPct)}-${Math.max(...a.soilingDirtyPct)}% depending on the month; monsoon rain partly cleans the panels.`,
+      `Expected (P50) is the generation of an average year: half of all years give more, half less. In a poor year, 1 in 10 (P90), it is at least ${n0(p90)} ${unit} (${Math.round((1 - k90) * 1000) / 10}% less), from the year-to-year weather and the uncertainty of the weather data and the model. Performance ratio ${Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(3) : "-"}. The first-year settling of the panels (LID) is included; panels age about ${a.degradationPctYr}% a year after that.`,
+      ...(migratedNote ? [migratedNote] : []),
+    ];
+    // The page holds the chart, the month table, the loss lines and the notes. When the notes would run a few lines
+    // past the bottom, the chart is made a little shorter so they stay on this page (no page with one line on it).
+    let ch = 120;
+    {
+      const headH = doc.font("Helvetica-Bold").fontSize(11).heightOfString("Units by month");
+      const lossH = ls ? doc.font("Helvetica-Bold").fontSize(10).heightOfString("Where the sunlight goes (average year)") + 3 + (ls.rows.length + 2) * 11 + 6 : 0;
+      doc.font("Helvetica").fontSize(8);
+      const notesH = genNotes.reduce((t, n) => t + doc.heightOfString(`•  ${pdfText(n)}`, { width: pageW }) + doc.currentLineHeight(true) * 0.25, 0);
+      const over = doc.y + headH + 10 + ch + 24 + 13 + 13 * 12 + 8 + lossH + notesH - pageBottom();
+      if (over > 0 && over <= 50) ch -= Math.ceil(over) + 2;
+    }
     // grouped bars: cleaned vs not cleaned
     doc.font("Helvetica-Bold").fontSize(11).fill(INK).text("Units by month", 40, doc.y);
     const ly = doc.y - 11;
     doc.rect(40 + pageW - 170, ly + 2, 8, 8).fill(CLEAN); doc.fill(INK).font("Helvetica").fontSize(8.5).text("Cleaned regularly", 40 + pageW - 158, ly + 2);
     doc.rect(40 + pageW - 75, ly + 2, 8, 8).fill(DIRTY); doc.fill(INK).text("Not cleaned", 40 + pageW - 63, ly + 2);
-    const cx = 75, cy = doc.y + 10, cw = pageW - 40, ch = 120;
+    const cx = 75, cy = doc.y + 10, cw = pageW - 40;
     const maxV = Math.max(...E.months.map((m) => m.clean * k));
     const raw = maxV / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), stp = (raw / mag <= 1 ? 1 : raw / mag <= 2 ? 2 : raw / mag <= 5 ? 5 : 10) * mag;
     const topV = Math.ceil(maxV / stp) * stp;
@@ -402,7 +466,6 @@ export async function buildReportPdf(o: {
     });
     doc.y = ty + 8;
     // where the sunlight goes: seven lines from the sunlight on the panels to the meter
-    const ls = E.lossChain?.length ? lossSummary(E.lossChain) : null;
     if (ls) {
       doc.font("Helvetica-Bold").fontSize(10).fill(INK).text("Where the sunlight goes (average year)", 40, doc.y);
       let ly2 = doc.y + 3;
@@ -417,20 +480,10 @@ export async function buildReportPdf(o: {
       line("Units at your meter, average year (P50)", "", `${n0(E.annual.clean * k)} ${unit}`, true);
       doc.y = ly2 + 6;
     }
-    const a = estimateAssumptions(E);
-    const cleanTxt = a.soilingCleanMonthlyPct?.length
-      ? `about ${a.soilingCleanPct}% dust loss over the year, ${Math.min(...a.soilingCleanMonthlyPct)}-${Math.max(...a.soilingCleanMonthlyPct)}% by month`
-      : `${a.soilingCleanPct}% dust loss`;
-    const k90 = E.annual.clean > 0 ? p90 / (E.annual.clean * k) : p90Factor(a.uncertainty);
     doc.font("Helvetica").fontSize(8).fill(MUTED);
-    [
-      E.method,
-      `Cleaned: panels washed every 1-2 weeks (${cleanTxt}). Not cleaned: dust loss ${Math.min(...a.soilingDirtyPct)}-${Math.max(...a.soilingDirtyPct)}% depending on the month; monsoon rain partly cleans the panels.`,
-      `Expected (P50) is the generation of an average year: half of all years give more, half less. In a poor year, 1 in 10 (P90), it is at least ${n0(p90)} ${unit} (${Math.round((1 - k90) * 1000) / 10}% less), from the year-to-year weather and the uncertainty of the weather data and the model. Performance ratio ${Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(3) : "-"}. The first-year settling of the panels (LID) is included; panels age about ${a.degradationPctYr}% a year after that.`,
-      ...(migratedNote ? [migratedNote] : []),
-    ].forEach((t) => {
+    genNotes.forEach((t) => {
       // a long method text must not spill onto a page without its header
-      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > doc.page.height - 45) { doc.addPage(); header("Expected generation"); doc.font("Helvetica").fontSize(8).fill(MUTED); }
+      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > pageBottom()) { doc.addPage(); header("Expected generation (continued)"); doc.font("Helvetica").fontSize(8).fill(MUTED); }
       doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25);
     });
     }
@@ -457,7 +510,7 @@ export async function buildReportPdf(o: {
       const x = 40 + i * (tw + 10);
       doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#e0f2fe" : "#f5f7fb");
       doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty0 + 8, { width: tw - 16 });
-      doc.fill(INK).font("Helvetica-Bold").fontSize(15).text(val, x + 8, ty0 + 21, { width: tw - 16 });
+      doc.fill(INK); tileValue(val, x + 8, ty0 + 21, tw - 16, 15);
       doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty0 + 41, { width: tw - 16 });
     });
     doc.y = ty0 + 74;
@@ -517,7 +570,7 @@ export async function buildReportPdf(o: {
     ];
     doc.font("Helvetica").fontSize(9).fill(INK);
     lines.forEach((t) => {
-      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > doc.page.height - 45) { doc.addPage(); header("Your solar + battery day"); doc.font("Helvetica").fontSize(9).fill(INK); }
+      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > pageBottom()) { doc.addPage(); header("Your solar + battery day (continued)"); doc.font("Helvetica").fontSize(9).fill(INK); }
       doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.3);
     });
   }
@@ -542,7 +595,7 @@ export async function buildReportPdf(o: {
       const x = 40 + i * (tw + 10);
       doc.roundedRect(x, ty0, tw, 58, 6).fill(i === 0 ? "#ecfbf2" : "#f5f7fb");
       doc.fill(MUTED).font("Helvetica").fontSize(8).text(label, x + 8, ty0 + 8, { width: tw - 16 });
-      doc.fill(INK).font("Helvetica-Bold").fontSize(15).text(val, x + 8, ty0 + 21, { width: tw - 16 });
+      doc.fill(INK); tileValue(val, x + 8, ty0 + 21, tw - 16, 15);
       doc.fill(MUTED).font("Helvetica").fontSize(7.5).text(u, x + 8, ty0 + 41, { width: tw - 16 });
     });
     doc.y = ty0 + 74;
@@ -611,7 +664,10 @@ export async function buildReportPdf(o: {
       ...(fr.battery && fr.settlement !== "OFF_GRID" ? [`Battery: it carries about ${n0(fr.battery.backupUnits)} units a year in power cuts, worth about ${rs(fr.battery.backupValueYear)} a year at Rs. ${fi.backupValuePerKwh ?? DEFAULT_BACKUP_VALUE_PER_KWH}/unit (the cost of a diesel set or inverter battery for the same power); this is not in the bill saving above. Replace the battery around year ${fr.battery.replaceYear}${fr.battery.replacementCost ? ` (about ${rsL(fr.battery.replacementCost)} each time); over ${fr.years.length} years, bill saving + backup value - replacements = about ${rsL(fr.battery.netBenefitTotal)}` : ""}.`] : []),
       `Generation is the expected figure of an average year (P50) with regular cleaning: ${n0(fr.firstYearUnits)} units in year 1. In a poor year, 1 in 10 (P90), it can be about ${Math.round((1 - (F.annualKwh && F.p90Kwh ? F.p90Kwh / F.annualKwh : p90Factor(estimateAssumptions(FE).uncertainty))) * 100)}% lower; actual savings vary with weather, use and tariff changes.`,
       ...(fi.monthlyUnits && !fr.meteringMode && !fr.settlement ? ["The month table settles each month on its own; with net metering, units left over in one month carry forward, so the yearly saving above can be a little higher than the sum of the months."] : []),
-    ].forEach((t) => doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25));
+    ].forEach((t) => {
+      if (doc.y + doc.heightOfString(`•  ${pdfText(t)}`, { width: pageW }) > pageBottom()) { doc.addPage(); header("Electricity bill savings (continued)"); doc.font("Helvetica").fontSize(8).fill(MUTED); }
+      doc.text(`•  ${pdfText(t)}`, 40, doc.y, { width: pageW }).moveDown(0.25);
+    });
   }
 
   // ---------------- Electrical design: strings, SLD, earthing, BOM

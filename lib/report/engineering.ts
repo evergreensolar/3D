@@ -58,6 +58,66 @@ const signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "-" : ""}${Math.abs(x).to
 /** A loss / gain row as PVsyst prints it: −3.0 % for a loss, +3.9 % for a gain. */
 const lossText = (s: Pick<LossStep, "kind" | "pct">) => signed((chainFactor(s) - 1) * 100);
 
+/**
+ * The largest font size from `start` down to `floor` (in `step`s) at which `width(size)` is at most `maxW`; `floor` when
+ * even that is too wide (the caller then cuts the text).
+ */
+export function fitFontSize(width: (size: number) => number, maxW: number, start: number, floor = 9, step = 0.5) {
+  for (let s = start; s > floor; s = Math.round((s - step) * 100) / 100) if (width(s) <= maxW) return s;
+  return floor;
+}
+
+/** Where each KPI tile's text goes: one value line that fits the tile, the sub text below it, one height for all tiles. */
+export interface TileLayout { w: number; h: number; tiles: { x: number; valueSize: number; valueY: number; value: string; subY: number; subH: number }[] }
+const TILE_GAP = 10, TILE_PAD = 8, TILE_MIN_H = 56, SUB_SIZE = 7.3;
+export function layoutTiles(doc: PDFKit.PDFDocument, tiles: [string, string, string, string?][], x0: number, width: number): TileLayout {
+  const n = tiles.length, last = n - 1;
+  const w = (width - TILE_GAP * last) / n, inner = w - 2 * TILE_PAD;
+  const valW = (t: string) => (size: number) => doc.font("Helvetica-Bold").fontSize(size).widthOfString(pdfText(t));
+  // the plain tiles share one size (the largest at which all of them fit), the design-check tile has its own
+  const base = n > 4 ? 13 : 15;
+  const plain = Math.min(...tiles.slice(0, last).map(([, v]) => fitFontSize(valW(v), inner, base)));
+  const out = tiles.map(([, val, sub], i) => {
+    const start = i === last ? 12 : base;
+    const size = i === last ? fitFontSize(valW(val), inner, 12) : plain;
+    // keep the first line's baseline where it was (value top at +19, +22 for the check tile, at the start size)
+    const baseline = (i === last ? 22 : 19) + 0.718 * start;
+    const valueY = baseline - 0.718 * size;
+    let value = pdfText(val);
+    if (valW(value)(size) > inner) { while (value.length > 1 && valW(`${value}…`)(size) > inner) value = value.slice(0, -1).trimEnd(); value += "…"; }
+    const subY = Math.max(40, baseline + 0.207 * size + 5);
+    const subH = doc.font("Helvetica").fontSize(SUB_SIZE).heightOfString(pdfText(sub), { width: inner });
+    return { x: x0 + i * (w + TILE_GAP), valueSize: size, valueY, value, subY, subH };
+  });
+  const h = Math.max(TILE_MIN_H, ...out.map((t) => Math.ceil(t.subY + t.subH + 6)));
+  return { w, h, tiles: out };
+}
+
+/** The KPI tiles under a page title; doc.y goes below them. */
+function kpiTiles(doc: PDFKit.PDFDocument, tiles: [string, string, string, string?][], o: { x: number; y: number; w: number; muted: string; ink: string }) {
+  const L = layoutTiles(doc, tiles, o.x, o.w), last = tiles.length - 1, ty0 = o.y;
+  tiles.forEach(([label, , sub, col], i) => {
+    const t = L.tiles[i], x = t.x;
+    doc.roundedRect(x, ty0, L.w, L.h, 6).fill(i === last ? "#ffffff" : "#f5f7fb");
+    if (i === last) doc.roundedRect(x, ty0, L.w, L.h, 6).lineWidth(1.2).strokeColor(col!).stroke();
+    doc.fill(o.muted).font("Helvetica").fontSize(7.8).text(pdfText(label), x + TILE_PAD, ty0 + 7, { width: L.w - 2 * TILE_PAD, lineBreak: false });
+    doc.fill(col ?? o.ink).font("Helvetica-Bold").fontSize(t.valueSize).text(t.value, x + TILE_PAD, ty0 + t.valueY, { lineBreak: false });
+    doc.fill(o.muted).font("Helvetica").fontSize(SUB_SIZE).text(pdfText(sub), x + TILE_PAD, ty0 + t.subY, { width: L.w - 2 * TILE_PAD });
+  });
+  doc.y = ty0 + L.h + 14;
+}
+
+/**
+ * A paragraph across the page; when it does not fit above the footer it starts on a new page under the section's
+ * header (pdfkit would otherwise split it onto a page without one).
+ */
+function para(c: EngPdfCtx, t: string, title: string, o: { size: number; color: string; dy?: number }) {
+  const { doc } = c, w = doc.page.width - 80, s = pdfText(t);
+  let y = doc.y + (o.dy ?? 0);
+  if (y + doc.font("Helvetica").fontSize(o.size).heightOfString(s, { width: w }) > doc.page.height - 45) { doc.addPage(); c.header(title); y = doc.y; }
+  doc.font("Helvetica").fontSize(o.size).fill(o.color).text(s, 40, y, { width: w });
+}
+
 export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult) {
   const { doc, colors: C } = c;
   const T = pdfText;
@@ -68,7 +128,10 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     const total = cols.reduce((a, x) => a + x.w, 0), k = W() / total;
     const ws = cols.map((x) => x.w * k);
     let y = doc.y;
+    // a label / value table (every column heading empty) has no heading bar, only a rule on top
+    const noHead = cols.every((x) => !x.h.trim());
     const head = () => {
+      if (noHead) { doc.moveTo(40, y - 3).lineTo(40 + W(), y - 3).lineWidth(0.5).strokeColor(C.RULE).stroke(); y += 1; return; }
       doc.rect(40, y - 3, W(), 15).fill("#eef1f7");
       doc.font("Helvetica-Bold").fontSize(7.8).fill(C.MUTED);
       let x = 40;
@@ -108,7 +171,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       rows.map((r) => [r.label, `${r.file}${r.unit ? ` ${r.unit}` : ""}`, `${r.sheet}${r.unit ? ` ${r.unit}` : ""}`, r.diff, r.ok ? "matches" : "differs"]),
       { title: tA, tint: (i) => (rows[i].ok ? null : "#fef3c7") });
     const filled = spec.datasheetNote?.split(" Filled from it: ")[1];
-    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`${ds.title}. ${rows.length - off} of ${rows.length} values match within the datasheet's tolerance (±3 % for electrical values). The design uses the file's values.${filled ? ` Not in the file, taken from the datasheet: ${filled}` : ""}`), 40, doc.y - 4, { width: W() });
+    para(c, `${ds.title}. ${rows.length - off} of ${rows.length} values match within the datasheet's tolerance (±3 % for electrical values). The design uses the file's values.${filled ? ` Not in the file, taken from the datasheet: ${filled}` : ""}`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
     doc.moveDown(0.6);
   };
 
@@ -137,21 +200,11 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     elecPct !== null
       ? ["Electrical losses", `${f1(elecPct)} %`, `strings ${f1(stepPct(chain, "mismatchStrings"))} · cables ${f1(stepPct(chain, "dcOhmic") + stepPct(chain, "acOhmic"))} · inverter ${f1(stepPct(chain, "invEff") + stepPct(chain, "invClip") + stepPct(chain, "invVoltage"))} %`]
       : ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct + r.voltageLossPct)} %`, `mismatch ${f1(r.mismatchPct)} · voltage ${f1(r.voltageLossPct)} · clipping ${f1(r.clippingPct)} %`],
-    // hybrid / off-grid: the battery tile (an on-grid page keeps its four tiles)
-    ...(r.battery ? [["Battery", `${r.battery.nomKwh.toFixed(2)} kWh ${d.battery?.spec.chem === "LFP" ? "LFP" : "lead-acid"}`, `${r.battery.backupHoursGuaranteed.toFixed(1)}-${r.battery.backupHoursFull.toFixed(1)} h backup at ${r.battery.backup.criticalKw.toFixed(1)} kW`] as [string, string, string]] : []),
-    ["Design check", status, `${r.checks.filter((x) => x.level === "fail").length} fail · ${r.checks.filter((x) => x.level === "warn").length} note`, LEVEL[r.score]],
+    // hybrid / off-grid: the battery tile (an on-grid page keeps its four tiles); the chemistry goes under the kWh so the value fits
+    ...(r.battery ? [["Battery", `${r.battery.nomKwh.toFixed(2)} kWh`, `${d.battery?.spec.chem === "LFP" ? "LFP" : "Lead-acid"} · ${r.battery.backupHoursGuaranteed.toFixed(1)}-${r.battery.backupHoursFull.toFixed(1)} h backup at ${r.battery.backup.criticalKw.toFixed(1)} kW`] as [string, string, string]] : []),
+    ["Design check", status, (() => { const f = r.checks.filter((x) => x.level === "fail").length, w = r.checks.filter((x) => x.level === "warn").length; return `${f} fail · ${w} ${w === 1 ? "note" : "notes"}`; })(), LEVEL[r.score]],
   ];
-  const nT = tiles.length, last = nT - 1;
-  const tw = (W() - 10 * last) / nT, ty0 = doc.y;
-  tiles.forEach(([label, val, sub, col], i) => {
-    const x = 40 + i * (tw + 10);
-    doc.roundedRect(x, ty0, tw, 56, 6).fill(i === last ? "#ffffff" : "#f5f7fb");
-    if (i === last) doc.roundedRect(x, ty0, tw, 56, 6).lineWidth(1.2).strokeColor(col!).stroke();
-    doc.fill(C.MUTED).font("Helvetica").fontSize(7.8).text(T(label), x + 8, ty0 + 7, { width: tw - 16 });
-    doc.fill(col ?? C.INK).font("Helvetica-Bold").fontSize(i === last ? 12 : nT > 4 ? 13 : 15).text(T(val), x + 8, ty0 + (i === last ? 22 : 19), { width: tw - 16 });
-    doc.fill(C.MUTED).font("Helvetica").fontSize(7.3).text(T(sub), x + 8, ty0 + 40, { width: tw - 16 });
-  });
-  doc.y = ty0 + 70;
+  kpiTiles(doc, tiles, { x: 40, y: doc.y, w: W(), muted: C.MUTED, ink: C.INK });
 
   h2("Equipment", tA);
   table([{ h: "", w: 90 }, { h: "Make & model", w: 170 }, { h: "Key ratings", w: 260 }], [
@@ -194,7 +247,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       table([{ h: "Sun (W/m²)", w: 70, align: "right" }, { h: "Cell °C", w: 55, align: "right" }, { h: "Voc V", w: 60, align: "right" }, { h: "Isc A", w: 60, align: "right" }, { h: "Vmp V", w: 60, align: "right" }, { h: "Imp A", w: 60, align: "right" }, { h: "Pmax W", w: 65, align: "right" }, { h: "Efficiency", w: 70, align: "right" }],
         m.measured.map((x) => [String(x.g), String(x.t), x.voc.toFixed(2), x.isc.toFixed(2), x.vmp.toFixed(2), x.imp.toFixed(2), x.pmp.toFixed(1), `${((x.pmp / ((m.lengthMm * m.widthMm) / 1e6 * x.g)) * 100).toFixed(1)} %`]),
         { title: tA, bold: (i) => m.measured![i] === stc });
-      if (stc) doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`At STC the test house measured ${stc.pmp.toFixed(1)} W against the ${m.wp} Wp label (${(((stc.pmp - m.wp) / m.wp) * 100).toFixed(1)} %). The design uses the label values; the measured points show how the module behaves in weak sun.`), 40, doc.y - 4, { width: W() });
+      if (stc) para(c, `At STC the test house measured ${stc.pmp.toFixed(1)} W against the ${m.wp} Wp label (${(((stc.pmp - m.wp) / m.wp) * 100).toFixed(1)} %). The design uses the label values; the measured points show how the module behaves in weak sun.`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
       doc.moveDown(0.6);
     }
   }
@@ -240,7 +293,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       mp.kwp.toFixed(2), `${mp.vocCold.toFixed(0)} V`, `${mp.vmpHot.toFixed(0)} V`, `${mp.impTotal.toFixed(1)} / ${mp.iscTotal.toFixed(1)} A`, `${f1(mp.mismatchPct)} %`,
     ];
   }), { title: tA, tint: (i) => (used[i].mismatchPct > 3 ? "#fef3c7" : null) });
-  doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Group letters: ${d.groups.map((g) => `${g.id} = ${g.label}`).join(", ")}. Voc limit ${Math.min(inv.maxDcV, m.maxSystemV)} V; MPPT window ${inv.mpptMinV}–${inv.mpptMaxV} V.`), 40, doc.y - 4, { width: W() });
+  para(c, `Group letters: ${d.groups.map((g) => `${g.id} = ${g.label}`).join(", ")}. Voc limit ${Math.min(inv.maxDcV, m.maxSystemV)} V; MPPT window ${inv.mpptMinV}–${inv.mpptMaxV} V.`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
   doc.moveDown(0.7);
 
   // ---- how the numbers are worked out, step by step with this design's values
@@ -270,7 +323,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     ];
     h2("How the numbers are worked out", tA);
     table([{ h: "Step", w: 150 }, { h: "Working", w: 270 }, { h: "Result", w: 100, align: "right" }], rows, { title: tA, tint: (i) => (/TOO|DOES NOT/.test(rows[i][2]) ? "#fee2e2" : null) });
-    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Site temperatures ${d.site.minC} °C (coldest morning) and ${d.site.maxAmbC} °C (hottest afternoon). Cable resistance at 70 °C: copper ${RHO_CU}, aluminium ${RHO_AL} ohm·mm²/m. Values from the module and inverter data above.`), 40, doc.y - 4, { width: W() });
+    para(c, `Site temperatures ${d.site.minC} °C (coldest morning) and ${d.site.maxAmbC} °C (hottest afternoon). Cable resistance at 70 °C: copper ${RHO_CU}, aluminium ${RHO_AL} ohm·mm²/m. Values from the module and inverter data above.`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
     doc.moveDown(0.7);
   }
 
@@ -284,16 +337,20 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     table([{ h: "Step", w: 190 }, { h: "%", w: 48, align: "right" }, { h: "After", w: 60, align: "right" }, { h: "Source", w: 58 }, { h: "Why", w: 218 }],
       rows.map((s) => [s.label, s.kind === "level" ? (s.key === "globHor" ? "" : signed(s.pct)) : lossText(s), f1(s.value), SOURCE_TAG[s.source] ?? s.source, s.note ?? ""]),
       { title: tA, bold: (i) => rows[i].kind === "level", tint: (i) => (rows[i].kind === "level" ? "#eef2ff" : null) });
-    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T("After: kWh/m² down to the effective irradiation, kWh/kWp from there (1 kWp makes 1 kWh from 1 kWh/m² at STC). Losses in % of the row before; gains marked +. Every step is counted once: the inverter, AC cable and unavailability start from this design's array energy, never from the estimate's. Rows that are zero for this design (far shading, spectral, power threshold, night use) are left out; the loss diagram page shows the whole chain."), 40, doc.y - 4, { width: W() });
+    para(c, "After: kWh/m² down to the effective irradiation, kWh/kWp from there (1 kWp makes 1 kWh from 1 kWh/m² at STC). Losses in % of the row before; gains marked +. Every step is counted once: the inverter, AC cable and unavailability start from this design's array energy, never from the estimate's. Rows that are zero for this design (far shading, spectral, power threshold, night use) are left out; the loss diagram page shows the whole chain.", tA, { size: 7.8, color: C.MUTED, dy: -4 });
     doc.moveDown(0.6);
   } else {
     h2("Losses from the electrical design", tA);
     table([{ h: "Loss", w: 170 }, { h: "%", w: 50, align: "right" }, { h: "Why", w: 280 }], r.losses.map((l) => [l.label, f1(l.pct), l.note]), { title: tA });
   }
   if (p50Kwh) {
-    doc.font("Helvetica").fontSize(9).fill(C.INK).text(T(`Expected generation (P50, average year): about ${n0(p50Kwh)} units (kWh) a year for ${kwpF.toFixed(2)} kWp${p90Kwh ? `; poor year, 1 in 10 (P90): at least ${n0(p90Kwh)}` : ""}.`), 40, doc.y, { width: W(), continued: !!yld })
+    const t1 = T(`Expected generation (P50, average year): about ${n0(p50Kwh)} units (kWh) a year for ${kwpF.toFixed(2)} kWp${p90Kwh ? `; poor year, 1 in 10 (P90): at least ${n0(p90Kwh)}` : ""}.`);
+    const t2 = yld ? T(`  (${n0(yld.base)} with the estimate's standard assumptions, before this design's own module data, strings, cables and inverter${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`) : "";
+    // the two parts run on as one paragraph: keep it whole on one page, under the header
+    if (doc.y + doc.font("Helvetica").fontSize(9).heightOfString(t1 + t2, { width: W() }) > doc.page.height - 45) { doc.addPage(); c.header(tA); }
+    doc.font("Helvetica").fontSize(9).fill(C.INK).text(t1, 40, doc.y, { width: W(), continued: !!yld })
       .fill(C.MUTED);
-    if (yld) doc.text(T(`  (${n0(yld.base)} with the estimate's standard assumptions, before this design's own module data, strings, cables and inverter${r.bifacial.gainPct > 0 ? `; bifacial rear gain +${f1(r.bifacial.gainPct)} % included` : ""}).`));
+    if (yld) doc.text(t2);
     doc.moveDown(0.6);
   }
 
@@ -307,14 +364,14 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
           ? `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %). ${b.note} Rear gain by group: ${b.parts.map((x) => `${x.group} ${x.flush ? "none (flush)" : `+${f1(x.gainPct)} % (${f1(x.heightM)} m over ${x.surface.toLowerCase()})`}`).join(", ")}: about +${f1(b.gainPct)} % over the whole array, included above.`
           : `${m.make} ${m.model} is bifacial (bifaciality ${Math.round(b.phi * 100)} %). The rear side gets light reflected from the ${b.surface.toLowerCase()} (albedo ${b.albedo}) ${f1(b.heightM)} m below the panels${b.measured ? ", measured in the 3D model" : ""}: about +${f1(b.gainPct)} % extra generation, included above.${b.albedo < 0.5 ? ` A white reflective roof coating would make it about +${f1(b.ifWhite)} %.` : ""}${b.heightM < 1.5 ? ` At 2 m height: about +${f1(b.if2m)} %.` : ""}`
       : `${m.make} ${m.model} is monofacial: only the front side makes power.${!b.flush && b.ifBifacial >= 1 ? ` A bifacial module on this structure would add about ${f1(b.ifBifacial)} %.` : ""}`;
-    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(txt + " Rear gain = bifaciality x roof albedo x height factor; indicative."), 40, doc.y, { width: W() });
+    para(c, txt + " Rear gain = bifaciality x roof albedo x height factor; indicative.", tA, { size: 8.6, color: C.INK });
     doc.moveDown(0.6);
   }
 
   if (r.stringShade) {
     const ss = r.stringShade;
     h2("Shading by string", tA);
-    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T("Panels in a string are in series, so they carry the same current: one shaded panel holds back the whole string, or its bypass diodes switch it out. The loss is counted string by string (year average, from the 3D model's shade on each panel's three bypass-diode sections every half hour)."), 40, doc.y, { width: W() });
+    para(c, "Panels in a string are in series, so they carry the same current: one shaded panel holds back the whole string, or its bypass diodes switch it out. The loss is counted string by string (year average, from the 3D model's shade on each panel's three bypass-diode sections every half hour).", tA, { size: 8.6, color: C.INK });
     doc.moveDown(0.4);
     table([{ h: "String", w: 110 }, { h: "Panels", w: 45, align: "right" }, { h: "Shaded panels", w: 150 }, { h: "Panel by panel %", w: 75, align: "right" }, { h: "String (series) %", w: 75, align: "right" }, { h: "Extra %", w: 50, align: "right" }], [
       ...ss.rows.map((x) => [
@@ -329,7 +386,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   h2("Panel temperature & heat loss", tA);
   {
     const th = r.thermal;
-    doc.font("Helvetica").fontSize(8.6).fill(C.INK).text(T(`${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${mountingSummary(d) ? (r.bifacial.parts?.some((x) => x.flush) ? " (the flush-mounted ones)" : "") : d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C; ${th.uc && Object.keys(th.uc).length ? `PVsyst thermal model, Uc ${[...new Set(Object.values(th.uc))].join(" / ")} W/m²K by mounting${th.noctLossPct !== undefined ? `; the NOCT ${th.noct} °C model would give ${th.noctLossPct.toFixed(1)} %` : ""}` : `NOCT ${th.noct} °C`}).`), 40, doc.y, { width: W() });
+    para(c, `${m.make} ${m.model}: rated ${m.wp} W at 25 °C cell temperature. On a ${d.site.maxAmbC} °C day in full sun the cells reach about ${th.hotDay.cellC.toFixed(0)} °C${mountingSummary(d) ? (r.bifacial.parts?.some((x) => x.flush) ? " (the flush-mounted ones)" : "") : d.mounting === "flush" ? " (flush mounted)" : ""}, so each panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W (-${th.hotDay.lossPct.toFixed(1)} %). Over the year heat costs ${th.annualLossPct.toFixed(1)} % of the energy (temperature coefficient ${m.tkPmax} %/°C; ${th.uc && Object.keys(th.uc).length ? `PVsyst thermal model, Uc ${[...new Set(Object.values(th.uc))].join(" / ")} W/m²K by mounting${th.noctLossPct !== undefined ? `; the NOCT ${th.noct} °C model would give ${th.noctLossPct.toFixed(1)} %` : ""}` : `NOCT ${th.noct} °C`}).`, tA, { size: 8.6, color: C.INK });
     doc.moveDown(0.4);
     table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
       ["Air (day)", ...th.months.map((x) => `${x.ambC}°`)],
@@ -393,7 +450,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   doc.addPage({ size: "A4", layout: "portrait", margin: 40 });
   c.header(tC);
   h2("Earthing plan: where each part is earthed", tC);
-  doc.font("Helvetica").fontSize(8.6).fill(C.MUTED).text(T("Three separate earth pits keep lightning current away from the PV and inverter earth. Each pit is a chemical earth electrode (IS 3043), tested at <= 5 ohm and recorded at commissioning."), 40, doc.y, { width: W() });
+  para(c, "Three separate earth pits keep lightning current away from the PV and inverter earth. Each pit is a chemical earth electrode (IS 3043), tested at <= 5 ohm and recorded at commissioning.", tC, { size: 8.6, color: C.MUTED });
   doc.moveDown(0.5);
   const cw = (W() - 20) / 3, ey = doc.y;
   const cards = r.earthing.map((e) => {
@@ -438,7 +495,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   table([{ h: "#", w: 22, align: "right" }, { h: "Item", w: 120 }, { h: "Specification", w: 300 }, { h: "Qty", w: 50, align: "right" }],
     r.bom.map((b, i) => [String(i + 1), b.item, b.spec, `${b.qty} ${b.unit}`]), { title: tD });
   if (doc.y > doc.page.height - 75) { doc.addPage({ size: "A4", layout: "portrait", margin: 40 }); c.header(tD); }
-  doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Designed by ${d.savedBy ?? "Evergreen Solar"}${d.savedAt ? ` on ${d.savedAt.slice(0, 10)}` : ""}. Equipment ratings are from the Evergreen equipment list; final values follow the manufacturer datasheets. This BOM is indicative: the final BOM is prepared after the project is confirmed.`), 40, doc.y, { width: W() });
+  para(c, `Designed by ${d.savedBy ?? "Evergreen Solar"}${d.savedAt ? ` on ${d.savedAt.slice(0, 10)}` : ""}. Equipment ratings are from the Evergreen equipment list; final values follow the manufacturer datasheets. This BOM is indicative: the final BOM is prepared after the project is confirmed.`, tC, { size: 7.8, color: C.MUTED });
 }
 
 // ---------------------------------------------------------------- PVsyst-style generation pages
@@ -1061,7 +1118,7 @@ function batteryPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult, 
     ...(B.eps ? [["11. Backup (EPS) output", `${B.eps.kw} kW ÷ ${inv.phase === 3 ? "(3 × 230 V)" : "230 V"} × 1.25`, `MCB ${B.eps.mcbA} A · ${B.eps.cable.mm2} mm²`]] : []),
   ];
   table([{ h: "Step", w: 140 }, { h: "Working", w: 280 }, { h: "Result", w: 100, align: "right" }], rows, { title: tE1 });
-  doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Sizing for the end-of-warranty capacity (× ${0.8}); lead-acid discharged faster than its 10-hour rating gives about 15 % less. Battery efficiency = square root of the round trip each way. Charging stops at ${B.socMaxPct} %; ${OG ? `off-grid the battery may go down to ${B.socMinPct} % every day.` : `${B.strategy === "BACKUP" ? `with the grid up the battery stops at the ${B.reservePct} % reserve, ` : `with the grid up daily use stops at the ${B.reservePct} % floor, `}in a power cut it may go down to ${B.socMinPct} %.`}`), 40, doc.y - 4, { width: W() });
+  para(c, `Sizing for the end-of-warranty capacity (× ${0.8}); lead-acid discharged faster than its 10-hour rating gives about 15 % less. Battery efficiency = square root of the round trip each way. Charging stops at ${B.socMaxPct} %; ${OG ? `off-grid the battery may go down to ${B.socMinPct} % every day.` : `${B.strategy === "BACKUP" ? `with the grid up the battery stops at the ${B.reservePct} % reserve, ` : `with the grid up daily use stops at the ${B.reservePct} % floor, `}in a power cut it may go down to ${B.socMinPct} %.`}`, tE1, { size: 7.8, color: C.MUTED, dy: -4 });
   doc.moveDown(0.6);
 
   h2("System information (PVsyst style)", tE1);
@@ -1085,7 +1142,7 @@ function batteryPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult, 
   c.header(tE2);
   const sim = B.sim;
   if (!sim) {
-    doc.font("Helvetica").fontSize(10).fill(C.INK).text(T("The energy flows need the energy estimate of the design. Process the 3D model to see the battery's year, its day and the storage losses."), 40, doc.y, { width: W() });
+    para(c, "The energy flows need the energy estimate of the design. Process the 3D model to see the battery's year, its day and the storage losses.", tE2, { size: 10, color: C.INK });
     doc.moveDown(0.8);
   } else {
     h2("Energy flows by month (kWh)", tE2);
@@ -1095,14 +1152,14 @@ function batteryPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult, 
     table([{ h: "Month", w: 34 }, { h: "PV", w: 40, align: "right" }, { h: "Load", w: 40, align: "right" }, { h: "Direct", w: 40, align: "right" }, { h: "Bat. in", w: 40, align: "right" }, { h: "Bat. out", w: 42, align: "right" }, { h: "Export", w: 40, align: "right" }, { h: "Import", w: 40, align: "right" }, { h: "Grid chg", w: 42, align: "right" }, { h: "Self-use %", w: 44, align: "right" }, { h: "Solar %", w: 38, align: "right" }, { h: "Cycles", w: 36, align: "right" }],
       fr, { title: tE2, bold: (i) => i === 12 });
     const nb = sim.noBattery;
-    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Self-use % = PV used on site (directly or through the battery) ÷ PV. Solar % (solar fraction) = share of the site's use met by solar. Without the battery: self-use ${Math.round(nb.selfConsumptionPct)} %, solar fraction ${Math.round(nb.solarFractionPct)} %, import ${r0(nb.importKwh)} kWh a year (PVsyst: E_user = min(PV, load) every half-hour). Cycles = equivalent full cycles.`), 40, doc.y - 4, { width: W() });
+    para(c, `Self-use % = PV used on site (directly or through the battery) ÷ PV. Solar % (solar fraction) = share of the site's use met by solar. Without the battery: self-use ${Math.round(nb.selfConsumptionPct)} %, solar fraction ${Math.round(nb.solarFractionPct)} %, import ${r0(nb.importKwh)} kWh a year (PVsyst: E_user = min(PV, load) every half-hour). Cycles = equivalent full cycles.`, tE2, { size: 7.8, color: C.MUTED, dy: -4 });
     doc.moveDown(0.6);
 
     h2("State of charge through a typical day", tE2);
     const cy = doc.y + 16;
     socChart(doc, sim, { x: 75, y: cy, w: W() - 120, h: 120, lines: SOC_LINES, floorLabel: B.strategy === "BACKUP" ? "reserve" : "floor" });
     doc.y = cy + 140;
-    doc.font("Helvetica").fontSize(7.8).fill(C.MUTED).text(T(`Typical day of January, April, July and October after the battery has settled (the day repeats until the charge at midnight stops changing). ${OG ? "Off-grid: no grid, so no power cuts are shaded; the whole load runs on PV and the battery." : `Shaded: power cuts (${B.backup.cuts}); only the critical load runs then.`}`), 40, doc.y, { width: W() });
+    para(c, `Typical day of January, April, July and October after the battery has settled (the day repeats until the charge at midnight stops changing). ${OG ? "Off-grid: no grid, so no power cuts are shaded; the whole load runs on PV and the battery." : `Shaded: power cuts (${B.backup.cuts}); only the critical load runs then.`}`, tE2, { size: 7.8, color: C.MUTED });
     doc.moveDown(0.6);
 
     // where the site's use comes from, month by month

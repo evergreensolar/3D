@@ -84,17 +84,24 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   });
 
   // ---- inverters
-  const invRows: { y0: number; y1: number; mid: number; no: number }[] = [];
+  // y1: the rows' bottom (sets the AC side); yb: the box's drawn bottom, lower when a long model name needs more lines
+  const invRows: { y0: number; y1: number; yb: number; mid: number; no: number }[] = [];
+  const invKs = Array.from({ length: nInv }, (_, i) => used.map((mp, k) => ({ mp, k })).filter(({ mp }) => Math.floor(mp.index / inv.mpptCount) === i).map(({ k }) => k));
   for (let i = 0; i < nInv; i++) {
-    const ks = used.map((mp, k) => ({ mp, k })).filter(({ mp }) => Math.floor(mp.index / inv.mpptCount) === i).map(({ k }) => k);
+    const ks = invKs[i];
     if (!ks.length) continue;
     const y0 = yOf(ks[0]) - 44, y1 = yOf(ks[ks.length - 1]) + 44;
-    invRows.push({ y0, y1, mid: (y0 + y1) / 2, no: i + 1 });
-    items.push({
+    const next = invKs.slice(i + 1).find((x) => x.length);
+    const box: Extract<SldItem, { type: "box" }> = {
       type: "box", x: INV.x, y: y0, w: INV.w, h: y1 - y0, tone: "inv", title: `${bat ? (inv.topology === "off-grid-pcu" ? "Solar PCU" : "Hybrid inverter") : "Inverter"}${nInv > 1 ? ` ${i + 1}` : ""}`,
       lines: [inv.make, inv.model, `${inv.acKw} kW · ${inv.phase === 1 ? "1-ph" : "3-ph"}`, `${inv.mpptCount} MPPT · η ${inv.effPct}%`],
-    });
-    items.push({ type: "wire", pts: [[INV.x + INV.w / 2, y1], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
+    };
+    // the box may grow down to just above the next inverter, or to 20 above the earth bus
+    box.h = fitBox(box, next ? yOf(next[0]) - 44 - 10 : busY - 20);
+    const yb = y0 + box.h;
+    invRows.push({ y0, y1, yb, mid: (y0 + y1) / 2, no: i + 1 });
+    items.push(box);
+    items.push({ type: "wire", pts: [[INV.x + INV.w / 2, yb], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
   }
 
   // ---- ACDB, meters, grid
@@ -158,7 +165,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   if (bat) {
     // wired to the last (lowest) inverter, so nothing crosses another inverter's inputs
     const invL = invRows[invRows.length - 1];
-    const bot0 = invL ? invL.y1 : busY - 40;
+    const bot0 = invL ? invL.yb : busY - 40;
     const y0 = busY + 170, yw = y0 + 40;
     const B = bat.res, spec = bat.des.spec;
     const pk = `${bat.des.series}×${bat.des.parallel}`;
@@ -172,8 +179,8 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
       comm.length ? `BMS ${comm.join(" / ")}` : BATTERY_CHEM_LABEL[spec.chem],
     ] });
     const dx = INV.x + 30;
-    items.push({ type: "wire", pts: [[dx, bot0], [dx, yw], [BX + BW, yw]], kind: "dc", label: `${B.cable.mm2} mm² Cu · ${bat.des.runM} m`, labelAt: [BX + BW + 4, yw + 18] });
-    items.push({ type: "sym", kind: "dcbreaker", x: BX + BW + 22, y: yw, label: `${breakerA} A DC` });
+    items.push({ type: "wire", pts: [[dx, bot0], [dx, yw], [BX + BW, yw]], kind: "dc", label: `${B.cable.mm2} mm² Cu · ${bat.des.runM} m`, labelAt: [BX + BW + 8, yw + 25] });
+    items.push({ type: "sym", kind: "dcbreaker", x: BX + BW + 30, y: yw, label: `${breakerA} A DC` });
     // BMS data cable (dashed) into the inverter
     if (comm.length) {
       items.push({ type: "wire", pts: [[BX + BW, y0 + 14], [BX + BW + 14, y0 + 14], [BX + BW + 14, bot0 + 16], [INV.x + 12, bot0 + 16], [INV.x + 12, bot0]], kind: "comm" });
@@ -195,7 +202,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
       if (co) {
         items.push({ type: "wire", pts: [[ex + 180, yw], [cox - 15, yw]], kind: "ac" });
         items.push({ type: "sym", kind: "changeover", x: cox, y: yw });
-        items.push({ type: "text", x: cox, y: yw + 20, text: "Bypass changeover", size: 9.5, anchor: "middle", color: "#334155" });
+        items.push({ type: "text", x: cox - 6, y: yw + 20, text: "Bypass changeover", size: 9.5, anchor: "middle", color: "#334155" });
         // second way: the house supply (grid) so the critical loads run while the inverter is serviced
         items.push({ type: "wire", pts: [[bx, outY + 106], [bx, y0 - 14], [cox - 15, y0 - 14], [cox - 15, yw - 16]], kind: "ac", label: "Bypass from the house DB", labelAt: [cox + 6, y0 - 20] });
       }
@@ -224,6 +231,8 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     items.push({ type: "text", x: lx0 + 38, y: H - 32, text: t, size: 10, color: "#334155" });
   });
   items.push({ type: "text", x: 20, y: H - 14, text: "Notes: earth pits are chemical electrodes (IS 3043), each ≤ 5 Ω, tested and recorded at commissioning. Cable sizes for ≤ 1.5 % voltage drop.", size: 10, color: "#66728a" });
+  // every box's text stays inside its box (long model / customer names)
+  for (const it of items) if (it.type === "box") it.h = fitBox(it);
   return { w: W, h: H, items };
 }
 
@@ -273,4 +282,83 @@ function symSvg(it: Extract<SldItem, { type: "sym" }>, esc: (t: string) => strin
 }
 
 const trim = (x: number) => String(Math.round(x * 10) / 10);
+
+// ---- text extents (Helvetica metrics, 1/1000 em; the PDF draws the SLD in Helvetica, the screen in a similar sans)
+// ASCII 32..126, regular and bold
+const HV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584];
+const HVB = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584];
+/** Characters outside ASCII that the SLD uses (the PDF swaps a few for ASCII: ≤ → "<=", Ω → " ohm", η → "eff.", → → "->"). */
+const EXTRA: Record<string, [number, number]> = {
+  "²": [333, 333], "°": [400, 400], "·": [278, 278], "×": [584, 584], "–": [556, 556], "—": [1000, 1000], "…": [1000, 1000], "−": [584, 584],
+  "≤": [1168, 1168], "≥": [1168, 1168], "Ω": [1612, 1612], "η": [1307, 1307], "→": [611, 611], "±": [584, 584], "µ": [556, 611],
+};
+/** Width of a text in the SLD's font (Helvetica) at `size` points: what the PDF draws; the screen font is close to it. */
+export function textWidth(s: string, size: number, bold = false) {
+  const t = bold ? HVB : HV;
+  let w = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    w += c >= 32 && c <= 126 ? t[c - 32] : (EXTRA[ch]?.[bold ? 1 : 0] ?? 556);
+  }
+  return (w * size) / 1000;
+}
+/** Cuts a text to `maxW` with an ellipsis (whole text when it fits). */
+export function ellipsize(s: string, maxW: number, size: number, bold = false) {
+  if (textWidth(s, size, bold) <= maxW) return s;
+  let t = s;
+  while (t.length > 1 && textWidth(`${t.trimEnd()}…`, size, bold) > maxW) t = t.slice(0, -1);
+  return `${t.trimEnd()}…`;
+}
+/** Breaks one line to `maxW`: at " (" when both halves fit, else word by word; a word too long for a line is cut. */
+export function wrapLine(s: string, maxW: number, size: number, bold = false): string[] {
+  if (textWidth(s, size, bold) <= maxW) return [s];
+  const p = s.indexOf(" (");
+  if (p > 0 && textWidth(s.slice(0, p), size, bold) <= maxW && textWidth(s.slice(p + 1), size, bold) <= maxW) return [s.slice(0, p), s.slice(p + 1)];
+  const out: string[] = [];
+  let cur = "";
+  for (const w of s.split(" ")) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (textWidth(next, size, bold) <= maxW || !cur) cur = next;
+    else { out.push(cur); cur = w; }
+  }
+  if (cur) out.push(cur);
+  return out.map((l) => ellipsize(l, maxW, size, bold));
+}
+
+/** Box text metrics shared by the renderers: title 12 pt bold at +19, lines 10.5 pt from +36 every 14, 10 pt padding. */
+export const BOX_TEXT = { pad: 10, titleSize: 12, titleY: 19, lineSize: 10.5, lineY: 36, lineStep: 14, bottom: 8 } as const;
+/** Lines a box of height `h` holds. */
+const boxCapacity = (h: number) => Math.max(1, Math.floor((h - BOX_TEXT.lineY - BOX_TEXT.bottom) / BOX_TEXT.lineStep) + 1);
+/**
+ * Keeps a box's text inside it: the title is cut with an ellipsis, a line that is too wide is wrapped onto the next
+ * lines while the box (or `growTo`, the lowest bottom it may take) has room, else cut with an ellipsis.
+ * Returns the box's new height (grown only as far as needed).
+ */
+function fitBox(b: Extract<SldItem, { type: "box" }>, growTo?: number) {
+  const maxW = b.w - 2 * BOX_TEXT.pad;
+  b.title = ellipsize(b.title, maxW, BOX_TEXT.titleSize, true);
+  if (b.lines.every((l) => textWidth(l, BOX_TEXT.lineSize) <= maxW)) return b.h;
+  const room = boxCapacity(Math.max(b.h, (growTo ?? b.y + b.h) - b.y));
+  const wrapped = b.lines.map((l) => wrapLine(l, maxW, BOX_TEXT.lineSize));
+  const total = wrapped.reduce((a, x) => a + x.length, 0);
+  if (total <= room) b.lines = wrapped.flat();
+  else {
+    // not enough room for every wrapped line: wrap while the extra lines fit, the last line that fits ends in an ellipsis
+    let spare = Math.max(0, room - b.lines.length);
+    b.lines = b.lines.flatMap((l, i) => {
+      const w = wrapped[i];
+      if (w.length === 1) return [l];
+      if (w.length - 1 <= spare) { spare -= w.length - 1; return w; }
+      const keep = w.slice(0, spare);
+      spare = 0;
+      return [...keep, ellipsize(w.slice(keep.length).join(" "), maxW, BOX_TEXT.lineSize)];
+    });
+  }
+  const need = BOX_TEXT.lineY + (b.lines.length - 1) * BOX_TEXT.lineStep + BOX_TEXT.bottom;
+  return Math.max(b.h, need);
+}
 const earthTxt = (c: { mm2: number; spec: string }) => (c.spec.includes("GI") ? "19 × 3 GI strip" : `${c.mm2} mm² Cu`);
