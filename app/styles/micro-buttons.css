@@ -1,0 +1,89 @@
+/* micro-buttons: the pressed button shows what is happening (components/ui/ButtonFeedback.ts sets the attributes).
+   Plain CSS (no @apply), not in a layer on purpose: it only applies while a data-fb* attribute is present.
+   data-fb="busy" | "done" | "failed"; data-fb-spin: spinner visible; data-fb-mode="end" (in the right padding) |
+   "center" (over a dimmed icon) | "none" (inputs); data-fb-own: the page shows its own spinner; data-fb-live: still
+   pressable; data-fb-rel: needs position: relative to hold the spinner. Opt out: put data-no-feedback on an ancestor. */
+
+/* busy: no presses, slight dim once the spinner shows (a disabled button keeps its own look) */
+[data-fb="busy"]:not([data-fb-live]) { pointer-events: none; }
+[data-fb="busy"] { cursor: progress; }
+[data-fb-spin]:not(:disabled):not([aria-disabled="true"]) { opacity: 0.86; }
+[data-fb-rel] { position: relative; }
+
+/* the spinner: a small ring in the text colour, sitting in the right padding so nothing moves */
+[data-fb-spin]:not([data-fb-own])[data-fb-mode="end"]::after,
+[data-fb-spin]:not([data-fb-own])[data-fb-mode="center"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: var(--fb-size, 12px);
+  height: var(--fb-size, 12px);
+  margin-top: calc(var(--fb-size, 12px) / -2);
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, var(--fb-c, currentColor) 28%, transparent);
+  border-top-color: var(--fb-c, currentColor);
+  pointer-events: none;
+  animation: evg-fb-spin 0.7s linear infinite, evg-fb-fade-in 0.15s ease-out both;
+}
+[data-fb-spin][data-fb-mode="end"]::after { right: var(--fb-off, 4px); }
+[data-fb-spin][data-fb-mode="center"]::after { left: 50%; margin-left: calc(var(--fb-size, 12px) / -2); }
+/* small (icon) buttons: the icon fades back so the spinner reads clearly over it */
+[data-fb-spin]:not([data-fb-own])[data-fb-mode="center"] { color: color-mix(in srgb, var(--fb-c, currentColor) 30%, transparent); }
+[data-fb-spin]:not([data-fb-own])[data-fb-mode="center"] > * { opacity: 0.3; transition: opacity 0.15s ease-out; }
+
+/* done: a ✓ in a small green dot + a soft green pulse round the button */
+[data-fb="done"] { animation: evg-fb-done 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }
+[data-fb="done"][data-fb-mode="end"]::after,
+[data-fb="done"][data-fb-mode="center"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: var(--fb-size, 12px);
+  height: var(--fb-size, 12px);
+  margin-top: calc(var(--fb-size, 12px) / -2);
+  border-radius: 999px;
+  background: var(--color-money-500, #16a34a) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6.3l2 2 4-4.6' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+  animation: evg-fb-tick 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+[data-fb="done"][data-fb-mode="end"]::after { right: var(--fb-off, 4px); }
+/* small buttons: the tick sits on the top-right corner instead of covering the icon */
+[data-fb="done"][data-fb-mode="center"]::after { top: -3px; right: -3px; margin-top: 0; width: 14px; height: 14px; }
+
+/* failed: a short, gentle shake and a rose ring; the page's own message says what went wrong */
+[data-fb="failed"] {
+  box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.55), 0 0 0 5px rgba(244, 63, 94, 0.14);
+  animation: evg-fb-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes evg-fb-spin { to { transform: rotate(360deg); } }
+@keyframes evg-fb-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes evg-fb-tick { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
+@keyframes evg-fb-done {
+  0% { box-shadow: inset 0 0 0 999px rgba(22, 163, 74, 0.18), 0 0 0 0 rgba(22, 163, 74, 0.45); }
+  45% { box-shadow: inset 0 0 0 999px rgba(22, 163, 74, 0.1), 0 0 0 6px rgba(22, 163, 74, 0.18); }
+  100% { box-shadow: inset 0 0 0 999px rgba(22, 163, 74, 0), 0 0 0 9px rgba(22, 163, 74, 0); }
+}
+/* transform only (Tailwind 4 positions with `translate`, so a centred button keeps its place) */
+@keyframes evg-fb-shake {
+  0%, 100% { transform: none; }
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(1px); }
+}
+
+/* reduced motion: nothing moves, the states stay visible (static ring, tick, rings) */
+@media (prefers-reduced-motion: reduce) {
+  [data-fb-spin]:not([data-fb-own])[data-fb-mode="end"]::after,
+  [data-fb-spin]:not([data-fb-own])[data-fb-mode="center"]::after { animation: none; border-color: var(--fb-c, currentColor); border-right-color: transparent; }
+  [data-fb="done"] { animation: none; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.55); }
+  [data-fb="done"]::after { animation: none !important; }
+  [data-fb="failed"] { animation: none; }
+}
+
+/* focus polish: keep the pill shape of .btn buttons when focused from the keyboard (the global focus rule sets a 10px
+   radius); revert-layer gives back whatever radius the button's own classes chose */
+:is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-sun):focus-visible { border-radius: revert-layer; outline-offset: 3px; }

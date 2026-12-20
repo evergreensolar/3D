@@ -4,8 +4,10 @@
 // "Loading from the server…" badge with a turning sun. Requests the page makes on its own (autosave, status polling,
 // logs, prefetching, the 3D download with its own progress) do not count: only requests that start shortly after a
 // click, Enter, a form submit or the back button do — and requests that follow on from those (save, then open the page).
+// The button that was pressed shows its own request too (spinner, then a tick or a shake): ButtonFeedback.ts.
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { feedbackFor, installButtonFeedback, renewPress } from "./ButtonFeedback";
 
 /**
  * Requests that never show the loader: they run by themselves (autosave, polling, background queues) or have their own
@@ -99,11 +101,26 @@ function install() {
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     if (!counts(input, init)) return original(input, init);
     begin();
+    // the button the person pressed shows this request (spinner, then ✓ or a shake) — see ButtonFeedback.ts
+    const fb = feedbackFor(input, init, (n) => headerOf(init?.headers ?? (input instanceof Request ? input.headers : undefined), n), INTENT_MS);
     let p: Promise<Response>;
-    try { p = original(input, init); } catch (e) { end(); throw e; }
-    p.then(end, end);
+    try { p = original(input, init); } catch (e) { end(); fb?.(undefined, e); throw e; }
+    p.then((r) => { end(); fb?.(r); }, (e) => { end(); fb?.(undefined, e); });
     return p;
   };
+  installButtonFeedback();
+  // "Delete this?" → OK: answering a confirm() / prompt() is asking for what follows, however long the answer took
+  // (the native dialog swallows the click on OK, so without this a slow "yes" showed no loader and no button state);
+  // only for a dialog opened by a press: one that pops up by itself long after the last click changes nothing
+  const answered = <A extends unknown[], R>(f: (...a: A) => R, yes: (r: R) => boolean) => (...a: A): R => {
+    const opened = performance.now();
+    const asked = opened - state().lastIntent < INTENT_MS;
+    const r = f(...a);
+    if (asked && yes(r)) { intent(); renewPress(opened, INTENT_MS); }
+    return r;
+  };
+  window.confirm = answered(window.confirm.bind(window), (r) => r === true);
+  window.prompt = answered(window.prompt.bind(window), (r) => r != null);
   // Enter / Space on a button or link; typing in a text box is not asking the server (Enter there submits the form)
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Enter" && e.key !== " ") return;

@@ -8,6 +8,7 @@ import { backupNeedKwh, sizeBank, suggestBattery } from "@/lib/engineering/batte
 import { batteryFits } from "@/lib/engineering/battery-pick";
 import { BATTERY_CHEM_LABEL, takesBattery, type BatteryResult, type BatterySpec, type BatteryStrategy, type CutTime, type DesignBackup, type DesignBattery, type EngineeringDesign, type EngineeringResult } from "@/lib/engineering/types";
 import { SearchSelect } from "@/components/ui/SearchSelect";
+import { Segmented } from "@/components/ui/Segmented";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { Num } from "./NumInput";
 
@@ -279,12 +280,9 @@ export function SocChart({ r }: { r: BatteryResult }) {
     <div className="mt-4 rounded-2xl bg-white p-3 ring-1 ring-slate-100" data-soc-chart>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-semibold text-ink">Battery through a typical {MONTHS[m]} day</div>
-        <div className="flex flex-wrap gap-0.5" role="group" aria-label="Month">
-          {MONTHS.map((name, i) => (
-            <button key={name} type="button" aria-pressed={i === m} onClick={() => setM(i)}
-              className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${i === m ? "bg-brand-600 text-white" : "text-muted hover:bg-slate-100"}`}>{name[0]}</button>
-          ))}
-        </div>
+        <Segmented ariaLabel="Month" tone="brand" wrap size="custom" value={m} onChange={setM}
+          trackClassName="gap-0.5" itemClassName="rounded px-1.5 py-0.5 text-[10.5px]"
+          options={MONTHS.map((name, i) => ({ value: i, label: name[0], ariaLabel: name, title: name }))} />
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 block w-full" role="img"
         aria-label={`State of charge on a typical ${MONTHS[m]} day: from ${Math.round(Math.min(...soc))} % to ${Math.round(Math.max(...soc))} %`}

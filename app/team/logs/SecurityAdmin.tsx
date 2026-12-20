@@ -1,7 +1,8 @@
 "use client";
 // Admin: the buttons and forms of the Security tab (block / unblock, never-block list).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "@/components/ui/Toast";
 
 async function post(body: unknown): Promise<string | null> {
   const r = await fetch("/api/team/security", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -26,12 +27,37 @@ function useAct() {
   return { busy, err, act };
 }
 
-export function RowButton({ action, ip, label, ask }: { action: "unblock" | "unallow"; ip: string; label: string; ask?: string }) {
-  const { busy, err, act } = useAct();
+/**
+ * Unblock / take off the never-block list: the row goes at once and a note offers Undo for a few seconds; the change
+ * is only sent when that time runs out (or the page is left). If it fails, the row comes back with the reason.
+ */
+export function RowButton({ action, ip, label, done }: { action: "unblock" | "unallow"; ip: string; label: string; done: string }) {
+  const router = useRouter();
+  const ref = useRef<HTMLSpanElement>(null);
+  const [gone, setGone] = useState(false);
+  // the rows are drawn on the server: hide the one this button is in (a table row or a list item)
+  useEffect(() => {
+    const row = ref.current?.closest("tr, li") as HTMLElement | null;
+    if (!row) return;
+    row.hidden = gone;
+    return () => { row.hidden = false; };
+  }, [gone]);
+  const start = () => {
+    setGone(true);
+    toast.undo(done, {
+      onUndo: () => setGone(false),
+      onCommit: async () => {
+        const r = await fetch("/api/team/security", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ip }) }).catch(() => null);
+        if (r?.ok) { router.refresh(); return; }
+        const j = r ? await r.json().catch(() => ({})) : {};
+        setGone(false);
+        toast.error(`${ip}: ${(j as { error?: string }).error ?? "could not save — check the connection"}`);
+      },
+    });
+  };
   return (
-    <span className="inline-flex items-center gap-2">
-      <button type="button" disabled={busy} className="btn-ghost px-3 py-1 text-xs" onClick={() => act({ action, ip }, ask)}>{busy ? "…" : label}</button>
-      {err && <span className="text-xs text-alert-600">{err}</span>}
+    <span ref={ref} className="inline-flex items-center gap-2">
+      <button type="button" disabled={gone} className="btn-ghost px-3 py-1 text-xs" onClick={start}>{label}</button>
     </span>
   );
 }

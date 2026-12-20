@@ -16,6 +16,7 @@ import { CpAdmin } from "./CpAdmin";
 import { PriceWizard } from "./PriceWizard";
 import { PortfolioAdmin } from "./PortfolioAdmin";
 import { erpIdOf, withErpId } from "./erp-id";
+import { Segmented } from "@/components/ui/Segmented";
 
 type Entity = "packages" | "slots" | "options" | "rules" | "brands" | "settings" | "structures" | "included";
 type Tab = Entity | "voice" | "portfolio" | "library" | "questions" | "kits" | "cp" | "wizard";
@@ -161,7 +162,9 @@ export function AdminConsole() {
   return (
     <div className="space-y-4">
       <nav className="flex flex-wrap items-center gap-2" aria-label="Catalogue sections">
-        {MAIN.map((t) => <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={`btn px-3 py-2 text-sm ${tab === t.id ? "btn-primary" : "bg-white ring-1 ring-slate-200"}`}>{t.label}</button>)}
+        <Segmented kind="tabs" tone="brand" wrap size="custom" ariaLabel="Main sections" value={tab} onChange={setTab}
+          trackClassName="gap-1 rounded-3xl bg-white p-1 ring-1 ring-slate-200" itemClassName="rounded-full px-3 py-2 text-sm"
+          options={MAIN.map((t) => ({ value: t.id, label: t.label }))} />
         <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className={`btn ml-auto px-3 py-2 text-sm ${MORE.some((t) => t.id === tab) ? "bg-ink/10 text-ink" : "bg-transparent text-muted"}`}>More settings {more ? "▴" : "▾"}</button>
       </nav>
       {more && (
@@ -532,11 +535,8 @@ function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | n
         Use <b>Hide</b> for an item you do not want to offer in quotations.
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {(["module", "inverter"] as const).map((k) => (
-          <button key={k} type="button" onClick={() => setKind(k)} className={`btn px-3 py-1.5 text-xs ring-1 ${kind === k ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200"}`}>
-            {k === "module" ? "Panels (modules)" : "Inverters"} · {lib.filter((e) => e.kind === k && byEq.has(e.id)).length}
-          </button>
-        ))}
+        <Segmented tone="brand" ariaLabel="Equipment kind" value={kind} onChange={setKind} trackClassName="rounded-full bg-white p-1 ring-1 ring-slate-200"
+          options={(["module", "inverter"] as const).map((k) => ({ value: k, label: `${k === "module" ? "Panels (modules)" : "Inverters"} · ${lib.filter((e) => e.kind === k && byEq.has(e.id)).length}` }))} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search make or model" className="h-9 rounded-lg px-3 text-sm ring-1 ring-slate-200" />
         <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} /> only without PVERP ID ({missingIds})</label>
         {busy && <span className="text-xs text-muted">Bringing in from the Library…</span>}
@@ -685,7 +685,8 @@ function VoiceAdmin({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | null
         Built-in voices: SYSPIN (IISc / ARTPARK), licence CC BY 4.0.
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {(["bn", "en"] as const).map((l) => <button key={l} type="button" onClick={() => setLang(l)} className={`btn px-3 py-1.5 text-xs ring-1 ${lang === l ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink ring-slate-200"}`}>{l === "bn" ? "বাংলা" : "English"}</button>)}
+        <Segmented tone="brand" ariaLabel="Voice language" value={lang} onChange={setLang} trackClassName="rounded-full bg-white p-1 ring-1 ring-slate-200"
+          options={(["bn", "en"] as const).map((l) => ({ value: l, label: l === "bn" ? "বাংলা" : "English", lang: l }))} />
         <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search clips" className="h-9 rounded-lg px-3 text-sm ring-1 ring-slate-200" />
       </div>
       <ul className="divide-y divide-slate-100 rounded-xl bg-white ring-1 ring-slate-200">

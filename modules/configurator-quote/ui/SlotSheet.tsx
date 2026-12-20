@@ -6,6 +6,7 @@ import { inr, inrSigned, findOption, toBengaliDigits, isHybridInverter, BATTERY_
 import { mft, t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
 import { usePricer } from "./pricer";
+import { Segmented } from "@/components/ui/Segmented";
 
 const STATUS_CHIP: Partial<Record<OptionStatus, { key: "comp.recommended" | "comp.notNeeded" | "comp.incompatible"; cls: string }>> = {
   RECOMMENDED: { key: "comp.recommended", cls: "bg-money-50 text-money-600 ring-money-500/20" },
@@ -122,14 +123,9 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
             onChange={(n) => onChange({ ...selection, floors: n })} />
         )}
         {slot.kind === "INVERTER" && !slotLocked && (
-          <div className="inline-flex rounded-full bg-slate-100 p-1 text-xs font-semibold">
-            {(["AUTO", "MANUAL"] as const).map((m) => (
-              <button key={m} type="button" onClick={() => onChange({ ...selection, inverterMode: m, choices: { ...selection.choices, [slotKey]: result.choices[slotKey] } })}
-                className={`rounded-full px-3 py-1.5 ${(selection.inverterMode ?? "AUTO") === m ? "bg-white text-ink shadow" : "text-muted"}`}>
-                {t(lang, m === "AUTO" ? "comp.inverterAuto" : "comp.inverterManual")}
-              </button>
-            ))}
-          </div>
+          <Segmented ariaLabel={`${t(lang, "comp.inverterAuto")} / ${t(lang, "comp.inverterManual")}`} value={selection.inverterMode ?? "AUTO"}
+            onChange={(m) => onChange({ ...selection, inverterMode: m, choices: { ...selection.choices, [slotKey]: result.choices[slotKey] } })}
+            options={(["AUTO", "MANUAL"] as const).map((m) => ({ value: m, label: t(lang, m === "AUTO" ? "comp.inverterAuto" : "comp.inverterManual") }))} />
         )}
 
         {slot.kind === "PANEL" && !slotLocked && !embedded && <PanelStructureHint result={result} selection={selection} data={data} lang={lang} bd={bd} />}
@@ -298,14 +294,9 @@ function StructureBox({ result, selection, data, lang, bd, locked, onChange }: {
       {choices.length > 1 && !locked && (
         <div className="mt-3">
           <div className="mb-1 text-xs font-semibold text-muted">{t(lang, "str.tiers")}</div>
-          <div className="inline-flex flex-wrap gap-1 rounded-full bg-slate-100 p-1 text-xs font-semibold">
-            {choices.map((d) => (
-              <button key={d.key} type="button" aria-pressed={d.key === st.designKey} onClick={() => onChange({ ...selection, structureTiers: d.tiers })}
-                className={`rounded-full px-3 py-1.5 ${d.key === st.designKey ? "bg-white text-ink shadow" : "text-muted"}`}>
-                {tiersLabel(lang, d.tiers, bd)}{d.key !== st.designKey ? ` ${inrSigned(d.cost - st.cost, { bengaliDigits: bd })}` : ""}
-              </button>
-            ))}
-          </div>
+          <Segmented ariaLabel={t(lang, "str.tiers")} wrap trackClassName="gap-1 rounded-full bg-slate-100 p-1" value={st.designKey}
+            onChange={(k) => { const d = choices.find((c) => c.key === k); if (d) onChange({ ...selection, structureTiers: d.tiers }); }}
+            options={choices.map((d) => ({ value: d.key, label: `${tiersLabel(lang, d.tiers, bd)}${d.key !== st.designKey ? ` ${inrSigned(d.cost - st.cost, { bengaliDigits: bd })}` : ""}` }))} />
         </div>
       )}
 

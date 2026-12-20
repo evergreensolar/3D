@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "@/components/ui/Toast";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const toHM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -26,6 +27,22 @@ export function AvailabilityForm({ userId, slotMinutes, weekly, leave }: {
       body: JSON.stringify({ userId, slotMinutes: slot, weekly: rows.map((r, d) => ({ weekday: d, startMinute: toMin(r.start), endMinute: toMin(r.end), on: r.on })).filter((r) => r.on).map(({ on: _o, ...x }) => x) }),
     });
     setMsg(r.ok ? "Working hours saved." : "Could not save.");
+  }
+  // Remove: the line goes at once with Undo for a few seconds; it is only deleted when that time runs out
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const shownLeave = leave.filter((l) => !hidden.has(l.id));
+  const hide = (id: string, on: boolean) => setHidden((h) => { const n = new Set(h); if (on) n.add(id); else n.delete(id); return n; });
+  function removeLeave(l: { id: string; label: string }) {
+    hide(l.id, true);
+    toast.undo(`Leave removed: ${l.label}`, {
+      onUndo: () => hide(l.id, false),
+      onCommit: async () => {
+        const r = await fetch(`/api/team/timeoff/${l.id}`, { method: "DELETE", keepalive: true }).catch(() => null);
+        if (r?.ok) { router.refresh(); return; }
+        hide(l.id, false);
+        toast.error(`Could not remove the leave (${l.label}). Try again.`);
+      },
+    });
   }
   async function addLeave() {
     if (!lv.date) return;
@@ -72,11 +89,11 @@ export function AvailabilityForm({ userId, slotMinutes, weekly, leave }: {
         </div>
         <button className="btn-secondary mt-3" disabled={!lv.date} onClick={addLeave}>Add leave</button>
         <ul className="mt-3 space-y-1 text-sm">
-          {leave.length === 0 && <li className="text-slate-500">No leave planned.</li>}
-          {leave.map((l) => (
+          {shownLeave.length === 0 && <li className="text-slate-500">No leave planned.</li>}
+          {shownLeave.map((l) => (
             <li key={l.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5">
               <span>{l.label}</span>
-              <button className="text-xs text-red-600" onClick={async () => { await fetch(`/api/team/timeoff/${l.id}`, { method: "DELETE" }); router.refresh(); }}>Remove</button>
+              <button className="text-xs text-red-600" onClick={() => removeLeave(l)}>Remove</button>
             </li>
           ))}
         </ul>

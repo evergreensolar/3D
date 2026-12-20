@@ -9,6 +9,7 @@ import { headers } from "next/headers";
 import { callerIp } from "@/lib/erp/guard";
 import { cleanIpEntry, isPrivate, THRESHOLD, WEIGHTS } from "@/lib/security/shield";
 import { AllowForm, BlockForm, RowButton } from "./SecurityAdmin";
+import { Segmented } from "@/components/ui/Segmented";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Logs" };
@@ -60,9 +61,8 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
         sentence={<>Every call between the portal and PVERP, both ways, with its answer — and every sign-in and sign-out. Keys, tickets and link tokens are hidden; site-survey details from PVERP are not kept. API log: 90 days, sign-in log: a year, security log: 90 days. <Link className="font-semibold text-brand-600" href="/team/surveys/erp">ERP connection &amp; PVERP lock →</Link></>} />
       {dbi && <p {...rv(3)} className="reveal mt-3 text-xs text-muted">Database: <b className="text-ink">{dbi.name}</b> on {dbi.host}{dbi.user ? ` · user ${dbi.user}` : ""}</p>}
       <div {...rv(4)} className="reveal mt-6 flex flex-wrap gap-2">
-        {tabs.map((t) => (
-          <Link key={t.key} href={`/team/logs?tab=${t.key}`} className={`chip ${t.key === tab ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-600 ring-slate-200"}`}>{t.label}</Link>
-        ))}
+        <Segmented ariaLabel="Log" tone="brand" wrap value={tab} trackClassName="gap-0.5 rounded-3xl bg-white p-1 ring-1 ring-slate-200"
+          options={tabs.map((t) => ({ value: t.key, label: t.label, href: `/team/logs?tab=${t.key}` }))} />
       </div>
       {tab === "api" ? await ApiLogView(sp, before, link) : tab === "signin" ? await SignInView(sp, before, link) : tab === "viewer" ? await ViewerView(sp, before, link) : await SecurityView(sp, before, link)}
     </main>
@@ -285,7 +285,7 @@ async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) 
                   <td className="px-3 py-2 text-xs text-muted">{b.reason}</td>
                   <td className="px-3 py-2 text-xs text-muted whitespace-nowrap">{at(b.createdAt)}<br />{left(b.until)}</td>
                   <td className="px-3 py-2 text-xs tabular-nums">{b.hits}{b.lastHitAt ? <span className="text-muted"> · last {at(b.lastHitAt)}</span> : null}</td>
-                  <td className="py-2 text-right"><RowButton action="unblock" ip={b.ip} label="Unblock" ask={`Unblock ${b.ip}?`} /></td>
+                  <td className="py-2 text-right"><RowButton action="unblock" ip={b.ip} label="Unblock" done={`${b.ip} unblocked`} /></td>
                 </tr>
               ))}
             </tbody>
@@ -307,7 +307,7 @@ async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) 
           {allow.map((a) => (
             <li key={a.ip} className="flex flex-wrap items-center gap-3 py-2">
               <code className="font-semibold text-ink">{a.ip}</code><span className="text-xs text-muted">{a.note ?? ""}{a.createdBy ? ` · added by ${a.createdBy}` : ""}</span>
-              <span className="ml-auto"><RowButton action="unallow" ip={a.ip} label="Remove" ask={`Remove ${a.ip} from the never-block list?`} /></span>
+              <span className="ml-auto"><RowButton action="unallow" ip={a.ip} label="Remove" done={`${a.ip} taken off the never-block list`} /></span>
             </li>
           ))}
           {erpIps.map((a) => <li key={`erp-${a.ip}`} className="flex gap-3 py-2"><code className="text-ink">{a.ip}</code><span className="text-xs text-muted">PVERP lock · {a.who}</span></li>)}

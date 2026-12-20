@@ -5,6 +5,7 @@
 // Saved through the price-editor admin API; quotes are priced and the earnings computed on the server.
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "../engine/format";
+import { Segmented } from "@/components/ui/Segmented";
 import { DEFAULT_CP_PLAN, FLAT_CP_PLAN, ZERO_RULE, cpAmount, type CpAmt, type CpPlan, type CpRule } from "../engine/cp";
 
 type Msg = (m: { ok: boolean; text: string } | null) => void;
@@ -29,12 +30,9 @@ function AmtInput({ a, base, units = 1, unitNote, onChange, label }: { a: CpAmt;
       <div className="flex items-center gap-1">
         <input aria-label={label} inputMode="decimal" value={text} placeholder="0" onChange={(e) => { setText(e.target.value); const v = num(e.target.value); if (Number.isFinite(v)) onChange({ ...a, value: v }); }}
           className="input h-9 w-24 px-2 text-right text-sm" />
-        <div className="flex overflow-hidden rounded-lg ring-1 ring-slate-200" role="group" aria-label={`${label}: % or ₹`}>
-          {(["PCT", "INR"] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={a.mode === m} onClick={() => onChange({ ...a, mode: m })}
-              className={`h-9 w-8 text-xs font-semibold ${a.mode === m ? "bg-ink text-white" : "bg-white text-muted"}`}>{m === "PCT" ? "%" : "₹"}</button>
-          ))}
-        </div>
+        <Segmented ariaLabel={`${label}: % or ₹`} tone="ink" size="custom" value={a.mode} onChange={(m) => onChange({ ...a, mode: m })}
+          trackClassName="overflow-hidden rounded-lg bg-white ring-1 ring-slate-200" itemClassName="h-9 w-8 text-xs"
+          options={(["PCT", "INR"] as const).map((m) => ({ value: m, label: m === "PCT" ? "%" : "₹", ariaLabel: m === "PCT" ? "Percent" : "Rupees" }))} />
       </div>
       <div className="mt-0.5 text-[11px] text-muted">= {other}{a.mode === "INR" && unitNote ? ` · ${unitNote}` : ""}</div>
     </div>

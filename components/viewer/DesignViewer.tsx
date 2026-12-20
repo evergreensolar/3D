@@ -20,6 +20,7 @@ import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
 import { deserializePanels, type Panel, type PanelsFile } from "@/lib/scene/panels";
+import { Segmented } from "@/components/ui/Segmented";
 
 const Scene3D = dynamic(() => import("./Scene3D"), { ssr: false });
 
@@ -433,16 +434,9 @@ export function DesignViewer(p0: DesignViewerProps) {
           </a>
         )}
         {/* tabs wrap onto a second row instead of running off the side */}
-        <div className="mx-3 mt-2 flex shrink-0 flex-wrap gap-0.5 rounded-2xl bg-slate-100 p-1" role="tablist">
-          {([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => (
-            <button
-              key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-              className={`flex-auto whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold transition-all duration-300 ${tab === t ? "bg-brand-600 text-white shadow-[0_4px_12px_rgba(15,30,69,0.25)]" : "text-slate-500 hover:text-ink"}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segmented kind="tabs" tone="brand" wrap stretch size="custom" ariaLabel="Design sections" value={tab} onChange={setTab}
+          className="mx-3 mt-2 shrink-0" trackClassName="gap-0.5 rounded-2xl bg-slate-100 p-1" itemClassName="rounded-full px-2.5 py-2 text-xs"
+          options={([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => ({ value: t, label }))} />
         <div className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {tab === "sun" && (
             <div className="space-y-4">

@@ -2,6 +2,7 @@
 // বাংলা / English for the survey phone app. The choice is kept on the phone; every text in the app is written in
 // both languages next to each other: t("বাংলা", "English"). English until the engineer picks বাংলা.
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { Segmented } from "@/components/ui/Segmented";
 
 export type Lang = "bn" | "en";
 const KEY = "evg.survey.lang";
@@ -26,11 +27,8 @@ export function useT() {
 export function LangSwitch({ compact }: { compact?: boolean }) {
   const { lang, setLang } = useContext(Ctx);
   return (
-    <div role="group" aria-label="Language / ভাষা" className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
-      {([["bn", "বাংলা", "বাংলা"], ["en", compact ? "EN" : "English", "English"]] as const).map(([k, label, full]) => (
-        <button key={k} type="button" lang={k} aria-pressed={lang === k} aria-label={full} onClick={() => setLang(k)}
-          className={`${compact ? "px-1.5" : "px-2"} py-1.5 ${lang === k ? "bg-sun-400 text-ink" : "bg-white text-ink"}`}>{label}</button>
-      ))}
-    </div>
+    <Segmented ariaLabel="Language / ভাষা" tone="sun" size="custom" value={lang} onChange={setLang} className="shrink-0"
+      trackClassName="overflow-hidden rounded-lg border border-slate-300 bg-white text-xs" itemClassName={`${compact ? "px-1.5" : "px-2"} py-1.5`}
+      options={([["bn", "বাংলা", "বাংলা"], ["en", compact ? "EN" : "English", "English"]] as const).map(([k, label, full]) => ({ value: k, label, ariaLabel: full, lang: k }))} />
   );
 }

@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { defaultConfig, groupFor, newSlotCode, type FormSlot, type ObstaclePhoto, type SlotGroup, type SurveyFormConfig } from "@/lib/survey/slot-config";
 import type { Accept } from "@/lib/survey/form";
+import { toast } from "@/components/ui/Toast";
 
 const GROUPS: [SlotGroup, string][] = [["pverp", "Site photos"], ["roof", "Roof, sky & compass"], ["doc", "Documents"], ["video", "Videos"]];
 const KINDS: [Accept, string][] = [["photo", "Photo"], ["video", "Video"], ["document", "Photo or PDF"]];
@@ -21,7 +22,14 @@ export function SurveyFormEditor({ initial }: { initial: SurveyFormConfig }) {
 
   const patch = (i: number, p: Partial<FormSlot>) => setSlots((l) => l.map((s, k) => (k === i ? { ...s, ...p } : s)));
   const move = (i: number, d: -1 | 1) => setSlots((l) => { const j = i + d; if (j < 0 || j >= l.length) return l; const c = [...l]; [c[i], c[j]] = [c[j], c[i]]; return c; });
-  const remove = (i: number) => { if (confirm(`Remove "${slots[i].en}"? Photos already taken for it on phones will not be sent.`)) setSlots((l) => l.filter((_, k) => k !== i)); };
+  // goes at once with Undo for a few seconds (nothing is sent until Save, so Undo simply puts it back in its place)
+  const remove = (i: number) => {
+    const s = slots[i];
+    setSlots((l) => l.filter((x) => x.slot !== s.slot));
+    toast.undo(`“${s.en}” removed — once you save, photos taken for it on phones are not sent`, {
+      onUndo: () => setSlots((l) => (l.some((x) => x.slot === s.slot) ? l : [...l.slice(0, i), s, ...l.slice(i)])),
+    });
+  };
   const addSlot = () => {
     if (!add.en.trim() || !add.label.trim()) { setMsg({ ok: false, text: "Give the new slot an English and a Bengali name." }); return; }
     const slot = newSlotCode(add.en, slots.map((s) => s.slot));

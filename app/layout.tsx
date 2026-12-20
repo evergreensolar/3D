@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ActivityIndicator } from "@/components/ui/ActivityIndicator";
+import { ToastHost } from "@/components/ui/Toast";
 
 export const metadata: Metadata = {
   title: { default: "Evergreen Solar — Design Portal", template: "%s · Evergreen Solar" },
@@ -21,6 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="antialiased">
         {children}
         <ActivityIndicator />
+        <ToastHost />
       </body>
     </html>
   );

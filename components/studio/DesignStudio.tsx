@@ -5,6 +5,8 @@
 // live 3D, then save as a design version processed like an uploaded SketchUp model.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "@/components/ui/Toast";
+import { Segmented } from "@/components/ui/Segmented";
 import Link from "next/link";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { newDesign, newParamBlock, OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, uid, type Block, type Design, type Obstacle, type ObstacleKind, type ParamBlock, type PlacedObject, type Pt, type TemplateMeta } from "@/lib/design/types";
@@ -823,9 +825,8 @@ export function DesignStudio(p: {
         )}
         {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyAt === "2d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="2d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("3d") : undefined} onLocation={() => setImgOpen(true)} />}{lock2d && surveyAt !== "2d" && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
         <div data-topbar className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : view === "3d" ? "left-3 w-fit max-w-[calc(100%-340px)]" : "left-3 right-3 w-fit"}`}>
-          {(["split", "2d", "3d"] as const).map((v) => (
-            <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${v === "split" ? "hidden lg:block" : ""} ${view === v ? "bg-brand-600 text-white" : "text-slate-700"}`}>{v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view"}</button>
-          ))}
+          <Segmented ariaLabel="View" tone="brand" size="custom" value={view} onChange={setView} trackClassName="gap-1" itemClassName="rounded-lg px-3 py-1.5 text-xs"
+            options={(["split", "2d", "3d"] as const).map((v) => ({ value: v, label: v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view", className: v === "split" ? "max-lg:hidden" : "" }))} />
           {show2d && (
             <button onClick={() => setLock2d(!lock2d)} aria-pressed={lock2d} title={lock2d ? "The plan is locked (view only): you can still pan and zoom, but no tool works and nothing can be picked or moved. Click to unlock." : "Lock the plan (view only): you can still pan and zoom, but drawing, moving and picking do nothing until you unlock it."}
               className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${lock2d ? "bg-amber-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>{lock2d ? "🔒" : "🔓"} 2D</button>
@@ -1041,7 +1042,8 @@ function ObjectLibrary({ d, update, tool, setTool, lib, reload, sel, setSel }: {
   const [up, setUp] = useState<{ file: File; name: string; category: ObjectCategory; size: [number, number, number] } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const objs = lib?.objects ?? [];
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const objs = (lib?.objects ?? []).filter((o) => !hidden.has(o.id));
   const shown = objs.filter((o) => cat === "all" || o.category === cat);
   const setObj = (patch: Partial<PlacedObject>) => sel && update((x) => { x.objects = (x.objects ?? []).map((o) => (o.id === sel.id ? { ...o, ...patch } : o)); return x; });
 
@@ -1076,11 +1078,21 @@ function ObjectLibrary({ d, update, tool, setTool, lib, reload, sel, setSel }: {
     } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
     setBusy(null);
   }
-  async function remove(o: LibraryObject) {
-    if (!confirm(`Take “${o.name}” out of the library? Designs that already use it keep it.`)) return;
-    const r = await fetch(`/api/team/objects/${o.id}`, { method: "DELETE" });
-    setMsg(r.ok ? { ok: true, text: `“${o.name}” taken out of the library.` } : { ok: false, text: "Could not remove it" });
-    reload();
+  // Take out of the library: it goes from the list at once with Undo for a few seconds; only then is it sent
+  // (designs that already use it keep it either way).
+  function remove(o: LibraryObject) {
+    const hide = (on: boolean) => setHidden((h) => { const n = new Set(h); if (on) n.add(o.id); else n.delete(o.id); return n; });
+    hide(true);
+    if (tool === `place:asset:${o.id}`) setTool("select");
+    toast.undo(`“${o.name}” taken out of the library`, {
+      onUndo: () => hide(false),
+      onCommit: async () => {
+        const r = await fetch(`/api/team/objects/${o.id}`, { method: "DELETE", keepalive: true }).catch(() => null);
+        if (r?.ok) { reload(); return; }
+        hide(false);
+        toast.error(`Could not take “${o.name}” out of the library`);
+      },
+    });
   }
 
   return (
@@ -1260,11 +1272,8 @@ function RoofTab({ d, update, tool, setTool, snap, setSnap }: {
     <>
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-600">Units</span>
-        <div className="flex gap-1">
-          {(["ft", "m", "mm"] as const).map((x) => (
-            <button key={x} onClick={() => update((q) => { q.units = x; return q; })} className={`chip ${u === x ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300"}`}>{UNIT_NAMES[x]}</button>
-          ))}
-        </div>
+        <Segmented ariaLabel="Units" tone="brand" value={u} onChange={(x) => update((q) => { q.units = x; return q; })} trackClassName="rounded-full bg-slate-100 p-0.5"
+          options={(["ft", "m", "mm"] as const).map((x) => ({ value: x, label: UNIT_NAMES[x] }))} />
       </div>
 
       <details className="rounded-xl p-3 ring-1 ring-slate-200" open={!d.building.outline.length}>

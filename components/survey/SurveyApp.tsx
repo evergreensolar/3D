@@ -8,6 +8,7 @@ import { BrokenPhoto, fileKey, getFile, putFile, delFile, delForm, shrinkPhoto }
 import { M_PER_FT, fmtLen, parseLen } from "@/lib/design/units";
 import RoofSketch from "./RoofSketch";
 import { LangProvider, LangSwitch, useLang, useT } from "./lang";
+import { Segmented } from "@/components/ui/Segmented";
 import { SenderProvider, useSender } from "./sender";
 import { dropDraft, fetchDraft, lastOpen, portalDrafts, rememberOpen, useDraft, type PortalDraft } from "./drafts";
 
@@ -273,9 +274,9 @@ function FormScreen({ form, initialStep, engineer, units, setUnits, set, onBack,
             <div className="truncate text-sm font-bold">{form.customer.name || t("নতুন সার্ভে", "New survey")}</div>
             <div className="truncate text-[11px] text-muted">{form.request.enquiryNo} · {issues.red.length ? t(`${issues.red.length}টা বাকি`, `${issues.red.length} to do`) : t("সব ভরা ✓", "All filled ✓")} · <DraftLine s={draft.state} /></div>
           </div>
-          <div role="group" aria-label={t("মাপের একক", "Units")} className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
-            {(["m", "ft"] as const).map((u) => <button key={u} onClick={() => setUnits(u)} aria-pressed={units === u} className={`px-2 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u}</button>)}
-          </div>
+          <Segmented ariaLabel={t("মাপের একক", "Units")} tone="brand" size="custom" value={units} onChange={setUnits} className="shrink-0"
+            trackClassName="overflow-hidden rounded-lg border border-slate-300 bg-white text-xs" itemClassName="px-2 py-1.5"
+            options={(["m", "ft"] as const).map((u) => ({ value: u, label: u, ariaLabel: u === "m" ? t("মিটার", "Metres") : t("ফুট", "Feet") }))} />
           <LangSwitch />
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-2 [scrollbar-width:none]">

@@ -7,6 +7,7 @@ import { joinableNow } from "@/lib/meetings";
 import { videoProvider } from "@/lib/video";
 import { PageHeader, StatStrip, CardHead, Chip, rv } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
+import { Segmented } from "@/components/ui/Segmented";
 
 export const metadata = { title: "Calendar" };
 
@@ -65,10 +66,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <Link className={`btn px-4 py-1.5 text-[13px] ${offset === 0 ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`} href={link({ week: 0 })}>{dayView ? "Today" : "This week"}</Link>
           <Link aria-label="Next" className="btn h-9 w-9 p-0 text-slate-600 hover:bg-slate-100" href={link({ week: offset + 1 })}><Icon name="arrow" className="h-4 w-4" /></Link>
         </div>
-        <div className="inline-flex rounded-full bg-white p-1 ring-1 ring-black/5 shadow-[0_4px_14px_rgba(20,30,60,0.05)]">
-          <Link className={`btn px-4 py-1.5 text-[13px] ${!dayView ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`} href={link({ view: undefined, week: 0 })}>Week</Link>
-          <Link className={`btn px-4 py-1.5 text-[13px] ${dayView ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`} href={link({ view: "day", week: 0 })}>Day</Link>
-        </div>
+        <Segmented ariaLabel="Calendar view" tone="brand" size="custom" value={dayView ? "day" : "week"}
+          trackClassName="rounded-full bg-white p-1 ring-1 ring-black/5 shadow-[0_4px_14px_rgba(20,30,60,0.05)]" itemClassName="rounded-full px-4 py-1.5 text-[13px]"
+          options={[{ value: "week", label: "Week", href: link({ view: undefined, week: 0 }) }, { value: "day", label: "Day", href: link({ view: "day", week: 0 }) }]} />
         {seeAll && (
           <form className="ml-auto flex gap-1.5">
             <input type="hidden" name="week" value={offset} />

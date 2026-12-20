@@ -1,0 +1,98 @@
+/* micro-segmented: the segmented switch (components/ui/Segmented.tsx), Week | Month style. A "thumb" sits behind the
+   picked option and slides to the next one on a press; the track is aria-busy while what was picked is still loading
+   (a page link, or busy=true), and the thumb then breathes softly.
+   Plain CSS (no @apply), in the components layer so Tailwind classes passed to the component (track colour,
+   padding, radius) still win. Colours come from the theme tokens in globals.css.
+   Respects prefers-reduced-motion: no slide and no pulse; the thumb still jumps to the new option. */
+@layer components {
+  .seg {
+    position: relative;
+    isolation: isolate;
+    --seg-thumb: #fff;
+    --seg-thumb-shadow: 0 1px 3px rgba(15, 30, 69, 0.14), 0 1px 1px rgba(15, 30, 69, 0.06);
+    --seg-on: var(--color-ink);
+    --seg-off: var(--color-muted);
+    --seg-hover: var(--color-ink);
+    --seg-dur: 280ms;
+  }
+  .seg[data-tone="brand"] {
+    --seg-thumb: var(--color-brand-600);
+    --seg-thumb-shadow: 0 4px 12px rgba(15, 30, 69, 0.25);
+    --seg-on: #fff;
+  }
+  .seg[data-tone="ink"] {
+    --seg-thumb: var(--color-ink);
+    --seg-thumb-shadow: 0 2px 6px rgba(15, 30, 69, 0.2);
+    --seg-on: #fff;
+  }
+  .seg[data-tone="sun"] {
+    --seg-thumb: var(--color-sun-400);
+    --seg-thumb-shadow: 0 4px 12px rgba(245, 163, 0, 0.28);
+    --seg-on: var(--color-ink);
+  }
+
+  /* the thumb: placed by the component (transform + width/height); hidden until measured */
+  .seg-thumb {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 0;
+    width: 0;
+    height: 0;
+    opacity: 0;
+    border-radius: 999px;
+    background: var(--seg-thumb);
+    box-shadow: var(--seg-thumb-shadow);
+    pointer-events: none;
+    will-change: transform;
+    transition:
+      transform var(--seg-dur) var(--ease),
+      width var(--seg-dur) var(--ease),
+      height var(--seg-dur) var(--ease),
+      opacity 150ms ease-out;
+  }
+
+  .seg-item {
+    position: relative;
+    z-index: 1;
+    color: var(--seg-off);
+    background: transparent;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: color var(--dur-fast) var(--ease), transform 120ms ease-out;
+  }
+  .seg-item:hover:not([data-active]):not(:disabled) { color: var(--seg-hover); }
+  .seg-item[data-active] { color: var(--seg-on); }
+  /* a short press-in so the tap is felt even before the thumb arrives */
+  .seg-item:active:not(:disabled) { transform: scale(0.96); }
+  .seg-item:disabled { cursor: not-allowed; opacity: 0.5; }
+  .seg[aria-disabled="true"] .seg-item:disabled { opacity: 1; }
+  .seg[aria-disabled="true"] .seg-item:not([data-active]) { opacity: 0.6; }
+  .seg-icon { display: inline-flex; line-height: 0; }
+
+  /* before the thumb is measured (server render, no JS yet): the picked option paints its own background */
+  .seg:not([data-ready]) > .seg-item[data-active] {
+    background: var(--seg-thumb);
+    box-shadow: var(--seg-thumb-shadow);
+  }
+
+  /* loading what was picked: the thumb breathes and the cursor says so */
+  .seg[aria-busy="true"] { cursor: progress; }
+  .seg[aria-busy="true"] > .seg-thumb { animation: evg-seg-busy 1.1s ease-in-out infinite; }
+}
+
+@keyframes evg-seg-busy {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @layer components {
+    .seg-thumb { transition: opacity 1ms linear; }
+    .seg-item { transition: none; }
+    .seg-item:active:not(:disabled) { transform: none; }
+    /* still say "loading", without movement: a steady lighter thumb */
+    .seg[aria-busy="true"] > .seg-thumb { animation: none; opacity: 0.6 !important; }
+  }
+}

@@ -1,0 +1,82 @@
+/* micro-toast: see the component that uses it (components/ui/Toast.tsx). Plain CSS (no @apply). Respect prefers-reduced-motion. */
+/*
+ * A dark pill at the bottom: centred on phones, bottom-right on wider screens. It sits above the
+ * "Loading from the server…" badge (.evg-activity-badge in globals.css: bottom 18px, about 36px tall, two lines on a
+ * narrow phone) so the two never cover each other.
+ */
+.evg-toasts {
+  position: fixed; z-index: 9998; pointer-events: none;
+  left: 50%; transform: translateX(-50%);
+  bottom: calc(80px + env(safe-area-inset-bottom)); /* the badge can wrap to two lines on a phone */
+  width: min(420px, calc(100vw - 24px));
+  display: flex; flex-direction: column; align-items: center;
+}
+@media (min-width: 640px) {
+  .evg-toasts { left: auto; right: 20px; bottom: calc(66px + env(safe-area-inset-bottom)); transform: none; width: 380px; align-items: flex-end; }
+}
+.evg-toast-list { display: flex; flex-direction: column; align-items: inherit; width: 100%; }
+.evg-toast-list:empty { display: none; }
+
+.evg-toast {
+  pointer-events: auto; position: relative; overflow: hidden;
+  display: flex; align-items: center; gap: 10px;
+  max-width: 100%; margin-top: 8px; padding: 9px 8px 9px 12px; border-radius: 22px; /* a pill on one line, a rounded box when the text wraps */
+  background: rgba(15, 23, 42, 0.94); color: #fff;
+  font-family: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.4;
+  box-shadow: 0 12px 32px rgba(15, 30, 69, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  animation: evg-toast-in 260ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.evg-toast[data-closing] { animation: evg-toast-out 200ms ease-in both; pointer-events: none; }
+.evg-toast[data-outcome="undone"] { animation-name: evg-toast-undone; }
+
+.evg-toast-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; padding-right: 2px; }
+.evg-toast-icon { width: 20px; height: 20px; flex: none; }
+.evg-toast-icon.is-success { color: var(--color-money-500, #16a34a); }
+.evg-toast-icon.is-error { color: var(--color-alert-500, #f43f5e); }
+.evg-toast-icon.is-info { color: #60a5fa; }
+.evg-toast-icon.is-undo { color: rgba(255, 255, 255, 0.75); }
+.evg-toast-tick { stroke-dasharray: 14; stroke-dashoffset: 14; animation: evg-toast-tick 320ms 120ms var(--ease, ease-out) forwards; }
+
+.evg-toast-undo, .evg-toast-close {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  border: 0; border-radius: 999px; font: inherit;
+  transition: background-color var(--dur-fast, 250ms) var(--ease, ease), transform 120ms var(--ease, ease);
+}
+.evg-toast-undo { padding: 6px 12px 6px 10px; background: rgba(255, 255, 255, 0.1); color: var(--color-sun-400, #ffc233); font-weight: 700; }
+.evg-toast-undo svg { width: 15px; height: 15px; }
+.evg-toast-undo:hover { background: rgba(255, 194, 51, 0.18); }
+.evg-toast-undo:active { transform: scale(0.96); }
+.evg-toast-close { width: 28px; height: 28px; justify-content: center; background: transparent; color: rgba(255, 255, 255, 0.6); }
+.evg-toast-close svg { width: 14px; height: 14px; }
+.evg-toast-close:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.evg-toast-undo:focus-visible, .evg-toast-close:focus-visible { outline: 2px solid var(--color-sun-400, #ffc233); outline-offset: 2px; }
+.evg-toast.is-error { background: rgba(76, 5, 25, 0.95); }
+
+/* thin countdown line along the bottom of an undo note; it stops while the pointer or keyboard focus is on the note */
+.evg-toast-timer {
+  position: absolute; left: 14px; right: 14px; bottom: 3px; height: 2px; border-radius: 2px;
+  background: var(--color-sun-400, #ffc233); opacity: 0.85; transform-origin: left;
+  animation: evg-toast-countdown var(--toast-ms, 6000ms) linear forwards;
+}
+.evg-toast[data-paused] .evg-toast-timer { animation-play-state: paused; }
+.evg-toast[data-closing] .evg-toast-timer { animation-play-state: paused; }
+
+@keyframes evg-toast-in { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes evg-toast-out { to { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@keyframes evg-toast-undone { to { opacity: 0; transform: translateX(14px); } }
+@keyframes evg-toast-tick { to { stroke-dashoffset: 0; } }
+@keyframes evg-toast-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* no movement: notes just fade in and out; the countdown line stays still (the time still runs) */
+@media (prefers-reduced-motion: reduce) {
+  .evg-toast { animation-name: evg-toast-fade-in; animation-duration: 150ms; }
+  .evg-toast[data-closing], .evg-toast[data-outcome="undone"] { animation-name: evg-toast-fade-out; animation-duration: 150ms; }
+  .evg-toast-tick { animation: none; stroke-dashoffset: 0; }
+  .evg-toast-timer { animation: none; opacity: 0.5; }
+  .evg-toast-undo, .evg-toast-close { transition: none; }
+  .evg-toast-undo:active { transform: none; }
+}
+@keyframes evg-toast-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes evg-toast-fade-out { to { opacity: 0; } }
+@media print { .evg-toasts { display: none; } }

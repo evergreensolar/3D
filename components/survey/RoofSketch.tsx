@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as R from "@/lib/survey/roof-sketch";
 import { fmtLen, parseLen } from "@/lib/design/units";
 import { LangSwitch, useLang, useT } from "./lang";
+import { Segmented } from "@/components/ui/Segmented";
 import GuidedMeasure from "./GuidedMeasure";
 
 type T = (bn: string, en: string) => string;
@@ -349,11 +350,9 @@ export default function RoofSketch({ who, initial, onChange, onBack, backHref = 
           <div className="truncate text-[11px] text-muted">{who}</div>
         </div>
         <LangSwitch compact />
-        <div role="group" aria-label={t("একক", "Units")} className="flex shrink-0 overflow-hidden rounded-lg border border-slate-300 text-xs font-semibold">
-          {(["m", "ft"] as const).map((u) => (
-            <button key={u} onClick={() => setUnits(u)} aria-pressed={units === u} aria-label={u === "m" ? t("মিটার", "Metres") : t("ফুট", "Feet")} className={`px-2 py-1.5 ${units === u ? "bg-brand-600 text-white" : "bg-white"}`}>{u}</button>
-          ))}
-        </div>
+        <Segmented ariaLabel={t("একক", "Units")} tone="brand" size="custom" value={units} onChange={setUnits} className="shrink-0"
+          trackClassName="overflow-hidden rounded-lg border border-slate-300 bg-white text-xs" itemClassName="px-2 py-1.5"
+          options={(["m", "ft"] as const).map((u) => ({ value: u, label: u, ariaLabel: u === "m" ? t("মিটার", "Metres") : t("ফুট", "Feet") }))} />
         <button onClick={() => setShowOut(true)} aria-label={t("ফলাফল", "Result")} title={t("ফলাফল", "Result")} className="shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold">📋</button>
       </header>
 
