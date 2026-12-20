@@ -3,6 +3,7 @@
 @import "./styles/micro-buttons.css";
 @import "./styles/micro-toast.css";
 @import "./styles/micro-segmented.css";
+@import "./styles/micro-nav.css";
 
 /* ============================================================================
    Evergreen Solar — design tokens (one place for colour, type, radius, shadow,

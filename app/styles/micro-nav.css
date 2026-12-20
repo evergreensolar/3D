@@ -1,0 +1,93 @@
+/* micro-nav: a clicked link shows at once that its page is on the way (components/ui/NavFeedback.ts sets the
+   attributes). Plain CSS (no @apply), not in a layer on purpose, like micro-buttons.css: it only applies while a
+   data-nav* attribute is present. Nothing here changes the link's text or size.
+   data-nav="pending" (+ aria-busy): just clicked; data-nav-spin: a navigation is really on its way (spinner fades in
+   after a moment, so quick pages show none); data-nav-mode="end" (right padding: nav items, menu rows, pills) |
+   "corner" (top-right corner + soft ring: big cards) | "center" (over a dimmed icon: small icon links) | "none" (dim
+   only: text links); data-nav-pseudo="after" | "before": the free pseudo-element that holds the spinner;
+   data-nav-rel: needs position: relative to hold it; data-nav-own-anim: it runs its own animation (no press). The
+   data-nav-mode / -pseudo / -spin / -rel / -own-anim attributes sit on the element that holds the spinner: the link,
+   or the one block inside an inline link (<a><div class="card">…</div></a>).
+   Opt out: put data-no-feedback on the link or an ancestor. */
+
+/* pending: a dim and a short press (on the element that holds the spinner: an inline box cannot be pressed), the
+   cursor says "loading" */
+[data-nav="pending"] { cursor: progress; opacity: 0.72; }
+[data-nav-mode]:not([data-nav-own-anim]) { animation: evg-nav-press 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+[data-nav-rel] { position: relative; }
+/* big cards: barely dimmed, a soft brand ring round the card instead (outline: no layout change) */
+[data-nav="pending"]:is([data-nav-mode="corner"], :has(> [data-nav-mode="corner"])) { opacity: 0.92; }
+[data-nav-mode="corner"] {
+  outline: 2px solid color-mix(in srgb, var(--color-brand-500, #2563eb) 45%, transparent);
+  outline-offset: 2px;
+  --nav-press: 0.99;
+}
+/* a Segmented option: the thumb already moves to it and breathes; it stays bright */
+.seg-item[data-nav="pending"] { opacity: 1; animation: none; }
+
+/* the spinner: a small ring in the text colour, in the free pseudo-element, placed so nothing moves
+   (every rule names the pseudo-element in use, so a link's own ::before / ::after is never touched) */
+[data-nav-spin][data-nav-pseudo="after"]:not([data-nav-mode="none"])::after,
+[data-nav-spin][data-nav-pseudo="before"]:not([data-nav-mode="none"])::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: var(--nav-size, 12px);
+  height: var(--nav-size, 12px);
+  margin: calc(var(--nav-size, 12px) / -2) 0 0 0;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 2px solid color-mix(in srgb, var(--nav-c, currentColor) 28%, transparent);
+  border-top-color: var(--nav-c, currentColor);
+  background: none;
+  pointer-events: none;
+  z-index: 2;
+  animation: evg-fb-spin 0.7s linear infinite, evg-fb-fade-in 0.15s ease-out 0.12s both;
+}
+[data-nav-spin][data-nav-pseudo="after"][data-nav-mode="end"]::after,
+[data-nav-spin][data-nav-pseudo="before"][data-nav-mode="end"]::before { right: var(--nav-off, 4px); }
+[data-nav-spin][data-nav-pseudo="after"][data-nav-mode="center"]::after,
+[data-nav-spin][data-nav-pseudo="before"][data-nav-mode="center"]::before { left: 50%; margin-left: calc(var(--nav-size, 12px) / -2); }
+/* small icon links: the icon fades back so the spinner reads clearly over it */
+[data-nav-spin][data-nav-mode="center"] > * { opacity: 0.3; transition: opacity 0.15s ease-out; }
+/* cards: in the top-right corner, on a small white disc so it reads on any card */
+[data-nav-spin][data-nav-pseudo="after"][data-nav-mode="corner"]::after,
+[data-nav-spin][data-nav-pseudo="before"][data-nav-mode="corner"]::before {
+  top: var(--nav-off, 8px);
+  right: var(--nav-off, 8px);
+  margin-top: 0;
+  border-color: color-mix(in srgb, var(--color-brand-500, #2563eb) 25%, transparent);
+  border-top-color: var(--color-brand-600, #1d4ed8);
+  background: #fff;
+  box-shadow: 0 0 0 3px #fff, 0 2px 8px rgba(15, 30, 69, 0.18);
+}
+
+/* a quick press-in: transform only (Tailwind 4 positions with `translate` / `scale`, so nothing else is undone) */
+@keyframes evg-nav-press {
+  0% { transform: none; }
+  35% { transform: scale(var(--nav-press, 0.97)); }
+  100% { transform: none; }
+}
+@keyframes evg-nav-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* reduced motion: no press, no turning; the ring stands still and softly fades in and out (the global reduced-motion
+   rule in globals.css cuts every animation to one 1 ms run, so this one says !important) */
+@media (prefers-reduced-motion: reduce) {
+  [data-nav-mode]:not([data-nav-own-anim]) { animation: none; }
+  [data-nav-spin][data-nav-pseudo="after"]:not([data-nav-mode="none"])::after,
+  [data-nav-spin][data-nav-pseudo="before"]:not([data-nav-mode="none"])::before {
+    border-color: var(--nav-c, currentColor);
+    border-right-color: transparent;
+    animation: evg-nav-pulse 1.6s ease-in-out infinite !important;
+    animation-duration: 1.6s !important;
+    animation-iteration-count: infinite !important;
+  }
+  [data-nav-spin][data-nav-pseudo="after"][data-nav-mode="corner"]::after,
+  [data-nav-spin][data-nav-pseudo="before"][data-nav-mode="corner"]::before { border-color: var(--color-brand-600, #1d4ed8); border-right-color: transparent; }
+}

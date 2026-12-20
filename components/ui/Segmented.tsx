@@ -5,7 +5,8 @@
 // - kind "radio" (default): role=radiogroup/radio + aria-checked; kind "tabs": role=tablist/tab + aria-selected
 //   (for a switch that changes the panel under it). Arrow keys / Home / End move and pick; one Tab stop (roving).
 // - Options with `href` render as links (a nav with aria-current): the thumb moves on the press itself and the
-//   track is aria-busy (thumb gently pulses) until the page arrives with the new value.
+//   track is aria-busy (thumb gently pulses) until the page arrives with the new value; the pressed option is the
+//   pending link meanwhile (NavFeedback.ts: small spinner). If the page fails or is given up, the thumb goes back.
 // - busy: the page is loading what was picked (same pulse).
 // - Thumb position: measured from the active option (ResizeObserver on the track and every option, again once the
 //   web font has loaded); pure maths in ./segmented-geometry. Before it is measured (server render, no JS) the
@@ -15,6 +16,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { nextSegment, sameBox, tabStop, thumbBox, type Box } from "./segmented-geometry";
+import { subscribeNav } from "./NavFeedback";
 
 export { thumbBox, nextSegment, tabStop, sameBox } from "./segmented-geometry";
 
@@ -92,7 +94,9 @@ export function Segmented<T extends SegmentedValue>({
   useEffect(() => {
     if (pending == null) return;
     const t = window.setTimeout(() => setPending(null), PENDING_GIVE_UP_MS);
-    return () => window.clearTimeout(t);
+    // the page could not be loaded, was given up, or the back button was used: show the real value again
+    const off = subscribeNav((active, end) => { if (!active && end && end !== "arrived") setPending(null); });
+    return () => { window.clearTimeout(t); off(); };
   }, [pending]);
 
   /** Put the thumb on the active option. animate=false: jump (first paint, resize, font swap). */

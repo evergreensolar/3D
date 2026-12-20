@@ -5,9 +5,11 @@
 // logs, prefetching, the 3D download with its own progress) do not count: only requests that start shortly after a
 // click, Enter, a form submit or the back button do — and requests that follow on from those (save, then open the page).
 // The button that was pressed shows its own request too (spinner, then a tick or a shake): ButtonFeedback.ts.
-import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+// A clicked link shows it is on its way at once, and the bar then starts at once too: NavFeedback.ts.
+import { Suspense, useEffect, useRef, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { feedbackFor, installButtonFeedback, renewPress } from "./ButtonFeedback";
+import { barDelayMs, NAV_RESET_MS, installNavFeedback, navigating, navRecently, noteRscRequest, pageArrived, rscKind, subscribeNav } from "./NavFeedback";
 
 /**
  * Requests that never show the loader: they run by themselves (autosave, polling, background queues) or have their own
@@ -36,8 +38,7 @@ export const QUIET_REQUESTS: { re: RegExp; methods?: string[] }[] = [
 
 const INTENT_MS = 1500; // a request this soon after a click / key / back counts as asked for
 const FOLLOW_MS = 600; // …and so does one that starts this soon after a counted one ends (save → open page)
-const BAR_AFTER_MS = 120; // quick answers show nothing at all
-const BADGE_AFTER_MS = 900;
+const BADGE_AFTER_MS = 900; // (the bar: barDelayMs in NavFeedback.ts — at once for a page, 120 ms for the rest)
 
 type Listener = (busy: number) => void;
 const g = globalThis as unknown as {
@@ -81,6 +82,7 @@ function counts(input: RequestInfo | URL, init?: RequestInit): boolean {
     if (url.origin !== location.origin || (url.protocol !== "http:" && url.protocol !== "https:")) return false;
     const headers = init?.headers ?? req?.headers;
     if (headerOf(headers, "next-router-prefetch") || headerOf(headers, "next-router-segment-prefetch")) return false; // Next.js prefetch
+    if (headerOf(headers, "rsc") && init?.priority === "low") return false; // Next.js full prefetch
     if (init?.keepalive || req?.keepalive) return false; // logs sent on the way out
     const s = state();
     const method = (init?.method ?? req?.method ?? "GET").toUpperCase();
@@ -99,16 +101,35 @@ function install() {
   w.__evgFetchWrapped = true;
   const original = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!counts(input, init)) return original(input, init);
+    const header = (n: string) => headerOf(init?.headers ?? (input instanceof Request ? input.headers : undefined), n);
+    const counted = counts(input, init);
+    // Next.js page requests: which page is loading, and whether it is a navigation (bar at once, pending link)
+    let rscDone: ((failed: boolean) => void) | null = null;
+    let kind: ReturnType<typeof rscKind> = "none";
+    try {
+      const target = new URL(input instanceof Request ? input.url : String(input), location.href);
+      kind = target.origin !== location.origin ? "none" : rscKind({
+        rsc: !!header("rsc"), action: !!header("next-action"), prefetchHeader: !!(header("next-router-prefetch") || header("next-router-segment-prefetch")),
+        priority: init?.priority ?? null, target: target.href, here: location.href,
+      });
+      rscDone = noteRscRequest(kind, target.href, counted);
+    } catch { /* never in the way of a request */ }
+    if (!counted) {
+      if (!rscDone) return original(input, init);
+      const q = original(input, init);
+      q.then((r) => rscDone?.(!r.ok), (e) => rscDone?.(!isAbort(e)));
+      return q;
+    }
     begin();
     // the button the person pressed shows this request (spinner, then ✓ or a shake) — see ButtonFeedback.ts
-    const fb = feedbackFor(input, init, (n) => headerOf(init?.headers ?? (input instanceof Request ? input.headers : undefined), n), INTENT_MS);
+    const fb = feedbackFor(input, init, header, INTENT_MS, kind);
     let p: Promise<Response>;
-    try { p = original(input, init); } catch (e) { end(); fb?.(undefined, e); throw e; }
-    p.then((r) => { end(); fb?.(r); }, (e) => { end(); fb?.(undefined, e); });
+    try { p = original(input, init); } catch (e) { end(); fb?.(undefined, e); rscDone?.(true); throw e; }
+    p.then((r) => { end(); fb?.(r); rscDone?.(!r.ok); }, (e) => { end(); fb?.(undefined, e); rscDone?.(!isAbort(e)); });
     return p;
   };
   installButtonFeedback();
+  installNavFeedback();
   // "Delete this?" → OK: answering a confirm() / prompt() is asking for what follows, however long the answer took
   // (the native dialog swallows the click on OK, so without this a slow "yes" showed no loader and no button state);
   // only for a dialog opened by a press: one that pops up by itself long after the last click changes nothing
@@ -135,20 +156,28 @@ function install() {
   addEventListener("popstate", intent);
 }
 
-/** A same-site link that opens another page here (not a new tab, a download, or only a jump on this page). */
-function navigatingLink(e: MouseEvent): boolean {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
-  const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-  if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return false;
-  const to = new URL(a.href, location.href);
-  if (to.origin !== location.origin) return false;
-  return to.pathname !== location.pathname || to.search !== location.search;
+function isAbort(e: unknown) { return !!e && typeof e === "object" && (e as { name?: unknown }).name === "AbortError"; }
+
+/** Tells NavFeedback when the page shown changed (pathname or search): the navigation has arrived. */
+function PageWatcher() {
+  const pathname = usePathname();
+  const search = useSearchParams()?.toString() ?? "";
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    pageArrived();
+  }, [pathname, search]);
+  return null;
 }
 
 export function ActivityIndicator() {
-  const pathname = usePathname();
   const [busy, setBusy] = useState(0);
-  const [nav, setNav] = useState(false); // a link was clicked: waiting for the new page
+  // a navigation is on its way (a link was followed, or a button opened a page): until the new page is here, it
+  // fails, or 20 s pass (NavFeedback.ts)
+  const [nav, setNav] = useState(false);
+  // a page request failed: Next.js now loads that page in full (a browser navigation), so the bar keeps running
+  // until this page is left (or NAV_RESET_MS)
+  const [fallback, setFallback] = useState(false);
   const [phase, setPhase] = useState<"idle" | "bar" | "badge" | "slow" | "done">("idle");
   const since = useRef(0);
 
@@ -158,27 +187,26 @@ export function ActivityIndicator() {
     const l: Listener = (n) => setBusy(n);
     s.listeners.add(l);
     setBusy(s.busy);
-    const onClick = (e: MouseEvent) => { if (navigatingLink(e)) setNav(true); };
-    // bubbling phase: a link whose click a component stopped or prevented is not followed
-    document.addEventListener("click", onClick);
-    return () => { s.listeners.delete(l); document.removeEventListener("click", onClick); };
+    setNav(navigating());
+    const off = subscribeNav((on, end) => { setNav(on); setFallback(!on && end === "failed"); });
+    return () => { s.listeners.delete(l); off(); };
   }, []);
 
-  // the new page is here
-  useEffect(() => { setNav(false); }, [pathname]);
-  // a link that leads nowhere new (or a page that never answers) must not leave the bar running
-  useEffect(() => {
-    if (!nav) return;
-    const t = setTimeout(() => setNav(false), 20_000);
-    return () => clearTimeout(t);
-  }, [nav]);
+  // a navigation clicked while a request was already waiting: show the bar now
+  useEffect(() => { if (nav) setPhase((p) => (p === "idle" || p === "done" ? "bar" : p)); }, [nav]);
 
-  const active = busy > 0 || nav;
+  useEffect(() => {
+    if (!fallback) return;
+    const t = setTimeout(() => setFallback(false), NAV_RESET_MS);
+    return () => clearTimeout(t);
+  }, [fallback]);
+
+  const active = busy > 0 || nav || fallback;
   useEffect(() => {
     if (active) {
       since.current = performance.now();
       const timers = [
-        setTimeout(() => setPhase("bar"), BAR_AFTER_MS),
+        setTimeout(() => setPhase("bar"), barDelayMs(navRecently())),
         setTimeout(() => setPhase("badge"), BADGE_AFTER_MS),
         setTimeout(() => setPhase("slow"), 8000),
       ];
@@ -196,13 +224,15 @@ export function ActivityIndicator() {
     if (phase === "idle") el.removeAttribute("aria-busy"); else el.setAttribute("aria-busy", "true");
   }, [phase]);
 
-  if (phase === "idle") return null;
   const showBadge = phase === "badge" || phase === "slow";
   return (
     <>
-      <div className={`evg-activity-bar ${phase === "done" ? "is-done" : ""}`} role="progressbar" aria-label="Loading" data-activity-bar>
-        <div className="evg-activity-glow" />
-      </div>
+      <Suspense fallback={null}><PageWatcher /></Suspense>
+      {phase !== "idle" && (
+        <div className={`evg-activity-bar ${phase === "done" ? "is-done" : ""}`} role="progressbar" aria-label="Loading" data-activity-bar>
+          <div className="evg-activity-glow" />
+        </div>
+      )}
       {showBadge && (
         <div className="evg-activity-badge" role="status" aria-live="polite" data-activity-badge>
           <svg viewBox="0 0 24 24" className="evg-activity-sun" aria-hidden="true">

@@ -9,10 +9,15 @@
 //     (POST/PUT/PATCH/DELETE…) -> data-fb="done" (green tick + soft green pulse); any 4xx/5xx or network failure ->
 //     data-fb="failed" (gentle shake + rose ring); reads only (GET) or a cancelled request -> back to normal at once.
 //     The result shows for SHOW_RESULT_MS, then every attribute is put back as it was. The button text never changes.
-// Not used for: quiet requests (autosave, polling, uploads — QUIET_REQUESTS in ActivityIndicator), page navigations
-// (Next.js RSC requests: the top bar shows those), elements that left the page meanwhile, and anything inside an
+//   - a button that opens another page (router.push / replace, also after its own save: save → open the page) stays
+//     busy until the new page is here, then shows its result as above (usually it has left the page with the old one);
+//     a page request that fails shakes it; given up after NAV_RESET_MS or on the back button. Links show their own
+//     pending state (NavFeedback.ts).
+// Not used for: quiet requests (autosave, polling, uploads — QUIET_REQUESTS in ActivityIndicator), page refreshes and
+// prefetches (the top bar shows those), elements that left the page meanwhile, and anything inside an
 // element carrying the opt-out attribute `data-no-feedback` (e.g. a toolbar that fires many quick requests:
 // `<div data-no-feedback>…</div>`). Styles: app/styles/micro-buttons.css.
+import { linkOwnsNavigation, navTieKind, pendingLinkAt, subscribeNav, type RscKind } from "./NavFeedback";
 
 /** Elements that count as "a button the person pressed". */
 export const PRESSABLE =
@@ -24,6 +29,7 @@ export const SPIN_AFTER_MS = 150; // quick answers never show a spinner
 export const SETTLE_MS = 100; // wait this long after the last request ends: a follow-on request (save → reload) joins
 export const SHOW_RESULT_MS = 900; // how long the tick / shake stays
 export const RELEASE_AFTER_MS = 15_000; // a request that hangs this long no longer blocks pressing the button again
+export const NAV_FOLLOW_MS = 600; // a navigation this soon after the button's own requests ended belongs to it
 
 export type RequestResult = {
   method: string;
@@ -71,7 +77,7 @@ export function tieKind(o: { now: number; pressAt: number | null; intentMs: numb
   return null;
 }
 
-/** Next.js page navigation / refresh (the top bar shows it); a server action is not one. */
+/** Next.js page navigation / refresh / prefetch (an RSC request); a server action is not one. */
 export function isNavigationRequest(header: (name: string) => string | null): boolean {
   return !!header("rsc") && !header("next-action");
 }
@@ -109,6 +115,7 @@ type Entry = {
   ownState: boolean;
   timers: { spin?: ReturnType<typeof setTimeout>; release?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout>; reset?: ReturnType<typeof setTimeout> };
   obs?: MutationObserver;
+  nav?: boolean; // waiting for the page it opened
 };
 
 const FB_ATTRS = ["data-fb", "data-fb-spin", "data-fb-mode", "data-fb-own", "data-fb-live", "data-fb-rel"];
@@ -247,6 +254,45 @@ function settlingEntry(): { el: HTMLElement; e: Entry } | null {
   entries.forEach((e, el) => { if (e.timers.settle && (!best || e.lastEnd > best.e.lastEnd)) best = { el, e }; });
   return best;
 }
+/** The button whose requests ended last and that is settling or showing its result. */
+function endedEntry(): { el: HTMLElement; e: Entry } | null {
+  let best: { el: HTMLElement; e: Entry } | null = null;
+  entries.forEach((e, el) => { if ((e.timers.settle || e.timers.reset) && (!best || e.lastEnd > best.e.lastEnd)) best = { el, e }; });
+  return best;
+}
+function navEntry(): HTMLElement | null {
+  let found: HTMLElement | null = null;
+  entries.forEach((e, el) => { if (e.nav) found = el; });
+  return found;
+}
+
+/** A Next.js navigation (router.push) that a button started: busy until the page is here. */
+function navFeedbackFor(intentMs: number): FeedbackDone | null {
+  const t = now();
+  if (linkOwnsNavigation({ linkAt: pendingLinkAt(), pressAt: press?.at ?? null })) return null;
+  const ended = endedEntry();
+  const kind = navTieKind({ now: t, pressAt: press?.at ?? null, intentMs, lastEnd: ended?.e.lastEnd ?? null, followMs: NAV_FOLLOW_MS });
+  const el = kind === "press" ? press!.el : kind === "follow" ? ended!.el : navEntry();
+  if (!el || !el.isConnected || el.closest(`[${OPT_OUT_ATTR}]`) || el.hasAttribute("data-nav")) return null;
+  const e = startBusy(el);
+  e.nav = true;
+  e.pending++;
+  let done = false;
+  return (res, err) => {
+    try {
+      if (done) return;
+      done = true;
+      const aborted = err !== undefined && isAbortError(err);
+      const failed = !aborted && (err !== undefined || !res || !res.ok);
+      e.results.push(aborted ? { method: "GET", aborted } : failed ? { method: "GET", failed, status: res?.status } : { method: "GET", status: res!.status });
+      if (failed || aborted) e.nav = false; // no page is coming: show the result now
+      e.pending = Math.max(0, e.pending - 1);
+      if (e.pending > 0 || e.nav || entries.get(el) !== e) return;
+      e.lastEnd = now();
+      e.timers.settle = setTimeout(() => settle(el, e), SETTLE_MS);
+    } catch { /* feedback must never break a request */ }
+  };
+}
 
 export type FeedbackDone = (res?: Response, err?: unknown) => void;
 
@@ -259,9 +305,10 @@ export function feedbackFor(
   init: RequestInit | undefined,
   header: (name: string) => string | null,
   intentMs: number,
+  rsc?: RscKind,
 ): FeedbackDone | null {
   try {
-    if (isNavigationRequest(header)) return null;
+    if (isNavigationRequest(header)) return rsc === "navigate" ? navFeedbackFor(intentMs) : null;
     const t = now();
     const s = settlingEntry();
     const kind = tieKind({ now: t, pressAt: press?.at ?? null, intentMs, settlingSince: s?.e.lastEnd ?? null });
@@ -305,4 +352,16 @@ export function installButtonFeedback() {
   // Enter in a text box submits the form: the form's submit button is the one that was "pressed"
   addEventListener("submit", (e: SubmitEvent) => notePress(e.submitter ?? null), true);
   addEventListener("popstate", () => { press = null; });
+  // the page a button opened is here (show its result), or will not come (back to normal)
+  subscribeNav((active, end) => {
+    if (active || !end) return;
+    entries.forEach((e, el) => {
+      if (!e.nav) return;
+      e.nav = false;
+      if (end !== "arrived" && end !== "failed") { reset(el, e); return; }
+      if (e.pending > 0 || e.timers.settle) return;
+      e.lastEnd = now();
+      e.timers.settle = setTimeout(() => settle(el, e), SETTLE_MS);
+    });
+  });
 }
