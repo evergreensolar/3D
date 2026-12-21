@@ -33,6 +33,7 @@ import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
 import { electricalLossPct, electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
+import { stringsNote, systemSize } from "@/lib/engineering/size";
 import { financeInputs, monthlyKwh, profileOf, projectFinance } from "@/lib/finance/view";
 import { batterySplit } from "@/lib/finance/model";
 import { canEditPrices, getSettings } from "@/modules/configurator-quote/server/settings";
@@ -106,6 +107,15 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     }
   }
   const busy = latest && (latest.status === "QUEUED" || latest.status === "PROCESSING");
+  // one system size (lib/engineering/size.ts): with a saved electrical design, its module Wp × the panels. A stored
+  // size from before (another Wp in the panel names, tags or details) is corrected here and the PDF rebuilt in the
+  // background; an approved version keeps the size it was approved with
+  const size = systemSize(p, ready);
+  if (ready && size.source === "design" && !busy && (p.systemSizeKw !== size.kwp || p.panelWattage !== Math.round(size.wp ?? 0))) {
+    const r = await import("@/lib/processing/server").then((m) => m.syncSystemSize(p.id, { rebuild: "background" })).catch((e) => { console.error("[size]", e); return null; });
+    if (r) p.systemSizeKw = r.systemSizeKw;
+  }
+  const sizeNote = stringsNote(size);
   const video = videoProvider();
   const meetings = await db.meeting.findMany({ where: { projectId: p.id }, orderBy: { startsAt: "desc" }, take: 20, include: { designer: { select: { name: true } } } });
   const approval = await db.approval.findFirst({ where: { projectId: p.id }, orderBy: { approvedAt: "desc" } });
@@ -149,7 +159,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         title={p.customerName}
         sentence={<>{p.address}. {sentence}</>}
         right={<StatStrip stats={[
-          { label: "System", value: p.systemSizeKw ?? 0, decimals: 2, unit: "kWp", context: p.panelCount ? `${p.panelCount} panels${fin?.source === "design" && kwp && p.systemSizeKw && Math.abs(kwp - p.systemSizeKw) >= 0.005 ? ` · ${kwp.toFixed(2)} kWp in strings` : ""}` : "size pending" },
+          { label: "System", value: size.kwp ?? 0, decimals: size.kwp != null && Math.abs(size.kwp * 100 - Math.round(size.kwp * 100)) > 1e-6 ? 3 : 2, unit: "kWp", context: sizeNote ?? (size.panels ? `${size.panels} panels${size.source === "design" && size.wp ? ` × ${size.wp} Wp` : ""}` : "size pending") },
           { label: "Units a year (P50)", value: unitsYear, unit: "kWh", context: unitsYear ? `≈ ${Math.round(unitsYear / 12).toLocaleString("en-IN")} a month · poor year (P90) ${(fin?.p90Kwh ?? 0).toLocaleString("en-IN")}` : "after processing" },
           { label: "Shade", value: shadePct ?? 0, decimals: 1, unit: "%", context: shadePct === null ? "after processing" : shadePct < 3 ? "almost none" : "of panel area, year avg." },
         ]} />}
@@ -319,7 +329,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             ) : <p className="mt-2 text-sm text-slate-500">Not generated yet.</p>)}
             {ready && (
               <p className="mt-2 text-xs text-slate-500">
-                Version {ready.number} · {ready.detectedPanelCount} panels found in the model{p.systemSizeKw ? ` = ${p.systemSizeKw} kWp` : ""} · year-average shading {(ready.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? "–"}%
+                Version {ready.number} · {ready.detectedPanelCount} panels found in the model{size.kwp ? ` = ${size.kwp} kWp${size.source === "design" && size.wp ? ` (${size.wp} Wp modules of the electrical design)` : ""}` : ""} · year-average shading {(ready.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? "–"}%
               </p>
             )}
           </section>

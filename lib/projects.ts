@@ -75,6 +75,7 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "panels.tagged": ["Panels tagged on the model", "panel", "sun"],
     "finance.saved": ["Tariff & consumption saved (bill savings)", "sun", "money"],
     "engineering.saved": ["Electrical design saved (inverter, strings, SLD)", "bolt", "energy"],
+    "size.corrected": ["System size matched to the electrical design's module", "bolt", "neutral"],
     "report.sent": ["Design sent to the customer", "arrow", "energy"],
     "customer.verified": ["Customer opened the design", "check", "energy"],
     "comment.customer": ["Customer left a comment", "chat", "alert"],

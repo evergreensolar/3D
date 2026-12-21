@@ -26,5 +26,7 @@ export async function startup() {
   void import("@/lib/erp/assign").then((m) => m.assignWaitingQuietly()).catch(() => {});
   // models processed before compression existed: made small in the background, one at a time
   setTimeout(() => { void import("@/lib/processing/modelfiles").then((m) => m.upgradeStoredModels()).catch((e) => console.error("[models]", e)); }, 120_000);
+  // projects processed before the system size followed the electrical design's module: their stored size is corrected
+  setTimeout(() => { void import("@/lib/processing/server").then((m) => m.healSystemSizes()).catch((e) => console.error("[size]", e)); }, 90_000);
 
 }

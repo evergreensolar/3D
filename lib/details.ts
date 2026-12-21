@@ -3,14 +3,33 @@ import { addressCustomer } from "@/lib/notify/address";
 import { formatIST } from "@/lib/time";
 import { compassPoint } from "@/lib/scene/sun";
 import type { Layout } from "@/lib/scene/layout";
+import { savedDesignOf, stringsNote, systemSize } from "@/lib/engineering/size";
 
 export const kwLabel = (p: Pick<Project, "systemSizeKw">) => (p.systemSizeKw ? `${p.systemSizeKw} kW` : "Size pending");
 
-export function panelLabel(p: Pick<Project, "panelCount" | "panelWattage" | "panelMake" | "panelModel">) {
-  const make = [p.panelMake, p.panelModel].filter(Boolean).join(" ");
-  const rating = p.panelWattage ? `${p.panelWattage} Wp` : "";
-  const count = p.panelCount ? `${p.panelCount} × ` : "";
+type SizedVersion = { engineering: unknown; detectedPanelCount: number | null; lockedAt?: Date | string | null };
+
+/**
+ * "6 × 615 Wp · WAAREE WS-615". With version `v`'s saved electrical design (not approved before sizes followed it):
+ * the design's module and the model's panels, the same as the system size (lib/engineering/size.ts).
+ */
+export function panelLabel(p: Pick<Project, "panelCount" | "panelWattage" | "panelMake" | "panelModel">, v?: SizedVersion | null) {
+  const s = v ? systemSize({ systemSizeKw: null, panelCount: p.panelCount }, v) : null;
+  const d = s?.source === "design" ? savedDesignOf(v!.engineering) : null;
+  const make = d ? [d.module.make, d.module.model].filter(Boolean).join(" ") : [p.panelMake, p.panelModel].filter(Boolean).join(" ");
+  const wp = d ? d.module.wp : p.panelWattage;
+  const rating = wp ? `${wp} Wp` : "";
+  const n = d ? s!.panels : p.panelCount;
+  const count = n ? `${n} × ` : "";
   return `${count}${rating}${make ? ` · ${make}` : ""}` || "—";
+}
+
+/** "3.69 kWp", with "· 6 of 7 panels in strings · 3.69 kWp" when the strings do not hold every panel. */
+export function sizeText(p: Pick<Project, "systemSizeKw" | "panelCount">, v?: SizedVersion | null, empty = "Calculated after processing") {
+  const s = systemSize(p, v);
+  if (!s.kwp) return empty;
+  const note = stringsNote(s);
+  return `${s.kwp} kWp${note ? ` (${note})` : ""}`;
 }
 
 export function layoutLines(l: Layout | null | undefined) {
@@ -44,8 +63,8 @@ export function projectDetails(p: Project, v?: DesignVersion | null) {
   return [
     { label: "Customer", value: addressCustomer(p) },
     { label: "Address", value: p.address },
-    { label: "System size", value: p.systemSizeKw ? `${p.systemSizeKw} kWp` : "Calculated after processing" },
-    { label: "Panels", value: panelLabel(p) },
+    { label: "System size", value: sizeText(p, v) },
+    { label: "Panels", value: panelLabel(p, v) },
     ...layoutLines(v?.layout as Layout | null | undefined),
     ...((v?.engineering as { inverter?: { make: string; model: string; acKw: number; mpptCount: number }; inverterCount?: number } | null)?.inverter
       ? (() => { const e = v!.engineering as unknown as { inverter: { make: string; model: string; acKw: number; mpptCount: number }; inverterCount: number }; return [{ label: "Inverter", value: `${e.inverterCount > 1 ? `${e.inverterCount} × ` : ""}${e.inverter.make} ${e.inverter.model} · ${e.inverter.acKw} kW · ${e.inverter.mpptCount === 1 ? "single MPPT" : `${e.inverter.mpptCount} MPPT`}` }]; })()

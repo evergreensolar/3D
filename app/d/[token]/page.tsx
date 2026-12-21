@@ -12,6 +12,7 @@ import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { projectDetails } from "@/lib/details";
 import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
+import { systemSize } from "@/lib/engineering/size";
 import { addressCustomer } from "@/lib/notify/address";
 import { mapTiles } from "@/lib/map";
 import { imageryFor } from "@/lib/design/imagery";
@@ -122,7 +123,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
     : null;
   const survey = d?.pkg?.survey ?? null;
   const top = [
-    ["Capacity", facts?.capacityKw != null ? `${facts.capacityKw} kWp` : p.systemSizeKw ? `${p.systemSizeKw} kWp` : null],
+    ["Capacity", facts?.capacityKw != null ? `${facts.capacityKw} kWp` : systemSize(p, v).kwp ? `${systemSize(p, v).kwp} kWp` : null],
     ["Panels", facts ? [facts.panelCount != null ? `${facts.panelCount} ×` : null, facts.module].filter(Boolean).join(" ") || null : null],
     ["Inverter", facts?.inverter ?? null],
     ["Structure", facts?.structure ?? null],

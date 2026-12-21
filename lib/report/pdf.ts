@@ -18,6 +18,7 @@ import { formatIST, MONTHS } from "@/lib/time";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import { structureLines, panelLabel } from "@/lib/details";
+import { stringsNote, systemSize } from "@/lib/engineering/size";
 import { compassPoint } from "@/lib/scene/sun";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { engineeringPages, pdfText, socChart } from "./engineering";
@@ -132,6 +133,9 @@ export async function buildReportPdf(o: {
   final?: FinalEstimate | null;
 }): Promise<Buffer> {
   const { project: p, version: v, summary } = o;
+  // the one system size (lib/engineering/size.ts): the electrical design's module Wp × the panels
+  const S = systemSize(p, v);
+  const sNote = stringsNote(S);
   const F = reportFinal({ project: p, energy: o.energy, engineering: o.engineering, final: o.final });
   // the design's battery (hybrid / off-grid only; absent for an on-grid design)
   const BAT = o.engineering?.result.battery && o.engineering.design.battery ? o.engineering.result.battery : null;
@@ -175,7 +179,7 @@ export async function buildReportPdf(o: {
 
   // ---------------- Page 1: project summary
   header(`Design report · ${p.code} · Version ${v.number}`);
-  doc.font("Helvetica-Bold").fontSize(20).text(`${p.systemSizeKw ? `${p.systemSizeKw} kW ` : ""}Rooftop Solar System`, 40, doc.y);
+  doc.font("Helvetica-Bold").fontSize(20).text(`${S.kwp ? `${S.kwp} kW ` : ""}Rooftop Solar System`, 40, doc.y);
   doc.moveDown(0.2).font("Helvetica").fontSize(11).fill(MUTED)
     .text(`Prepared for ${addressCustomer(p)}  ·  ${formatIST(v.processedAt ?? new Date(), { dateStyle: "long" })}`);
   doc.fill(INK).moveDown(0.8);
@@ -185,12 +189,12 @@ export async function buildReportPdf(o: {
     ["Mobile", p.customerMobile],
     ["Site address", p.address],
     ["Site coordinates", `${p.latitude.toFixed(5)}° N, ${p.longitude.toFixed(5)}° E`],
-    ["System size", p.systemSizeKw ? `${p.systemSizeKw} kWp (${o.detectedPanelCount} panels in the design)` : `${o.detectedPanelCount} panels in the design`],
-    ["Panels", panelLabel(p)],
+    ["System size", `${S.kwp ? `${S.kwp} kWp (` : ""}${o.detectedPanelCount} panels in the design${sNote ? `; ${sNote}` : ""}${S.kwp ? ")" : ""}`],
+    ["Panels", pdfText(panelLabel(p, v))],
     ...(o.engineering ? [["Inverter", pdfText(`${o.engineering.design.inverterCount > 1 ? `${o.engineering.design.inverterCount} × ` : ""}${o.engineering.design.inverter.make} ${o.engineering.design.inverter.model} · ${o.engineering.design.inverter.acKw} kW · ${o.engineering.design.inverter.mpptCount} MPPT`)] as [string, string]] : []),
     ["Tilt & direction", o.detectedPanelCount ? `${o.layout.tiltDeg}° facing ${compassPoint(o.layout.azimuthDeg)} (${o.layout.azimuthDeg}°)` : "No panels found in the model"],
     ...(o.detectedPanelCount ? structureLines(o.layout).map((x) => [x.label === "Structure" ? "Mounting structure" : x.label, pdfText(x.value)] as [string, string]) : [["Mounting structure", o.layout.structureType] as [string, string]]),
-    ["Expected generation (P50, average year)", !o.detectedPanelCount ? "Not available (no panels found)" : F.annualKwh !== null ? `about ${n0(F.annualKwh)} units (kWh) per year${F.kwp && p.systemSizeKw && Math.abs(F.kwp - p.systemSizeKw) > 0.005 ? ` (${F.kwp.toFixed(2)} kWp connected in the design)` : ""}` : `about ${n0(FE.annual.clean)} units per kWp per year`],
+    ["Expected generation (P50, average year)", !o.detectedPanelCount ? "Not available (no panels found)" : F.annualKwh !== null ? `about ${n0(F.annualKwh)} units (kWh) per year${F.kwp && S.kwp && Math.abs(F.kwp - S.kwp) > 0.005 ? ` (for the ${F.kwp.toFixed(2)} kWp connected in strings)` : ""}` : `about ${n0(FE.annual.clean)} units per kWp per year`],
     ...(o.detectedPanelCount ? [["Poor year, 1 in 10 (P90)", F.p90Kwh !== null ? `at least about ${n0(F.p90Kwh)} units (kWh)` : `at least about ${n0(FE.annual.p90 ?? FE.annual.clean * p90Factor(estimateAssumptions(FE).uncertainty))} units per kWp`] as [string, string]] : []),
     ...(o.detectedPanelCount && migratedNote ? [["Note", migratedNote] as [string, string]] : []),
     ["Annual shading (9 AM–4 PM)", `${summary.annualPct}% of panel area on average`],

@@ -10,6 +10,7 @@ import { templates } from "@/lib/notify/templates";
 import { env } from "@/lib/env";
 import { savedEngineering } from "@/lib/engineering/store";
 import { freshReport } from "@/lib/processing/server";
+import { systemSize } from "@/lib/engineering/size";
 
 /** Sends the live 3D link (and the PDF where the channel allows) to the customer. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -33,7 +34,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const link = `${env.appUrl}/p/${project.shareToken}`;
   const filename = `${project.code}-design-v${version.number}.pdf`;
   const pdfUrl = absoluteUrl(await storage().getUrl(version.reportKey, { expiresInSec: 7 * 24 * 3600, downloadName: filename }));
-  const base = { projectCode: project.code, systemSizeKw: project.systemSizeKw, version: version.number, link };
+  // the size the PDF and the link show: the electrical design's module Wp × the panels (lib/engineering/size.ts)
+  const base = { projectCode: project.code, systemSizeKw: systemSize(project, version).kwp, version: version.number, link };
 
   const results = [];
   for (const channel of chosen) {

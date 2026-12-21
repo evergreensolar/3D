@@ -10,4 +10,6 @@ export const PIPELINE_VERSION = 8;
 // processed version, and never a customer-approved (locked) one, whose PDF stays as approved. The revision is kept
 // next to the PDF as "<report key>.rev" (lib/processing/server.ts freshReport).
 // 2 = cover page fits on page 1 (no near-blank pages), tiles / tables / SLD text no longer overlap.
-export const REPORT_REV = 2;
+// 3 = one system size: with a saved electrical design, its module Wp × the panels (lib/engineering/size.ts); panels
+//     left out of the strings are a note under the size. The .rev file also keeps the size the PDF was made with.
+export const REPORT_REV = 3;

@@ -42,6 +42,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const kind = sniffVideo(video);
   if (!kind || video.length < 20_000) return NextResponse.json({ error: "The video could not be read. Please record again." }, { status: 400 });
 
+  // the size it is approved with follows the electrical design (lib/engineering/size.ts): a stored size from before is
+  // corrected, with its PDF, before the version is locked (after that it never changes)
+  await import("@/lib/processing/server").then((m) => m.syncSystemSize(p.id, { rebuild: "wait" })).catch((e) => console.error("[size] before approval", e));
+
   const meta = clientMeta(req);
   const approvedAt = new Date();
   const videoSha256 = sha256(video);

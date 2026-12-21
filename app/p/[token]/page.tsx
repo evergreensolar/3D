@@ -22,6 +22,7 @@ import { OtpGate } from "./OtpGate";
 import { projectDetails } from "@/lib/details";
 import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
+import { systemSize } from "@/lib/engineering/size";
 import { projectFinance } from "@/lib/finance/view";
 
 export const dynamic = "force-dynamic";
@@ -62,6 +63,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
   // the same generation figure as the team page and the PDF: design-adjusted P50 for the kWp in the design's strings
   const eng = await projectEngineering(project, version);
   const fin = finalEstimate(project, version, { engineering: eng });
+  // the same system size as the team page and the PDF: the electrical design's module Wp × the panels
+  const size = systemSize(project, version);
   const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
 
   return (
@@ -69,7 +72,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
       <header className="flex items-center justify-between gap-3 border-b border-white/60 bg-canvas/80 px-4 py-2.5 backdrop-blur-xl">
         <Logo subtitle="Your solar design" />
         <div className="flex min-w-0 items-center gap-2">
-          {project.systemSizeKw ? <span className="chip hidden bg-sun-50 text-sun-600 ring-sun-100 sm:inline-flex"><span className="num">{project.systemSizeKw}</span> kWp</span> : null}
+          {size.kwp ? <span className="chip hidden bg-sun-50 text-sun-600 ring-sun-100 sm:inline-flex"><span className="num">{size.kwp}</span> kWp</span> : null}
           <span className={`chip ${version.lockedAt ? "bg-money-50 text-money-600 ring-money-500/20" : "bg-white text-slate-600 ring-black/5"}`}>{version.lockedAt ? "Approved · " : ""}Version {version.number}</span>
         </div>
       </header>

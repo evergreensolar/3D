@@ -5,7 +5,7 @@ import { getTeamUser } from "@/lib/auth/session";
 import { canAccessVersion } from "@/lib/scope";
 import { engineeringSchema } from "@/lib/engineering/schema";
 import { logEvent } from "@/lib/projects";
-import { rebuildReport } from "@/lib/processing/server";
+import { rebuildReport, syncSystemSize } from "@/lib/processing/server";
 import { versionGroups, versionStringShade } from "@/lib/engineering/store";
 import { panelSizeMatch } from "@/lib/engineering/calc";
 import { env } from "@/lib/env";
@@ -32,7 +32,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const stringShade = await versionStringShade(v.project, v, p.data).catch(() => null);
   const design = { ...p.data, stringShade, savedAt: new Date().toISOString(), savedBy: user.name };
   await db.designVersion.update({ where: { id }, data: { engineering: design as unknown as Prisma.InputJsonValue } });
-  await db.project.update({ where: { id: v.projectId }, data: { panelMake: design.module.make, panelModel: design.module.model } });
+  // the design's module is the project's panel; the system size is its Wp × the panels (lib/engineering/size.ts),
+  // set before the PDF is rebuilt so the PDF, the pages and the messages show one size
+  await db.project.update({ where: { id: v.projectId }, data: { panelMake: design.module.make, panelModel: design.module.model, panelWattage: Math.round(design.module.wp) } });
+  await syncSystemSize(v.projectId).catch((e) => console.error("[size] after the electrical design was saved", e));
   await logEvent(v.projectId, "engineering.saved", `user:${user.id}`, { version: v.number, inverter: `${design.inverter.make} ${design.inverter.model}` });
   let report = false;
   if (v.status === "READY") report = await rebuildReport(id).then(() => true).catch(() => false);
