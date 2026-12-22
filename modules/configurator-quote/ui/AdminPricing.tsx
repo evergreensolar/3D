@@ -274,6 +274,15 @@ export function KitsAdmin({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "structures
       await load();
     } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
   };
+  /** The kit's ON/OFF switch: saved at once (only "offered" changes; other edits not yet saved stay as they are). */
+  const toggle = async (k: Pkg, on: boolean) => {
+    try {
+      await post("packages", clean({ ...k, active: on }));
+      setEdit((e) => (e[k.key] ? { ...e, [k.key]: { ...e[k.key], active: on } } : e));
+      onMsg({ ok: true, text: on ? `${k.nameEn} is ON — customers can pick it` : `${k.nameEn} is OFF — hidden from customers` });
+      await load();
+    } catch (e) { onMsg({ ok: false, text: (e as Error).message }); }
+  };
   const addKit = async () => {
     const name = prompt("Kit name (English), e.g. \"Reliance DCR kit 5.4 kWp (9 × 600 Wp)\"");
     if (!name?.trim()) return;
@@ -330,7 +339,7 @@ export function KitsAdmin({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "structures
               <span className="rounded-full bg-energy-50 px-2 py-0.5 text-xs font-bold text-energy-700">Kit {idx + 1}</span>
               <input aria-label="Kit name" value={v.nameEn} onChange={(e) => setK(k, { nameEn: e.target.value })} className="h-9 min-w-[16rem] flex-1 rounded-lg px-2 text-sm font-semibold ring-1 ring-slate-200" />
               <input aria-label="কিটের নাম" value={v.nameBn} onChange={(e) => setK(k, { nameBn: e.target.value })} className="h-9 min-w-[12rem] flex-1 rounded-lg px-2 text-sm ring-1 ring-slate-200" />
-              <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={v.active} onChange={(e) => setK(k, { active: e.target.checked })} /> Offered</label>
+              <KitSwitch on={k.active} name={v.nameEn} onChange={(on) => void toggle(k, on)} />
               <label className="flex items-center gap-1 text-xs text-muted">PVERP kit ID
                 <input aria-label={`PVERP product ID of ${v.nameEn}`} maxLength={64} placeholder="item code" value={(Array.isArray(v.erpMaterials) ? (v.erpMaterials as { code: string }[])[0]?.code : "") ?? ""}
                   onChange={(e) => { const code = e.target.value.trim(); const rest = Array.isArray(v.erpMaterials) ? (v.erpMaterials as { code: string; name: string; qty: number; per: string }[]).slice(1) : []; setK(k, { erpMaterials: code ? [{ code, name: v.nameEn, qty: 1, per: "UNIT" }, ...rest] : rest.length ? rest : null } as Partial<Pkg>); }}
@@ -369,5 +378,19 @@ export function KitsAdmin({ onMsg, onGo }: { onMsg: Msg; onGo: (tab: "structures
         );
       })}
     </div>
+  );
+}
+
+/** A clear ON / OFF switch for one kit (on = offered to customers). */
+function KitSwitch({ on, name, onChange }: { on: boolean; name: string; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={`Offer ${name} to customers`} onClick={() => onChange(!on)}
+      title={on ? "Shown to customers — press to hide this kit" : "Hidden from customers — press to offer this kit"}
+      className={`inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1 transition-colors ${on ? "bg-money-50 text-money-600 ring-money-500/40" : "bg-slate-100 text-slate-600 ring-slate-300"}`}>
+      <span className={`relative h-5 w-9 rounded-full transition-colors ${on ? "bg-money-500" : "bg-slate-300"}`}>
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left] ${on ? "left-[18px]" : "left-0.5"}`} />
+      </span>
+      {on ? "ON · offered" : "OFF · hidden"}
+    </button>
   );
 }
