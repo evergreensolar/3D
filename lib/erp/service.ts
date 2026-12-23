@@ -4,6 +4,7 @@ import { assignWaitingQuietly } from "@/lib/erp/assign";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ErpClient, Prisma, SurveyRequest, SurveyStatus } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { storage } from "@/lib/storage";
@@ -16,6 +17,7 @@ import { safeDownload } from "./fetch";
 import { erpFetch, noteCall } from "./apilog";
 import { callerIp, inboundBlocked } from "./guard";
 import { baseOf, DESIGN_PUSH_PATH, pverpHeaders, resolveUrl, testOpen } from "./pverp";
+import { latestForSurvey } from "./lookup";
 
 // ------------------------------------------------------------------ auth
 
@@ -94,7 +96,7 @@ export type AcceptResult = { status: 202 | 200 | 409; body: Record<string, unkno
 /** API 1: stores a survey (idempotent on erpSurveyId), routes it, and queues its file downloads. */
 export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise<AcceptResult> {
   const hash = surveyHash(p);
-  const existing = await db.surveyRequest.findUnique({ where: { erpSurveyId: p.erpSurveyId } });
+  const existing = await latestForSurvey(p.erpSurveyId);
   if (existing) {
     if (existing.payloadHash !== hash || existing.erpClientId !== client.id)
       return { status: 409, body: { error: "This erpSurveyId was already received with different content", portalSurveyId: existing.code } };
@@ -126,7 +128,7 @@ export async function acceptSurvey(client: ErpClient, p: SurveyPayload): Promise
     } catch (e) {
       const code = (e as { code?: string; meta?: { target?: unknown } }).code;
       if (code === "P2002") {
-        const again = await db.surveyRequest.findUnique({ where: { erpSurveyId: p.erpSurveyId } });
+        const again = await latestForSurvey(p.erpSurveyId);
         if (again) return again.payloadHash === hash ? { status: 200, body: acceptBody(again) } : { status: 409, body: { error: "This erpSurveyId was already received with different content", portalSurveyId: again.code } };
         if (attempt < 3) continue; // survey code race
       }
@@ -150,7 +152,7 @@ export async function acceptPhoneSurvey(p: SurveyPayload, engineerId: string, su
     status: (f.storageKey ? "STORED" : "AWAITING") as "STORED" | "AWAITING",
     storageKey: f.storageKey, storedSha256: f.sha256, storedBytes: f.storageKey ? f.bytes : null, uploadedBy: `engineer:${engineerId}`,
   }));
-  const same = await db.surveyRequest.findUnique({ where: { erpSurveyId: p.erpSurveyId } });
+  const same = await latestForSurvey(p.erpSurveyId);
   if (same && same.engineerId === engineerId && !["CANCELLED", "APPROVED", "FINAL_READY"].includes(same.status)) {
     const slots = files.map((f) => f.slot);
     await db.$transaction([
@@ -205,6 +207,8 @@ const acceptBody = (s: SurveyRequest) => ({ portalSurveyId: s.code, designId: s.
 const withLinks = {
   engineer: { select: { name: true, erpUserId: true } },
   project: { select: { id: true, status: true, sentToCustomerAt: true, code: true, shareToken: true, designer: { select: { name: true } }, versions: { where: { status: "READY" as const }, orderBy: { number: "desc" as const }, take: 1, select: { number: true } } } },
+  replaces: { select: { code: true } },
+  replacedBy: { select: { code: true } },
 } satisfies Prisma.SurveyRequestInclude;
 type SurveyWithLinks = Prisma.SurveyRequestGetPayload<{ include: typeof withLinks }>;
 
@@ -227,14 +231,21 @@ export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; stat
     designVersion: s.project?.versions[0]?.number ?? null,
     portalProjectCode: s.project?.code ?? null,
     customerLink: customerLink(s),
+    // a newer design request for the same survey replaced this one / this one replaced an earlier one
+    replaces: s.replaces?.code ?? null,
+    replacedBy: s.replacedBy?.code ?? null,
     updatedAt: iso(s.updatedAt),
     ...(history ? { history: history.map((h) => ({ at: iso(h.createdAt), status: h.status, by: h.by })) } : {}),
   };
 }
 
-/** One survey or design request of this ERP, by its erpSurveyId or by the portal's design id (DR-… / SV-…). */
+/**
+ * One survey or design request of this ERP, by the portal's design id (DR-… / SV-…) or by its erpSurveyId. A survey
+ * id gives its newest request (an older one that was replaced is reached by its own design id).
+ */
 export async function surveyForClient(clientId: string, id: string) {
-  return db.surveyRequest.findFirst({ where: { erpClientId: clientId, OR: [{ erpSurveyId: id }, { code: id.toUpperCase() }] }, include: withLinks });
+  return (await db.surveyRequest.findFirst({ where: { erpClientId: clientId, code: id.toUpperCase() }, include: withLinks }))
+    ?? latestForSurvey(id, { erpClientId: clientId }, withLinks);
 }
 export async function listForClient(clientId: string, where: Prisma.SurveyRequestWhereInput, take: number) {
   return db.surveyRequest.findMany({ where: { ...where, erpClientId: clientId }, include: withLinks, orderBy: { updatedAt: "asc" }, take });
@@ -274,14 +285,17 @@ export async function syncSurveys(projectId?: string) {
 
 // ------------------------------------------------------------------ webhooks (API 3)
 
-export async function statusChanged(surveyId: string) {
+/** Extra facts for PVERP's progress event of this step (a reopen and its reason). */
+export interface StepNote { reopened?: boolean; reason?: string | null }
+
+export async function statusChanged(surveyId: string, note: StepNote = {}) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { ...withLinks, erpClient: true } });
   if (!s?.erpClient?.active) return;
   if (s.erpClient.webhookUrl && s.erpClient.statusEvents)
     await db.erpDelivery.create({
       data: { eventId: `evt_${randomUUID()}`, event: "survey.status_changed", erpClientId: s.erpClient.id, surveyId: s.id, payload: statusView(s) as unknown as Prisma.InputJsonValue },
     });
-  if (s.erpClient.erpTokenEnc && s.erpClient.progressEvents) await queueProgress({ ...s, erpClient: s.erpClient });
+  if (s.erpClient.erpTokenEnc && s.erpClient.progressEvents) await queueProgress({ ...s, erpClient: s.erpClient }, note);
 }
 
 // ------------------------------------------------------------------ PVERP's progress webhook (their API 2)
@@ -303,7 +317,7 @@ export const PROGRESS_PATH = "/api/external/evergreen-design/webhook";
 
 type ForProgress = SurveyWithLinks & { erpClient: ErpClient };
 /** Queues PVERP's progress event for the request's current status, once per step (a new design version is a new step). */
-async function queueProgress(s: ForProgress) {
+async function queueProgress(s: ForProgress, note: StepNote = {}) {
   const event = progressEvent(s.status);
   if (!event) return;
   const version = s.project?.versions[0]?.number ?? null;
@@ -316,11 +330,14 @@ async function queueProgress(s: ForProgress) {
   if (!last && event !== "design.received") await queue("design.received");
   const extra: Record<string, unknown> = {};
   if (event === "design.sent_to_customer") extra.customerLink = customerLink(s);
-  if (event === "design.customer_rejected" && s.project) {
+  if (note.reopened) { extra.reopened = true; extra.reason = note.reason ?? null; } // PVERP asked for more work on it
+  else if (event === "design.customer_rejected" && s.project) {
     const asked = await db.comment.findMany({ where: { projectId: s.project.id, authorType: "CUSTOMER", parentId: null, resolvedAt: null }, orderBy: { createdAt: "desc" }, take: 5, select: { body: true } });
     extra.reason = asked.map((c) => c.body.trim()).filter(Boolean).join(" | ").slice(0, 1000) || "The customer asked for changes";
   }
   if (event === "design.cancelled") extra.reason = s.cancelledReason ?? null;
+  if (s.replaces) extra.replaces = s.replaces.code;
+  if (s.replacedBy) extra.replacedBy = s.replacedBy.code;
   await queue(event, extra);
 }
 
@@ -365,7 +382,8 @@ export async function deliverableLinks(d: Deliverables) {
 /** Job erp_final: once the customer approves, store the final files and queue design.final_ready. */
 export async function buildFinal(surveyId: string) {
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { erpClient: true, project: true } });
-  if (!s?.project || s.status === "CANCELLED") return;
+  // only for an approved design (a request reopened or cancelled meanwhile waits for the next approval)
+  if (!s?.project || (s.status !== "APPROVED" && s.status !== "FINAL_READY")) return;
   const p = s.project;
   const approval = await db.approval.findFirst({ where: { projectId: p.id }, orderBy: { approvedAt: "desc" } });
   const v = approval
@@ -446,6 +464,10 @@ export async function buildFinal(surveyId: string) {
     files, pkg: { facts, survey, link }, problems,
   };
   await db.surveyRequest.update({ where: { id: s.id }, data: { deliverables: d as unknown as Prisma.InputJsonValue, publicToken } });
+  // reopened (or cancelled) while the files were being made: they stay on record, but are not sent and the
+  // request is not moved to FINAL_READY (the next approval makes them again)
+  const now = await db.surveyRequest.findUnique({ where: { id: s.id }, select: { status: true } });
+  if (now?.status !== "APPROVED" && now?.status !== "FINAL_READY") return;
   if (s.erpClient?.webhookUrl && s.erpClient.active)
     await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: "design.final_ready", erpClientId: s.erpClient.id, surveyId: s.id, payload: {} } });
   // PVERP (a connection with PVERP's API token): the approved design and its files go to PVERP's design endpoint.
@@ -671,6 +693,53 @@ export function kick() {
 export async function acceptDesign(client: ErpClient, r: import("./live").DesignRequest) {
   const { acceptDesignRequest } = await import("./live");
   const res = await acceptDesignRequest(client, r, aiAvailable, statusChanged);
-  if (res.status !== 409) kick();
+  if (res.status === 200 || res.status === 202) kick();
   return res;
+}
+
+// ------------------------------------------------------------------ reopen (POST /design-requests/{designId}/reopen)
+
+/** Body of POST /design-requests/{designId}/reopen. */
+export const reopenSchema = z.object({
+  reason: z.string({ message: "reason is required" }).trim().min(1, "reason is required").max(500),
+  note: z.string().trim().max(2000).nullish(),
+});
+
+/** Statuses a reopen moves on; any other status is open already (answered unchanged). */
+const REOPENS: SurveyStatus[] = ["CANCELLED", "SENT_TO_CUSTOMER", "APPROVED", "FINAL_READY"];
+
+/**
+ * PVERP asks for more design work on the same design id. Cancelled: open again where it stood (its project's step,
+ * else the designer queue). With the customer or approved: REVISION, the project back to "comments pending" so a new
+ * design version can be made; the approved version stays locked and its approval record is not touched. The
+ * designer who had it keeps it while still active, else the next in turn. Open already: answered unchanged.
+ */
+export async function reopenDesign(clientId: string, id: string, by: string, r: z.infer<typeof reopenSchema>): Promise<{ status: 200 | 404 | 409; body: Record<string, unknown> }> {
+  const s = await surveyForClient(clientId, id);
+  if (!s) return { status: 404, body: { error: "No design request or survey with this id" } };
+  if (s.replacedBy) return { status: 409, body: { error: `${s.code} was replaced by ${s.replacedBy.code}; reopen that one`, designId: s.code, replacedBy: s.replacedBy.code } };
+  if (!REOPENS.includes(s.status)) return { status: 200, body: { ...statusView(s), reopened: false } };
+  const project = s.project;
+  const approved = s.status === "APPROVED" || s.status === "FINAL_READY" || project?.status === "APPROVED";
+  // where it goes: REVISION for a design the customer has seen or approved; a cancelled one goes back to its step
+  const to: SurveyStatus = !project ? (s.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN")
+    : s.status !== "CANCELLED" || approved ? "REVISION" : statusFromProject(project.status);
+  const note = `Reopened by ${by}: ${r.reason}${r.note ? ` — ${r.note}` : ""}`.slice(0, 3000);
+  // claimed on the status it was read with (two reopens sent at the same moment reopen it once), together with the
+  // project's step, so the minute sync never sees one moved without the other
+  const claimed = await db.$transaction(async (tx) => {
+    const c = await tx.surveyRequest.updateMany({ where: { id: s.id, status: s.status }, data: { status: to, cancelledReason: null } });
+    if (!c.count) return false;
+    // the project's step that maps to REVISION; new versions can be made again (an approved one stays locked)
+    if (project && to === "REVISION" && project.status !== "COMMENTS_PENDING") await tx.project.update({ where: { id: project.id }, data: { status: "COMMENTS_PENDING" } });
+    if (project) await tx.projectEvent.create({ data: { projectId: project.id, type: "design.reopened", actor: "erp", data: { designId: s.code, reason: r.reason, note: r.note ?? null, from: s.status } } });
+    await tx.surveyEvent.create({ data: { surveyId: s.id, status: to, by: "erp", note } });
+    return true;
+  });
+  if (!claimed) return { status: 200, body: { ...statusView((await surveyForClient(clientId, s.code))!), reopened: false } };
+  // the earlier approval's final files are not sent any more if still waiting (they stay on record)
+  if (approved) await db.erpDelivery.updateMany({ where: { surveyId: s.id, status: "PENDING", event: { in: ["design.final_ready", DESIGN_PUSH] } }, data: { status: "FAILED", lastResponse: "Reopened for more design work" } });
+  await assignWaitingQuietly(s.id); // the same designer while still active, else the next in turn
+  await statusChanged(s.id, { reopened: true, reason: r.reason }); // the route then kicks the scheduler to send it
+  return { status: 200, body: { ...statusView((await surveyForClient(clientId, s.code))!), reopened: true } };
 }

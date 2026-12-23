@@ -69,6 +69,7 @@ export const noteCall = (req: Request, n: { client?: Who; blocked?: boolean; tes
 
 const WHAT: [RegExp, string, string?][] = [
   [/\/design-requests\/[^/]+\/cancel$/, "Cancel a design"],
+  [/\/design-requests\/[^/]+\/reopen$/, "Reopen a design"],
   [/\/design-requests\/[^/]+\/deliverables$/, "Final design files"],
   [/\/design-requests\/[^/]+$/, "Track a design"],
   [/\/design-requests$/, "Ask for a design", "Designs changed since"],
@@ -82,8 +83,14 @@ const WHAT: [RegExp, string, string?][] = [
   [/\/users$/, "Sales & design team"],
   [/\/sso$/, "Sign a user in (SSO)"],
 ];
-const whatOf = (method: string, path: string) => {
+const whatOf = (method: string, path: string, body?: string | null) => {
   const m = WHAT.find(([re]) => re.test(path));
+  // a create with "replaces": a new design request in place of an earlier one
+  if (method === "POST" && /\/design-requests$/.test(path) && body && /"replaces"\s*:\s*"/.test(body)) {
+    let was = "";
+    try { was = String((JSON.parse(body) as { replaces?: unknown }).replaces ?? "").slice(0, 64); } catch { /* cut or not JSON */ }
+    return `Ask for a new design${was ? ` (replaces ${was})` : " (replaces an earlier one)"}`;
+  }
   return m ? (method === "GET" && m[2] ? m[2] : m[1]) : null;
 };
 
@@ -111,8 +118,9 @@ export function withApiLog<A extends unknown[]>(handler: (req: Request, ...a: A)
       const rct = res?.headers.get("content-type") ?? null;
       const resText = res && /json|text/i.test(rct ?? "") ? await res.clone().text().catch(() => null) : null;
       const body = reqText ? await reqText : null;
+      const replayed = res?.headers.get("idempotent-replayed") === "true" ? "same Idempotency-Key: first answer given again" : null;
       await writeApiLog({
-        direction: "IN", client: n.client, what: [whatOf(req.method, u.pathname), n.test ? "test mode, no signature" : null].filter(Boolean).join(" · ") || null, method: req.method, url: u.pathname + u.search,
+        direction: "IN", client: n.client, what: [whatOf(req.method, u.pathname, body), replayed, n.test ? "test mode, no signature" : null].filter(Boolean).join(" · ") || null, method: req.method, url: u.pathname + u.search,
         status: res?.status ?? 500, ok: !!res && res.status < 400, blocked: !!n.blocked, ms: performance.now() - t0, ip, ipChain: chain, error,
         reqBody: body !== null ? bodyForLog(body, ct) : len ? `(${len} bytes${ct ? `, ${ct.split(";")[0]}` : ""})` : null,
         resBody: bodyForLog(resText, rct), reqBytes: len || (body?.length ?? null), resBytes: resText?.length ?? null,
@@ -194,9 +202,10 @@ export async function logFileFetch(client: Who, url: string, what: string, t0: n
   await writeApiLog({ direction: "OUT", client, what, method: "GET", url, status: r.status ?? null, ok: !r.error, blocked: r.blocked, ms: performance.now() - t0, error: r.error ?? null, resBytes: r.bytes ?? null, resBody: r.bytes ? `(${r.bytes} bytes of file, not kept in the log)` : null });
 }
 
-/** Deletes old rows (run by the scheduler): API log after API_LOG_DAYS (90), sign-in log after LOGIN_LOG_DAYS (365). */
+/** Deletes old rows (run by the scheduler): API log after API_LOG_DAYS (90), sign-in log after LOGIN_LOG_DAYS (365), Idempotency-Keys after 24 h. */
 export async function pruneLogs(now = Date.now()) {
   const days = (name: string, d: number) => Math.max(7, Number(process.env[name]) || d) * 86_400_000;
   await db.apiLog.deleteMany({ where: { at: { lt: new Date(now - days("API_LOG_DAYS", 90)) } } });
   await db.loginLog.deleteMany({ where: { at: { lt: new Date(now - days("LOGIN_LOG_DAYS", 365)) } } });
+  await (await import("./idempotency")).pruneIdempotency(now);
 }

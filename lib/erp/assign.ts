@@ -28,14 +28,19 @@ async function onLeave(ids: string[], now: Date): Promise<Set<string>> {
   return new Set(off.map((o) => o.userId));
 }
 
-/** Assigns every open request that has nobody (or a designer who left). Returns how many were assigned. */
-export async function assignWaiting(now = new Date()): Promise<number> {
+/**
+ * Assigns every open request that has nobody (or a designer who left). Returns how many were assigned.
+ * `only`: just this request, also when it already has a project (a request reopened by the ERP); its project moves
+ * with it when the project was the old designer's.
+ */
+export async function assignWaiting(now = new Date(), only?: string): Promise<number> {
   // requests taken into design before assignments existed: they belong to the project's designer
   const old = await db.surveyRequest.findMany({ where: { assigneeId: null, project: { designerId: { not: null } } }, take: 500, select: { id: true, project: { select: { designerId: true } } } });
   for (const o of old) await db.surveyRequest.updateMany({ where: { id: o.id, assigneeId: null }, data: { assigneeId: o.project!.designerId, assignedHow: "MANUAL" } });
+  const gone: Prisma.SurveyRequestWhereInput[] = [{ assigneeId: null }, { assignee: { active: false } }, { assignee: { role: { notIn: [...DESIGN_ROLES] } } }];
   const waiting = await db.surveyRequest.findMany({
-    where: { status: { in: OPEN_STATUSES }, projectId: null, OR: [{ assigneeId: null }, { assignee: { active: false } }, { assignee: { role: { notIn: [...DESIGN_ROLES] } } }] },
-    orderBy: { createdAt: "asc" }, take: 500, select: { id: true, status: true, assigneeId: true },
+    where: only ? { id: only, status: { in: OPEN_STATUSES }, OR: gone } : { status: { in: OPEN_STATUSES }, projectId: null, OR: gone },
+    orderBy: { createdAt: "asc" }, take: 500, select: { id: true, status: true, assigneeId: true, project: { select: { id: true, designerId: true } } },
   });
   if (!waiting.length) return 0;
   const all = await designRotation();
@@ -52,10 +57,11 @@ export async function assignWaiting(now = new Date()): Promise<number> {
     const pick = after[0] ?? nextInTurn(list, null);
     if (!pick) break;
     const done = await db.surveyRequest.updateMany({
-      where: { id: s.id, projectId: null, assigneeId: s.assigneeId },
+      where: { id: s.id, assigneeId: s.assigneeId, ...(only ? {} : { projectId: null }) },
       data: { assigneeId: pick.id, assignedAt: now, assignedHow: "ROUND_ROBIN" },
     });
     if (!done.count) continue; // someone else got there first
+    if (s.project && (!s.project.designerId || s.project.designerId === s.assigneeId)) await db.project.update({ where: { id: s.project.id }, data: { designerId: pick.id } });
     await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by: "system", note: `Assigned to ${pick.name} (round robin)` } });
     last = pick.id;
     n++;
@@ -68,8 +74,8 @@ export async function assignWaiting(now = new Date()): Promise<number> {
 }
 
 /** Safe to call anywhere: never throws (a request is never lost because the assignment failed). */
-export async function assignWaitingQuietly() {
-  try { return await assignWaiting(); } catch (e) { console.error("[assign] design requests:", e instanceof Error ? e.message : e); return 0; }
+export async function assignWaitingQuietly(only?: string) {
+  try { return await assignWaiting(new Date(), only); } catch (e) { console.error("[assign] design requests:", e instanceof Error ? e.message : e); return 0; }
 }
 
 /** Moves one request to another designer (design head / admin). The project, if any, moves with it. */

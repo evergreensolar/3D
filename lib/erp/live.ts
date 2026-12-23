@@ -17,6 +17,7 @@ import { requesterNoteLine } from "./requester";
 import { urlBlocked } from "./guard";
 import type { SlotView } from "./view";
 import { DEFAULT_SURVEY_PATH, fillIds, pverpHeaders, resolveUrl } from "./pverp";
+import { latestForSurvey } from "./lookup";
 
 const mobile = z.string().transform((v, ctx) => {
   const n = normaliseMobile(v);
@@ -53,8 +54,20 @@ export const designRequestSchema = z.object({
   /** Anything the requester wants the designer to know. */
   note: z.string().trim().max(2000).nullish(),
   requestedBy: z.object({ erpUserId: z.string().trim().max(64).nullish(), name: z.string().trim().max(120).nullish() }).nullish(),
+  /**
+   * A NEW design request for the same survey, in place of this earlier one (its design id): the earlier one is closed
+   * ("Replaced by …") and the answer carries a new design id. Without it, sending again is idempotent (A.2).
+   */
+  replaces: z.string().trim().min(1).max(64).regex(/^[\w.\-:]+$/, "A design id such as DR-2026-000123").nullish(),
 });
 export type DesignRequest = z.infer<typeof designRequestSchema>;
+
+/** The hash of what PVERP sent, used to tell a repeat from a change. "replaces" is left out: it says where, not what. */
+export function requestHash(r: DesignRequest): string {
+  const what: Partial<DesignRequest> = { ...r };
+  delete what.replaces;
+  return createHash("sha256").update(canonical(what)).digest("hex");
+}
 
 const CLOSED: SurveyStatus[] = ["APPROVED", "FINAL_READY"];
 
@@ -64,11 +77,14 @@ async function nextDesignCode() {
   return prefix + String((last ? parseInt(last.code.slice(prefix.length), 10) : 0) + 1).padStart(6, "0");
 }
 
-export const designBody = (s: SurveyRequest) => ({
+/** The answer to POST /design-requests. `replaces` is there only for a request that replaced an earlier one. */
+export const designBody = (s: SurveyRequest & { replaces?: { code: string } | null }) => ({
   designId: s.code, erpSurveyId: s.erpSurveyId,
   status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status,
   route: s.route, routeReason: s.routeReason, routeNote: s.routeNote,
+  ...(s.replaces ? { replaces: s.replaces.code } : {}),
 });
+const withReplaces = { replaces: { select: { code: true } } } as const;
 
 /** One line for the designer's list: "Backup: Power cuts a day 2 · Backup wanted 4 h · …" (null when not given). */
 export function backupNote(b: DesignRequest["backup"]): string | null {
@@ -85,31 +101,40 @@ function listFields(r: DesignRequest, by: string | null) {
   };
 }
 
-export type DesignResult = { status: 202 | 200 | 409; body: Record<string, unknown> };
+export type DesignResult = { status: 202 | 200 | 409 | 422; body: Record<string, unknown> };
 
-/**
- * A design request, idempotent on erpSurveyId: sending it again updates the list fields of an open request
- * (200, same design id), asks again for a cancelled one, and is refused once the customer has approved.
- */
-export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, aiNow: () => Promise<{ ok: boolean; why?: string }>, onChange: (id: string) => Promise<void>): Promise<DesignResult> {
-  const hash = createHash("sha256").update(canonical(r)).digest("hex");
+type Route = ReturnType<typeof routeSurvey>;
+async function routeFor(r: DesignRequest, aiNow: () => Promise<{ ok: boolean; why?: string }>): Promise<{ route: Route; fresh: SurveyStatus }> {
   const ai = await aiNow();
   const route = routeSurvey(
     { roof: { type: r.roof.type, multiLevel: !!r.roof.multiLevel } as SurveyPayload["roof"], obstacles: r.roof.shadeFromNeighbourOrTree ? [{ kind: "NEIGHBOUR" } as SurveyPayload["obstacles"][number]] : [] },
     ai.ok, ai.why,
   );
-  const fresh: SurveyStatus = route.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN";
-  const existing = await db.surveyRequest.findUnique({ where: { erpSurveyId: r.erpSurveyId } });
+  return { route, fresh: route.route === "AI" ? "AI_DRAFTING" : "ROUTED_TO_HUMAN" };
+}
+
+/**
+ * A design request, idempotent on erpSurveyId: sending it again updates the list fields of an open request
+ * (200, same design id), asks again for a cancelled one, and is refused once the customer has approved.
+ * With "replaces": a new design request for the same survey (replaceDesignRequest).
+ */
+export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, aiNow: () => Promise<{ ok: boolean; why?: string }>, onChange: (id: string) => Promise<void>): Promise<DesignResult> {
+  const hash = requestHash(r);
+  if (r.replaces) return replaceDesignRequest(client, r, hash, aiNow, onChange);
+  const { route, fresh } = await routeFor(r, aiNow);
+  // the newest request for this survey: an older one that was replaced is closed and keeps its own design id
+  const existing = await latestForSurvey(r.erpSurveyId, {}, withReplaces);
   if (existing) {
     if (existing.erpClientId !== client.id || !existing.liveDetails)
       return { status: 409, body: { error: "This erpSurveyId was already sent as a full survey", designId: existing.code } };
-    if (CLOSED.includes(existing.status)) return { status: 409, body: { error: "The customer has already approved this design", designId: existing.code, status: existing.status } };
+    if (CLOSED.includes(existing.status)) return { status: 409, body: { error: "The customer has already approved this design", designId: existing.code, status: existing.status, next: `For more work on it: POST /design-requests/${existing.code}/reopen. For a new design request: send this again with "replaces": "${existing.code}"` } };
     if (existing.payloadHash === hash && existing.status !== "CANCELLED") return { status: 200, body: designBody(existing) };
     const reopen = existing.status === "CANCELLED";
     const by = await requesterNoteLine(r.requestedBy);
     const status: SurveyStatus = reopen ? (existing.projectId ? "DESIGN_IN_PROGRESS" : fresh) : existing.status;
     const s = await db.surveyRequest.update({
       where: { id: existing.id },
+      include: withReplaces,
       data: {
         ...listFields(r, by), payloadHash: hash, status, cancelledReason: reopen ? null : existing.cancelledReason,
         // the route follows the new roof details until a designer has taken it (an AI draft already running is kept)
@@ -121,30 +146,97 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
     if (reopen || status !== existing.status) await onChange(s.id);
     return { status: 200, body: designBody(s) };
   }
-  const status = fresh;
-  const by = await requesterNoteLine(r.requestedBy);
   for (let attempt = 0; ; attempt++) {
     try {
-      const s = await db.surveyRequest.create({
-        data: {
-          code: await nextDesignCode(), erpClientId: client.id, erpSurveyId: r.erpSurveyId, liveDetails: true, payloadHash: hash,
-          status, route: route.route, routeReason: route.reason, routeNote: route.note, aiEligible: route.aiEligible, mandatoryReview: route.mandatoryReview,
-          ...listFields(r, by),
-          events: { create: [{ status: "RECEIVED", by: "erp", note: "Design request" }, { status, by: "system", note: route.note }] },
-        },
-      });
+      const s = await createRequest(client, r, hash, route, fresh);
       await assignWaitingQuietly(); // to the next designer in turn
       await onChange(s.id);
       return { status: 202, body: designBody(s) };
     } catch (e) {
       if ((e as { code?: string }).code === "P2002") {
-        const again = await db.surveyRequest.findUnique({ where: { erpSurveyId: r.erpSurveyId } });
+        const again = await latestForSurvey(r.erpSurveyId, {}, withReplaces); // the same request, sent twice at once
         if (again) return { status: 200, body: designBody(again) };
         if (attempt < 3) continue; // design code race
       }
       throw e;
     }
   }
+}
+
+async function createRequest(client: ErpClient, r: DesignRequest, hash: string, route: Route, status: SurveyStatus, replaces?: { id: string; code: string; surveySeq: number }) {
+  const by = await requesterNoteLine(r.requestedBy);
+  return db.surveyRequest.create({
+    include: withReplaces,
+    data: {
+      code: await nextDesignCode(), erpClientId: client.id, erpSurveyId: r.erpSurveyId, liveDetails: true, payloadHash: hash,
+      // one request per step of the survey: (erpSurveyId, surveySeq) is unique, so a create sent twice makes one
+      surveySeq: replaces ? replaces.surveySeq + 1 : 0, replacesId: replaces?.id ?? null,
+      status, route: route.route, routeReason: route.reason, routeNote: route.note, aiEligible: route.aiEligible, mandatoryReview: route.mandatoryReview,
+      ...listFields(r, by),
+      events: { create: [{ status: "RECEIVED", by: "erp", note: replaces ? `Design request, replaces ${replaces.code}` : "Design request" }, { status, by: "system", note: route.note }] },
+    },
+  });
+}
+
+const refuse = (status: 409 | 422, error: string, extra: Record<string, unknown> = {}): DesignResult => ({ status, body: { error, ...extra } });
+
+/**
+ * "replaces": a new design request (new design id) for the same survey. The earlier one must be this connection's
+ * and for the same erpSurveyId; it is closed as CANCELLED "Replaced by …" (an approved one keeps its status: its
+ * approval stays on record) and both are linked. Sent again (a retry), it answers the request already made.
+ */
+async function replaceDesignRequest(client: ErpClient, r: DesignRequest, hash: string, aiNow: () => Promise<{ ok: boolean; why?: string }>, onChange: (id: string) => Promise<void>): Promise<DesignResult> {
+  const code = r.replaces!.toUpperCase();
+  const find = () => db.surveyRequest.findFirst({ where: { code, erpClientId: client.id }, include: { replacedBy: { include: withReplaces } } });
+  const old = await find();
+  const field = (message: string) => ({ errors: [{ field: "replaces", message }] });
+  // another connection's request is answered the same as an unknown one
+  if (!old) return refuse(422, `"replaces": there is no design request ${code} on this connection`, field("Unknown design id"));
+  if (old.erpSurveyId !== r.erpSurveyId) return refuse(422, `"replaces": ${old.code} is for survey ${old.erpSurveyId}, not ${r.erpSurveyId}`, { designId: old.code, ...field("A design request of another survey") });
+  if (!old.liveDetails) return refuse(409, "This erpSurveyId was sent as a full survey; it cannot be replaced by a design request", { designId: old.code });
+  const already = (o: NonNullable<Awaited<ReturnType<typeof find>>>): DesignResult | null => {
+    const n = o.replacedBy;
+    if (!n) return null;
+    if (n.payloadHash === hash) return { status: 200, body: designBody(n) }; // a retry of the same replace
+    return refuse(409, `${o.code} was already replaced by ${n.code}. To change ${n.code}, send the request without "replaces"; for another new design request, send "replaces": "${n.code}"`, { designId: n.code, replacedBy: n.code });
+  };
+  const done = already(old);
+  if (done) return done;
+  const { route, fresh } = await routeFor(r, aiNow);
+  let s: Awaited<ReturnType<typeof createRequest>>;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      s = await createRequest(client, r, hash, route, fresh, old);
+      break;
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") {
+        // the same replace sent twice at once: replacesId (and erpSurveyId + surveySeq) are unique, so one is made
+        const now = await find();
+        const res = now && already(now);
+        if (res) return res;
+        if (attempt < 3) continue; // design code race
+      }
+      throw e;
+    }
+  }
+  const why = `Replaced by ${s.code}`;
+  if (CLOSED.includes(old.status)) {
+    // the approved design and its approval stay as they are; the request is only linked to the new one
+    await db.surveyEvent.create({ data: { surveyId: old.id, status: old.status, by: "erp", note: why } });
+  } else if (old.status === "CANCELLED") {
+    await db.surveyRequest.update({ where: { id: old.id }, data: { cancelledReason: old.cancelledReason ? `${why} (cancelled earlier: ${old.cancelledReason})`.slice(0, 1000) : why, events: { create: { status: "CANCELLED", by: "erp", note: why } } } });
+  } else if (!(await db.surveyRequest.updateMany({ where: { id: old.id, status: old.status }, data: { status: "CANCELLED", cancelledReason: why } })).count) {
+    // its status moved meanwhile (e.g. the customer approved it just now): left as it is, only linked
+    const now = await db.surveyRequest.findUnique({ where: { id: old.id }, select: { status: true } });
+    await db.surveyEvent.create({ data: { surveyId: old.id, status: now?.status ?? old.status, by: "erp", note: why } });
+  } else {
+    await db.surveyEvent.create({ data: { surveyId: old.id, status: "CANCELLED", by: "erp", note: why } });
+    await db.erpDelivery.updateMany({ where: { surveyId: old.id, status: "PENDING", event: "design.final_ready" }, data: { status: "FAILED", lastResponse: why } });
+    await onChange(old.id); // design.cancelled to PVERP, with the reason and replacedBy
+  }
+  await assignWaitingQuietly(); // to the next designer in turn
+  await onChange(s.id);
+  return { status: 202, body: designBody(s) };
 }
 
 // ------------------------------------------------------------------ reading the survey from the ERP

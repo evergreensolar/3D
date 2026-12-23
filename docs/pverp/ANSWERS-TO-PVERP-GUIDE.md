@@ -46,3 +46,31 @@ All four use the base URL entered on our ERP page (it can be changed there when 
 10. **Test environment.** We can issue a sandbox connection whose key starts with `evg_test_…`. Requests made with it are listed under that connection's name, separately from the live one, and can be cancelled at any time. DR-2026-000001 will be cancelled on our side.
 
 11. **Key rotation.** After we issue a new signing secret, the previous one keeps working on your calls for 24 hours, so both sides can switch without downtime. We will tell you before changing a secret or the signature scheme. About 13 December: we have not yet confirmed the cause. The connection was being set up and tested on our side that day (test mode switched on and off, settings changed), and a newly issued secret replaced the old one at once. Either would explain it. Every refused call, with its reason, is now kept in our API log, so we can check any future rejection exactly. Please send us the times if it happens again.
+
+## A second design request for a survey that already has one (December 2026)
+
+Thank you for the clear write-up. Short answers; the details are in DESIGN-REQUEST-API.md A.9–A.12.
+
+1. **DR-2026-000005 (survey D9B2F1CB).** A plain `POST /design-requests` for D9B2F1CB answers DR-2026-000005 on purpose: that is the retry protection, and it stays. To see where it stands, call `GET /api/erp/v1/design-requests/DR-2026-000005?include=history` (`status`, `currentOwner`, `history`). Then:
+   - to keep working on it under the same id: `POST /api/erp/v1/design-requests/DR-2026-000005/reopen` with `{ "reason": "…" }`;
+   - to get a new design id for the site instead: send your create body with `"replaces": "DR-2026-000005"`.
+   If you would rather we reopen it from our side, tell us which of the two you want and we will do it.
+
+2. **Reopen / new revision.** Both now exist:
+   - `POST /design-requests/{designId}/reopen`, body `{ "reason": "…", "note": "…" }`: the same design id goes back to the designer. From `SENT_TO_CUSTOMER`, `APPROVED` or `FINAL_READY` it goes to `REVISION` and a new design version is made; the approved version and its approval record stay locked and unchanged. A cancelled one opens again where it stood. One that is open already is answered unchanged (`"reopened": false`).
+   - `"replaces": "DR-…"` on `POST /design-requests`: a **new** design id for the same survey. The old one is closed (`CANCELLED`, reason "Replaced by DR-…", `design.cancelled` webhook with `replacedBy`), unless the customer had approved it, in which case it keeps its status and its approval. `GET` shows `replaces` / `replacedBy` on both. The design id must be one of yours and for the same `erpSurveyId`, else `422`.
+   We did not add `"newRequest": true`: it cannot tell a retry from a second request, so a timed-out create could make two. `replaces` names the request it replaces, which keeps every retry safe.
+
+3. **Suffixed survey ids (`D9B2F1CB-R1`).** Please do not send them. We would store `D9B2F1CB-R1` as a separate survey, and the portal would ask your site-survey endpoint for `D9B2F1CB-R1` wherever its URL uses `{erpSurveyId}`. Use `replaces` instead.
+
+4. **Cancel, then create.** Cancel works as before (`POST /design-requests/{designId}/cancel`), but a create after it still answers the cancelled request and opens it again (same design id). For a new design id, use `replaces`.
+
+5. **Retry protection.** Kept everywhere:
+   - the same create sent twice answers the existing request (`200`), as today, also when two arrive at the same moment;
+   - a `replaces` create sent twice answers the request it already made (`200`, same new design id);
+   - `Idempotency-Key` is now accepted on create, reopen and cancel: the same key and body within 24 hours gets the first answer again (same status and body, header `Idempotent-Replayed: true`); the same key with another body gets `422 "Idempotency-Key reused with a different body"`. It is optional.
+
+6. **Your site-survey endpoint.** A request made with `replaces` has a **new design id**, and the portal reads the survey with it: `GET {base URL}/api/external/evergreen-design/requests/{new designId}`. Please make sure your endpoint answers the survey for the new design id too (save every design id we answer against the survey). If you would rather look surveys up by your own id, give our admin a Site-survey URL with `{erpSurveyId}` in it; every request of the survey then reads the same address.
+
+7. **Webhook events.** No new event names. A reopen sends the event of the new status (`design.customer_rejected` for `REVISION`, `design.received` or `design.in_progress` for a reopened cancelled one) with `"reopened": true` and your `reason`. Events of a replaced or replacing request carry `replacedBy` / `replaces`.
+

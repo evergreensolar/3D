@@ -144,6 +144,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const unitsYear = fin?.annualKwh ?? 0;
   const shadePct = shading ? shading.annualPct : null;
   const sentence = p.status === "APPROVED" ? "The customer has approved this design on video."
+    : p.status === "COMMENTS_PENDING" && p.events.find((e) => e.type === "design.reopened" || e.type === "comment.customer")?.type === "design.reopened"
+      ? "Reopened by the ERP for more design work: make a new version (an approved version stays locked)."
     : p.status === "COMMENTS_PENDING" ? "The customer left comments that need a reply."
     : p.status === "MEETING_BOOKED" ? "A video meeting with the customer is booked."
     : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."

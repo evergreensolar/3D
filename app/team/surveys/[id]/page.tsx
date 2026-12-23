@@ -35,7 +35,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const user = await requireTeamUser();
   const s = await db.surveyRequest.findUnique({
     where: { id: (await params).id },
-    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designerId: true, designer: { select: { name: true } } } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, signToPverp: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
+    include: { files: true, events: { orderBy: { createdAt: "asc" } }, engineer: { select: { name: true, phone: true } }, project: { select: { id: true, code: true, status: true, designerId: true, designer: { select: { name: true } } } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } }, replaces: { select: { id: true, code: true } }, replacedBy: { select: { id: true, code: true } }, deliveries: { orderBy: { createdAt: "desc" }, take: 20 }, aiRuns: { orderBy: { createdAt: "desc" }, take: 30 }, erpClient: { select: { id: true, name: true, surveyUrl: true, baseUrl: true, erpTokenEnc: true, signToPverp: true, testOpenUntil: true, signingSecret: true, allowedDomain: true, fileHosts: true } } },
   });
   if (!s) notFound();
   // a designer sees only the requests assigned to them
@@ -69,6 +69,8 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const missing = slots.filter((x) => x.required && x.state !== "stored" && x.state !== "downloading").length;
   const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
   const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
+  // the ERP asked for more work on it (POST /design-requests/{designId}/reopen): the latest such step
+  const reopened = [...s.events].reverse().find((e) => e.by === "erp" && e.note?.startsWith("Reopened by "));
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <MediaViewerHost />
@@ -79,6 +81,13 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
           <h1 className="mt-1 flex flex-wrap items-center gap-2 text-3xl font-bold tracking-tight text-ink">{s.customerName} <Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip></h1>
           <p className="mt-1 text-sm text-muted">{s.address} · <a className="text-brand-600" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.latitude},${s.longitude}`}>{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)}</a> · {s.customerMobile}</p>
           <p className="mt-1 text-sm"><b>Route:</b> {s.routeNote}</p>
+          {(s.replaces || s.replacedBy) && (
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              {s.replacedBy && <><Chip tone="alert">Replaced</Chip> by the newer request <Link href={`/team/surveys/${s.replacedBy.id}`} className="font-semibold text-brand-600">{s.replacedBy.code}</Link> for the same survey</>}
+              {s.replaces && <><Chip tone="navy">New request</Chip> replaces <Link href={`/team/surveys/${s.replaces.id}`} className="font-semibold text-brand-600">{s.replaces.code}</Link> (same survey)</>}
+            </p>
+          )}
+          {reopened && !closed && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><Chip tone="alert">Reopened</Chip> {fmt(reopened.createdAt)} · {reopened.note!.replace(/^Reopened by /, "by ")}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <b>Assigned to:</b>
             {head && !closed
@@ -265,7 +274,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             <h2 className="font-bold text-ink">History</h2>
             <ol className="mt-2 space-y-1.5 text-xs">
               {s.events.map((e) => (
-                <li key={e.id}><span className="text-muted">{fmt(e.createdAt)}</span> · <b>{SURVEY_STATUS_LABEL[e.status]}</b>{e.note ? ` — ${e.note}` : ""} <span className="text-muted">({e.by.startsWith("user:") ? "team" : e.by})</span></li>
+                <li key={e.id}><span className="text-muted">{fmt(e.createdAt)}</span> · {e.by === "erp" && e.note?.startsWith("Reopened by ") && <><Chip tone="alert">Reopened</Chip>{" "}</>}<b>{SURVEY_STATUS_LABEL[e.status]}</b>{e.note ? ` — ${e.note}` : ""} <span className="text-muted">({e.by.startsWith("user:") ? "team" : e.by})</span></li>
               ))}
             </ol>
           </section>

@@ -23,6 +23,8 @@ const GROUPS: { title: string; note?: string; theirs?: boolean; rows: { what: st
       { what: "Designs changed since a time", method: "GET", path: "/design-requests?updatedSince={ISO time}" },
       { what: "Final design files (fresh links)", method: "GET", path: "/design-requests/{designId}/deliverables" },
       { what: "Cancel a design", method: "POST", path: "/design-requests/{designId}/cancel" },
+      { what: "Reopen a design for more work (same design id)", method: "POST", path: "/design-requests/{designId}/reopen" },
+      { what: "New design for the same survey, in place of an earlier one (body: \"replaces\": \"DR-…\")", method: "POST", path: "/design-requests" },
     ],
   },
   {

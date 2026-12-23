@@ -55,7 +55,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
     db.surveyRequest.findMany({
       where: { ...search, status: { in: group.statuses } }, orderBy: { createdAt: group.key === "queue" ? "asc" : "desc" }, take: 200,
       omit: { aiDraft: true, deliverables: true, payload: true }, // not shown in the list (large); payload counts come from payloadCounts
-      include: { engineer: { select: { name: true } }, erpClient: { select: { name: true } }, project: { select: { code: true, designer: { select: { name: true } } } }, files: { select: { slot: true, status: true } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } } },
+      include: { engineer: { select: { name: true } }, erpClient: { select: { name: true } }, project: { select: { code: true, designer: { select: { name: true } } } }, files: { select: { slot: true, status: true } }, assignee: { select: { id: true, name: true } }, workedBy: { select: { name: true } }, replaces: { select: { code: true } }, replacedBy: { select: { code: true } } },
     }),
     db.surveyRequest.groupBy({ by: ["status"], where: search, _count: { _all: true } }),
     head ? designWorkload() : Promise.resolve(null),
@@ -145,7 +145,7 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
               const failed = s.files.filter((f) => f.status === "FAILED").length;
               return (
                 <tr key={s.id} className="hover:bg-canvas">
-                  <td className="px-4 py-2.5"><Link href={`/team/surveys/${s.id}`} className="font-semibold text-brand-600">{s.code}</Link><div className="text-[11px] text-muted">{s.liveDetails ? "ERP survey" : "Full survey · ERP"} {s.erpSurveyId}</div></td>
+                  <td className="px-4 py-2.5"><Link href={`/team/surveys/${s.id}`} className="font-semibold text-brand-600">{s.code}</Link><div className="text-[11px] text-muted">{s.liveDetails ? "ERP survey" : "Full survey · ERP"} {s.erpSurveyId}</div>{s.replacedBy ? <div className="text-[11px] text-alert-600">Replaced by {s.replacedBy.code}</div> : s.replaces ? <div className="text-[11px] text-muted">Replaces {s.replaces.code}</div> : null}</td>
                   <td className="px-3"><div className="font-medium text-ink">{s.customerName}</div><div className="max-w-[220px] truncate text-[11px] text-muted">{s.address}</div></td>
                   <td className="px-3"><div>{s.roofType.replace(/_/g, " ")} · {s.capacityKw} kW</div><div className="text-[11px] text-muted">{s.aiEligible ? "AI-eligible" : "Designer"}{s.mandatoryReview ? " · review needed" : ""}</div></td>
                   <td className="px-3">{s.liveDetails ? <span className="text-xs text-muted">In {s.erpClient?.name ?? "the ERP"} · opens live</span> : <><span className={have < exp.length ? "text-alert-600" : "text-money-600"}>{have}/{exp.length}</span>{failed > 0 && <div className="text-[11px] text-alert-600">{failed} failed</div>}</>}</td>

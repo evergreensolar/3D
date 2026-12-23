@@ -9,7 +9,7 @@
 
 This document is complete on its own. It has two parts:
 
-- **Part A** is what PVERP calls on the portal: ask for a design, track it, cancel it, get the final files.
+- **Part A** is what PVERP calls on the portal: ask for a design, track it, cancel it, reopen it or replace it with a new one, get the final files.
 - **Part B** is the one endpoint PVERP provides: the portal reads a site survey from it when a designer opens a request.
 
 For the other PVERP links (sign-in, sales team, inquiries), see [`../erp-api.md`](../erp-api.md).
@@ -139,7 +139,7 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
-| `erpSurveyId` | string | **Yes** | PVERP's site survey id. 1–64 characters: letters, digits, `.` `-` `_` `:`. One design request per survey. Part B is called with this id |
+| `erpSurveyId` | string | **Yes** | PVERP's site survey id. 1–64 characters: letters, digits, `.` `-` `_` `:`. Sending the same survey again returns its request (A.2); a new request for the same survey needs `replaces` (A.10). Never add a suffix such as `-R1` (A.12) |
 | `erpProjectId` | string | No | PVERP's project or inquiry id |
 | `customer.name` | string | **Yes** | Up to 120 characters |
 | `customer.mobile` | string | **Yes** | 10-digit Indian mobile. `98XXXXXXXX`, `+9198XXXXXXXX` and `098…` are all accepted |
@@ -155,6 +155,9 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
 | `backup` | object | No | Power cuts and backup needs, when PVERP's inquiry has them. Same fields as the survey's `backup` (B.9a). Shown to the designer with the request note |
 | `note` | string | No | Anything the designer should know. Up to 2,000 characters |
 | `requestedBy` | object | No | `{ "erpUserId", "name" }` of the person asking. Shown to the designer |
+| `replaces` | string | No | A **new** design request for the same survey, in place of this earlier design id (A.10). Leave it out for a normal request |
+
+**Header (optional):** `Idempotency-Key: <a new UUID per request>` (A.11). Works on this call, on `/reopen` and on `/cancel`.
 
 ## A.2 The answer
 
@@ -179,6 +182,8 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
 | Cancelled | Opens it again, with the same `designId` |
 | Approved by the customer | Refused with `409`, see below |
 
+Sending again never makes a second request. For more work on the same design use **reopen** (A.9); for a **new** design id for the same survey, send `replaces` (A.10).
+
 **Routing.** Until AI drafting is switched on, every request goes to the designer queue (`route: "HUMAN"`).
 
 | `routeReason` | Meaning |
@@ -195,7 +200,8 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
 | `400` | `{ "error", "errors": [{ "field": "customer.lat", "message": "…" }] }` | Show the messages and fix those fields |
 | `401` | Wrong key, wrong signature, or clock more than 5 minutes off | Check the key, the secret, the signing and NTP |
 | `403` | The call came from an address that is not PVERP's (the lock is on) | Send from PVERP's server, or ask the admin to add its IP address |
-| `409` | The customer has already approved this design (`{ "error", "designId", "status" }`), or this survey was sent earlier as a full survey | Nothing to send; track it with `designId` |
+| `409` | The customer has already approved this design (`{ "error", "designId", "status", "next" }`), or this survey was sent earlier as a full survey, or (with `replaces`) the request was already replaced with other details (`{ "error", "designId", "replacedBy" }`) | Track it with `designId`; for more work use reopen (A.9) or `replaces` (A.10) |
+| `422` | `replaces` names a design id of another survey, or one this connection does not have (`errors: [{ "field": "replaces" }]`); or an `Idempotency-Key` sent again with a different body | Fix the design id; use a new key for a new request |
 | `413` | Body over 64 KB | Send only the fields above; the survey stays in PVERP |
 | `429` | Too many requests | Wait for `Retry-After` seconds |
 | `5xx` or network error | Temporary | **Send the same body again** after 2 s, 4 s, 8 s, … with a new timestamp and signature |
@@ -230,6 +236,8 @@ The answer also carries `portalSurveyId`, which has the same value as `designId`
 `AI_DRAFTING`, `AI_DRAFT_READY`, `WAITING_ENGINEER` and `DESIGN_HEAD_REVIEW` appear later, once AI drafting is switched on.
 
 - `customerStatus` is one of `NOT_SENT`, `SENT`, `COMMENTS_PENDING`, `MEETING_BOOKED`, `APPROVED`.
+- `replaces` / `replacedBy`: the design id this request replaced, and the newer design id that replaced it (A.10); `null` when none.
+- With the `erpSurveyId` in place of the design id, the answer is the survey's **newest** request. An older, replaced request is always reached by its own design id.
 - An unknown id answers `404`.
 
 ## A.4 Many designs at once: `GET /design-requests?updatedSince=<ISO time>&status=<status>&limit=100`
@@ -243,7 +251,8 @@ The answer also carries `portalSurveyId`, which has the same value as `designId`
 - Body (optional): `{ "reason": "Customer dropped" }`.
 - The answer is the A.3 body with `status: "CANCELLED"`.
 - An approved design cannot be cancelled: the answer is `409`.
-- To open it again later, send the design request again (A.2).
+- To open it again later, call reopen (A.9) or send the design request again (A.2).
+- `Idempotency-Key` works here too (A.11).
 
 ## A.6 Final files
 
@@ -337,9 +346,105 @@ With the token set and "Tell PVERP each step" ticked (on by default), the portal
   "customerLink": "https://design.evergreensolar.co.in/p/<token>", "occurredAt": "2026-12-13T09:00:00.000Z" }
 ```
 
+- **Reopen (A.9):** the event of the new status also carries `"reopened": true` and the `reason` PVERP gave.
+- **A new request in place of an earlier one (A.10):** the earlier one's `design.cancelled` carries `"replacedBy"`; the new one's events carry `"replaces"`.
+
 `Idempotency-Key` carries the `eventId`. Retries are the same as in A.7. A later step of the same request waits until the earlier one has gone through, so PVERP never sees the steps out of order.
 
 **The customer link** asks the customer for an OTP on their own mobile before it shows anything, and it keeps working until the design team issues a new one. `GET /design-requests/{designId}` also returns it as `customerLink` once the design has been sent.
+
+## A.9 Reopen for more work: `POST /design-requests/{designId}/reopen`
+
+More design work on the **same design id**: the designer keeps the request, the survey, the project and the history.
+
+```json
+{ "reason": "Customer wants two more panels on the stair room", "note": "Same site, same customer" }
+```
+
+| Field | Required | Rule |
+| --- | --- | --- |
+| `reason` | **Yes** | Up to 500 characters. Shown to the designer and sent back in the webhook |
+| `note` | No | Up to 2,000 characters, for the designer |
+
+| The request was | After reopen (`status`) |
+| --- | --- |
+| `CANCELLED` | Back where it stood: `ROUTED_TO_HUMAN` (the designer queue), or the step of its design (for example `DESIGN_IN_PROGRESS`) if a designer had started it |
+| `SENT_TO_CUSTOMER` | `REVISION`: the designer makes a new design version |
+| `APPROVED` or `FINAL_READY` | `REVISION`: a new design version is made and sent to the customer again. **The approved version stays locked and its approval record (video, OTP, record hash) is not changed.** The final files already sent stay valid for that version; `GET …/deliverables` keeps giving them until the customer approves the new version |
+| Any open status | Nothing changes; the answer is `200` with `"reopened": false` |
+
+- The designer who had the request gets it back while they are still active; otherwise the next designer in turn.
+- **Answer:** `200`, the A.3 body plus `"reopened": true` (or `false` when it was open already).
+
+```json
+{
+  "designId": "DR-2026-000123", "erpSurveyId": "81246CDC", "portalSurveyId": "DR-2026-000123",
+  "status": "REVISION", "route": "HUMAN",
+  "currentOwner": { "role": "DESIGNER", "name": "Designer Name" },
+  "openQuestions": 0, "customerStatus": "COMMENTS_PENDING", "designVersion": 2, "portalProjectCode": "EGS-2026-0042",
+  "customerLink": "https://design.evergreensolar.co.in/p/<token>", "replaces": null, "replacedBy": null,
+  "updatedAt": "2026-12-23T11:05:00+05:30", "reopened": true
+}
+```
+
+- **Webhook (A.8):** the event of the new status (`design.customer_rejected` for `REVISION`, `design.received` or `design.in_progress` for a cancelled one), with `"reopened": true` and `"reason"`.
+- **Errors:** `400` no `reason`; `404` unknown design id; `409` this request was replaced by a newer one (`{ "replacedBy": "DR-…" }`): reopen that one.
+
+## A.10 A new design request for the same survey: `POST /design-requests` with `"replaces"`
+
+When the site really needs a **fresh** design under a **new design id** (the old one should be closed), send the normal A.1 body with the earlier design id in `replaces`:
+
+```json
+{
+  "erpSurveyId": "81246CDC",
+  "replaces": "DR-2026-000123",
+  "customer": { "name": "Customer Name", "mobile": "9830012345", "address": "12 Lake Road, Howrah, West Bengal 711101", "lat": 22.5958, "lng": 88.2636 },
+  "system": { "type": "HYBRID", "capacityKw": 5 },
+  "roof": { "type": "RCC", "floors": 2 },
+  "note": "Customer now wants a 5 kW hybrid system."
+}
+```
+
+**`202 Accepted`:**
+
+```json
+{
+  "designId": "DR-2026-000140",
+  "erpSurveyId": "81246CDC",
+  "status": "RECEIVED",
+  "route": "HUMAN", "routeReason": "RCC_SIMPLE", "routeNote": "RCC roof, simple shape. …",
+  "replaces": "DR-2026-000123"
+}
+```
+
+- **The new request** gets its own design id and goes to the next designer in turn. It is for the same survey: the designer reads it from Part B with the **new design id** (see B.1).
+- **The earlier request** is closed: `status: "CANCELLED"`, `cancelledReason: "Replaced by DR-2026-000140"`, and PVERP gets `design.cancelled` for it with `"reason": "Replaced by DR-2026-000140"` and `"replacedBy": "DR-2026-000140"`. An earlier request the customer had **approved** keeps its status (`APPROVED` / `FINAL_READY`): its approval stays on record, only `replacedBy` is set.
+- **Linked both ways:** `GET /design-requests/DR-2026-000123` shows `"replacedBy": "DR-2026-000140"`; the new one shows `"replaces": "DR-2026-000123"`. The new one's `design.received` event carries `"replaces"`.
+- **After this,** a plain `POST /design-requests` for `81246CDC` (no `replaces`) goes to the newest request, `DR-2026-000140`, exactly as A.2 describes.
+- **A retry is safe,** with or without an `Idempotency-Key`: sending the same body with the same `replaces` again answers `200` with the request already made (`DR-2026-000140`), never a second one.
+- **Refused:**
+  - `422`: `replaces` is a design id of **another survey**, or one this connection does not have.
+  - `409`: that request was already replaced with **other details** (`{ "replacedBy": "DR-…" }`). To change the new one, send it without `replaces`; for yet another design, send `"replaces": "<the newest design id>"`.
+
+## A.11 `Idempotency-Key` (optional)
+
+On `POST /design-requests`, `POST /design-requests/{designId}/reopen` and `POST /design-requests/{designId}/cancel`, PVERP may send:
+
+```
+Idempotency-Key: 6f1c2a9e-3b4d-4c5e-8f70-112233445566
+```
+
+- Use a **new key for each new request** (a UUID), and the **same key for each retry** of it.
+- Same key and same body (same call) within **24 hours**: the first answer again, with the same status code and body, and the header `Idempotent-Replayed: true`. Nothing is done twice.
+- Same key with a different body or another call: `422 { "error": "Idempotency-Key reused with a different body" }`.
+- While the first call with that key is still running: `409` with `Retry-After: 2`. If our server stopped in the middle of that call (a restart), the key is free again after 2 minutes and the retry runs normally.
+- An answer of `5xx` is not kept, so the retry with the same key runs again.
+- Keys are per ERP connection, 1–200 visible ASCII characters, and are forgotten after 24 hours.
+- **Without the header nothing changes:** the protection of A.2 (the same `erpSurveyId` answers its request) and of A.10 stays in place.
+
+## A.12 Survey ids with a suffix (`81246CDC-R1`): do not use
+
+The portal does not treat `81246CDC-R1` as a version of `81246CDC`. It would be a **different survey** with its own request, and the portal would also send `81246CDC-R1` to PVERP wherever the site-survey URL uses `{erpSurveyId}`. Use `replaces` (A.10) for a new design id, or reopen (A.9) for more work on the same one.
 
 ---
 
@@ -359,7 +464,7 @@ X-Signature: sha256=<HMAC-SHA256(secret, "1765031400.")>
 Accept: application/json
 ```
 
-`DR-2026-000001` is the design id the portal answered to `POST /design-requests`. When PVERP's token is set, the portal sends only the token by default. It adds `X-Timestamp` / `X-Signature` only when the admin ticks "Also send our X-Signature"; PVERP must then check it with this connection's signing secret (a different secret gives `401 Invalid signature`). The admin can press **Test connection to PVERP** to see PVERP's answer.
+`DR-2026-000001` is the design id the portal answered to `POST /design-requests`. **A new request for the same survey (A.10) has a new design id** (for example `DR-2026-000140` in place of `DR-2026-000123`): PVERP's endpoint must answer the survey for that new id as well. Save every design id the portal answers against the survey. If PVERP would rather look surveys up by its own id, give the admin a Site-survey URL with `{erpSurveyId}` in it (for example `/api/external/evergreen-design/surveys/{erpSurveyId}`): every request of the survey then reads the same address. When PVERP's token is set, the portal sends only the token by default. It adds `X-Timestamp` / `X-Signature` only when the admin ticks "Also send our X-Signature"; PVERP must then check it with this connection's signing secret (a different secret gives `401 Invalid signature`). The admin can press **Test connection to PVERP** to see PVERP's answer.
 
 **What PVERP must do**
 
@@ -560,6 +665,8 @@ Every file is one entry in `files[]`:
 - [ ] Key and secret kept on the server only; every call made from the server.
 - [ ] Signature checked against the test vector; the exact signed text is sent; the server clock uses NTP.
 - [ ] `designId` saved against the survey; the status shown in PVERP (A.3, A.4 or status events).
+- [ ] For more work on a design: `POST …/reopen` (A.9). For a new design id for the same survey: `"replaces"` (A.10), and the new design id saved too. No `-R1` suffixes on survey ids (A.12).
+- [ ] Optional: a new `Idempotency-Key` (UUID) for each new create / reopen / cancel, the same key on its retries (A.11).
 - [ ] On `5xx` or a timeout, the same body resent; on `400`, the listed fields shown to the user.
 - [ ] Webhook: signature checked, repeated `eventId`s ignored, `2xx` within 10 s, files downloaded.
 
@@ -571,6 +678,7 @@ Every file is one entry in `files[]`:
 - [ ] Fresh https links for every photo, video and document, valid for at least 1 hour.
 - [ ] Every other answer from the survey form included in `additional`.
 - [ ] The URL given to the portal admin, with `{erpSurveyId}` where the id goes.
+- [ ] The site-survey endpoint answers every design id of a survey, including a new one made with `replaces` (B.1).
 
 # Trying it
 

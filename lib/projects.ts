@@ -84,6 +84,7 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "meeting.cancelled": ["Meeting cancelled", "calendar", "neutral"],
     "meeting.notes": ["Meeting notes added", "calendar", "meet"],
     "design.approved": ["Design approved on video", "shield", "money"],
+    "design.reopened": ["Reopened by the ERP for more design work (the approved version stays locked)", "arrow", "alert"],
   };
   const [text, icon, tone] = M[type] ?? [type.replace(/[._]/g, " "), "grid", "neutral"];
   return { text, icon, tone };

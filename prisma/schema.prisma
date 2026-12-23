@@ -538,6 +538,27 @@ model ErpClient {
   quotes3d        Quote3D[]
   quoteDeliveries Quote3DDelivery[]
   ssoTickets      SsoTicket[]
+  idempotency     ErpIdempotency[]
+}
+
+/**
+ * Idempotency-Key on the ERP's POST calls (create, reopen, cancel): the first answer is kept for 24 hours and
+ * given again for the same key and body; the same key with another body is refused. status null = still running.
+ */
+model ErpIdempotency {
+  id          String    @id @default(cuid())
+  erpClientId String
+  erpClient   ErpClient @relation(fields: [erpClientId], references: [id], onDelete: Cascade)
+  key         String    @db.VarChar(200)
+  // SHA-256 of method, path and the body (JSON in a fixed key order)
+  requestHash String    @db.VarChar(64)
+  path        String    @db.VarChar(300)
+  status      Int?
+  body        String?   @db.MediumText
+  createdAt   DateTime  @default(now())
+
+  @@unique([erpClientId, key])
+  @@index([createdAt])
 }
 
 /**
@@ -580,27 +601,34 @@ enum SurveyRoute {
 }
 
 model SurveyRequest {
-  id              String       @id @default(cuid())
-  code            String       @unique // SV-2026-000123 (portalSurveyId)
+  id              String         @id @default(cuid())
+  code            String         @unique // SV-2026-000123 (portalSurveyId)
   erpClientId     String?
-  erpClient       ErpClient?   @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
-  erpSurveyId     String       @unique
+  erpClient       ErpClient?     @relation(fields: [erpClientId], references: [id], onDelete: SetNull)
+  // PVERP's survey id. Not unique: a survey can get a new design request that replaces the earlier one
+  // ("replaces" on POST /design-requests). surveySeq counts them (0 = first) and keeps one per step.
+  erpSurveyId     String
+  surveySeq       Int            @default(0)
+  // The earlier request of the same survey that this one replaced (closed as "Replaced by …")
+  replacesId      String?        @unique
+  replaces        SurveyRequest? @relation("SurveyReplaces", fields: [replacesId], references: [id], onDelete: SetNull)
+  replacedBy      SurveyRequest? @relation("SurveyReplaces")
   erpProjectId    String?
   // The API 1 body as received (metres), and its hash for idempotency. null for a design request: its survey
   // details stay in the ERP and are read from there (ErpClient.surveyUrl) whenever someone opens it.
   payload         Json?
   payloadHash     String
   // true = a design request: details, photos and videos are shown live from the ERP, never copied here
-  liveDetails     Boolean      @default(false)
+  liveDetails     Boolean        @default(false)
   // What the ERP asked for with the design request (free text)
-  requestNote     String?      @db.Text
-  status          SurveyStatus @default(RECEIVED)
+  requestNote     String?        @db.Text
+  status          SurveyStatus   @default(RECEIVED)
   route           SurveyRoute
   routeReason     String // TIN_SHED, ROOF_NOT_SUPPORTED, RCC_SIMPLE, RCC_COMPLEX …
-  routeNote       String       @db.Text
+  routeNote       String         @db.Text
   // The rules allow the AI path (RCC). Until AI drafting is switched on these go to the designer queue.
-  aiEligible      Boolean      @default(false)
-  mandatoryReview Boolean      @default(false)
+  aiEligible      Boolean        @default(false)
+  mandatoryReview Boolean        @default(false)
 
   customerName   String
   customerMobile String
@@ -642,6 +670,7 @@ model SurveyRequest {
   deliveries      ErpDelivery[]
   aiRuns          AiRun[]
 
+  @@unique([erpSurveyId, surveySeq])
   @@index([status, updatedAt])
   @@index([updatedAt])
   @@index([engineerId])

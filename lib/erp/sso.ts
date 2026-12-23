@@ -79,7 +79,7 @@ async function landing(client: ErpClient, user: User, t: z.infer<typeof ssoReque
     return q ? `/team/quotes/${q.id}` : `/team/quotes/new?erpInquiryId=${encodeURIComponent(t.erpInquiryId)}`;
   }
   if (t.erpSurveyId) {
-    const sv = await db.surveyRequest.findFirst({ where: { erpSurveyId: t.erpSurveyId }, select: { id: true } });
+    const sv = await db.surveyRequest.findFirst({ where: { erpSurveyId: t.erpSurveyId }, orderBy: { surveySeq: "desc" }, select: { id: true } }); // the newest request of the survey
     if (!sv) throw new SsoError(404, "Survey not found");
     return `/team/surveys/${sv.id}`;
   }

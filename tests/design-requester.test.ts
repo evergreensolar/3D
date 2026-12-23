@@ -77,7 +77,7 @@ test("on accept the id is kept (named from the sales team); an identical re-send
   const r = request("a", { erpUserId: SELLER });
   const first = await acceptDesignRequest(client, r, noAi, noop);
   assert.equal(first.status, 202);
-  const s = await db.surveyRequest.findUniqueOrThrow({ where: { erpSurveyId: r.erpSurveyId } });
+  const s = await db.surveyRequest.findFirstOrThrow({ where: { erpSurveyId: r.erpSurveyId }, orderBy: { surveySeq: "desc" } });
   ids.surveys.push(s.id);
   assert.equal(s.requestNote, `Customer wants it this week.\nRequested by Test Seller (PVERP user ${SELLER})`);
   // the idempotency hash is still the hash of what PVERP sent
@@ -98,13 +98,13 @@ test("on accept the id is kept (named from the sales team); an identical re-send
 
   // an id the portal does not know yet: only the id
   await acceptDesignRequest(client, request("b", { erpUserId: NOBODY }), noAi, noop);
-  const b = await db.surveyRequest.findUniqueOrThrow({ where: { erpSurveyId: `${TAG}-b` } });
+  const b = await db.surveyRequest.findFirstOrThrow({ where: { erpSurveyId: `${TAG}-b` }, orderBy: { surveySeq: "desc" } });
   ids.surveys.push(b.id);
   assert.equal(b.requestNote, `Customer wants it this week.\nRequested by PVERP user ${NOBODY}`);
 });
 
 test("resolved: name, mobile, kind and active from the synced user; unresolved keeps the id", async () => {
-  const s = await db.surveyRequest.findUniqueOrThrow({ where: { erpSurveyId: `${TAG}-b` } });
+  const s = await db.surveyRequest.findFirstOrThrow({ where: { erpSurveyId: `${TAG}-b` }, orderBy: { surveySeq: "desc" } });
   const p = await salesPersonFor(s);
   assert.deepEqual(p, { unresolved: true, erpUserId: NOBODY, name: null, source: "note" });
 
