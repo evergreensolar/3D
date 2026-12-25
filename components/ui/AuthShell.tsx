@@ -6,7 +6,7 @@ export function AuthShell({ eyebrow, title, sentence, points, children }: {
 }) {
   return (
     <main className="flex min-h-dvh items-center justify-center p-4 sm:p-6">
-      <div className="grid w-full max-w-5xl gap-4 lg:grid-cols-[1.1fr_1fr]">
+      <div className="grid grid-cols-1 w-full max-w-5xl gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section className="hero-navy reveal relative hidden overflow-hidden rounded-[28px] p-10 text-white lg:block" style={{ ["--i" as string]: 0 }}>
           <div aria-hidden className="breathe absolute -top-24 -right-24 h-72 w-72 rounded-full bg-[radial-gradient(circle,#ffd35c_0%,rgba(255,211,92,0)_65%)]" />
           <p className="eyebrow text-white/60">{eyebrow}</p>

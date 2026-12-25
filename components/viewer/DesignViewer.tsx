@@ -440,7 +440,7 @@ export function DesignViewer(p0: DesignViewerProps) {
         <div className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {tab === "sun" && (
             <div className="space-y-4">
-              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
                 {DATE_PRESETS.map((d) => (
                   <button
                     key={d.id} onClick={() => pickPreset(d.month, d.day)}

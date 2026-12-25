@@ -142,7 +142,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
 
       {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_340px]">
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           {s.liveDetails && (
             <section {...rv(1)} className={`reveal card p-5 ${live && !live.ok ? "ring-2 ring-alert-500/40" : ""}`}>

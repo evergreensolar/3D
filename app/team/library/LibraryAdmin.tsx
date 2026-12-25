@@ -121,7 +121,7 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
         <p className="mt-1 text-xs text-slate-500">Export the structure + panels from SketchUp as <b>.glb</b>, with the panels facing south. Name each module “Solar Panel …” or “Module …” (e.g. “Module 550Wp”).</p>
         <input type="file" accept=".glb" className="mt-3 block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-4 file:py-2 file:font-semibold file:text-brand-700" onChange={(e) => choose(e.target.files?.[0] ?? null)} />
         {a && (
-          <div className="mt-4 grid gap-4 sm:grid-cols-[240px_1fr]">
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-[240px_1fr]">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={a.thumb} alt="" className="w-full rounded-lg ring-1 ring-slate-200" />
             <div className="space-y-3">

@@ -84,7 +84,7 @@ export function PverpSurvey({ v, linkOk }: { v: PverpView; linkOk: (u: string) =
       <section className="relative overflow-hidden rounded-3xl bg-[radial-gradient(120%_120%_at_0%_0%,#1d3a7a_0%,#0f1e45_45%,#070f26_100%)] p-3 text-white shadow-[0_30px_80px_-30px_rgba(15,30,69,.75)] sm:p-4">
         <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-sun-400/20 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-32 left-1/3 h-72 w-72 rounded-full bg-energy-500/20 blur-3xl" />
-        <div className="relative grid gap-4 lg:grid-cols-[1.45fr_1fr]">
+        <div className="relative grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
           <div className="h-[380px] overflow-hidden rounded-2xl ring-1 ring-white/10 sm:h-[480px]">
             <SiteModel data={{
               floors: r.floors, floorHeight: r.floorHeight, area: r.shadowFreeArea, slope: r.slope, parapet: r.parapet, tank: r.tank, stair: r.stair,

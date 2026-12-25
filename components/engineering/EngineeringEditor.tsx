@@ -141,7 +141,7 @@ export function EngineeringEditor(p: {
 
         <section className="card p-5">
           <CardHead icon="layers" tone="navy" title="Solar module" subtitle="Make, model and Wp from the equipment list" chip={d.module.dcr ? <Chip tone="money">DCR</Chip> : <Chip tone="alert">Non-DCR</Chip>} />
-          <div className="mt-4 grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
             <div>
               <label className="label" htmlFor="wpf">Filter by Wp</label>
               <select id="wpf" className="input" value={wpFilter} onChange={(e) => setWpFilter(e.target.value)}>
@@ -219,7 +219,7 @@ export function EngineeringEditor(p: {
               );
             })}
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
             <div>
               <label className="label" htmlFor="inv">All inverters</label>
               <SearchSelect id="inv" value={d.inverterId ?? ""} disabled={ro} onChange={pickInverter} placeholder="Search make, model, kW, phase…" emptyLabel={`${d.inverter.make} ${d.inverter.model} (saved)`}

@@ -150,7 +150,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
           <p className="mt-1 text-sm text-muted">{p.address}</p>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
           <section className="card overflow-hidden p-0">
             <div className="h-[520px] sm:h-[620px]">
               {modelUrl ? (

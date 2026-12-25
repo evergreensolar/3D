@@ -37,7 +37,7 @@ export default async function ErpPage() {
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <Link href="/team/surveys" className="text-xs font-semibold text-brand-600">← Design requests</Link>
       <PageHeader eyebrow={["Design requests", "Admin", "ERP link"]} title="ERP connection"
-        sentence={<>The ERP pushes surveys to <code className="rounded bg-canvas px-1">{env.appUrl}/api/erp/v1/surveys</code>, asks for status, and gets the final files on its webhook when the customer approves. Give the vendor the API key, the signing secret and <b>docs/erp-api.md</b>.</>} />
+        sentence={<>The ERP pushes surveys to <code className="rounded bg-canvas px-1 break-all">{env.appUrl}/api/erp/v1/surveys</code>, asks for status, and gets the final files on its webhook when the customer approves. Give the vendor the API key, the signing secret and <b>docs/erp-api.md</b>.</>} />
       <div {...rv(4)} className="reveal mt-8">
         <ErpAdmin
           baseUrl={`${env.appUrl}/api/erp/v1`}

@@ -101,7 +101,7 @@ export function SurveyFormEditor({ initial }: { initial: SurveyFormConfig }) {
 
       <section className="rounded-xl border border-dashed border-slate-300 bg-white p-4">
         <p className="font-semibold">Add a slot</p>
-        <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_160px_auto_auto]">
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_160px_auto_auto]">
           <input value={add.en} maxLength={60} onChange={(e) => setAdd({ ...add, en: e.target.value })} placeholder="English name, e.g. Roof top view" className={input} aria-label="New slot English name" />
           <input value={add.label} maxLength={60} onChange={(e) => setAdd({ ...add, label: e.target.value })} placeholder="বাংলা নাম" className={input} aria-label="New slot Bengali name" />
           <select value={add.accept} onChange={(e) => setAdd({ ...add, accept: e.target.value as Accept })} className={input} aria-label="New slot kind">{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>

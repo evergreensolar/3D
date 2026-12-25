@@ -72,7 +72,7 @@ export function BatteryCard({ d, r, update, ro, batteries, surveyRunM }: {
       )}
 
       {/* battery and bank */}
-      <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_90px_90px]">
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_90px_90px]">
         <div>
           <label className="label" htmlFor="bat">Battery</label>
           <SearchSelect id="bat" value={bat?.id ?? ""} disabled={ro} onChange={pick} placeholder="Search make, model, kWh…"

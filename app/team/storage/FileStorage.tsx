@@ -191,7 +191,7 @@ export function FileStorage({ initial }: { initial: FilesView }) {
         {v.hostProblem && <p className="rounded-2xl bg-alert-50 px-3 py-2 text-sm text-alert-600">{v.hostProblem}</p>}
         {v.hold && v.stage === "LOCAL" && <p className="text-sm text-muted">R2 was switched off here. It stays off until you press Connect.</p>}
         {v.conn && !edit && (
-          <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[160px_1fr]">
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[160px_1fr]">
             <dt className="text-muted">Account</dt><dd className="break-all">{v.conn.endpoint.replace(/^https:\/\//, "")}</dd>
             <dt className="text-muted">Bucket</dt><dd className="break-all">{v.conn.bucket}</dd>
             <dt className="text-muted">Access Key ID</dt><dd>ends in {v.conn.keyLast4}</dd>

@@ -365,12 +365,12 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site,
             <button type="button" className="btn-ghost ml-auto px-3 py-1 text-xs" disabled={busy} onClick={async () => { const j = (await call(`/api/team/erp-clients/${c.id}`, "POST", { action: "testPverp" })) as { ok: boolean; status: number | null; said: string } | null; if (j) setNote(`${j.ok ? "✓ PVERP answered" : "✗ PVERP did not answer as expected"}${j.status ? ` (HTTP ${j.status})` : ""}: ${j.said}`); }}>Test connection to PVERP</button>
           </div>
           <p className="text-xs text-muted">Addresses below may be full (https://…) or a path starting with <code>/</code> under the base URL. A design request&apos;s site survey is read from {c.surveyAddr ? <code className="break-all">{c.surveyAddr}</code> : <b className="text-alert-600">— set the base URL</b>}.</p>
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <label><span className="label">Webhook URL (API 3 — final files)</span><input name="webhookUrl" defaultValue={c.webhookUrl} placeholder="https://erp.example.com/hooks/evergreen" className="input" /></label>
             <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" name="statusEvents" defaultChecked={c.statusEvents} className="h-4 w-4 accent-brand-600" />Also send status changes</label>
           </div>
           <label className="block"><span className="label">Site-survey URL (empty = base URL + /api/external/evergreen-design/requests/{"{designId}"}; read live, never stored)</span><input name="surveyUrl" defaultValue={c.surveyUrl} placeholder="/api/external/evergreen-design/requests/{designId}" className="input" /></label>
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <label><span className="label">Sales-team URL (read every night, signed GET)</span><input name="usersUrl" defaultValue={c.usersUrl} placeholder="https://erp.example.com/api/evergreen/sales-team" className="input" /></label>
             <div className="flex items-end pb-1">
               <button type="button" className="btn-ghost" disabled={busy || !c.usersUrl} onClick={async () => { const j = await call(`/api/team/erp-clients/${c.id}`, "POST", { action: "syncUsers" }); if (j) setNote(`Sales team synced: ${j.created} new, ${j.updated} updated, ${j.deactivated} inactive, ${j.reassigned} leads moved`); }}>Sync sales team now</button>

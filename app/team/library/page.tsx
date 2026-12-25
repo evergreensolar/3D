@@ -27,7 +27,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
           { label: "Inverters", value: inverters.filter((i) => i.active).length, context: `${new Set(inverters.map((m) => m.make)).size} makes` },
           { label: "Batteries", value: batteries.filter((i) => i.active).length, context: `${new Set(batteries.map((m) => m.make)).size} makes` },
         ]} />} />
-      <Segmented ariaLabel="Library sections" size="md" className="mt-6 mb-5" value={tab}
+      <Segmented ariaLabel="Library sections" size="md" wrap className="mt-6 mb-5" value={tab}
         options={TABS.map(([k, label]) => ({ value: k, label, href: `/team/library?tab=${k}` }))} />
       {tab === "structures" && <LibraryAdmin items={items.map(({ id, name, wp, panelCount, w, d, h, thumbUrl, modelUrl, active, description, bom }) => ({ id, name, wp, panelCount, w, d, h, thumbUrl, modelUrl, active, description, hasBom: !!bom }))} />}
       {tab !== "structures" && (() => {

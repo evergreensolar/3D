@@ -196,7 +196,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           {canEdit && <> <Link href={`/team/projects/${p.id}/panels`} className="font-semibold underline">Tag the panels yourself</Link> — click them in the model and enter their Wp.</>}
         </div>
       )}
-      <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_360px]">
+      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div {...rv(5)} className="reveal card h-[78vh] min-h-[560px] overflow-hidden">
           {modelUrl && ready ? (
             <DesignViewer

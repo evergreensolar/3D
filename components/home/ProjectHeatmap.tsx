@@ -12,7 +12,7 @@ export function ProjectHeatmap({ tiles, legend }: { tiles: HeatTile[]; legend: {
   const max = Math.max(1, ...tiles.map((t) => t.kwp ?? 0));
   const cur = tiles.find((t) => t.id === sel);
   return (
-    <div className="grid gap-5 md:grid-cols-[1fr_280px]">
+    <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_280px]">
       <div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(40px,1fr))] gap-1.5">
           {tiles.map((t, i) => {
