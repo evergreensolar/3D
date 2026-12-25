@@ -1,7 +1,8 @@
-// Concrete providers. Choose with SMS_PROVIDER / WHATSAPP_PROVIDER / EMAIL_PROVIDER.
+// Concrete providers. Choose with SMS_PROVIDER / WHATSAPP_PROVIDER (console | meta | webhook | pverp) / EMAIL_PROVIDER.
 // To add a provider: implement the interface and add a case in the factory below.
 import nodemailer from "nodemailer";
 import type { SmsProvider, WhatsAppProvider, EmailProvider, SmsMessage, WhatsAppMessage, EmailMessage } from "./types";
+import { PverpWhatsApp } from "./pverp-whatsapp";
 
 const e = (n: string) => process.env[n] || "";
 
@@ -137,6 +138,7 @@ export function whatsappProvider(): WhatsAppProvider {
   switch (e("WHATSAPP_PROVIDER") || "console") {
     case "meta": return new MetaWhatsApp();
     case "webhook": return new WebhookWhatsApp();
+    case "pverp": return new PverpWhatsApp(); // through PVERP's messages API (lib/notify/pverp-whatsapp.ts)
     case "console": return new ConsoleWhatsApp();
     default: throw new Error(`Unknown WHATSAPP_PROVIDER ${e("WHATSAPP_PROVIDER")}`);
   }

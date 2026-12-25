@@ -2,7 +2,8 @@ import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto"
 import type { OtpPurpose, Project } from "@prisma/client";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { fixedOtpCode, sendCode } from "@/lib/notify/otp";
+import { channelsReady, fixedOtpCode, otpName, sendCode } from "@/lib/notify/otp";
+import { addressCustomer } from "@/lib/notify/address";
 import { templates } from "@/lib/notify/templates";
 
 export const OTP_TTL_MIN = 10;
@@ -32,6 +33,7 @@ export async function sendOtp(project: Project, purpose: OtpPurpose, channel: "S
   if (recent.length >= MAX_PER_HOUR) return { ok: false, error: "Too many codes requested. Please try again in an hour." };
 
   const id = randomUUID();
+  await channelsReady();
   const code = fixedOtpCode({ mobile: project.customerMobile, email: project.customerEmail }) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.otpChallenge.create({
     data: {
@@ -39,7 +41,7 @@ export async function sendOtp(project: Project, purpose: OtpPurpose, channel: "S
       expiresAt: new Date(Date.now() + OTP_TTL_MIN * 60_000), ip: meta.ip, userAgent: meta.userAgent?.slice(0, 400),
     },
   });
-  const r = await sendCode({ projectId: project.id, template: "otp", rendered: templates.otp(project, { code, minutes: OTP_TTL_MIN }), code, mobile: project.customerMobile, email: project.customerEmail });
+  const r = await sendCode({ projectId: project.id, template: "otp", rendered: templates.otp(project, { code, minutes: OTP_TTL_MIN }), code, name: otpName(addressCustomer(project)), minutes: OTP_TTL_MIN, mobile: project.customerMobile, email: project.customerEmail });
   if (!r.ok) return { ok: false, error: "We could not send the code right now. Please try again shortly." };
   return { ok: true, resendInSec: RESEND_COOLDOWN_SEC, channel: "WHATSAPP", sentTo: r.channels, devCode: env.devShowOtp ? code : undefined };
 }

@@ -566,7 +566,6 @@ async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
 }
 
 export const DESIGN_PUSH = "design.push";
-const MAX_PUSH_BYTES = 25 * 1024 * 1024;
 
 /** The URL a design is pushed to: {PVERP address}/api/external/evergreen-design/requests/{designId}/design. */
 export function designPushUrl(c: Pick<ErpClient, "baseUrl">, designId: string) {
@@ -624,19 +623,22 @@ export async function designPushForm(surveyId: string, eventId: string) {
       ...(f?.electrical ? electricalSummary(f.electrical) : {}),
     },
     ...(bom ? { bom } : {}),
-    remarks: `${remarks}. Final files attached: ${d.files.map((x) => x.fileName).join(", ") || "none"}.`,
+    remarks: "",
     ...(await chainNow(surveyId)),
   };
+  // PVERP takes at most 10 files of 25 MB each, and no HTML / XML / scripts: what does not fit is left out and
+  // said so (in remarks, and in the delivery's warning), never dropped silently. Sizes are the stored files' own.
   const st = storage();
+  const { refusedFile, planPushFiles } = await import("./design-push");
+  // by position, not by name: two final files with the same name must not send one file's bytes twice
+  const bufs: (Buffer | null)[] = [];
+  for (const f of d.files) bufs.push(refusedFile(f.fileName, f.mimeType) ? null : await st.get(f.key));
+  const { send, left } = planPushFiles(d.files.map((f, i) => ({ kind: f.kind, fileName: f.fileName, mimeType: f.mimeType, sizeBytes: bufs[i]?.length ?? f.sizeBytes, index: i })));
+  data.remarks = `${remarks}. Final files attached: ${send.map((x) => x.fileName).join(", ") || "none"}.${left.length ? ` Not attached: ${left.map((x) => `${x.fileName} (${x.reason})`).join(", ")}.` : ""}`;
   const form = new FormData();
   form.append("data", JSON.stringify(data));
-  // PVERP takes at most 10 files of 25 MB each
-  for (const f of d.files.slice(0, 10)) {
-    const buf = await st.get(f.key);
-    if (buf.length > MAX_PUSH_BYTES) throw new Error(`${f.fileName} is larger than 25 MB`);
-    form.append("designFiles", new Blob([new Uint8Array(buf)], { type: f.mimeType }), f.fileName);
-  }
-  return { form, data };
+  for (const f of send) form.append("designFiles", new Blob([new Uint8Array(bufs[f.index!]!)], { type: f.mimeType }), f.fileName);
+  return { form, data, sent: send.map(({ kind, fileName, mimeType, sizeBytes }) => ({ kind, fileName, mimeType, sizeBytes })), left };
 }
 
 /** POSTs the approved design to PVERP (multipart), their API 3. */
@@ -644,17 +646,21 @@ export async function pushDesign(c: ErpClient, surveyId: string, eventId: string
   const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { code: true } });
   if (!s) throw new Error("The design request is gone");
   const url = designPushUrl(c, s.code);
-  const { form } = await designPushForm(surveyId, eventId);
-  return erpFetch(c, url, {
+  const { form, sent, left } = await designPushForm(surveyId, eventId);
+  const res = await erpFetch(c, url, {
     method: "POST", body: form, timeoutMs: 120_000, // fetch writes the multipart boundary itself
     // PVERP: a multipart upload is signed over "<X-Timestamp>." (an empty body)
     headers: { "idempotency-key": eventId, "user-agent": "EvergreenDesignPortal/1 (design)", ...pverpHeaders(c, url, "") },
-  }, { what: `Approved design to PVERP (${s.code})`, maxBytes: 1_000_000 });
+  }, { what: `Approved design to PVERP (${s.code})`, maxBytes: 1_000_000 }).catch((e: unknown) => {
+    // no answer (timeout, refused, blocked): the attempt still records which files it tried to send
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { pushFiles: { sent, left } });
+  });
+  return { ...res, sent, left };
 }
 
-/** Sends due webhook calls. Each body is built at send time, so download links are always fresh. */
-export async function runDeliveries() {
-  const due = await db.erpDelivery.findMany({ where: { status: "PENDING", nextRetryAt: { lte: new Date() } }, include: { erpClient: true }, orderBy: { createdAt: "asc" }, take: 20 });
+/** Sends due webhook calls. Each body is built at send time, so download links are always fresh. `onlyIds`: just these (an admin's "Send now"). */
+export async function runDeliveries(o: { onlyIds?: string[] } = {}) {
+  const due = await db.erpDelivery.findMany({ where: { status: "PENDING", nextRetryAt: { lte: new Date() }, ...(o.onlyIds ? { id: { in: o.onlyIds } } : {}) }, include: { erpClient: true }, orderBy: { createdAt: "asc" }, take: 20 });
   for (const d of due) {
     // PVERP's steps go in order: an earlier step of the same request still waiting holds the later ones back
     if (PROGRESS_EVENTS.includes(d.event) || d.event === DESIGN_PUSH) {
@@ -664,12 +670,19 @@ export async function runDeliveries() {
     const claimed = await db.erpDelivery.updateMany({ where: { id: d.id, status: "PENDING", attempts: d.attempts }, data: { attempts: { increment: 1 }, nextRetryAt: new Date(Date.now() + 10 * 60_000) } });
     if (!claimed.count) continue;
     const attempts = d.attempts + 1;
+    const push = d.event === DESIGN_PUSH;
     let code: number | null = null, text = "";
+    let files: { sent: import("./design-push").PushFile[]; left: import("./design-push").LeftOut[] } | null = null;
     try {
-      if (d.event === DESIGN_PUSH || PROGRESS_EVENTS.includes(d.event)) {
-        const res = d.event === DESIGN_PUSH ? await pushDesign(d.erpClient, d.surveyId, d.eventId) : await sendProgress(d);
-        code = res.status;
-        text = res.text.slice(0, 1000);
+      if (push || PROGRESS_EVENTS.includes(d.event)) {
+        if (push) {
+          const res = await pushDesign(d.erpClient, d.surveyId, d.eventId);
+          files = { sent: res.sent, left: res.left };
+          code = res.status; text = res.text;
+        } else {
+          const res = await sendProgress(d);
+          code = res.status; text = res.text;
+        }
       } else {
         const hook = resolveUrl(d.erpClient, d.erpClient.webhookUrl);
         if (!hook) throw new Error("No webhook URL set for this ERP");
@@ -679,22 +692,103 @@ export async function runDeliveries() {
           headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...pverpHeaders(d.erpClient, hook, body) },
         }, { what: `Webhook ${d.event}`, maxBytes: 1_000_000 });
         code = res.status;
-        text = res.text.slice(0, 1000);
+        text = res.text;
       }
     } catch (e) {
       text = e instanceof Error ? e.message : String(e);
+      const pf = (e as { pushFiles?: typeof files }).pushFiles;
+      if (pf) files = pf;
     }
     const ok = code !== null && code >= 200 && code < 300;
     // PVERP: 400 / 404 / 422 mean the call itself is wrong; sending it again unchanged will not help
-    const final = (d.event === DESIGN_PUSH || PROGRESS_EVENTS.includes(d.event)) && (code === 400 || code === 404 || code === 422);
+    const final = (push || PROGRESS_EVENTS.includes(d.event)) && (code === 400 || code === 404 || code === 422);
     const retry = ok || final ? null : nextRetry(attempts);
+    // the design push keeps PVERP's whole answer (its filesFailed list), the API log has it too
+    const { PUSH_ANSWER_CHARS, addAttempt, pushWarning, readPushAnswer } = await import("./design-push");
+    const kept = text.slice(0, push ? PUSH_ANSWER_CHARS : 1000);
+    let warning = push ? pushWarning({ code, answer: ok ? readPushAnswer(text) : null, left: files?.left ?? [] }) : null;
+    const gaveUp = push && !ok && !retry;
+    if (gaveUp && code !== 422) warning = [`PVERP did not take the design after ${attempts} ${attempts === 1 ? "try" : "tries"} (last: ${code ? `HTTP ${code}` : "no answer"}${text ? `, ${text.slice(0, 300)}` : ""})`, warning].filter(Boolean).join(". ");
+    const pushData: Prisma.ErpDeliveryUpdateInput = push ? {
+      warning,
+      ...(files ? { sentFiles: addAttempt(d.sentFiles, { at: iso(new Date()), attempt: attempts, httpStatus: code, files: files.sent, left: files.left }) as unknown as Prisma.InputJsonValue } : {}),
+    } : {};
     await db.erpDelivery.update({
       where: { id: d.id },
       data: ok
-        ? { status: "DELIVERED", deliveredAt: new Date(), lastStatus: code, lastResponse: text, nextRetryAt: null }
-        : { status: retry ? "PENDING" : "FAILED", lastStatus: code, lastResponse: text, nextRetryAt: retry },
+        ? { status: "DELIVERED", deliveredAt: new Date(), lastStatus: code, lastResponse: kept, nextRetryAt: null, ...pushData }
+        : { status: retry ? "PENDING" : "FAILED", lastStatus: code, lastResponse: kept, nextRetryAt: retry, ...pushData },
     });
+    // PVERP has the design but not all of it (or stored nothing): the team is told on the request, the project and the bell
+    if (push && warning && (ok || gaveUp)) await pushAlert(d.surveyId, d.eventId, ok ? "stored_part" : code === 422 ? "rejected" : "not_delivered", code, warning).catch((e) => console.error("[erp] push alert", e));
   }
+}
+
+/** A design push that needs an admin: a SurveyEvent and a ProjectEvent (the team's bell shows project events). */
+async function pushAlert(surveyId: string, eventId: string, kind: "stored_part" | "rejected" | "not_delivered", code: number | null, warning: string) {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { status: true, projectId: true, code: true } });
+  if (!s) return;
+  await db.surveyEvent.create({ data: { surveyId, status: s.status, by: "system", note: `Approved design to PVERP (HTTP ${code ?? "—"}, ${eventId}): ${warning}`.slice(0, 1000) } });
+  if (s.projectId) await db.projectEvent.create({ data: { projectId: s.projectId, type: kind === "stored_part" ? "erp.design_files_failed" : kind === "rejected" ? "erp.design_rejected" : "erp.design_not_delivered", actor: "system", data: { designId: s.code, eventId, httpStatus: code, warning } } });
+}
+
+/** A design push delivery as the admin sees it after "Send now" / "Send the final design again". */
+export async function deliveryResult(id: string) {
+  const d = await db.erpDelivery.findUniqueOrThrow({ where: { id } });
+  const { lastAttempt } = await import("./design-push");
+  const a = lastAttempt(d.sentFiles);
+  return {
+    id: d.id, eventId: d.eventId, event: d.event, status: d.status, attempts: d.attempts, lastStatus: d.lastStatus, lastResponse: d.lastResponse,
+    warning: d.warning, nextRetryAt: d.nextRetryAt && d.status === "PENDING" ? iso(d.nextRetryAt) : null,
+    filesSent: a?.files ?? null, filesLeftOut: a?.left ?? null,
+  };
+}
+
+/** Admin's "Send now": a delivery that was not delivered goes again at once with its SAME eventId. */
+export async function sendDeliveryNow(id: string): Promise<{ ok: true; result: Awaited<ReturnType<typeof deliveryResult>> & { held: boolean } } | { ok: false; status: 400 | 409; error: string }> {
+  const d = await db.erpDelivery.findUnique({ where: { id }, include: { survey: { select: { status: true } } } });
+  if (!d || d.status === "DELIVERED") return { ok: false, status: 400, error: "Nothing to resend" };
+  // an approved design is only sent while the request is still approved (a reopened one waits for the next approval)
+  if (d.event === DESIGN_PUSH && d.survey.status !== "FINAL_READY" && d.survey.status !== "APPROVED") return { ok: false, status: 409, error: "This request is no longer approved: its earlier design is not sent" };
+  await db.erpDelivery.update({ where: { id: d.id }, data: { status: "PENDING", attempts: 0, nextRetryAt: new Date() } });
+  await runDeliveries({ onlyIds: [d.id] });
+  const r = await deliveryResult(d.id);
+  // still waiting with no try: an earlier step of the same request goes first
+  return { ok: true, result: { ...r, held: r.status === "PENDING" && r.attempts === 0 } };
+}
+
+/**
+ * Admin: send a FINAL_READY request's approved design to PVERP again, now. A design push that was never delivered
+ * (failed or still waiting) is sent again with its SAME eventId: PVERP never completed it. If the last one was
+ * delivered, a NEW delivery with a new eventId and all the files is made: a correction that replaces the earlier one.
+ */
+export async function resendFinalDesign(surveyId: string, actor: { id: string; role: Role }): Promise<{ ok: true; mode: "same" | "correction" | "first"; result: Awaited<ReturnType<typeof deliveryResult>> } | { ok: false; status: 403 | 404 | 409; error: string }> {
+  if (actor.role !== "ADMIN") return { ok: false, status: 403, error: "Admins only" };
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, include: { erpClient: true } });
+  if (!s) return { ok: false, status: 404, error: "Design request not found" };
+  if (s.status !== "FINAL_READY") return { ok: false, status: 409, error: "Only a request whose final design is ready (FINAL_READY) can be sent again" };
+  if (!s.deliverables) return { ok: false, status: 409, error: "The final files are not made yet: press “Make final package and send to PVERP”" };
+  const c = s.erpClient;
+  if (!c?.erpTokenEnc || !c.active || !c.progressEvents) return { ok: false, status: 409, error: "This request's ERP connection has no PVERP API token, is switched off, or does not tell PVERP each step" };
+  const plan = await designResendPlan(s.id);
+  let id: string;
+  if (plan.mode === "same") {
+    id = plan.deliveryId!;
+    await db.erpDelivery.update({ where: { id }, data: { status: "PENDING", attempts: 0, nextRetryAt: new Date() } });
+  } else {
+    id = (await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: DESIGN_PUSH, erpClientId: c.id, surveyId: s.id, payload: {} } })).id;
+  }
+  const d = await db.erpDelivery.findUniqueOrThrow({ where: { id }, select: { eventId: true } });
+  await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by: `user:${actor.id}`, note: plan.mode === "same" ? `Final design sent to PVERP again (same event ${d.eventId}: never delivered)` : plan.mode === "correction" ? `Final design sent to PVERP again as a correction (new event ${d.eventId}, all files; replaces the delivered one)` : `Final design sent to PVERP (event ${d.eventId})` } });
+  await runDeliveries({ onlyIds: [id] });
+  return { ok: true, mode: plan.mode, result: await deliveryResult(id) };
+}
+
+/** What "Send the final design again" would do: reuse the newest design push if never delivered, else a new one. */
+export async function designResendPlan(surveyId: string): Promise<{ mode: "same" | "correction" | "first"; deliveryId: string | null; eventId: string | null }> {
+  const last = await db.erpDelivery.findFirst({ where: { surveyId, event: DESIGN_PUSH }, orderBy: { createdAt: "desc" }, select: { id: true, eventId: true, status: true } });
+  if (!last) return { mode: "first", deliveryId: null, eventId: null };
+  return last.status === "DELIVERED" ? { mode: "correction", deliveryId: last.id, eventId: last.eventId } : { mode: "same", deliveryId: last.id, eventId: last.eventId };
 }
 
 // ------------------------------------------------------------------ file downloads

@@ -18,12 +18,12 @@ export async function POST(req: Request) {
     return r.ok ? NextResponse.json({ ok: true, devCode: r.devCode }) : NextResponse.json({ error: r.error }, { status: 429 });
   }
   if (b.action === "verify") {
-    // 20 tries per address per 10 minutes, and 10 per number: nobody can guess codes, master or not
+    // 20 tries per address per 10 minutes, and 10 per number: nobody can guess codes (the master test code never signs anyone in)
     if (overLimit(`field-verify:${ipOf(req)}`, 20, 600_000) || overLimit(`field-verify-m:${mobile}`, 10, 600_000))
       return NextResponse.json({ error: "Too many tries. Wait 10 minutes and try again." }, { status: 429 });
     const r = await verifyFieldOtp(mobile, String(b.code ?? ""));
     const eng = await db.user.findFirst({ where: { role: "SITE_ENGINEER", phone: mobile }, select: { id: true, name: true } });
-    await logLogin({ kind: "FIELD_OTP", ok: r.ok, userId: eng?.id, who: `${eng?.name ?? "Unknown"} (${maskMobile(mobile)})`, detail: r.ok ? (r.master ? "Site engineer, signed in with the master test code" : "Site engineer") : r.error, req });
+    await logLogin({ kind: "FIELD_OTP", ok: r.ok, userId: eng?.id, who: `${eng?.name ?? "Unknown"} (${maskMobile(mobile)})`, detail: r.ok ? "Site engineer" : r.error, req });
     return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 400 });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });

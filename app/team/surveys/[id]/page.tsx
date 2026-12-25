@@ -23,6 +23,8 @@ import { DESIGN_ROLES } from "@/lib/erp/assign";
 import { AiDraftPanel } from "./AiDraftPanel";
 import { MediaViewerHost } from "@/components/MediaViewerHost";
 import type { AiDraft } from "@/lib/ai/run";
+import { fileLine, lastAttempt } from "@/lib/erp/design-push";
+import { designResendPlan } from "@/lib/erp/service";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Design request" };
@@ -74,6 +76,9 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const reopened = [...s.events].reverse().find((e) => e.by === "erp" && e.note?.startsWith("Reopened by "));
   // the request that counts for this survey (the newest in its "replaces" chain), as the ERP is told it
   const chain = s.erpClient ? await chainFields(s) : null;
+  // the approved design sent to PVERP: the newest attempt, and what "Send the final design again" would do
+  const lastPush = s.deliveries.find((d) => d.event === "design.push") ?? null;
+  const resendPlan = user.role === "ADMIN" && s.status === "FINAL_READY" && s.deliverables && s.erpClient?.erpTokenEnc ? await designResendPlan(s.id) : null;
   const currentId = chain?.superseded ? (await db.surveyRequest.findFirst({ where: { code: chain.current.designId }, select: { id: true } }))?.id ?? null : null;
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
@@ -126,8 +131,14 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             </div>
           )}
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} assigneeId={s.assigneeId} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} erpResend={chain ? { current: chain.current.designId, self: !chain.superseded } : null} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} assigneeId={s.assigneeId} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} erpResend={chain ? { current: chain.current.designId, self: !chain.superseded } : null} resendDesign={resendPlan} />
       </div>
+      {lastPush?.warning && (
+        <div {...rv(1)} role="alert" className="reveal mt-4 rounded-xl bg-alert-50 p-3 text-sm text-alert-600 ring-1 ring-alert-500/30">
+          <b>Approved design → PVERP ({lastPush.status === "DELIVERED" ? "delivered, but not all of it" : lastPush.status.toLowerCase()}):</b> {lastPush.warning}
+          <span className="block text-xs">Event {lastPush.eventId}{lastPush.lastStatus ? ` · HTTP ${lastPush.lastStatus}` : ""} · {fmt(lastPush.updatedAt)}. See “Sent to the ERP” below for the files sent and PVERP&apos;s answer.</span>
+        </div>
+      )}
 
       {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}
 
@@ -308,9 +319,25 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             <section {...rv(5)} className="reveal card p-5">
               <h2 className="font-bold text-ink">Sent to the ERP</h2>
               <ul className="mt-2 space-y-1.5 text-xs">
-                {s.deliveries.map((d) => (
-                  <li key={d.id}><b>{d.event === "design.push" ? "Approved design → PVERP" : d.event}</b> · <Chip tone={d.status === "DELIVERED" ? "money" : d.status === "FAILED" ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip> · {d.attempts} tries{d.lastStatus ? ` · HTTP ${d.lastStatus}` : ""}{d.status !== "DELIVERED" && d.lastResponse ? <span className="block text-muted">{d.lastResponse.slice(0, 160)}</span> : null}</li>
-                ))}
+                {s.deliveries.map((d) => {
+                  const a = d.event === "design.push" ? lastAttempt(d.sentFiles) : null;
+                  return (
+                    <li key={d.id}><b>{d.event === "design.push" ? "Approved design → PVERP" : d.event}</b> · <Chip tone={d.status === "DELIVERED" && !d.warning ? "money" : d.status === "FAILED" || d.warning ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip> · {d.attempts} tries{d.lastStatus ? ` · HTTP ${d.lastStatus}` : ""}
+                      {d.warning && <span className="mt-0.5 block font-semibold text-alert-600">{d.warning}</span>}
+                      {d.status !== "DELIVERED" && d.lastResponse && !a ? <span className="block text-muted">{d.lastResponse.slice(0, 160)}</span> : null}
+                      {a && (
+                        <details className="mt-0.5">
+                          <summary className="cursor-pointer text-muted">{a.files.length} file{a.files.length === 1 ? "" : "s"} sent{a.left.length ? `, ${a.left.length} left out` : ""} · try {a.attempt} · event {d.eventId}</summary>
+                          <ul className="mt-0.5 space-y-0.5 break-all">
+                            {a.files.map((f) => <li key={f.fileName}>{fileLine(f)}</li>)}
+                            {a.left.map((f) => <li key={f.fileName} className="text-alert-600">Left out: {f.fileName} ({f.reason})</li>)}
+                          </ul>
+                          {d.event === "design.push" && d.lastResponse && <pre className="mt-1 max-h-48 overflow-auto rounded bg-canvas p-1.5 text-[10px] whitespace-pre-wrap break-all">{d.lastResponse}</pre>}
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

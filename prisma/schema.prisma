@@ -744,6 +744,10 @@ model ErpDelivery {
   attempts     Int            @default(0)
   lastStatus   Int?
   lastResponse String?        @db.Text
+  /// Needs an admin's eye (design push): files PVERP did not store, an answer that is not COMPLETED, files left out, a 422.
+  warning      String?        @db.Text
+  /// Design push: the files sent in each attempt (name, content type, size) and those left out, newest last (10 kept).
+  sentFiles    Json?
   nextRetryAt  DateTime?      @default(now())
   deliveredAt  DateTime?
   createdAt    DateTime       @default(now())
@@ -751,6 +755,7 @@ model ErpDelivery {
 
   @@index([status, nextRetryAt])
   @@index([surveyId])
+  @@index([event, updatedAt]) // the admins' bell: recent design pushes that need a look
 }
 
 /**

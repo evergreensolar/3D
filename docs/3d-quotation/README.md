@@ -69,7 +69,7 @@ BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: s
 | Variable | Effect |
 |---|---|
 | `CONFIGURATOR_QUOTE=off` | Emergency switch: hides Mode B for every role (overrides `enabledRoles`). |
-| `WHATSAPP_PROVIDER` / `EMAIL_PROVIDER` | `console` (default, prints messages; OTP is `111222`), `meta` / `webhook`, `smtp`. Codes go on WhatsApp (+ email when the customer gave one) — **never SMS**. Same as the rest of the portal. |
+| `WHATSAPP_PROVIDER` / `EMAIL_PROVIDER` | `console` (default, prints messages; OTP is `111222`), `meta` / `webhook` / `pverp` (WhatsApp through PVERP, switched on by an admin on the ERP connection page), `smtp`. Codes go on WhatsApp (+ email when the customer gave one) — **never SMS**. Same as the rest of the portal. |
 | `OTP_FIXED_CODE` | `off` forces random codes even with the console provider; a 6-digit value fixes the code (dev only). |
 | `DEV_SHOW_OTP=true` | With WhatsApp and email both on the console, returns the code to the browser for local testing. |
 

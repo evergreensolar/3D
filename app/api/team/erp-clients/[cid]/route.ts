@@ -9,6 +9,10 @@ import type { Prisma } from "@prisma/client";
 import { badIpEntries, cleanDomain, tooBroadFileHost, urlBlocked } from "@/lib/erp/guard";
 import { pverpHeaders, resolveUrl, sealToken } from "@/lib/erp/pverp";
 import { erpFetch } from "@/lib/erp/apilog";
+import { sendThroughPverp } from "@/lib/notify/pverp-whatsapp";
+import { normaliseMobile } from "@/lib/validation";
+import { overLimit } from "@/lib/ratelimit";
+import { sameOrigin } from "@/modules/configurator-quote/server/http";
 
 const patch = z.object({
   name: z.string().trim().min(2).max(80).optional(),
@@ -86,9 +90,27 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ cid: s
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ cid: string }> }) {
-  if (!(await admin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
-  const { rotate, action } = (await req.json().catch(() => ({}))) as { rotate?: string; action?: string };
+  const me = await admin();
+  if (!me) return NextResponse.json({ error: "Admins only" }, { status: 403 });
+  const { rotate, action, to } = (await req.json().catch(() => ({}))) as { rotate?: string; action?: string; to?: unknown };
   const id = (await params).cid;
+  if (action === "testWhatsApp") {
+    // A test text (not a code) through PVERP's WhatsApp API with this connection's base URL and token; PVERP's answer as it came.
+    if (!sameOrigin(req)) return NextResponse.json({ error: "Cross-site request blocked" }, { status: 403 });
+    const mobile = normaliseMobile(String(to ?? ""));
+    if (!mobile) return NextResponse.json({ error: "Enter a 10-digit mobile number (or +country code)" }, { status: 400 });
+    if (overLimit(`wa-test:${me.id}`, 10, 600_000)) return NextResponse.json({ error: "Too many test messages. Wait 10 minutes." }, { status: 429 });
+    const c = await db.erpClient.findUnique({ where: { id } });
+    if (!c) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (!c.erpTokenEnc) return NextResponse.json({ error: "Save PVERP's API token on this connection first" }, { status: 400 });
+    const text = "This is a test message from the Evergreen Solar Design Portal, sent through PVERP. No reply is needed. — Team Evergreen Solar";
+    try {
+      const r = await sendThroughPverp(c, { to: mobile, template: "test", text, params: [] }, "WhatsApp test message");
+      return NextResponse.json({ ok: r.ok, status: r.status, url: r.url, said: r.text.slice(0, 1000) || "(empty answer)" });
+    } catch (e) {
+      return NextResponse.json({ ok: false, status: null, url: null, said: (e as Error).message });
+    }
+  }
   if (action === "testPverp") {
     // Reads PVERP's design-request list once with the saved base URL and token, and says what PVERP answered.
     const c = await db.erpClient.findUnique({ where: { id } });

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Chip } from "@/components/ui/kit";
+import { PushResultDialog, type DeliveryResultView, type PushFileView } from "@/components/erp/PushResultDialog";
 
 interface Client {
   id: string; name: string; prefix: string; webhookUrl: string; statusEvents: boolean; active: boolean; lastUsed: string; surveys: number; usersUrl: string; surveyUrl: string; usersSynced: string; usersNote: string;
@@ -9,7 +10,11 @@ interface Client {
   allowedDomain: string; fileHosts: string; allowedIps: string; ipLock: boolean; resolved: string[]; seen: { ip: string; calls: number; last: string }[];
 }
 interface Seller { id: string; name: string; email: string; erpUserId: string | null; next: boolean; open: number }
-interface Delivery { id: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string }
+interface Delivery {
+  id: string; eventId: string; event: string; status: string; attempts: number; lastStatus: number | null; lastResponse: string | null; next: string | null; at: string; surveyId: string; surveyCode: string;
+  /** Design push: what PVERP did not store / the portal left out; the files of the last attempt. */
+  warning: string | null; files: PushFileView[] | null; left: { fileName: string; reason: string }[] | null;
+}
 
 /** Every address of the PVERP link, grouped (docs/pverp/DESIGN-REQUEST-API.md, docs/erp-api.md). */
 const GROUPS: { title: string; note?: string; theirs?: boolean; rows: { what: string; method: string; path: string }[] }[] = [
@@ -172,13 +177,77 @@ function TestMode({ c, busy, call }: { c: Client; busy: boolean; call: (u: strin
 }
 
 interface Site { current: string; fromSetting: boolean; envUrl: string; here: string | null }
+interface WhatsAppState { provider: string; on: boolean; hostForced: string | null; client: { id: string; name: string } | null; previous: string; path: string }
 
-export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[]; site: Site }) {
+/** "Send WhatsApp messages through PVERP" (admin only) and a test message through a connection. */
+function WhatsAppViaPverp({ s, clients, busy, call, setNote }: { s: WhatsAppState; clients: Client[]; busy: boolean; call: (u: string, m: string, b: unknown) => Promise<unknown>; setNote: (t: string) => void }) {
+  const withToken = clients.filter((c) => c.tokenLast4);
+  const [cid, setCid] = useState(s.client?.id ?? withToken[0]?.id ?? "");
+  const [to, setTo] = useState("");
+  const [said, setSaid] = useState<{ ok: boolean; status: number | null; said: string } | null>(null);
+  const forcedOther = !!s.hostForced && s.hostForced !== "pverp";
+  const live = s.on && !!s.client;
+  return (
+    <section className={`card space-y-3 p-5 ${live ? "ring-2 ring-money-500/40" : ""}`} aria-label="WhatsApp through PVERP" data-wa-pverp={live ? "on" : s.on ? "not-ready" : "off"}>
+      <h2 className="font-bold text-ink">WhatsApp through PVERP</h2>
+      <p className="text-sm text-muted">
+        Every WhatsApp message (one-time codes, design links, reminders) goes to PVERP, which sends it: <code>POST {"{PVERP base URL}"}{s.path}</code> with PVERP&apos;s API token.
+        Codes go as template <code>otp</code> with the name, the code and the minutes it is valid; the API log shows the code as dots.
+      </p>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={s.on} disabled={busy || !!s.hostForced} className="h-4 w-4 accent-brand-600"
+          onChange={async (e) => {
+            const on = e.target.checked;
+            if (on && !confirm("Send every WhatsApp message through PVERP? Codes then become random and the fixed code 111222 stops working (site engineer sign-in, customers and survey confirmation). If PVERP cannot send, codes fail; they never fall back to 111222.")) return;
+            const j = (await call("/api/team/erp-settings", "POST", { whatsappViaPverp: on, ...(on && cid ? { whatsappClientId: cid } : {}) })) as { ok?: boolean } | null;
+            if (j?.ok) setNote(on ? "WhatsApp messages now go through PVERP." : `WhatsApp through PVERP is off (back to ${s.previous}).`);
+          }} />
+        <b>Send WhatsApp messages through PVERP</b>
+      </label>
+      <p className="text-xs text-muted">
+        Now: <b>{s.provider}</b>{s.on ? (s.client ? ` · through ${s.client.name}` : " · NOT READY: no active (non-sandbox) connection with a base URL and PVERP's token, so nothing can be sent") : ""}.
+        {!s.hostForced && " Saved in the portal's settings file (kept across redeploys); a WHATSAPP_PROVIDER set on the server wins."}
+      </p>
+      {s.hostForced && (
+        <p className="rounded-lg bg-sun-50 px-3 py-2 text-sm text-ink ring-1 ring-sun-100">
+          The server sets <code>WHATSAPP_PROVIDER={s.hostForced}</code> in its environment, and that wins over this switch.
+          {forcedOther ? " WhatsApp does not go through PVERP. Remove that variable on the host to use this switch." : " WhatsApp goes through PVERP because of it; remove it on the host to switch from here."}
+        </p>
+      )}
+      <form className="flex flex-wrap items-end gap-2" onSubmit={async (e) => {
+        e.preventDefault();
+        setSaid(null);
+        const j = (await call(`/api/team/erp-clients/${cid}`, "POST", { action: "testWhatsApp", to })) as { ok: boolean; status: number | null; said: string } | null;
+        if (j) setSaid(j);
+      }}>
+        {withToken.length > 1 && (
+          <label><span className="label">Connection (for the test and the switch)</span>
+            <select className="input" value={cid} onChange={(e) => setCid(e.target.value)}>{withToken.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+          </label>
+        )}
+        <label className="min-w-[200px] flex-1"><span className="label">Send test WhatsApp to</span>
+          <input className="input" inputMode="tel" placeholder="98XXXXXXXX" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        <button className="btn-ghost px-3 py-2 text-sm" disabled={busy || !cid || !to.trim()}>Send test WhatsApp</button>
+      </form>
+      {!withToken.length && <p className="text-xs text-alert-600">Save PVERP&apos;s API token on a connection below first.</p>}
+      <p className="text-[11px] text-muted">Sends a test text (not a code), even while the switch is off, and shows what PVERP answered.</p>
+      {said && (
+        <pre className={`max-h-48 overflow-auto whitespace-pre-wrap rounded-lg p-2 text-xs ring-1 ${said.ok ? "bg-money-50 ring-money-500/30" : "bg-alert-50 ring-alert-500/30"}`} data-wa-test={said.ok ? "ok" : "failed"}>
+          {said.ok ? "✓ Sent" : "✗ Not sent"}{said.status !== null ? ` · PVERP answered HTTP ${said.status}` : ""}{"\n"}{said.said}
+        </pre>
+      )}
+    </section>
+  );
+}
+
+export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site, whatsapp }: { baseUrl: string; clients: Client[]; deliveries: Delivery[]; ssoOnly: boolean; sellers: Seller[]; site: Site; whatsapp: WhatsAppState }) {
   const router = useRouter();
   const [shown, setShown] = useState<{ title: string; apiKey?: string; signingSecret?: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<DeliveryResultView | null>(null);
   const [siteText, setSiteText] = useState(site.current);
   const mismatch = !!site.here && site.here !== site.current && !/^(http:\/\/)?(localhost|127\.0\.0\.1)/.test(site.here);
   const saveSite = async (url: string | null) => {
@@ -216,6 +285,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           </div>
         </div>
       )}
+      {answer && <PushResultDialog r={answer} note="Sent again with the same eventId (it was never delivered)." onClose={() => setAnswer(null)} />}
       {err && <p className="rounded-lg bg-alert-50 p-2 text-sm text-alert-600">{err}</p>}
       {note && <p className="rounded-lg bg-money-50 p-2 text-sm text-money-600">{note}</p>}
 
@@ -247,6 +317,8 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
           <b>Password sign-in for admins only</b> — sales and design team come in from PVERP
         </label>
       </section>
+
+      <WhatsAppViaPverp s={whatsapp} clients={clients} busy={busy} call={call} setNote={setNote} />
 
       <section className="card space-y-2 p-5">
         <h2 className="font-bold text-ink">Round robin — who gets the next enquiry</h2>
@@ -345,8 +417,21 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site 
                 <td>{d.event}</td>
                 <td><Chip tone={d.status === "DELIVERED" ? "money" : d.status === "FAILED" ? "alert" : "energy"}>{d.status.toLowerCase()}</Chip>{d.next && <div className="text-muted">next {d.next}</div>}</td>
                 <td>{d.attempts}</td>
-                <td className="max-w-[260px] truncate" title={d.lastResponse ?? ""}>{d.lastStatus ? `HTTP ${d.lastStatus} ` : ""}{d.lastResponse}</td>
-                <td>{d.status !== "DELIVERED" && <button className="btn-ghost px-2 py-0.5 text-xs" disabled={busy} onClick={() => call(`/api/team/erp-deliveries/${d.id}`, "POST", {})}>Send now</button>}</td>
+                <td className="max-w-[320px]">
+                  <div className="truncate" title={d.lastResponse ?? ""}>{d.lastStatus ? `HTTP ${d.lastStatus} ` : ""}{d.lastResponse}</div>
+                  {d.warning && <div className="mt-0.5 rounded bg-alert-50 px-1.5 py-0.5 font-semibold whitespace-normal text-alert-600">{d.warning}</div>}
+                  {d.files && (
+                    <details className="mt-0.5">
+                      <summary className="cursor-pointer text-muted" title={`eventId ${d.eventId}`}>{d.files.length} file{d.files.length === 1 ? "" : "s"} sent{d.left?.length ? `, ${d.left.length} left out` : ""}</summary>
+                      <ul className="mt-0.5 space-y-0.5">
+                        {d.files.map((f) => <li key={f.fileName}><code>{f.fileName}</code> <span className="text-muted">{f.mimeType} · {f.sizeBytes.toLocaleString("en-IN")} B</span></li>)}
+                        {d.left?.map((f) => <li key={f.fileName} className="text-alert-600">Left out: <code>{f.fileName}</code> ({f.reason})</li>)}
+                        <li className="text-muted">eventId <code>{d.eventId}</code></li>
+                      </ul>
+                    </details>
+                  )}
+                </td>
+                <td>{d.status !== "DELIVERED" && <button className="btn-ghost px-2 py-0.5 text-xs" disabled={busy} onClick={async () => { const j = await call(`/api/team/erp-deliveries/${d.id}`, "POST", {}); if (j) setAnswer(j as DeliveryResultView); }}>Send now</button>}</td>
               </tr>
             ))}
           </tbody>

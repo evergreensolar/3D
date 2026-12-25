@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { startTeamSession, endTeamSession, getTeamUser, teamSession } from "@/lib/auth/session";
 import { newPasswordProblem, passwordState } from "@/lib/auth/password-age";
 import { requestPasswordReset, resetPassword } from "@/lib/auth/reset";
-import { codeCanReach } from "@/lib/notify/otp";
+import { channelsReady, codeCanReach } from "@/lib/notify/otp";
 import { passwordAdminsOnly } from "@/lib/erp/sso";
 import { logLogin } from "@/lib/loginlog";
 import { overLimit } from "@/lib/ratelimit";
@@ -32,6 +32,7 @@ export async function login(_: unknown, form: FormData) {
   // Password age: 7 days → change it now; 10 days → it no longer works ("Forgot password" sets a new one).
   // When no WhatsApp/email can reach this person a reset code could never arrive, so they change it here instead.
   const state = passwordState(user);
+  if (state === "EXPIRED") await channelsReady();
   if (state === "EXPIRED" && codeCanReach({ mobile: user.phone, email: user.email })) {
     await logLogin({ kind: "STAFF_PASSWORD", ok: false, userId: user.id, who, detail: "Password older than 10 days (expired)" });
     return { error: "Your password is more than 10 days old and no longer works. Use “Forgot password?” below to set a new one.", expired: true };

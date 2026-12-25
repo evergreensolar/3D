@@ -524,7 +524,21 @@ Add them as environment variables on the host, or as extra keys in `~/.evergreen
 link, site engineer sign-in, team "forgot password") goes on WhatsApp to the mobile and by email when there is an
 address — never by SMS (`lib/notify/otp.ts`). Ordinary messages that used to include SMS now go on WhatsApp
 (`SMS_ENABLED=1` brings SMS back for messages only). While WhatsApp and email are both on `console`, customer codes
-are fixed at `111222` (`OTP_FIXED_CODE=off` disables that); a password-reset code is never fixed.
+are fixed at `111222` (`OTP_FIXED_CODE=off` disables that); a password-reset code is never fixed. A site engineer's
+sign-in code is fixed only while no channel at all can reach that engineer; once one can, it is random and 111222 is
+refused.
+
+**WhatsApp through PVERP.** On Design requests → ERP connection an admin switches on **Send WhatsApp messages through
+PVERP** (`WHATSAPP_PROVIDER=pverp`, saved in `~/.evergreen-portal/config.json`, so no env editing and it survives
+redeploys; a `WHATSAPP_PROVIDER` set on the host wins and the page says so). Every WhatsApp message then goes to
+`POST {PVERP base URL}/api/external/evergreen-design/messages/whatsapp` with PVERP's token (codes as template `otp`,
+params name / code / minutes); 2xx = sent. The switch turns on only for an active, non-sandbox connection with a
+base URL and PVERP's token. If that connection later stops qualifying, messages fail (the page says NOT READY): codes
+never fall back to the fixed 111222. **Send test WhatsApp** on the same page sends a test text and shows PVERP's answer. The API
+log shows codes as `••••••` (docs/pverp/DESIGN-REQUEST-API.md A.8a).
+
+**Master test code.** `111222` (Team → Users, admin switch; `OTP_MASTER_CODE=off` turns it off for good) works only to
+confirm a survey on the phone app. No sign-in (site engineer, team, customer) and no forgot-password accepts it.
 
 **Sales team.** Salespeople open the portal from PVERP (**Connect**); their ID is made on the first click, nobody adds
 it by hand. Their menu has only **My leads** and **Quotes**: their own customer link (`/quote/<code>`, Copy / WhatsApp /

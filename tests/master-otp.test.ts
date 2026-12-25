@@ -1,5 +1,7 @@
 // The master test code (lib/auth/master-otp.ts): 111222 by default, switched by an admin, off with OTP_MASTER_CODE=off,
-// and on a phone-app survey it confirms without a code being sent (and the survey says so).
+// and on a phone-app survey it confirms without a code being sent (and the survey says so). That is the only place it
+// works: it never signs a site engineer in (nor anyone else), and never resets a password.
+import "./helpers/stub-next";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { db } from "@/lib/db";
@@ -7,6 +9,7 @@ import { isMasterCode, MASTER_KEY, masterOtpCode, setMasterSwitch } from "@/lib/
 import { demoRequest, newForm, slotsFor, toPayload } from "@/lib/survey/form";
 import { addLeg, close, emptyRoof } from "@/lib/survey/roof-sketch";
 import { ownSubmission, saveSubmission, verifyCustomerCode } from "@/lib/survey/submit";
+import { sendFieldOtp, verifyFieldOtp } from "@/lib/auth/field";
 
 const TAG = `m${Date.now().toString(36)}`;
 const prevEnv = process.env.OTP_MASTER_CODE;
@@ -23,6 +26,7 @@ before(async () => {
 after(async () => {
   if (prevEnv === undefined) delete process.env.OTP_MASTER_CODE; else process.env.OTP_MASTER_CODE = prevEnv;
   await db.fieldSubmission.deleteMany({ where: { id: { in: subs } } });
+  await db.staffOtp.deleteMany({ where: { userId: engId } });
   await db.user.delete({ where: { id: engId } }).catch(() => {});
   await db.appSetting.deleteMany({ where: { key: MASTER_KEY } });
   if (prevRow) await db.appSetting.create({ data: { key: MASTER_KEY, value: prevRow.value as never } });
@@ -69,4 +73,21 @@ test("master code: confirms a phone-app survey with no code sent, and only while
   const s = (await ownSubmission(engId, r.sub.id))!;
   assert.notEqual(s.status, "DRAFT");
   assert.equal(s.verifiedByMaster, true);
+});
+
+test("master code: never signs a site engineer in, with or without a code sent", async () => {
+  const keep = { W: process.env.WHATSAPP_PROVIDER, F: process.env.OTP_FIXED_CODE };
+  process.env.WHATSAPP_PROVIDER = "console";
+  process.env.OTP_FIXED_CODE = "off"; // random codes, so 111222 can only be the master code here
+  await setMasterSwitch(true, "test");
+  try {
+    assert.ok(await isMasterCode("111222"), "the master code is on");
+    const none = await verifyFieldOtp("9876500011", "111222");
+    assert.equal(none.ok, false, "no code sent: the master code does not sign in");
+    assert.ok((await sendFieldOtp("9876500011")).ok);
+    const sent = await verifyFieldOtp("9876500011", "111222");
+    assert.equal(sent.ok, false, "a code was sent: the master code still does not sign in");
+  } finally {
+    for (const [k, v] of [["WHATSAPP_PROVIDER", keep.W], ["OTP_FIXED_CODE", keep.F]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 });

@@ -18,6 +18,8 @@ export interface WhatsAppMessage {
   /** Ordered template body parameters ({{1}}, {{2}} ...). */
   params: string[];
   document?: { url: string; filename: string };
+  /** Set on one-time codes: who it is for (salutation + name, or "Customer"), the code and the minutes it is valid. */
+  otp?: { name: string; code: string; minutes: number };
 }
 
 export interface EmailMessage {

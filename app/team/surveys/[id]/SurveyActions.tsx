@@ -1,18 +1,32 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { PushResultDialog, type DeliveryResultView } from "@/components/erp/PushResultDialog";
 
 export function SurveyActions(p: {
   id: string; role: string; closed: boolean; projectId: string | null; projectCode: string | null; designers: { id: string; name: string }[]; meId: string; assigneeId?: string | null;
   missing: number; hasFailed: boolean; hasEngineer: boolean; aiEligible: boolean; hasDraft: boolean; canPushDesign?: boolean;
   /** From an ERP: an admin may send the current request's status to the ERP again (current: that request's design id). */
   erpResend?: { current: string; self: boolean } | null;
+  /** Admins, FINAL_READY with PVERP's token: what "Send the final design again" would do (same eventId, or a correction). */
+  resendDesign?: { mode: "same" | "correction" | "first"; eventId: string | null } | null;
 }) {
   const router = useRouter();
   const [designer, setDesigner] = useState(p.assigneeId && p.designers.some((d) => d.id === p.assigneeId) ? p.assigneeId : p.designers.some((d) => d.id === p.meId) ? p.meId : (p.designers[0]?.id ?? ""));
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [answer, setAnswer] = useState<{ r: DeliveryResultView; note: string } | null>(null);
+  const RESEND_NOTE = {
+    same: "Sent again with the same eventId: the earlier delivery was never completed.",
+    correction: "Sent as a correction: a new eventId with all the files, replacing the delivery PVERP already has.",
+    first: "Sent for the first time.",
+  };
+  const confirmResend = (r: NonNullable<typeof p.resendDesign>) => confirm(r.mode === "same"
+    ? `Send the final design to PVERP again now?\n\nPVERP never completed the last delivery, so it is sent again with the SAME event id (${r.eventId}) and all its files. PVERP treats it as that same delivery, not a new one.`
+    : r.mode === "correction"
+      ? `PVERP already has this final design (event ${r.eventId} was delivered).\n\nSending it again makes a CORRECTION: a NEW event id with ALL the final files. It REPLACES what PVERP has now. Send the correction?`
+      : "Send the final design and its files to PVERP now?");
 
   async function act(body: Record<string, unknown>, done?: (j: Record<string, unknown>) => void) {
     setBusy(true); setMsg(null);
@@ -57,6 +71,13 @@ export function SurveyActions(p: {
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && p.canPushDesign && (
           <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "push_design" }, () => { setMsg({ ok: true, text: "Making the final package and sending it to PVERP — see “Sent to the ERP” in a minute or two" }); router.refresh(); })}>Make final package and send to PVERP</button>
         )}
+        {p.role === "ADMIN" && p.resendDesign && (
+          <button className="btn-ghost px-2 py-1 text-xs" disabled={busy}
+            title={p.resendDesign.mode === "same" ? `Same event ${p.resendDesign.eventId} (never delivered)` : p.resendDesign.mode === "correction" ? "A correction: new event id, all files, replaces what PVERP has" : undefined}
+            onClick={() => { const r = p.resendDesign!; if (confirmResend(r)) act({ action: "resend_design" }, (j) => { setAnswer({ r: j.result as DeliveryResultView, note: RESEND_NOTE[j.mode as "same" | "correction" | "first"] }); router.refresh(); }); }}>
+            {p.resendDesign.mode === "correction" ? "Send the final design again (correction)" : "Send the final design again"}
+          </button>
+        )}
         {p.role === "ADMIN" && p.erpResend && (
           <button className="btn-ghost px-2 py-1 text-xs" disabled={busy}
             title={p.erpResend.self ? "Sends this request's status to the ERP again, as a new event" : `This request was replaced: sends the status of the current request ${p.erpResend.current} again`}
@@ -68,6 +89,7 @@ export function SurveyActions(p: {
           <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this design request being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel request</button>
         )}
       </div>
+      {answer && <PushResultDialog r={answer.r} note={answer.note} onClose={() => setAnswer(null)} />}
       {msg && <p className={`text-xs font-semibold ${msg.ok ? "text-money-600" : "text-alert-600"}`}>{msg.text}</p>}
     </div>
   );

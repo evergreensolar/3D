@@ -37,6 +37,11 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
     const j = await patch(u.id, { resetPassword: true });
     if (j?.password) { showOnce(u.name, u.email, j.password); setMsg(`New password made for ${u.name}. They must change it at the next sign-in.`); }
   }
+  async function setPhone(u: U) {
+    const v = prompt(`WhatsApp number of ${u.name}. The code for "Forgot password" goes there. Leave empty to remove it.`, u.phone ?? "");
+    if (v === null || v.trim() === (u.phone ?? "")) return;
+    await patch(u.id, { phone: v.trim() });
+  }
   const copy = async () => {
     if (!made) return;
     try { await navigator.clipboard.writeText(`Evergreen Solar Design Portal\nSign in: ${location.origin}/login\nEmail: ${made.email}\nPassword: ${made.password}\n(You will be asked to choose your own password.)`); setCopied(true); } catch { setCopied(false); }
@@ -51,7 +56,15 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
             {users.map((u) => (
               <tr key={u.id} className="border-t border-slate-100">
                 <td className="p-3 font-medium">{u.name}</td>
-                <td className="p-3">{u.role === ENG ? <span title="Signs in with mobile + OTP at /field">{u.phone ?? "—"}</span> : u.email}</td>
+                <td className="p-3">{u.role === ENG ? <span title="Signs in with mobile + OTP at /field">{u.phone ?? "—"}</span> : (
+                  <>
+                    {u.email}
+                    <div className="text-xs text-muted">
+                      {u.phone ?? (isAdmin ? "No mobile: no WhatsApp code" : "")}
+                      {isAdmin && <button className="ml-2 text-brand-700" onClick={() => setPhone(u)}>{u.phone ? "Change mobile" : "Add mobile"}</button>}
+                    </div>
+                  </>
+                )}</td>
                 <td className="p-3">
                   {u.role === ENG ? "Site engineer" : isAdmin ? (
                     <select className="input w-auto py-1 text-xs" defaultValue={roleOf(u)} disabled={u.id === meId} onChange={(e) => patch(u.id, { role: e.target.value })}>

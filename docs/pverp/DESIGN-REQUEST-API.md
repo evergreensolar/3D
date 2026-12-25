@@ -330,8 +330,17 @@ Content-Type: multipart/form-data
   - `specificYield`: P50 kWh per kWp a year.
 
   `generation.notCleanedKwhPerYear` is the same system never cleaned (dust takes 15–24 % in the dry months). `losses` lists every step from the sunlight on the panel plane to units at the meter, **each once**, in PVsyst's order: shade on the panels (listed once), reflection at the glass, dust, low light, panel temperature, string effect of shade, module quality, first-year settling of the panels (LID), module mismatch, mismatch between strings, DC cables, inverter conversion, clipping, string voltage, AC cable, grid outages and downtime. Steps that are zero for a design (far shading, spectral, power threshold, night use, bifacial on a monofacial module) are left out. A gain (bifacial rear side, a positive-sorted module) has a negative `pct`. The labels changed with this release: the "Other losses" row and the "Safety margin for a weak year" row are gone, and "Shading (year average)" no longer appears next to the panel-by-panel shade. All rows are `inTotal: true`; `totalLossPct` is all of them combined (1 − performance ratio). These figures are estimates, not a guarantee: show the `caveats` with them (one of them explains P50 and P90; a design whose figures were converted from the older model carries a "re-process the design for final figures" caveat). The package PDF and the approved-design page carry the same tables, the electrical parameters (strings, MPPT voltages, cables, protection, earthing) and a month-by-month table.
-- **Files.** At most 10, at most 25 MB each. The package PDF is always first.
-- **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**.
+- **Files.** At most 10, at most 25 MB each. The package PDF is always first. Each file is sent with its own name and content type: SVG as `image/svg+xml` with a `.svg` name (the single-line diagram), PDF `application/pdf`, PNG `image/png`, JPG `image/jpeg`; the BOM goes as `text/csv` and the engineering summary as `application/json`. HTML, XML and script files are never sent. A file over 25 MB, or past the 10th, is left out and named in `remarks` ("Not attached: …"); it is never dropped silently.
+- **PVERP's answer.**
+  - `200` with `"status": "COMPLETED"`: the design was accepted. The portal also reads `"filesFailed"` (file names, or objects with `fileName` / `name` and `reason`): any file listed there was **not** stored. The delivery counts as delivered (PVERP has the rest), but it gets a warning ("PVERP did not store: a.svg (reason)") that shows in red on the design request page and in Admin → ERP link → "Webhook calls to the ERP", goes into the request's history and the project's activity, and rings the bell of admins and the design head. A `2xx` without `"status": "COMPLETED"` is treated the same way.
+  - `422`: nothing in the delivery was stored. Not retried (sending it unchanged will not help); the team is alerted the same way.
+  - `503`: a temporary storage problem. Retried, as below.
+  - The whole answer is kept on the delivery (up to 8,000 characters) and in the API log (Admin → Logs, up to 16 KB).
+- **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (`503`, and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**. When the tries are used up, the team is alerted.
+- **What was sent.** Each attempt records the files it sent (name, content type, size) and any left out, on the delivery. Admins see them in the "Webhook calls to the ERP" table (open "files sent") and under "Sent to the ERP" on the request page, so PVERP can be told exactly what went.
+- **Sending it again.**
+  - **Send now** (Admin → ERP link, on a delivery that was not delivered) sends it again at once with the **same `eventId`**, and shows the HTTP status, PVERP's whole answer and the files sent in a dialog that can be copied.
+  - **Send the final design again** (admins, on a FINAL_READY request page) does the same for the newest design push if it was never delivered (failed or waiting: same `eventId`, PVERP never completed it). If PVERP already accepted the newest one (`200`), it sends a **correction**: a **new `eventId`** with **all** the final files, which replaces PVERP's earlier delivery. The confirm dialog says which of the two will happen. No new design request or design id is made either way.
 - **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, the multipart upload is signed over `"<X-Timestamp>."` (an empty body), as PVERP's guide asks.
 - **Making it again.** An admin or design head can press **Make final package and send to PVERP** on the design request page (for an approved request, also one stuck before its files were made). The request page shows the approved-design link, any part that could not be made, and every attempt under "Sent to the ERP".
 - **`current` and `superseded`** (A.13) are also in `data`. An approved design is normally the current request (`"superseded": false`).
@@ -375,6 +384,28 @@ With the token set and "Tell PVERP each step" ticked (on by default), the portal
 `Idempotency-Key` carries the `eventId`. Retries are the same as in A.7. A later step of the same request waits until the earlier one has gone through, so PVERP never sees the steps out of order.
 
 **The customer link** asks the customer for an OTP on their own mobile before it shows anything, and it keeps working until the design team issues a new one. `GET /design-requests/{designId}` also returns it as `customerLink` once the design has been sent.
+
+## A.8a WhatsApp messages sent by PVERP: `POST {base URL}/api/external/evergreen-design/messages/whatsapp`
+
+When the portal admin switches on **Send WhatsApp messages through PVERP** (Design requests → ERP connection; it sets
+`WHATSAPP_PROVIDER=pverp`), every WhatsApp message of the portal goes to PVERP, which sends it: one-time codes for
+customers, site engineers and the team, design links, reminders. Same base URL and token as A.7 / A.8
+(`Authorization: Bearer <PVERP API token>`), `Content-Type: application/json`, 15-second timeout:
+
+```json
+{ "to": "+919800000000", "template": "otp", "text": "123456 is your verification code", "params": ["Mr. Example", "123456", "10"] }
+```
+
+| Field | Meaning |
+|---|---|
+| `to` | The mobile in E.164 (`+91` and 10 digits for Indian numbers) |
+| `template` | `otp` for every one-time code; any other message carries its own template key (`report_ready`, `meeting_reminder`, `test` …) |
+| `text` | The full message, ready to send as it is |
+| `params` | For `otp`: `[name, code, minutes valid]` (name = salutation + name, or `Customer`). For others: the message's own values, in order |
+
+- Any `2xx` answer counts as sent (a `messageId` or `id` in the JSON answer is kept). Anything else, or no answer within 15 s, is a failed message: PVERP's answer is kept with it, and the person can ask for a new code.
+- The portal's API log keeps the call with the code replaced by `••••••` (in `text`, `params` and PVERP's answer).
+- The admin's **Send test WhatsApp** button sends `"template": "test"` with a plain test text (no code) and shows PVERP's HTTP status and answer.
 
 ## A.9 Reopen for more work: `POST /design-requests/{designId}/reopen`
 
@@ -736,6 +767,7 @@ Every file is one entry in `files[]`:
 - [ ] Optional: a new `Idempotency-Key` (UUID) for each new create / reopen / cancel, the same key on its retries (A.11).
 - [ ] On `5xx` or a timeout, the same body resent; on `400`, the listed fields shown to the user.
 - [ ] Webhook: signature checked, repeated `eventId`s ignored, `2xx` within 10 s, files downloaded.
+- [ ] WhatsApp (A.8a): `2xx` only once the message is accepted for sending, within 15 s; codes never written to PVERP's own logs.
 
 **Part B: PVERP's site-survey endpoint**
 - [ ] Every call checked for a valid signature; anything else refused with `401`.

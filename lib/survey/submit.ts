@@ -8,7 +8,7 @@ import type { FieldSubmission, FieldSubmissionFile, Prisma, User } from "@prisma
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { storage } from "@/lib/storage";
-import { fixedOtpCode, sendCode, sentTo } from "@/lib/notify/otp";
+import { channelsReady, fixedOtpCode, sendCode, sentTo } from "@/lib/notify/otp";
 import { dropUpload, joinToFile, receivedParts, saveChunk, startUpload, uploadDir } from "@/lib/chunked-upload";
 import { crossCheck, MAX_FILE_BYTES, surveySchema, zodErrors, type SurveyPayload } from "@/lib/erp/schema";
 import { acceptPhoneSurvey } from "@/lib/erp/service";
@@ -113,6 +113,7 @@ export async function sendCustomerCode(s: Sub, engineerName: string): Promise<{ 
   if (!fresh && s.otpSends >= OTP_PER_HOUR) return { ok: false, status: 429, error: "Too many codes sent. Try again in an hour." };
   const id = randomUUID();
   const to = { mobile: s.customerMobile, email: realEmail(s.customerEmail) };
+  await channelsReady();
   const code = fixedOtpCode(to) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.fieldSubmission.update({
     where: { id: s.id },
@@ -120,7 +121,7 @@ export async function sendCustomerCode(s: Sub, engineerName: string): Promise<{ 
   });
   const who = s.customerName.trim() || "Customer";
   const r = await sendCode({
-    template: "survey_otp", code, ...to,
+    template: "survey_otp", code, name: who, minutes: OTP_TTL_MIN, ...to,
     rendered: {
       subject: "Evergreen Solar site survey code",
       text: `Dear ${who}, ${code} is your code to confirm the Evergreen Solar site survey done today by ${engineerName}. Give it to the engineer only if the survey was done at your home. It is valid for ${OTP_TTL_MIN} minutes. — Evergreen Solar`,
@@ -134,7 +135,8 @@ export async function sendCustomerCode(s: Sub, engineerName: string): Promise<{ 
 /** Level 1, step 3: the code the customer read out. Right code → the engineer may leave. */
 export async function verifyCustomerCode(s: Sub, code: string, ip?: string): Promise<{ ok: true } | Fail> {
   if (s.status !== "DRAFT") return { ok: true };
-  // The master code (when an admin left it on) confirms without a code being sent, for testing.
+  // The master code (when an admin left it on) confirms without a code being sent, for testing. This is the ONLY place
+  // the master code works: never for signing in or forgot password.
   if (await isMasterCode(code)) {
     const done = await db.fieldSubmission.updateMany({
       where: { id: s.id, status: "DRAFT" },

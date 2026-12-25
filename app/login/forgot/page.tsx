@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AuthShell } from "@/components/ui/AuthShell";
 import { isConfigured } from "@/lib/config";
-import { emailConnected, whatsappConnected } from "@/lib/notify/otp";
+import { channelsReady, emailConnected, whatsappConnected } from "@/lib/notify/otp";
 import { ForgotForm } from "./ForgotForm";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +10,7 @@ export const metadata = { title: "Forgot password" };
 
 export default async function ForgotPage() {
   if (!isConfigured()) redirect("/setup");
+  await channelsReady();
   const can = whatsappConnected() || emailConnected();
   return (
     <AuthShell eyebrow="Evergreen Solar · Design Portal" title="Set a new password"
@@ -22,6 +23,7 @@ export default async function ForgotPage() {
           No WhatsApp or email service is connected yet, so a code can&apos;t be sent. Please ask an admin to reset your password (Team → Users).
         </p>
       )}
+      <p className="mb-6 text-xs text-muted">Only the code sent to you works here. The master test code (111222) is never accepted for forgot password or sign-in.</p>
       <ForgotForm />
       <p className="mt-6 text-sm"><Link href="/login" className="text-brand-700">← Back to sign in</Link></p>
     </AuthShell>

@@ -26,6 +26,7 @@ import { videoProvider } from "@/lib/video";
 import { joinableNow } from "@/lib/meetings";
 import { sha256, verifyRecord } from "@/lib/approval";
 import { fixedOtpCode } from "@/lib/auth/otp";
+import { channelsReady } from "@/lib/notify/otp";
 import { PageHeader, StatStrip, CardHead, Chip, rv } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
 import { Liquid } from "@/components/ui/charts";
@@ -75,6 +76,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const user = await requireTeamUser();
   const { id } = await params;
   if (!(await canAccessProject(user, id))) notFound();
+  await channelsReady(); // the fixed-code note below depends on whether WhatsApp (through PVERP too) is connected
   const p = await db.project.findUnique({
     where: { id },
     // The Design Studio's autosaved drawing is big and not used here.

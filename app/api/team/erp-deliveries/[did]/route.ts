@@ -1,16 +1,12 @@
-// Admin: send a failed (or waiting) webhook call to the ERP again now.
+// Admin: send a failed (or waiting) webhook call to the ERP again now, with its SAME eventId (it was never
+// delivered). The answer carries the HTTP status, PVERP's whole answer and, for the approved design, the files sent.
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
-import { runDeliveries } from "@/lib/erp/service";
+import { sendDeliveryNow } from "@/lib/erp/service";
 
 export async function POST(_: Request, { params }: { params: Promise<{ did: string }> }) {
   const u = await getTeamUser();
   if (!u || u.role !== "ADMIN") return NextResponse.json({ error: "Admins only" }, { status: 403 });
-  const d = await db.erpDelivery.findUnique({ where: { id: (await params).did } });
-  if (!d || d.status === "DELIVERED") return NextResponse.json({ error: "Nothing to resend" }, { status: 400 });
-  await db.erpDelivery.update({ where: { id: d.id }, data: { status: "PENDING", attempts: 0, nextRetryAt: new Date() } });
-  await runDeliveries();
-  const after = await db.erpDelivery.findUniqueOrThrow({ where: { id: d.id } });
-  return NextResponse.json({ status: after.status, lastStatus: after.lastStatus, lastResponse: after.lastResponse });
+  const r = await sendDeliveryNow((await params).did);
+  return r.ok ? NextResponse.json(r.result) : NextResponse.json({ error: r.error }, { status: r.status });
 }

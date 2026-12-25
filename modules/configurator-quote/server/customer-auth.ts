@@ -7,7 +7,8 @@ import type { Quote3D } from "@prisma/client";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { signJwt, verifyJwt } from "@/lib/auth/jwt";
-import { fixedOtpCode, whatsappConnected } from "@/lib/notify/otp";
+import { channelsReady, fixedOtpCode, otpName, whatsappConnected } from "@/lib/notify/otp";
+import { addressCustomer } from "@/lib/notify/address";
 import { normaliseMobile } from "@/lib/validation";
 import { getSettings, type CqSettings } from "./settings";
 import { otpSender, type OtpChannel } from "./otp-sender";
@@ -60,10 +61,11 @@ export async function sendQuoteOtp(q: Quote3D, mobileInput: string, channel: Otp
   if (recent.length >= s.otp.maxPerHour) return { ok: false, code: "RATE", error: "Too many codes requested. Please try again in an hour." };
 
   const id = randomUUID();
+  await channelsReady();
   const code = fixedOtpCode({ mobile: q.customerMobile, email: q.customerEmail }) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.quote3DOtp.create({ data: { id, quoteId: q.id, mobile: q.customerMobile, codeHash: hmac(id, code), expiresAt: new Date(Date.now() + s.otp.ttlMin * 60_000), ip: meta.ip } });
   const lang = q.language === "en" ? "en" : "bn";
-  const r = await otpSender().send({ to: q.customerMobile, email: q.customerEmail, code, channel: "WHATSAPP", rendered: quoteMessages.otp(q, { code, minutes: s.otp.ttlMin, lang }) }).catch((e) => ({ ok: false, error: String(e) }));
+  const r = await otpSender().send({ to: q.customerMobile, email: q.customerEmail, code, channel: "WHATSAPP", rendered: quoteMessages.otp(q, { code, minutes: s.otp.ttlMin, lang }), name: otpName(addressCustomer(q)), minutes: s.otp.ttlMin }).catch((e) => ({ ok: false, error: String(e) }));
   await logQuoteEvent(q.id, "OTP_SENT", "customer", { channel: "channels" in r && r.channels?.length ? r.channels.join("+") : "WHATSAPP", ok: r.ok }, meta);
   if (!r.ok) return { ok: false, code: "SEND", error: "We could not send the code right now. Please try again shortly." };
   return { ok: true, resendInSec: s.otp.cooldownSec, sentTo: "channels" in r ? r.channels : undefined, devCode: env.devShowOtp ? code : undefined };
@@ -122,6 +124,7 @@ export function customerLoginMode(s: Pick<CqSettings, "customerLogin">): "OTP" |
 /** Sign-in with the registered mobile number only (customerLogin "MOBILE", or "AUTO" with no WhatsApp provider). */
 export async function verifyMobileOnly(q: Quote3D, mobileInput: string, meta: Meta): Promise<AuthResult> {
   const s = await getSettings();
+  await channelsReady();
   if (customerLoginMode(s) !== "MOBILE") return { ok: false, code: "DISABLED", error: "Please sign in with the code sent to your mobile." };
   const locked = lockedResult(q) ?? mobileMatches(q, mobileInput, meta);
   if (locked) return locked;

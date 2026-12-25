@@ -2,7 +2,7 @@
 // workers can run side by side) and processes uploaded design versions.
 //
 //   npm run worker
-import { applyConfig, isConfigured } from "@/lib/config";
+import { applyConfig, isConfigured, reloadFromFile } from "@/lib/config";
 import { db } from "@/lib/db";
 import { processVersion } from "./process-version";
 import { runScheduledJob } from "@/lib/scheduler";
@@ -58,7 +58,10 @@ async function loop() {
   await recoverStale();
   let lastRecover = Date.now();
   while (!stopping) {
-    if (Date.now() - lastRecover > 60_000) { await recoverStale(); lastRecover = Date.now(); }
+    if (Date.now() - lastRecover > 60_000) {
+      await recoverStale(); lastRecover = Date.now();
+      reloadFromFile(["WHATSAPP_PROVIDER", "WHATSAPP_PVERP_CLIENT"]); // the admin's "WhatsApp through PVERP" switch
+    }
     const job = await claim().catch((e) => { console.error("[worker] claim failed", e.message); return null; });
     if (!job) { await new Promise((r) => setTimeout(r, POLL_MS)); continue; }
     const t0 = Date.now();

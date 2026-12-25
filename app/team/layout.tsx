@@ -53,6 +53,14 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   }) : [];
   // The design team's bell also rings for new design requests from PVERP (a designer: only those assigned to them).
   const newRequests = design ? await db.surveyRequest.findMany({ where: { createdAt: { gt: new Date(Date.now() - 14 * 86400000) }, status: { not: "CANCELLED" }, ...designRequestScopeFor(user) }, orderBy: { createdAt: "desc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, createdAt: true } }) : [];
+  // Admins and the design head: an approved design PVERP did not fully take (files not stored, 422, retries used up)
+  const pushWarned = user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? await db.erpDelivery.findMany({
+    where: { event: "design.push", warning: { not: null }, status: { in: ["DELIVERED", "FAILED"] }, updatedAt: { gt: new Date(Date.now() - 14 * 86400000) } },
+    orderBy: { updatedAt: "desc" }, take: 20, select: { id: true, surveyId: true, status: true, updatedAt: true, warning: true, survey: { select: { id: true, code: true, customerName: true } } },
+  }) : [];
+  // only while it is the request's newest design push: a later delivery (a "Send now" or a correction) settles it
+  const newestPush = pushWarned.length ? await db.erpDelivery.findMany({ where: { event: "design.push", surveyId: { in: [...new Set(pushWarned.map((d) => d.surveyId))] } }, orderBy: { createdAt: "desc" }, select: { id: true, surveyId: true } }) : [];
+  const pushIssues = pushWarned.filter((d) => newestPush.find((n) => n.surveyId === d.surveyId)?.id === d.id).slice(0, 5);
   return (
     <div className="min-h-full">
       <TopNav
@@ -67,7 +75,11 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
         bell={sales ? salesBell.map((e) => ({
           id: e.id, at: e.createdAt.toISOString(), href: `/team/quotes/${e.quote.id}`,
           text: SALES_EVENT[e.type] ?? e.type, sub: `${e.quote.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
-        })) : [...newRequests.map((r) => ({
+        })) : [...pushIssues.map((d) => ({
+          id: `push-${d.id}-${d.updatedAt.getTime()}`, at: d.updatedAt.toISOString(), href: `/team/surveys/${d.survey.id}`,
+          text: d.status === "DELIVERED" ? `PVERP did not store all files of ${d.survey.code}` : `Approved design not delivered to PVERP: ${d.survey.code}`,
+          sub: `${(d.warning ?? "").slice(0, 90)} · ${formatIST(d.updatedAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
+        })), ...newRequests.map((r) => ({
           id: `sv-${r.id}`, at: r.createdAt.toISOString(), href: `/team/surveys/${r.id}`,
           text: user.role === "DESIGNER" ? "New design request for you" : "New design request", sub: `${r.customerName} · ${r.capacityKw} kW · ${formatIST(r.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
         })), ...events.map((e) => ({

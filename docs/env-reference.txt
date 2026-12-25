@@ -10,8 +10,10 @@
 # EVG_DATA_DIR="/path/for/config-and-uploads"   # default ~/.evergreen-portal
 # DEV_SHOW_OTP="true"          # show OTP on screen while WhatsApp and email are both "console" (testing only)
 # OTP_FIXED_CODE="off"         # off = random codes even with nothing connected; or a 6-digit test code
-# OTP_MASTER_CODE="off"        # master test code for site engineers (sign-in + phone-survey confirm): 111222 by default,
-#                               # switched on/off by an admin on the Team page; off here wins; or another 6-digit value
+# OTP_MASTER_CODE="off"        # master test code: ONLY confirms a survey on the phone app (never sign-in or forgot password):
+#                               # 111222 by default, switched on/off by an admin on Team → Users; off here wins; or another 6-digit value
+#                               # Site engineer sign-in uses the fixed code only while NO channel can reach the engineer;
+#                               # once WhatsApp (e.g. through PVERP) can, codes are random and 111222 is refused.
 #
 # STORAGE_DRIVER="local"       # local | s3
 # STORAGE_LOCAL_DIR=""         # default <data dir>/storage
@@ -24,7 +26,10 @@
 # MSG91_AUTH_KEY=""  MSG91_OTP_TEMPLATE_ID=""  MSG91_FLOW_TEMPLATE_ID=""
 # TWILIO_ACCOUNT_SID=""  TWILIO_AUTH_TOKEN=""  TWILIO_FROM=""
 #
-# WHATSAPP_PROVIDER="console"  # console | meta | webhook
+# WHATSAPP_PROVIDER="console"  # console | meta | webhook | pverp
+#   pverp = WhatsApp through PVERP (POST {PVERP base URL}/api/external/evergreen-design/messages/whatsapp with PVERP's
+#   token, from the active non-sandbox ERP connection). Usually switched on by an admin on Design requests → ERP
+#   connection ("Send WhatsApp messages through PVERP"), which saves it in config.json; set here, it wins over that switch.
 # META_WA_TOKEN=""  META_WA_PHONE_NUMBER_ID=""  WA_TEMPLATE_<NAME>=""  WA_TEMPLATE_LANG="en"
 #   e.g. WA_TEMPLATE_SURVEY_OTP: the customer's code that confirms a site survey (params: customer, code, engineer, minutes)
 # WHATSAPP_WEBHOOK_URL=""  WHATSAPP_WEBHOOK_TOKEN=""

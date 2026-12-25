@@ -1,14 +1,15 @@
 // "Forgot password" for team members who sign in with a password: a 6-digit code by WhatsApp (to the phone on the
 // account) and email, then a new password. Codes are HMAC-hashed, single use, expire in 10 minutes, at most 5
 // tries each, a 60-second gap and 5 codes an hour per account. A reset code is never the fixed test code: when no
-// WhatsApp or email service can reach the person, no code is made and they ask an admin instead.
+// WhatsApp or email service can reach the person, no code is made and they ask an admin instead. The master test code
+// (lib/auth/master-otp.ts) is never accepted here either: only the code sent for this reset.
 import "server-only";
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { hashPassword, verifyPassword } from "./password";
 import { newPasswordProblem } from "./password-age";
-import { codeCanReach, sendCode, emailConnected, whatsappConnected } from "@/lib/notify/otp";
+import { channelsReady, codeCanReach, randomCode, sendCode, emailConnected, whatsappConnected } from "@/lib/notify/otp";
 import { passwordAdminsOnly } from "@/lib/erp/sso";
 import { staffTemplates } from "@/lib/notify/templates";
 
@@ -29,6 +30,7 @@ export type ResetSend = { ok: true; message: string; devCode?: string } | { ok: 
 
 /** Step 1. The same answer for unknown emails, so accounts can't be probed. */
 export async function requestPasswordReset(email: string, ip?: string): Promise<ResetSend> {
+  await channelsReady();
   if (!whatsappConnected() && !emailConnected()) {
     return { ok: false, error: "Codes can't be sent yet (no WhatsApp or email service is connected). Please ask an admin to reset your password." };
   }
@@ -43,9 +45,9 @@ export async function requestPasswordReset(email: string, ip?: string): Promise<
   }
   if (recent.length >= MAX_PER_HOUR) return { ok: false, error: "Too many codes asked for. Try again in an hour, or ask an admin." };
   const id = randomUUID();
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = randomCode(randomInt); // never 111222
   await db.staffOtp.create({ data: { id, purpose: "RESET", userId: u.id, mobile: u.phone ?? "", codeHash: hash(id, code), expiresAt: new Date(Date.now() + TTL_MIN * 60_000), ip } });
-  const r = await sendCode({ template: "password_reset", rendered: staffTemplates.passwordReset({ name: u.name, code, minutes: TTL_MIN }), code, mobile: whatsappConnected() ? u.phone : null, email: emailConnected() ? u.email : null });
+  const r = await sendCode({ template: "password_reset", rendered: staffTemplates.passwordReset({ name: u.name, code, minutes: TTL_MIN }), code, name: u.name, minutes: TTL_MIN, mobile: whatsappConnected() ? u.phone : null, email: emailConnected() ? u.email : null });
   if (!r.ok) return { ok: false, error: "The code could not be sent right now. Please try again, or ask an admin." };
   return { ok: true, message: SENT, devCode: env.devShowOtp && !env.isProd ? code : undefined };
 }

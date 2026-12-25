@@ -1,6 +1,6 @@
-// A master one-time code (111222 by default; was 111111) that signs in any active site engineer and confirms a survey on the
-// phone app, for testing while WhatsApp is not connected. It is never accepted for customers' design links,
-// approvals, quotations or the team's password reset.
+// A master one-time code (111222 by default; was 111111) that works ONLY to confirm a survey on the phone app
+// (lib/survey/submit.ts), for testing while WhatsApp is not connected. It is never accepted for signing in (site
+// engineers, team, customers) or forgot password, nor for customers' design links, approvals or quotations.
 //
 // Turned on or off by an admin on the Team page (AppSetting "otpMaster"); on when that was never set.
 // OTP_MASTER_CODE=off switches it off whatever the setting says; another 6-digit value replaces 111222.

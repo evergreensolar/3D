@@ -137,15 +137,25 @@ export class ErpCallError extends Error {
 
 type Out = { status: number; ok: boolean; text: string; contentType: string | null };
 
+/** Every occurrence of the given secrets (e.g. a one-time code) replaced by dots, for the log. */
+export function hideSecrets<T extends string | null | undefined>(s: T, secrets: readonly string[] | undefined): T {
+  if (!s || !secrets?.length) return s;
+  let out: string = s;
+  for (const x of secrets) if (x && x.length >= 4) out = out.split(x).join("••••••");
+  return out as T;
+}
+
 /**
  * Calls PVERP: only an address on the connection's domain (when one is set), redirects followed by hand and
  * checked the same way, answer read up to `maxBytes`. Logged with its answer; `keepBody: false` keeps only sizes.
+ * `hide`: values (such as a one-time code in a WhatsApp text) that never go into the log, in the request, the
+ * answer or the error.
  */
 export async function erpFetch(
   client: Pick<ErpClient, "id" | "name" | "allowedDomain" | "fileHosts"> & Partial<Pick<ErpClient, "testOpenUntil">>,
   url: string,
   init: { method?: string; body?: string | FormData; headers?: Record<string, string>; timeoutMs?: number },
-  o: { what: string; keepBody?: boolean; maxBytes?: number },
+  o: { what: string; keepBody?: boolean; maxBytes?: number; hide?: readonly string[] },
 ): Promise<Out> {
   const t0 = performance.now();
   const method = init.method ?? "GET";
@@ -177,10 +187,11 @@ export async function erpFetch(
     error = e instanceof Error ? (e.name === "TimeoutError" ? `No answer within ${Math.round((init.timeoutMs ?? 20_000) / 1000)} seconds` : `${e.message}${(e as { cause?: { code?: string } }).cause?.code ? ` (${(e as { cause: { code: string } }).cause.code})` : ""}`) : String(e);
     throw e;
   } finally {
+    const h = (x: string | null) => hideSecrets(x, o.hide);
     await writeApiLog({
-      direction: "OUT", client, what: o.what, method, url, status, ok: status !== null && status < 400 && !error, blocked, ms: performance.now() - t0, error,
-      reqBody: typeof init.body === "object" && init.body ? formForLog(init.body) : keep ? bodyForLog(init.body ?? null, init.headers?.["content-type"]) : init.body ? `(${init.body.length} bytes, not kept)` : null,
-      resBody: keep ? bodyForLog(text, ct) : text ? `(${text.length} characters, not kept: the details stay in PVERP)` : null,
+      direction: "OUT", client, what: o.what, method, url, status, ok: status !== null && status < 400 && !error, blocked, ms: performance.now() - t0, error: h(error),
+      reqBody: h(typeof init.body === "object" && init.body ? formForLog(init.body) : keep ? bodyForLog(init.body ?? null, init.headers?.["content-type"]) : init.body ? `(${init.body.length} bytes, not kept)` : null),
+      resBody: h(keep ? bodyForLog(text, ct) : text ? `(${text.length} characters, not kept: the details stay in PVERP)` : null),
       reqBytes: typeof init.body === "string" ? init.body.length : init.body ? formBytes(init.body) : null, resBytes: text.length || null,
     });
   }

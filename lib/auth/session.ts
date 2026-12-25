@@ -8,7 +8,7 @@ import { env } from "@/lib/env";
 import { isConfigured } from "@/lib/config";
 import { signJwt, verifyJwt, TEAM_COOKIE, customerCookieName } from "./jwt";
 import { passwordState } from "./password-age";
-import { codeCanReach } from "@/lib/notify/otp";
+import { channelsReady, codeCanReach } from "@/lib/notify/otp";
 
 const TEAM_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 const CUSTOMER_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
@@ -56,6 +56,7 @@ async function teamSessionNow() {
   const via: "pw" | "sso" = claims.via === "sso" ? "sso" : "pw"; // sessions from before this rule count as password sessions
   let pw = via === "sso" ? "OK" : passwordState(user);
   if (pw === "EXPIRED") {
+    await channelsReady();
     if (codeCanReach({ mobile: user.phone, email: user.email })) return null;
     pw = "CHANGE";
   }

@@ -85,6 +85,9 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "meeting.notes": ["Meeting notes added", "calendar", "meet"],
     "design.approved": ["Design approved on video", "shield", "money"],
     "design.reopened": ["Reopened by the ERP for more design work (the approved version stays locked)", "arrow", "alert"],
+    "erp.design_files_failed": ["PVERP took the approved design but did not store some files", "bell", "alert"],
+    "erp.design_rejected": ["PVERP stored nothing of the approved design (HTTP 422)", "bell", "alert"],
+    "erp.design_not_delivered": ["The approved design could not be delivered to PVERP", "bell", "alert"],
   };
   const [text, icon, tone] = M[type] ?? [type.replace(/[._]/g, " "), "grid", "neutral"];
   return { text, icon, tone };

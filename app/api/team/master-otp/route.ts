@@ -1,4 +1,4 @@
-// Admin: turn the master test code (111222) for site engineers' sign-in and survey confirmation on or off.
+// Admin: turn the master test code (111222) on or off. It only confirms a survey on the phone app (never sign-in or forgot password).
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getTeamUser } from "@/lib/auth/session";

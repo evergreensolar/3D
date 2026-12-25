@@ -16,6 +16,8 @@ export interface DispatchOptions {
   to: Recipient;
   vars?: Record<string, string>;
   document?: { url: string; filename: string; content?: Buffer };
+  /** A one-time code: providers that know an "otp" template (PVERP) use it; never logged in plain text by them. */
+  otp?: { name: string; code: string; minutes: number };
 }
 
 export interface DispatchResult {
@@ -57,6 +59,7 @@ export async function dispatch(o: DispatchOptions): Promise<DispatchResult[]> {
         r = await wa!.send({
           to, text: o.rendered.text, template: o.template, params: o.rendered.params,
           document: o.document ? { url: o.document.url, filename: o.document.filename } : undefined,
+          otp: o.otp,
         });
       } else {
         r = await mail!.send({

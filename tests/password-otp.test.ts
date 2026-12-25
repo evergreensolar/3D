@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
 import { generatePassword, newPasswordProblem, passwordState, daysUntilExpiry, hasPassword } from "@/lib/auth/password-age";
 import { allowedChannels } from "@/lib/notify";
-import { codeCanReach, fixedOtpCode } from "@/lib/notify/otp";
+import { codeCanReach, fixedCodeValue, fixedLoginCode, fixedOtpCode, otpName, randomCode } from "@/lib/notify/otp";
 import { pdfText, fmtFor } from "@/modules/configurator-quote/server/pdf-text";
 
 const DAY = 86_400_000;
@@ -75,6 +75,30 @@ test("codes: fixed 111222 only while neither WhatsApp nor email can reach the pe
   process.env.WHATSAPP_PROVIDER = "console"; process.env.EMAIL_PROVIDER = "console";
   assert.equal(fixedOtpCode({}), null);
   for (const [k, v] of [["WHATSAPP_PROVIDER", keep.W], ["EMAIL_PROVIDER", keep.E], ["SMS_PROVIDER", keep.S], ["OTP_FIXED_CODE", keep.F]] as const) {
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
+test("sign-in codes: fixed only while nothing can reach the engineer (a 6-digit OTP_FIXED_CODE too); random codes are never 111222", () => {
+  const keep = { W: process.env.WHATSAPP_PROVIDER, E: process.env.EMAIL_PROVIDER, F: process.env.OTP_FIXED_CODE };
+  delete process.env.OTP_FIXED_CODE;
+  process.env.WHATSAPP_PROVIDER = "console"; process.env.EMAIL_PROVIDER = "console";
+  assert.equal(fixedLoginCode({ mobile: "+919800000000" }), "111222", "nothing can reach them: they could never sign in otherwise");
+  process.env.WHATSAPP_PROVIDER = "meta";
+  assert.equal(fixedLoginCode({ mobile: "+919800000000" }), null);
+  process.env.OTP_FIXED_CODE = "424242";
+  assert.equal(fixedOtpCode({ mobile: "+919800000000" }), "424242", "customers: a set test code stays");
+  assert.equal(fixedLoginCode({ mobile: "+919800000000" }), null, "sign-in: not once WhatsApp can reach them");
+  assert.equal(fixedCodeValue(), "424242");
+  process.env.OTP_FIXED_CODE = "off";
+  assert.equal(fixedCodeValue(), null);
+  delete process.env.OTP_FIXED_CODE;
+  // a generator that would give 111222 first: it is skipped
+  let n = 0;
+  const rigged = () => [111222, 111222, 482913][n++];
+  assert.equal(randomCode(rigged), "482913");
+  assert.equal(otpName("Sir/Ma'am"), "Customer");
+  for (const [k, v] of [["WHATSAPP_PROVIDER", keep.W], ["EMAIL_PROVIDER", keep.E], ["OTP_FIXED_CODE", keep.F]] as const) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });

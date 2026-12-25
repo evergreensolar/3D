@@ -11,14 +11,14 @@ export type OtpChannel = "SMS" | "WHATSAPP";
 export interface OtpSender {
   readonly name: string;
   /** Sends the rendered OTP message. Throw (or return ok:false) when it could not be sent. */
-  send(o: { to: string; email?: string | null; code: string; channel: OtpChannel; rendered: Rendered }): Promise<{ ok: boolean; error?: string; channels?: string[] }>;
+  send(o: { to: string; email?: string | null; code: string; channel: OtpChannel; rendered: Rendered; name?: string; minutes?: number }): Promise<{ ok: boolean; error?: string; channels?: string[] }>;
 }
 
 /** Default: lib/notify (logged in the Notification table; prints to the server console with *_PROVIDER=console). */
 export const notifyOtpSender: OtpSender = {
   name: "notify",
-  async send({ to, email, code, rendered }) {
-    const r = await sendCode({ template: "quote_otp", rendered, code, mobile: to, email });
+  async send({ to, email, code, rendered, name, minutes }) {
+    const r = await sendCode({ template: "quote_otp", rendered, code, name: name ?? rendered.params[0] ?? "Customer", minutes: minutes ?? Number(rendered.params[2] ?? 10), mobile: to, email });
     return { ok: r.ok, error: r.error, channels: r.channels };
   },
 };

@@ -26,6 +26,7 @@ export async function GET(req: Request, ctx: Ctx) {
     if (new URL(req.url).searchParams.get("login") === "1") {
       const { customerLoginMode, otpProviderConnected } = await import("@/modules/configurator-quote/server/customer-auth");
       const s = await getSettings();
+      await (await import("@/lib/notify/otp")).channelsReady();
       return json({ setting: s.customerLogin ?? "AUTO", now: customerLoginMode(s), provider: otpProviderConnected() });
     }
     return json(await getSettings());
