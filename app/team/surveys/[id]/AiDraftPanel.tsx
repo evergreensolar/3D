@@ -16,7 +16,7 @@ function Outline({ d }: { d: AiDraft["json"] }) {
   const vb = `${x0 - pad} ${z0 - pad} ${x1 - x0 + 2 * pad} ${z1 - z0 + 2 * pad}`;
   const sw = Math.max(x1 - x0, z1 - z0) / 160;
   return (
-    <svg viewBox={vb} className="h-64 w-full rounded-xl bg-canvas" role="img" aria-label="AI roof outline">
+    <svg viewBox={vb} className="drawing-paper h-64 w-full rounded-xl bg-canvas" role="img" aria-label="AI roof outline">
       {pts.length >= 3 && <polygon points={pts.map((p) => `${p.x},${p.z}`).join(" ")} fill="rgba(37,99,235,0.08)" stroke="#2563eb" strokeWidth={sw * 2} />}
       {pts.map((p, i) => <text key={i} x={p.x} y={p.z} fontSize={sw * 9} fill="#1e3a8a" dx={sw * 3} dy={-sw * 3}>{p.label}</text>)}
       {obs.map((o, i) => (

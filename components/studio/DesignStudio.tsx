@@ -271,6 +271,16 @@ export function DesignStudio(p: {
   }, []);
 
   // Push/Pull in 3D: one undo step for the whole pull, live while dragging, Esc puts it back
+  // phones: the view buttons take their own strip above the drawing (they run to 3 or 4 lines), so nothing hides under them
+  const topRef = useRef<HTMLDivElement>(null);
+  const [topH, setTopH] = useState(0);
+  useEffect(() => {
+    const el = topRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setTopH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const dRef = useRef(d); dRef.current = d;
   const metasRef = useRef(metas); metasRef.current = metas;
   const showAlertRef = useRef(showEdgeAlert); showAlertRef.current = showEdgeAlert;
@@ -774,7 +784,7 @@ export function DesignStudio(p: {
           );
         })}
       </nav>
-      <div className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200">
+      <div style={{ ["--studio-top" as string]: `${topH}px` }} className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200 max-lg:min-h-[64dvh] max-lg:pt-[var(--studio-top)]">
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyAt === "3d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="3d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("2d") : undefined} onLocation={() => setImgOpen(true)} />}
@@ -824,7 +834,7 @@ export function DesignStudio(p: {
           </div>
         )}
         {show2d && <div className="relative h-full min-w-0 flex-1">{plan}{surveyAt === "2d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="2d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("3d") : undefined} onLocation={() => setImgOpen(true)} />}{lock2d && surveyAt !== "2d" && <LockBadge what="2D" onUnlock={() => setLock2d(false)} />}</div>}
-        <div data-topbar className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 ${view === "split" ? `${surveyAt !== "2d" ? "left-3 lg:left-[calc(50%+12px)]" : "left-3"} lg:max-w-[calc(50%-24px)]` : view === "3d" ? "left-3 w-fit max-w-[calc(100%-340px)]" : "left-3 right-3 w-fit"}`}>
+        <div ref={topRef} data-topbar className={`absolute top-3 z-40 flex flex-wrap gap-1 rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-black/5 max-lg:inset-x-0 max-lg:top-0 max-lg:w-auto max-lg:max-w-none max-lg:rounded-none ${view === "split" ? `${surveyAt !== "2d" ? "lg:left-[calc(50%+12px)]" : "lg:left-3"} lg:max-w-[calc(50%-24px)]` : view === "3d" ? "lg:left-3 lg:w-fit lg:max-w-[calc(100%-340px)]" : "lg:left-3 lg:right-3 lg:w-fit"}`}>
           <Segmented ariaLabel="View" tone="brand" size="custom" value={view} onChange={setView} trackClassName="gap-1" itemClassName="rounded-lg px-3 py-1.5 text-xs"
             options={(["split", "2d", "3d"] as const).map((v) => ({ value: v, label: v === "split" ? "2D + 3D" : v === "2d" ? "Plan" : "3D view", className: v === "split" ? "max-lg:hidden" : "" }))} />
           {show2d && (
@@ -872,7 +882,7 @@ export function DesignStudio(p: {
           )}
         </div>
         {show2d && (
-          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             {hint ? (
               <div className="pointer-events-auto max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
                 {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
@@ -885,7 +895,7 @@ export function DesignStudio(p: {
           </div>
         )}
         {(tool === "paint" || tool === "followme" || scaleOp) && (
-          <div className="absolute left-1/2 top-40 z-30 flex max-w-[95%] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5 text-xs shadow ring-1 ring-black/10">
+          <div className="absolute left-1/2 top-40 z-30 flex max-lg:top-[calc(var(--studio-top)+84px)] max-lg:w-max max-w-[95%] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5 text-xs shadow ring-1 ring-black/10">
             {tool === "paint" && <>
               <b className="text-slate-700">🪣 Paint</b>
               {[...BLOCK_COLORS, { name: "White", hex: "#f8fafc" }, { name: "Cream", hex: "#efe3c8" }, { name: "Terracotta", hex: "#c2410c" }, { name: "Sky blue", hex: "#38bdf8" }, { name: "Dark grey", hex: "#374151" }].map((c) => (
@@ -918,12 +928,12 @@ export function DesignStudio(p: {
           </div>
         )}
         {warnings > 0 && (
-          <div className={`pointer-events-none absolute bottom-8 z-10 flex justify-center px-3 ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+          <div className={`pointer-events-none absolute bottom-8 z-10 flex justify-center px-3 max-lg:bottom-[140px] ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             <div className="rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white shadow">⚠ {warnings} structure(s) overlap an obstruction or go beyond the roof (red). Move or resize them to continue.</div>
           </div>
         )}
         {shadedBlocks.length > 0 && (
-          <div className={`pointer-events-none absolute z-10 flex justify-center px-3 ${warnings > 0 ? "bottom-[76px]" : "bottom-8"} ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+          <div className={`pointer-events-none absolute z-10 flex justify-center px-3 ${warnings > 0 ? "bottom-[76px] max-lg:bottom-[196px]" : "bottom-8 max-lg:bottom-[140px]"} ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             <div className="pointer-events-auto max-w-[95%] rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white shadow">
               ⚠ Shade: {shadedBlocks.reduce((t, x) => t + x.s.bad.length, 0)} panel(s) in {shadedBlocks.length} structure(s) lose more than 15% of the year&apos;s sun
               {(() => { const c = [...new Set(shadedBlocks.flatMap((x) => x.s.causes))].slice(0, 3); return c.length ? ` — shade from ${c.join(", ")}` : ""; })()}.
@@ -938,7 +948,7 @@ export function DesignStudio(p: {
           </div>
         )}
         {heatAll && (
-          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
+          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 max-lg:bottom-[140px] max-lg:w-max max-lg:max-w-[92%] rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
             <div className="flex items-center gap-x-3 gap-y-1">
               <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
               {([["#22c55e", "full sun"], ["#facc15", "5–15%"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
@@ -1833,7 +1843,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
 function SurveyPane({ survey, onClose, side, under, onSwap, onLocation }: { survey: { id: string; code: string }; onClose: () => void; side: "2d" | "3d"; under: boolean; onSwap?: () => void; onLocation?: () => void }) {
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-white">
-      <div className={`flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-energy-50 px-3 py-2 text-xs ${under ? "pt-14" : ""}`}>
+      <div className={`flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-energy-50 px-3 py-2 text-xs ${under ? "lg:pt-14" : ""}`}>
         <b className="text-ink">📋 Site survey {survey.code}</b>
         <span className="ml-auto" />
         {onSwap && <button className="rounded-md bg-white px-2 py-0.5 font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50" onClick={onSwap} title="Show the survey on the other side; the design moves here">⇄ Show on the {side === "2d" ? "3D" : "plan"} side</button>}
@@ -1850,8 +1860,8 @@ function SurveyPane({ survey, onClose, side, under, onSwap, onLocation }: { surv
 /** A locked view is view-only: it can still be turned, zoomed and panned, but no tool works and nothing can be picked. */
 function LockBadge({ what, onUnlock }: { what: string; onUnlock: () => void }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-16 z-[35] flex justify-center">
-      <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-white shadow" role="status">
+    <div className="pointer-events-none absolute inset-x-0 bottom-16 z-[35] flex justify-center max-lg:bottom-24 max-lg:pr-16 max-lg:pl-3">
+      <div className="pointer-events-auto flex items-center gap-2 rounded-full max-lg:rounded-2xl bg-amber-500/95 px-3 py-1.5 text-xs font-semibold text-white shadow" role="status">
         🔒 {what} locked — view only ({what === "3D" ? "turn, zoom and pan still work" : "pan and zoom still work"}); no tool works
         <button className="cursor-pointer rounded-full bg-white/25 px-2 py-0.5 hover:bg-white/40" onClick={onUnlock}>Unlock</button>
       </div>

@@ -13,6 +13,7 @@ import { QUOTE_STATUS_LABEL, QUOTE_STATUS_STYLE } from "@/modules/configurator-q
 import { MyLinkCard } from "@/components/sales/MyLinkCard";
 import { Chip } from "@/components/ui/kit";
 import { SOURCE_LABEL, myLink } from "../SalesHome";
+import { AppHome } from "@/components/home/AppHome";
 import { getCpPlan } from "@/modules/configurator-quote/server/cp";
 import type { CpAmt } from "@/modules/configurator-quote/engine";
 
@@ -35,9 +36,28 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
   // salespeople and channel partners: their own customer link (enquiries from it are theirs)
   const link = user.role === "SALES" ? await myLink(user.id) : null;
   const plan = user.channelPartner ? await getCpPlan() : null;
+  // this list is a channel partner's home: on phones it starts with the same greeting and tiles as everyone's home
+  const cpHome = user.channelPartner && !q && !status;
+  const urgent = quotes.filter((x) => x.status === "CUSTOMER_EDITED" || x.status === "SUBMITTED");
   return (
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
-      <PageHeader
+      {cpHome && (
+        <AppHome now={new Date()} name={user.name} role="Channel partner"
+          waiting={{
+            count: count("CUSTOMER_EDITED") + count("SUBMITTED"),
+            items: urgent.slice(0, 8).map((x) => ({ id: x.id, href: `/team/quotes/${x.id}`, title: x.customerName, sub: `${QUOTE_STATUS_LABEL[x.status]} · ${x.code}${x.currentVersion ? ` · ${x.currentVersion.kw} kW` : ""}`, icon: "rupee", tone: "sun" })),
+            more: count("CUSTOMER_EDITED") + count("SUBMITTED") > 8 ? { href: "/team/quotes?status=CUSTOMER_EDITED", label: "All changed by the customer" } : undefined,
+          }}
+          tiles={[
+            { href: "#quotes", label: "My quotes", icon: "rupee", tone: "money" },
+            { href: "/team/quotes/new", label: "New 3D quote", icon: "plus", tone: "sun" },
+            ...(link ? [{ href: "#my-link", label: "My customer link", icon: "link", tone: "meet" }] : []),
+            ...(plan?.enabled ? [{ href: "#earning", label: "My earning", icon: "chart", tone: "energy" }] : []),
+          ]}
+          pills={Object.entries(QUOTE_STATUS_LABEL).filter(([k]) => count(k) > 0).map(([k, label]) => ({ href: `/team/quotes?status=${k}`, label, icon: "file", count: count(k) }))}
+        />
+      )}
+      <div className={cpHome ? "max-lg:hidden" : undefined}><PageHeader
         eyebrow={["Quotations", "3D configurator"]}
         title="3D quotations"
         sentence={<>Fixed package + upgrades, shown in 3D. {count("CUSTOMER_EDITED") ? <b className="font-semibold text-sun-600">{count("CUSTOMER_EDITED")} changed by the customer.</b> : null} {count("FINALIZED") ? <b className="font-semibold text-money-600">{count("FINALIZED")} accepted.</b> : null}</>}
@@ -46,10 +66,10 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
           {!link && <Link href="/quote" target="_blank" title="Customers can start their own quotation here (OTP-verified); it appears in this list (round robin)" className="btn bg-white text-ink ring-1 ring-slate-200">Customer self-quote page ↗</Link>}
           <Link href="/team/quotes/new" className="btn btn-primary">+ New 3D quote</Link>
         </div>}
-      />
-      {plan?.enabled && <CpPlanCard plan={plan} />}
+      /></div>
+      {plan?.enabled && <div id="earning"><CpPlanCard plan={plan} /></div>}
       {link && (
-        <div className="card mt-6 p-4">
+        <div id="my-link" className="card mt-6 p-4">
           <div className="mb-2 text-sm font-semibold text-ink">Your customer link <span className="font-normal text-muted">— enquiries made from it come straight to you</span></div>
           <MyLinkCard link={link.link} qr={link.qr} name={user.name} compact />
         </div>
@@ -62,23 +82,23 @@ export default async function QuotesPage({ searchParams }: { searchParams: Promi
         </select>
         <button className="btn bg-slate-100 text-ink">Filter</button>
       </form>
-      <div className="card mt-4 overflow-x-auto">
-        <table className="w-full text-sm">
+      <div id="quotes" className="card evg-list-box mt-4 overflow-x-auto">
+        <table className="evg-list w-full text-sm">
           <thead className="text-left text-[11px] uppercase tracking-wide text-muted">
             <tr><th className="px-4 py-3">Quote</th><th>Customer</th><th>Size</th><th className="pr-5 text-right">Total</th><th>Status</th><th>Opened</th><th>Last change</th><th>Owner</th><th className="pr-4">Came from</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {quotes.map((x) => (
               <tr key={x.id} className="hover:bg-slate-50">
-                <td className="px-4 py-2.5"><Link href={`/team/quotes/${x.id}`} className="font-semibold text-brand-600 hover:underline">{x.code}</Link>{x.erpInquiryId && <div className="text-[11px] text-muted">Inquiry {x.erpInquiryId}</div>}</td>
-                <td>{x.customerName}<div className="text-[11px] text-muted">{x.customerMobile}</div></td>
-                <td className="num">{x.currentVersion ? `${x.currentVersion.kw} kWp` : "—"}</td>
-                <td className="num pr-5 text-right font-semibold">{x.currentVersion ? inr(x.currentVersion.totalPrice) : "—"}</td>
-                <td><span className={`chip ${QUOTE_STATUS_STYLE[x.status]}`}>{QUOTE_STATUS_LABEL[x.status]}</span></td>
-                <td className="text-xs">{x.viewCount ? <>👁 {x.viewCount}× <span className="text-muted">· {x.lastViewedAt ? formatIST(x.lastViewedAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : ""}</span></> : <span className="text-muted">not yet</span>}</td>
-                <td className="text-xs text-muted">v{x.currentVersion?.versionNo} by {x.currentVersion?.createdByType === "CUSTOMER" ? "customer" : "sales"} · {formatIST(x.updatedAt, { day: "numeric", month: "short" })}</td>
-                <td className="text-xs">{x.createdBy.name}</td>
-                <td className="pr-4">{SOURCE_LABEL[x.leadSource ?? ""] ? <Chip tone={SOURCE_LABEL[x.leadSource!].tone}>{x.leadSource === "LINK" ? (x.createdById === user.id ? "Your link" : "Salesperson's link") : x.leadSource === "STAFF" ? "Made by staff" : SOURCE_LABEL[x.leadSource!].text}</Chip> : <span className="text-xs text-muted">—</span>}</td>
+                <td data-head className="px-4 py-2.5"><Link href={`/team/quotes/${x.id}`} className="font-semibold text-brand-600 hover:underline">{x.code}</Link>{x.erpInquiryId && <div className="text-[11px] text-muted">Inquiry {x.erpInquiryId}</div>}</td>
+                <td data-l="Customer"><div>{x.customerName}<div className="text-[11px] text-muted">{x.customerMobile}</div></div></td>
+                <td data-l="Size" className="num">{x.currentVersion ? `${x.currentVersion.kw} kWp` : "—"}</td>
+                <td data-l="Total" className="num pr-5 text-right font-semibold">{x.currentVersion ? inr(x.currentVersion.totalPrice) : "—"}</td>
+                <td data-l="Status" data-top><span className={`chip ${QUOTE_STATUS_STYLE[x.status]}`}>{QUOTE_STATUS_LABEL[x.status]}</span></td>
+                <td data-l="Opened" className="text-xs">{x.viewCount ? <span>👁 {x.viewCount}× <span className="text-muted">· {x.lastViewedAt ? formatIST(x.lastViewedAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : ""}</span></span> : <span className="text-muted">not yet</span>}</td>
+                <td data-l="Last change" className="text-xs text-muted"><span>v{x.currentVersion?.versionNo} by {x.currentVersion?.createdByType === "CUSTOMER" ? "customer" : "sales"} · {formatIST(x.updatedAt, { day: "numeric", month: "short" })}</span></td>
+                <td data-l="Owner" className="text-xs">{x.createdBy.name}</td>
+                <td data-l="Came from" className="pr-4">{SOURCE_LABEL[x.leadSource ?? ""] ? <Chip tone={SOURCE_LABEL[x.leadSource!].tone}>{x.leadSource === "LINK" ? (x.createdById === user.id ? "Your link" : "Salesperson's link") : x.leadSource === "STAFF" ? "Made by staff" : SOURCE_LABEL[x.leadSource!].text}</Chip> : <span className="text-xs text-muted">—</span>}</td>
               </tr>
             ))}
             {!quotes.length && <tr><td colSpan={9} className="px-4 py-10 text-center text-muted">No quotations yet. Create one from an inquiry with “New 3D quote”.</td></tr>}

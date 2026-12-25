@@ -1,24 +1,17 @@
 "use client";
 // Premium top bar: logo left, centred segmented pill nav with a sliding navy pill,
-// "With customers" pill, notification bell and avatar menu on the right.
+// "With customers" pill, notification bell and avatar menu on the right. That is the desktop bar (lg and up); phones
+// and small tablets get the app-like shell in AppShell.tsx instead.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Logo } from "@/components/Logo";
 import { Icon } from "./Icon";
 import { CountUp } from "./CountUp";
+import { AppShell } from "./AppShell";
+import { activeIndex, ROLE_LABEL, type BellItem, type NavItem } from "./nav-items";
 
-export interface NavItem { href: string; label: string; icon: string }
-export interface BellItem { id: string; text: string; sub: string; href: string; at: string }
-
-function activeIndex(items: NavItem[], path: string) {
-  let best = -1, len = -1;
-  items.forEach((it, i) => {
-    const hit = it.href === "/team" ? path === "/team" : path === it.href || path.startsWith(it.href + "/");
-    if (hit && it.href.length > len) { best = i; len = it.href.length; }
-  });
-  return best;
-}
+export type { NavItem, BellItem };
 
 function PillNav({ items, className = "" }: { items: NavItem[]; className?: string }) {
   const path = usePathname();
@@ -87,9 +80,9 @@ function Menu({ button, children, label }: { button: React.ReactNode; children: 
   );
 }
 
-export function TopNav({ items, review, bell, user, logout, canCreate }: {
-  items: NavItem[]; review?: { inReview: number; approved: number } | null; bell: BellItem[]; canCreate?: boolean;
-  user: { name: string; role: string }; logout: () => Promise<void>;
+export function TopNav({ items, tabs, waiting, review, bell, user, logout, canCreate }: {
+  items: NavItem[]; tabs: NavItem[]; waiting: number; review?: { inReview: number; approved: number } | null; bell: BellItem[]; canCreate?: boolean;
+  user: { name: string; role: string; phoneRole?: string }; logout: () => Promise<void>;
 }) {
   const initials = user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   const [seen, setSeen] = useState<string | null>(null);
@@ -97,7 +90,10 @@ export function TopNav({ items, review, bell, user, logout, canCreate }: {
   const unread = bell.filter((b) => !seen || b.at > seen).length;
   const markSeen = () => { const at = bell[0]?.at ?? new Date().toISOString(); setSeen(at); try { localStorage.setItem("evg-bell-seen", at); } catch {} };
   return (
-    <header className="sticky top-0 z-30 border-b border-white/60 bg-canvas/75 backdrop-blur-xl">
+    <>
+    <AppShell items={items} tabs={tabs} waiting={waiting} bell={bell} unread={unread} onBellSeen={markSeen} user={{ name: user.name, role: user.phoneRole ?? user.role }} logout={logout}
+      create={canCreate ? { href: "/team/projects/new", label: "New project" } : null} />
+    <header className="sticky top-0 z-30 hidden border-b border-white/60 bg-canvas/75 backdrop-blur-xl lg:block">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6">
         <Link href="/team" className="shrink-0 rounded-2xl"><Logo subtitle="Design Portal" /></Link>
         <PillNav items={items} className="mx-auto hidden lg:block" />
@@ -125,14 +121,14 @@ export function TopNav({ items, review, bell, user, logout, canCreate }: {
           <Menu label="Account" button={<span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-sun-300 to-sun-500 text-xs font-bold text-ink">{initials}</span>}>
             <div className="px-3 pt-2 pb-3">
               <div className="text-sm font-semibold text-ink">{user.name}</div>
-              <div className="text-xs text-muted">{({ ADMIN: "Admin", DESIGN_HEAD: "Design head", DESIGNER: "Designer", SALES: "Sales" } as Record<string, string>)[user.role] ?? user.role}</div>
+              <div className="text-xs text-muted">{ROLE_LABEL[user.role] ?? user.role}</div>
             </div>
             <Link href="/login/change-password" className="block rounded-2xl px-3 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50">Change password</Link>
             <form action={logout}><button className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-sm font-semibold text-alert-600 hover:bg-alert-50"><Icon name="out" className="h-4 w-4" />Sign out</button></form>
           </Menu>
         </div>
       </div>
-      <PillNav items={items} className="px-4 pb-3 lg:hidden" />
     </header>
+    </>
   );
 }

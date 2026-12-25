@@ -2,7 +2,9 @@
 // and a time area chart with a NOW marker and a dashed forecast after now.
 import type { Tone } from "./Icon";
 
-const HEX: Record<Tone, string> = { sun: "#f5a300", navy: "#0f1e45", money: "#16a34a", energy: "#3b82f6", meet: "#8b5cf6", alert: "#f43f5e", neutral: "#94a3b8" };
+// --chart-*: the dark phone look (app/styles/app-dark.css); everywhere else the fallback colour
+const alpha = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transparent)`;
+const HEX: Record<Tone, string> = { sun: "#f5a300", navy: "var(--chart-navy, #0f1e45)", money: "#16a34a", energy: "#3b82f6", meet: "#8b5cf6", alert: "#f43f5e", neutral: "#94a3b8" };
 
 function smooth(pts: [number, number][]) {
   if (pts.length < 2) return "";
@@ -32,7 +34,7 @@ export function Ring({ value, tone = "money", size = 120, label }: { value: numb
   return (
     <div className="relative" style={{ width: size, height: size }}>
       <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-        <circle cx="50" cy="50" r={r} fill="none" stroke="#eef1f6" strokeWidth="10" />
+        <circle cx="50" cy="50" r={r} fill="none" stroke="var(--chart-grid, #eef1f6)" strokeWidth="10" />
         <circle cx="50" cy="50" r={r} fill="none" stroke={HEX[tone]} strokeWidth="10" strokeLinecap="round" strokeDasharray={c}
           className="ring-sweep" style={{ strokeDashoffset: c * (1 - v / 100), ["--c" as string]: c }} />
       </svg>
@@ -55,7 +57,7 @@ export function Bars({ data, labels, tone = "sun", current, striped, unit = "", 
         return (
           <div key={i} className="group flex h-full flex-1 flex-col items-center justify-end gap-1.5">
             <span className={`num text-[11px] font-semibold ${hi ? "text-ink" : "text-transparent group-hover:text-muted"} transition-colors`}>{v.toLocaleString("en-IN", { maximumFractionDigits: 1 })}{unit}</span>
-            <div className="bar-grow relative w-full max-w-10 overflow-hidden rounded-t-xl rounded-b-md" style={{ ["--i" as string]: i, height: `${Math.max(4, (v / max) * (h - 40))}px`, background: hi ? `linear-gradient(180deg, ${HEX[tone]}, ${HEX[tone]}cc)` : `${HEX[tone]}33`, boxShadow: hi ? `0 8px 18px ${HEX[tone]}55` : undefined }}>
+            <div className="bar-grow relative w-full max-w-10 overflow-hidden rounded-t-xl rounded-b-md" style={{ ["--i" as string]: i, height: `${Math.max(4, (v / max) * (h - 40))}px`, background: hi ? `linear-gradient(180deg, ${HEX[tone]}, ${alpha(HEX[tone], 80)})` : alpha(HEX[tone], 20), boxShadow: hi ? `0 8px 18px ${alpha(HEX[tone], 33.33)}` : undefined }}>
               {i === striped && <div className="stripes absolute inset-0" />}
             </div>
             <span className={`text-[11px] ${hi ? "font-semibold text-ink" : "text-muted"}`}>{labels[i]}</span>
@@ -87,22 +89,22 @@ export function AreaNow({ hours, actual, forecast, nowHour, tone = "sun", unit =
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={label}>
       <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={HEX[tone]} stopOpacity="0.35" /><stop offset="1" stopColor={HEX[tone]} stopOpacity="0" /></linearGradient></defs>
-      {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={L} x2={W - L} y1={T + (H - T - B) * f} y2={T + (H - T - B) * f} stroke="#eef1f6" />)}
+      {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={L} x2={W - L} y1={T + (H - T - B) * f} y2={T + (H - T - B) * f} stroke="var(--chart-grid, #eef1f6)" />)}
       {actPts.length > 1 && <path className="area-fade" d={`${smooth(actPts)} L${actPts[actPts.length - 1][0]},${H - B} L${actPts[0][0]},${H - B} Z`} fill={`url(#${id})`} />}
       {actPts.length > 1 && <path className="line-draw" style={{ ["--len" as string]: 1400 }} d={smooth(actPts)} fill="none" stroke={HEX[tone]} strokeWidth={3} strokeLinecap="round" />}
       {fcPts.length > 1 && <path d={smooth(fcPts)} fill="none" stroke={HEX[tone]} strokeOpacity={0.55} strokeWidth={2.5} strokeDasharray="6 6" className="area-fade" />}
       {nowHour >= h0 && nowHour <= h1 && (
         <g className="area-fade">
-          <line x1={nx} x2={nx} y1={T} y2={H - B} stroke="#0f1e45" strokeDasharray="3 4" strokeOpacity={0.5} />
-          <circle cx={nx} cy={y(nowVal)} r={6} fill="#fff" stroke={HEX[tone]} strokeWidth={3} />
-          <rect x={Math.max(L, Math.min(W - L - 44, nx - 22))} y={T - 12} width={44} height={18} rx={9} fill="#0f1e45" />
+          <line x1={nx} x2={nx} y1={T} y2={H - B} stroke="var(--chart-ink, #0f1e45)" strokeDasharray="3 4" strokeOpacity={0.5} />
+          <circle cx={nx} cy={y(nowVal)} r={6} fill="var(--chart-dot, #fff)" stroke={HEX[tone]} strokeWidth={3} />
+          <rect x={Math.max(L, Math.min(W - L - 44, nx - 22))} y={T - 12} width={44} height={18} rx={9} fill="var(--chart-tag, #0f1e45)" />
           <text x={Math.max(L, Math.min(W - L - 44, nx - 22)) + 22} y={T + 1} textAnchor="middle" fontSize={10} fontWeight={700} fill="#fff">NOW</text>
-          <text x={nx > W - 140 ? nx - 12 : nx + 10} textAnchor={nx > W - 140 ? "end" : "start"} y={y(nowVal) - 12} fontSize={12} fontWeight={700} fill="#0f1e45">{nowVal.toLocaleString("en-IN", { maximumFractionDigits: nowVal < 10 ? 1 : 0 })} {unit}</text>
+          <text x={nx > W - 140 ? nx - 12 : nx + 10} textAnchor={nx > W - 140 ? "end" : "start"} y={y(nowVal) - 12} fontSize={12} fontWeight={700} fill="var(--chart-ink, #0f1e45)">{nowVal.toLocaleString("en-IN", { maximumFractionDigits: nowVal < 10 ? 1 : 0 })} {unit}</text>
         </g>
       )}
       {(ticks ?? [6, 9, 12, 15, 18].map((hr) => ({ x: hr, label: hr === 12 ? "12 PM" : hr < 12 ? `${hr} AM` : `${hr - 12} PM` })))
         .filter((t) => t.x >= h0 && t.x <= h1).map((t) => (
-          <text key={t.x} x={x(t.x)} y={H - 6} textAnchor="middle" fontSize={11} fill="#8a94a8">{t.label}</text>
+          <text key={t.x} x={x(t.x)} y={H - 6} textAnchor="middle" fontSize={11} fill="var(--chart-tick, #8a94a8)">{t.label}</text>
         ))}
     </svg>
   );
@@ -122,7 +124,7 @@ export function Liquid({ value, tone = "sun", size = 128, label }: { value: numb
           <linearGradient id={id + "g"} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={HEX[tone]} stopOpacity="0.85" /><stop offset="1" stopColor={HEX[tone]} /></linearGradient>
         </defs>
         <circle cx="50" cy="50" r="48" fill="none" stroke={HEX[tone]} strokeOpacity="0.25" strokeWidth="2" />
-        <circle cx="50" cy="50" r="44" fill={`${HEX[tone]}14`} />
+        <circle cx="50" cy="50" r="44" fill={alpha(HEX[tone], 7.84)} />
         <g clipPath={`url(#${id})`}>
           <g className="liquid-rise">
             <g className="wave"><path d={wave(0)} fill={HEX[tone]} fillOpacity="0.35" /></g>

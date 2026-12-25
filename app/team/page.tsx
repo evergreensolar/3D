@@ -12,6 +12,10 @@ import { greetingFor } from "@/lib/greeting";
 import { PageHeader, StatStrip, CardHead, Chip, Progress, rv } from "@/components/ui/kit";
 import { IconTile, Icon } from "@/components/ui/Icon";
 import { Bars, Ring, AreaNow } from "@/components/ui/charts";
+import { AppHome } from "@/components/home/AppHome";
+import { ROLE_LABEL } from "@/components/ui/nav-items";
+import { designWaiting, REQUEST_QUEUE, UNSENT_MS } from "@/lib/home-waiting";
+import { getSettings as getQuoteSettings, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
 import { SalesHome } from "./SalesHome";
 import { memo } from "@/lib/memo";
 import { finalEstimate } from "@/lib/engineering/yield";
@@ -75,7 +79,7 @@ export default async function HomePage() {
   // This IST month as a UTC range, so the database counts the approvals instead of sending every row.
   const monthFrom = new Date(Date.UTC(cur.y, cur.m, 1) - IST_OFFSET_MIN * 60000);
   const monthTo = new Date(Date.UTC(cur.y, cur.m + 1, 1) - IST_OFFSET_MIN * 60000);
-  const [projects, upcoming, meetingsWeek, events, openComments, failed, monthly, approvedThisMonth] = await Promise.all([
+  const [projects, upcoming, meetingsWeek, events, { openComments, failed, requests: queueCount, total: waitingCount }, monthly, approvedThisMonth, quoteSettings] = await Promise.all([
     // Only the small columns the page shows; the big estimate JSON is read by expectedMonthly (cached).
     db.project.findMany({ where: scope, select: { id: true, code: true, customerName: true, status: true, systemSizeKw: true, createdAt: true, updatedAt: true,
       versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { number: true } } } }),
@@ -85,18 +89,14 @@ export default async function HomePage() {
     }),
     db.meeting.count({ where: { status: "BOOKED", startsAt: { gte: now, lt: weekEnd }, project: scope } }),
     db.projectEvent.findMany({ where: allProjects ? {} : { project: scope }, orderBy: { createdAt: "desc" }, take: 6, include: { project: { select: { id: true, customerName: true, code: true } } } }),
-    db.comment.groupBy({ by: ["projectId"], where: { parentId: null, resolvedAt: null, authorType: "CUSTOMER", project: scope }, _count: { _all: true } }),
-    db.designVersion.findMany({ where: { status: "FAILED", project: scope }, select: { projectId: true, number: true }, orderBy: { createdAt: "desc" }, take: 5 }),
+    designWaiting(user),
     expectedMonthly(scope),
     // Company-wide, as before.
     db.approval.count({ where: { approvedAt: { gte: monthFrom, lt: monthTo } } }),
+    getQuoteSettings().catch(() => null),
   ]);
   // Design requests from PVERP waiting for a designer (oldest first) — the first thing the design team sees.
-  const QUEUE = ["RECEIVED", "ROUTED_TO_HUMAN", "AI_DRAFT_READY"] as const;
-  const [queue, queueCount] = await Promise.all([
-    db.surveyRequest.findMany({ where: { status: { in: [...QUEUE] }, ...designRequestScopeFor(user) }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, roofType: true, status: true, createdAt: true } }),
-    db.surveyRequest.count({ where: { status: { in: [...QUEUE] }, ...designRequestScopeFor(user) } }),
-  ]);
+  const queue = await db.surveyRequest.findMany({ where: { status: { in: [...REQUEST_QUEUE] }, ...designRequestScopeFor(user) }, orderBy: { createdAt: "asc" }, take: 6, select: { id: true, code: true, customerName: true, capacityKw: true, roofType: true, status: true, createdAt: true } });
   const withEng = new Set((await db.designVersion.findMany({ where: { status: "READY", project: scope, engineering: { not: Prisma.DbNull } }, select: { projectId: true, number: true } })).map((v) => `${v.projectId}|${v.number}`));
 
   const byId = new Map(projects.map((p) => [p.id, p]));
@@ -116,11 +116,12 @@ export default async function HomePage() {
   const last = perMonth[4], thisM = perMonth[5];
   const avg5 = perMonth.slice(0, 5).reduce((a, b) => a + b, 0) / 5;
 
-  const attention = [
+  const attentionAll = [
     ...openComments.map((c) => ({ id: "c" + c.projectId, p: byId.get(c.projectId), text: `${c._count._all} open comment${c._count._all > 1 ? "s" : ""} to answer`, tone: "alert" as const, icon: "chat" })),
     ...failed.map((f) => ({ id: "f" + f.projectId + f.number, p: byId.get(f.projectId), text: `Version ${f.number} failed to process`, tone: "alert" as const, icon: "layers" })),
-    ...projects.filter((p) => p.status === "UPLOADED" && nowMs - p.createdAt.getTime() > 2 * 86400000).map((p) => ({ id: "u" + p.id, p, text: "Ready, but not sent to the customer", tone: "sun" as const, icon: "arrow" })),
-  ].filter((a) => a.p).slice(0, 4);
+    ...projects.filter((p) => p.status === "UPLOADED" && nowMs - p.createdAt.getTime() > UNSENT_MS).map((p) => ({ id: "u" + p.id, p, text: "Ready, but not sent to the customer", tone: "sun" as const, icon: "arrow" })),
+  ].filter((a) => a.p);
+  const attention = attentionAll.slice(0, 4);
 
   // work pipeline: every project sits at one step
   const WITH_CUSTOMER: ProjectStatus[] = ["SENT_TO_CUSTOMER", "COMMENTS_PENDING", "MEETING_BOOKED", "REVISED"];
@@ -144,11 +145,51 @@ export default async function HomePage() {
   ].map((x) => ({ ...x, href: x.next ? `/team/projects/${x.next.id}` : x.href }));
 
   const firstName = user.name.split(/\s+/)[0];
+  const lead = user.role === "ADMIN" || user.role === "DESIGN_HEAD";
+  const withQuotes = user.role === "ADMIN" && !!quoteSettings && isModuleEnabledFor(quoteSettings, user.role); // as in the menu
 
   return (
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <AutoRefresh />
-      <PageHeader
+      <AppHome now={now} name={user.name} role={ROLE_LABEL[user.role]}
+        waiting={{
+          count: waitingCount,
+          items: [
+            ...attentionAll.slice(0, 12).map((a) => ({ id: a.id, href: `/team/projects/${a.p!.id}`, title: a.p!.customerName, sub: a.text, icon: a.icon, tone: a.tone })),
+            ...queue.map((r) => ({ id: r.id, href: `/team/surveys/${r.id}`, title: r.customerName, sub: `Design request · ${r.capacityKw} kW · ${ago(r.createdAt, nowMs)}`, icon: "clipboard", tone: "energy" })),
+          ],
+          more: queueCount > queue.length ? { href: "/team/surveys", label: `All ${queueCount} design requests` } : undefined,
+        }}
+        tiles={[
+          { href: "/team/surveys", label: "Design requests", icon: "file", tone: "energy" },
+          { href: "/team/projects", label: "Projects", icon: "case", tone: "money" },
+          withQuotes ? { href: "/team/quotes", label: "Quotes", icon: "rupee", tone: "sun" } : { href: "/team/calendar", label: "Calendar", icon: "calendar", tone: "sun" },
+          lead ? { href: "/team/users", label: "Team", icon: "users", tone: "meet" } : { href: "/team/availability", label: "My hours", icon: "clock", tone: "meet" },
+        ]}
+        pills={[
+          { href: "/team/surveys", label: "Requests", icon: "clipboard", count: queueCount },
+          { href: "/team/projects", label: "All projects", icon: "folder", count: total },
+          { href: "/team/projects?status=SENT_TO_CUSTOMER", label: "With customers", icon: "arrow", count: awaiting },
+          { href: "/team/projects?status=COMMENTS_PENDING", label: "Comments", icon: "chat", count: count("COMMENTS_PENDING") },
+          { href: "/team/calendar", label: "Meetings", icon: "video", count: meetingsWeek },
+          { href: "/team/projects?status=APPROVED", label: "Approved", icon: "check", count: approved },
+          { href: "/team/availability", label: "Hours", icon: "clock" },
+          ...(lead ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
+        ]}
+        reports={[
+          { href: "#approval-rate", label: "Approval rate", sub: `${approved} of ${sent} sent designs`, icon: "shield", tone: "money" },
+          { href: "#generation", label: "Generation", sub: `${Math.round(unitsYear / 1000).toLocaleString("en-IN")} MWh a year expected`, icon: "sun", tone: "sun" },
+          { href: "#capacity", label: "Capacity", sub: `kWp a month · avg ${avg5.toFixed(1)}`, icon: "chart", tone: "energy" },
+          { href: "#pipeline", label: "Pipeline", sub: `${total} projects by stage`, icon: "grid", tone: "meet" },
+        ]}
+        month={[
+          { label: "Capacity designed", value: thisM.toFixed(1), unit: "kWp", sub: last ? `${thisM >= last ? "▲" : "▼"} ${Math.abs(Math.round(((thisM - last) / last) * 100))}% vs ${MONTHS[months[4].m]}` : "first designs this period", icon: "bolt", tone: "sun", href: "#capacity" },
+          { label: "Approved", value: String(approvedThisMonth), sub: `${approved} all time`, icon: "check", tone: "money", href: "/team/projects?status=APPROVED" },
+          { label: "Active projects", value: String(total - approved), sub: `${total} in total`, icon: "folder", tone: "meet", href: "/team/projects" },
+          { label: "With customers", value: String(awaiting), sub: "sent, not approved", icon: "users", tone: "energy", href: "/team/projects?status=SENT_TO_CUSTOMER" },
+        ]}
+      />
+      <div className="max-lg:hidden"><PageHeader
         eyebrow={["Home", formatIST(now, { weekday: "long" }), `${total} projects`]}
         title={<>{greetingFor(now)}, {firstName}</>}
         sentence={awaiting ? <>{awaiting} customer{awaiting > 1 ? "s are" : " is"} looking at a design right now, and {attention.length ? `${attention.length} thing${attention.length > 1 ? "s need" : " needs"} your attention.` : "nothing needs your attention."}</> : <>All designs are with the team. A good day to send a few to customers.</>}
@@ -157,7 +198,7 @@ export default async function HomePage() {
           { label: "With customers", value: awaiting, context: "sent, not approved", tone: "energy" },
           { label: "Approved", value: approvedThisMonth, context: `this month · ${approved} all time`, tone: "money" },
         ]} /></div>}
-      />
+      /></div>
 
       <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
         <section {...rv(3)} className="reveal card p-6 lg:col-span-12">
@@ -184,7 +225,7 @@ export default async function HomePage() {
         </section>
 
         {/* approval ring */}
-        <section {...rv(5)} className="reveal card card-hover p-6 lg:col-span-4">
+        <section {...rv(5)} id="approval-rate" className="reveal card card-hover p-6 lg:col-span-4">
           <CardHead icon="shield" tone="money" title="Approval rate" subtitle="Designs sent → approved on video" chip={<Chip tone="money">{approved} approved</Chip>} />
           <div className="mt-5 flex items-center gap-5">
             <Ring value={sent ? (approved / sent) * 100 : 0} tone="money" size={112} />
@@ -214,7 +255,7 @@ export default async function HomePage() {
         </section>
 
         {/* today's output */}
-        <section {...rv(7)} className="reveal card card-hover p-6 lg:col-span-7">
+        <section {...rv(7)} id="generation" className="reveal card card-hover p-6 lg:col-span-7">
           <CardHead icon="sun" tone="sun" title="Expected generation" subtitle={`All ${kwp.toFixed(1)} kWp designed · by month, each project's expected generation (P50, average year)`} chip={<Chip tone="sun">Per year</Chip>} />
           <div className="mt-5 grid grid-cols-3 gap-3 sm:gap-4">
             <div><div className="text-[11px] text-muted">A year</div><div className="num text-xl font-bold sm:text-3xl text-ink">{Math.round(unitsYear / 1000).toLocaleString("en-IN")}<span className="ml-1 text-xs font-semibold text-muted">MWh</span></div><div className="text-[11px] text-muted">≈ ₹{(unitsYear * 7.5 / 100000).toFixed(1)} lakh of power at ₹7.5/unit</div></div>
@@ -227,15 +268,15 @@ export default async function HomePage() {
                 ticks={[1, 3, 5, 7, 9, 11].map((m) => ({ x: m, label: MONTHS[m - 1] }))} />
             ) : <p className="py-10 text-center text-sm text-muted">Generation appears here once designs are processed.</p>}
           </div>
-          <div className="mt-2 flex gap-4 text-[11px] text-muted">
-            <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-4 rounded bg-sun-500" />Up to this month</span>
-            <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-4 border-t-2 border-dashed border-sun-500/60" />Rest of the year</span>
+          <div className="mt-2 flex gap-4 text-[11px] text-muted max-lg:flex-wrap max-lg:gap-y-1">
+            <span className="inline-flex items-center gap-1.5 max-lg:whitespace-nowrap"><i className="h-0.5 w-4 rounded bg-sun-500" />Up to this month</span>
+            <span className="inline-flex items-center gap-1.5 max-lg:whitespace-nowrap"><i className="h-0.5 w-4 border-t-2 border-dashed border-sun-500/60" />Rest of the year</span>
             <span>· panels cleaned regularly · estimate before each electrical design</span>
           </div>
         </section>
 
         {/* kWp per month */}
-        <section {...rv(8)} className="reveal card card-hover p-6 lg:col-span-5">
+        <section {...rv(8)} id="capacity" className="reveal card card-hover p-6 lg:col-span-5">
           <CardHead icon="chart" tone="navy" title="Capacity designed" subtitle="kWp per month, last 6 months" chip={<Chip tone="navy">{MONTHS[cur.m]} so far</Chip>} />
           <div className="mt-5 flex items-end justify-between gap-4">
             <div>
@@ -278,7 +319,7 @@ export default async function HomePage() {
         </section>
 
         {/* pipeline */}
-        <section {...rv(10)} className="reveal card card-hover p-6 lg:col-span-3">
+        <section {...rv(10)} id="pipeline" className="reveal card card-hover p-6 lg:col-span-3">
           <CardHead icon="grid" tone="energy" title="Pipeline" subtitle="Projects by stage" />
           <ul className="mt-4 space-y-3">
             {ORDER.map((s) => {

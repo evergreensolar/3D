@@ -51,7 +51,7 @@ export function AiSettingsForm({ initial, labels }: { initial: Settings; labels:
   return (
     <div className="space-y-3">
       <div className="card grid gap-4 p-4 sm:grid-cols-4">
-        <label className="flex items-center gap-2 text-sm font-semibold text-ink sm:col-span-4">
+        <label className="flex items-center gap-2 text-sm font-semibold text-ink sm:col-span-4 max-sm:block max-sm:[&>input]:mr-2 max-sm:[&>input]:align-middle">
           <input type="checkbox" checked={s.draftingEnabled} onChange={(e) => setS({ ...s, draftingEnabled: e.target.checked })} className="h-4 w-4" />
           Send new RCC surveys to AI drafting
           <span className="text-xs font-normal text-muted">(off = every survey goes to the designer queue)</span>

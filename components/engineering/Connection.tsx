@@ -3,7 +3,7 @@ import type { Diagram } from "@/lib/engineering/connection";
 
 export function ConnectionView({ dia, className = "" }: { dia: Diagram; className?: string }) {
   return (
-    <svg viewBox={`0 0 ${dia.w} ${dia.h}`} className={className} fontFamily="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Connection diagram">
+    <svg viewBox={`0 0 ${dia.w} ${dia.h}`} className={`drawing-paper ${className}`} fontFamily="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Connection diagram">
       {dia.shapes.map((s, i) => {
         switch (s.t) {
           case "rect": return <rect key={i} x={s.x} y={s.y} width={s.w} height={s.h} rx={s.r} fill={s.fill ?? "none"} stroke={s.stroke} strokeWidth={s.stroke ? s.sw : 0} />;

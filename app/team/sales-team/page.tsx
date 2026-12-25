@@ -35,25 +35,25 @@ export default async function SalesTeamPage({ searchParams }: { searchParams: Pr
         {tab("active", "Active", s.active)}{tab("inactive", "Inactive", s.inactive)}{tab("all", "All", s.ids)}
         <a href="/api/team/sales-team" className="btn ml-auto bg-white text-ink ring-1 ring-slate-200">Download CSV</a>
       </div>
-      <div className="card mt-4 overflow-x-auto">
-        <table className="w-full text-sm">
+      <div className="card evg-list-box mt-4 overflow-x-auto">
+        <table className="evg-list w-full text-sm">
           <thead className="text-left text-[11px] uppercase tracking-wide text-muted">
             <tr><th className="px-4 py-3">Salesperson</th><th>Status</th><th>Came in</th><th>Last sign-in</th><th className="text-right">Open leads</th><th className="text-right">This month</th><th className="text-right">From own link</th><th className="pr-4 text-right">Approved</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {list.map((r) => (
               <tr key={r.id} className={r.active ? "" : "opacity-60"}>
-                <td className="px-4 py-2.5"><div className="font-semibold text-ink">{r.name}</div><div className="text-[11px] text-muted">{r.email}{r.phone ? ` · ${r.phone}` : ""}{r.erpUserId ? ` · PVERP ${r.erpUserId}` : ""}</div></td>
-                <td className="space-x-1 whitespace-nowrap">
+                <td data-head className="px-4 py-2.5"><div className="font-semibold text-ink">{r.name}</div><div className="text-[11px] text-muted">{r.email}{r.phone ? ` · ${r.phone}` : ""}{r.erpUserId ? ` · PVERP ${r.erpUserId}` : ""}</div></td>
+                <td data-l="Status" data-wide className="space-x-1 whitespace-nowrap">
                   {r.active ? <Chip tone="money">Active</Chip> : <Chip tone="alert">Inactive</Chip>}
                   {r.kind === "CHANNEL_PARTNER" ? <Chip tone="sun">Channel partner</Chip> : r.active && (r.inRotation ? <Chip tone="energy">Round robin</Chip> : <Chip>Not in round robin</Chip>)}
                 </td>
-                <td className="text-xs">{r.fromPverp ? "PVERP" : "Added here"}<div className="text-muted">{when(r.firstSeenAt)}</div></td>
-                <td className="text-xs">{when(r.lastSignInAt)}{r.lastInPverpListAt && <div className="text-muted" title="Last time PVERP's team list had this person">in PVERP list {when(r.lastInPverpListAt)}</div>}</td>
-                <td className="num text-right">{r.openLeads}</td>
-                <td className="num text-right">{r.leadsThisMonth}</td>
-                <td className="num text-right">{r.hasOwnLink ? r.fromOwnLinkThisMonth : <span className="text-xs text-muted" title="Their link is made the first time they open the portal">no link yet</span>}</td>
-                <td className="num pr-4 text-right">{r.approvedThisMonth}</td>
+                <td data-l="Came in" className="text-xs">{r.fromPverp ? "PVERP" : "Added here"}<div className="text-muted">{when(r.firstSeenAt)}</div></td>
+                <td data-l="Last sign-in" className="text-xs">{when(r.lastSignInAt)}{r.lastInPverpListAt && <div className="text-muted" title="Last time PVERP's team list had this person">in PVERP list {when(r.lastInPverpListAt)}</div>}</td>
+                <td data-l="Open leads" className="num text-right">{r.openLeads}</td>
+                <td data-l="This month" className="num text-right">{r.leadsThisMonth}</td>
+                <td data-l="From own link" className="num text-right">{r.hasOwnLink ? r.fromOwnLinkThisMonth : <span className="text-xs text-muted" title="Their link is made the first time they open the portal">no link yet</span>}</td>
+                <td data-l="Approved" className="num pr-4 text-right">{r.approvedThisMonth}</td>
               </tr>
             ))}
             {!list.length && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted">Nobody here yet. Salespeople appear the first time they click Connect in PVERP.</td></tr>}

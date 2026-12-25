@@ -23,7 +23,7 @@ export function MyLinkCard({ link, qr, name, compact = false }: { link: string; 
     <div>
       {!compact && <p className="text-sm text-muted">Send this link to a customer. When they make their quotation from it, the enquiry comes <b className="text-ink">straight to you</b> — not to the round robin.</p>}
       <div className={`${compact ? "" : "mt-3"} flex flex-wrap items-center gap-2`}>
-        <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Your customer link" className="h-10 min-w-0 flex-1 rounded-full bg-slate-50 px-4 font-mono text-sm text-ink ring-1 ring-slate-200" />
+        <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Your customer link" className="h-10 min-w-0 flex-1 rounded-full max-sm:basis-full bg-slate-50 px-4 font-mono text-sm text-ink ring-1 ring-slate-200" />
         <button type="button" onClick={copy} className="btn btn-primary h-10 px-4">{copied ? "Copied ✓" : "Copy"}</button>
         <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" className="btn h-10 bg-money-500 px-4 text-white">WhatsApp</a>
         <button type="button" onClick={() => setShowQr(!showQr)} className="btn h-10 bg-white px-4 text-ink ring-1 ring-slate-200">{showQr ? "Hide QR" : "QR code"}</button>

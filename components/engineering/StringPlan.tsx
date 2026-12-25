@@ -14,7 +14,7 @@ export function StringPlanView({ plan, className = "", shade }: { plan: StringPl
   const fs = Math.max(0.16, Math.min(0.42, (sizes[Math.floor(sizes.length / 2)] || 1) * 0.3));
   const bar = Math.max(1, Math.round(Math.max(plan.w, plan.h) / 5));
   return (
-    <svg viewBox={`${-pad} ${-pad} ${W} ${H}`} className={className} role="img" aria-label="String layout" fontFamily="Inter, Helvetica, Arial, sans-serif">
+    <svg viewBox={`${-pad} ${-pad} ${W} ${H}`} className={`drawing-paper ${className}`} role="img" aria-label="String layout" fontFamily="Inter, Helvetica, Arial, sans-serif">
       {plan.panels.map((p, i) => (
         <g key={i}>
           <polygon points={p.outline.map((q) => q.join(",")).join(" ")} fill={p.string ? `${p.color}33` : "#f1f5f9"} stroke={p.string ? p.color : "#94a3b8"} strokeWidth={0.05} />

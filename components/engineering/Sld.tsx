@@ -3,7 +3,7 @@ import { SLD_COLORS, wireStyle, type Sld, type SldItem } from "@/lib/engineering
 
 export function SldView({ sld, className = "" }: { sld: Sld; className?: string }) {
   return (
-    <svg viewBox={`0 0 ${sld.w} ${sld.h}`} className={className} fontFamily="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Single line diagram">
+    <svg viewBox={`0 0 ${sld.w} ${sld.h}`} className={`drawing-paper ${className}`} fontFamily="Inter, Helvetica, Arial, sans-serif" role="img" aria-label="Single line diagram">
       {sld.items.map((it, i) => <Item key={i} it={it} />)}
     </svg>
   );

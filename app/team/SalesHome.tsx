@@ -10,6 +10,8 @@ import { greetingFor } from "@/lib/greeting";
 import { PageHeader, StatStrip, CardHead, Chip, rv } from "@/components/ui/kit";
 import { Icon } from "@/components/ui/Icon";
 import { AutoRefresh } from "@/components/home/live";
+import { AppHome } from "@/components/home/AppHome";
+import { salesWaiting } from "@/lib/home-waiting";
 import { MyLinkCard } from "@/components/sales/MyLinkCard";
 import { QUOTE_STATUS_LABEL, QUOTE_STATUS_STYLE } from "@/modules/configurator-quote/ui/status";
 
@@ -60,7 +62,7 @@ export async function SalesHome({ user }: { user: User }) {
     }),
     db.quote3D.count({ where: { ...mine, status: { notIn: [...CLOSED] } } }),
     db.quote3D.count({ where: { ...mine, status: { notIn: [...CLOSED] }, OR: [{ assignedAt: { gt: new Date(nowMs - 7 * 86400000) } }, { assignedAt: null, createdAt: { gt: new Date(nowMs - 7 * 86400000) } }] } }),
-    db.quote3D.count({ where: { ...mine, status: { in: ["CUSTOMER_EDITED", "SUBMITTED"] } } }),
+    salesWaiting(user.id),
     db.quote3D.count({ where: { ...mine, finalizedAt: { gte: monthStart } } }),
     db.quote3D.count({ where: { ...mine, leadSource: "LINK", createdAt: { gte: monthStart } } }),
   ]);
@@ -70,7 +72,35 @@ export async function SalesHome({ user }: { user: User }) {
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <AutoRefresh />
-      <PageHeader
+      <AppHome now={now} name={user.name} role="Sales"
+        waiting={{
+          count: needYou,
+          items: urgent.map((q) => ({ id: q.id, href: `/team/quotes/${q.id}`, title: q.customerName, sub: `${QUOTE_STATUS_LABEL[q.status]} · ${q.code}${q.currentVersion ? ` · ${q.currentVersion.kw} kW` : ""}`, icon: "rupee", tone: "sun" })),
+          more: needYou > urgent.length ? { href: "/team/quotes", label: "All my quotations" } : undefined,
+        }}
+        tiles={[
+          { href: "#leads", label: "My leads", icon: "users", tone: "energy" },
+          { href: "/team/quotes", label: "Quotes", icon: "rupee", tone: "money" },
+          { href: "/team/quotes/new", label: "New 3D quote", icon: "plus", tone: "sun" },
+          { href: "#my-link", label: "My customer link", icon: "link", tone: "meet" },
+        ]}
+        pills={[
+          { href: "#leads", label: "Open leads", icon: "users", count: open },
+          { href: "/team/quotes?status=CUSTOMER_EDITED", label: "Customer changed", icon: "chat" },
+          { href: "/team/quotes?status=SUBMITTED", label: "Sent to you", icon: "arrow" },
+          { href: "/team/quotes?status=FINALIZED", label: "Approved", icon: "check" },
+          { href: "/team/quotes", label: "All quotations", icon: "file" },
+        ]}
+        reports={[
+          { href: "#leads", label: "New leads", sub: `${fresh} new this week`, icon: "spark", tone: "sun" },
+          { href: "#my-link", label: "Your link", sub: `${viaLinkMonth} leads from it this month`, icon: "link", tone: "money" },
+        ]}
+        month={[
+          { label: "Approved", value: String(approvedMonth), sub: `${viaLinkMonth} from your link`, icon: "check", tone: "money", href: "/team/quotes?status=FINALIZED" },
+          { label: "Open leads", value: String(open), sub: `${fresh} new this week`, icon: "users", tone: "energy", href: "#leads" },
+        ]}
+      />
+      <div className="max-lg:hidden"><PageHeader
         eyebrow={["Sales", formatIST(now, { weekday: "long" })]}
         title={<>{greetingFor(now)}, {firstName}</>}
         sentence={fresh ? <>{fresh} new lead{fresh > 1 ? "s" : ""} this week{needYou ? <>, and <b className="font-semibold text-sun-600">{needYou} customer{needYou > 1 ? "s" : ""} waiting for you</b>.</> : "."}</> : needYou ? <><b className="font-semibold text-sun-600">{needYou} customer{needYou > 1 ? "s are" : " is"} waiting for you.</b></> : <>No new leads this week. Send your link to a few customers.</>}
@@ -79,10 +109,10 @@ export async function SalesHome({ user }: { user: User }) {
           { label: "Waiting for you", value: needYou, context: "customer changed or sent", tone: "sun" },
           { label: "Approved", value: approvedMonth, context: `this month · ${viaLinkMonth} from your link`, tone: "money" },
         ]} />}
-      />
+      /></div>
 
       <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-12">
-        <section {...rv(3)} className="reveal card p-6 lg:col-span-12">
+        <section {...rv(3)} id="my-link" className="reveal card p-6 lg:col-span-12">
           <CardHead icon="arrow" tone="money" title="Your customer link" subtitle="Your own quotation link — customers who start from it are your leads" />
           <div className="mt-4">{mineLink ? <MyLinkCard link={mineLink.link} qr={mineLink.qr} name={user.name} /> : <p className="text-sm text-muted">Not available for this account.</p>}</div>
         </section>
@@ -102,14 +132,14 @@ export async function SalesHome({ user }: { user: User }) {
           </section>
         )}
 
-        <section {...rv(5)} className="reveal card p-0 lg:col-span-12">
+        <section {...rv(5)} id="leads" className="reveal card p-0 lg:col-span-12">
           <div className="flex flex-wrap items-center gap-3 p-6 pb-3">
-            <div className="flex-1"><CardHead icon="users" tone="energy" title="My leads" subtitle="Every enquiry given to you: your link, the website round robin or PVERP" chip={<Chip tone="energy">{open} open</Chip>} /></div>
+            <div className="min-w-0 flex-1 max-lg:basis-full"><CardHead icon="users" tone="energy" title="My leads" subtitle="Every enquiry given to you: your link, the website round robin or PVERP" chip={<Chip tone="energy">{open} open</Chip>} /></div>
             <Link href="/team/quotes/new" className="btn btn-primary">+ New 3D quote</Link>
           </div>
           {leads.length === 0 ? <p className="px-6 pb-6 text-sm text-muted">No leads yet. New enquiries appear here as soon as they reach you.</p> : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <div className="evg-list-box overflow-x-auto max-md:px-3!">
+              <table className="evg-list w-full text-sm">
                 <thead className="text-left text-[11px] uppercase tracking-wide text-muted"><tr><th className="px-6 py-2">Customer</th><th>Came from</th><th>Status</th><th>Size · price</th><th>Customer opened</th><th className="pr-6">Got it</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {leads.map((q) => {
@@ -118,13 +148,13 @@ export async function SalesHome({ user }: { user: User }) {
                     const src = SOURCE_LABEL[q.leadSource ?? ""] ?? (q.erpInquiryId ? SOURCE_LABEL.ERP : null);
                     return (
                       <tr key={q.id} className="hover:bg-slate-50">
-                        <td className="px-6 py-2.5"><Link href={`/team/quotes/${q.id}`} className="font-semibold text-brand-600 hover:underline">{q.customerName}</Link>{isNew && <Chip tone="sun" dot className="ml-2">New</Chip>}
+                        <td data-head className="px-6 py-2.5"><Link href={`/team/quotes/${q.id}`} className="font-semibold text-brand-600 hover:underline">{q.customerName}</Link>{isNew && <Chip tone="sun" dot className="ml-2">New</Chip>}
                           <div className="text-[11px] text-muted">{q.code}{q.erpInquiryId ? ` · PVERP ${q.erpInquiryId}` : ""} · {q.customerMobile}</div></td>
-                        <td>{src ? <Chip tone={src.tone}>{src.text}</Chip> : <span className="text-xs text-muted">—</span>}</td>
-                        <td><span className={`chip ${QUOTE_STATUS_STYLE[q.status]}`}>{QUOTE_STATUS_LABEL[q.status]}</span>{q.erpStatus && <div className="text-[11px] text-muted">CRM: {q.erpStatus.replace(/_/g, " ").toLowerCase()}</div>}</td>
-                        <td className="num text-xs">{q.currentVersion ? `${q.currentVersion.kw} kW · ₹${q.currentVersion.totalPrice.toLocaleString("en-IN")}` : "—"}</td>
-                        <td className="text-xs">{q.viewCount ? <>👁 {q.viewCount}× {q.lastViewedAt && <span className="text-muted">· {ago(q.lastViewedAt, nowMs)}</span>}</> : <span className="text-muted">not yet</span>}</td>
-                        <td className="pr-6 text-xs text-muted">{ago(at, nowMs)}</td>
+                        <td data-l="Came from">{src ? <Chip tone={src.tone}>{src.text}</Chip> : <span className="text-xs text-muted">—</span>}</td>
+                        <td data-l="Status" data-top><div><span className={`chip ${QUOTE_STATUS_STYLE[q.status]}`}>{QUOTE_STATUS_LABEL[q.status]}</span>{q.erpStatus && <div className="text-[11px] text-muted">CRM: {q.erpStatus.replace(/_/g, " ").toLowerCase()}</div>}</div></td>
+                        <td data-l="Size · price" className="num text-xs">{q.currentVersion ? `${q.currentVersion.kw} kW · ₹${q.currentVersion.totalPrice.toLocaleString("en-IN")}` : "—"}</td>
+                        <td data-l="Customer opened" className="text-xs">{q.viewCount ? <span>👁 {q.viewCount}× {q.lastViewedAt && <span className="text-muted">· {ago(q.lastViewedAt, nowMs)}</span>}</span> : <span className="text-muted">not yet</span>}</td>
+                        <td data-l="Got it" className="pr-6 text-xs text-muted">{ago(at, nowMs)}</td>
                       </tr>
                     );
                   })}

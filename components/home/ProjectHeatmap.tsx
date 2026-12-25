@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 
 export interface HeatTile { id: string; code: string; name: string; kwp: number | null; stage: string; stageLabel: string; tone: string; designer: string; updated: string; address: string; comments: number }
-const HEX: Record<string, string> = { neutral: "#94a3b8", energy: "#3b82f6", alert: "#f43f5e", meet: "#8b5cf6", navy: "#0f1e45", money: "#16a34a" };
+const HEX: Record<string, string> = { neutral: "#94a3b8", energy: "#3b82f6", alert: "#f43f5e", meet: "#8b5cf6", navy: "var(--chart-navy, #0f1e45)", money: "#16a34a" };
 
 export function ProjectHeatmap({ tiles, legend }: { tiles: HeatTile[]; legend: { label: string; tone: string; n: number }[] }) {
   const [sel, setSel] = useState<string | null>(tiles[0]?.id ?? null);

@@ -194,7 +194,7 @@ function MonthlyBars({ energy, k, month, onMonth }: { energy: EnergyEstimate; k:
           {[0, step, 2 * step, 3 * step].filter((t) => t <= top).map((t) => (
             <g key={t}>
               <line x1={L} x2={W - 4} y1={y(t)} y2={y(t)} stroke={t === 0 ? "#9ca3af" : "#e5e7eb"} />
-              <text x={L - 4} y={y(t) + 3} textAnchor="end" fontSize={9} fill="#6b7280">{fmt(t)}</text>
+              <text x={L - 4} y={y(t) + 3} textAnchor="end" fontSize={9} fill="var(--chart-tick, #6b7280)">{fmt(t)}</text>
             </g>
           ))}
           {energy.months.map((x, i) => {
@@ -204,8 +204,8 @@ function MonthlyBars({ energy, k, month, onMonth }: { energy: EnergyEstimate; k:
               <g key={i} opacity={shown === i || hover === null ? 1 : 0.6}>
                 {bar(x0, x.clean * k, CLEAN)}
                 {bar(x0 + bw + gap, x.dirty * k, DIRTY)}
-                {sel && <rect x={x0 - 3} y={T - 2} width={2 * bw + gap + 6} height={ph + 4} rx={4} fill="none" stroke="#111827" strokeDasharray="2 2" />}
-                <text x={x0 + bw + gap / 2} y={H - 5} textAnchor="middle" fontSize={9} fill={sel ? "#111827" : "#6b7280"} fontWeight={sel ? 700 : 400}>{MONTHS[i][0]}</text>
+                {sel && <rect x={x0 - 3} y={T - 2} width={2 * bw + gap + 6} height={ph + 4} rx={4} fill="none" stroke="var(--chart-ink, #111827)" strokeDasharray="2 2" />}
+                <text x={x0 + bw + gap / 2} y={H - 5} textAnchor="middle" fontSize={9} fill={sel ? "var(--chart-ink, #111827)" : "var(--chart-tick, #6b7280)"} fontWeight={sel ? 700 : 400}>{MONTHS[i][0]}</text>
                 <rect x={L + i * slot} y={0} width={slot} height={H} fill="transparent" style={{ cursor: "pointer" }}
                   onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => onMonth(i + 1)} />
               </g>
@@ -245,18 +245,18 @@ function DayCurve({ energy, k, month, hour }: { energy: EnergyEstimate; k: numbe
       {[0, step, 2 * step, 3 * step].filter((v) => v <= top).map((v) => (
         <g key={v}>
           <line x1={L} x2={W - 4} y1={y(v)} y2={y(v)} stroke={v === 0 ? "#9ca3af" : "#e5e7eb"} />
-          <text x={L - 4} y={y(v) + 3} textAnchor="end" fontSize={9} fill="#6b7280">{v.toFixed(v < 1 ? 1 : 0)} kW</text>
+          <text x={L - 4} y={y(v) + 3} textAnchor="end" fontSize={9} fill="var(--chart-tick, #6b7280)">{v.toFixed(v < 1 ? 1 : 0)} kW</text>
         </g>
       ))}
       {[6, 9, 12, 15, 18].map((hh) => (
-        <text key={hh} x={x(hh)} y={H - 4} textAnchor="middle" fontSize={9} fill="#6b7280">{hh === 12 ? "12 PM" : hh < 12 ? `${hh} AM` : `${hh - 12} PM`}</text>
+        <text key={hh} x={x(hh)} y={H - 4} textAnchor="middle" fontSize={9} fill="var(--chart-tick, #6b7280)">{hh === 12 ? "12 PM" : hh < 12 ? `${hh} AM` : `${hh - 12} PM`}</text>
       ))}
       <path d={`M${x(h0)},${y(0)} L${pts(main)} L${x(h1)},${y(0)} Z`} fill={CLEAN} opacity={0.1} />
       {sunny && <polyline points={pts(sunny)} fill="none" stroke={CLEAN} strokeWidth={2} strokeLinejoin="round" />}
       <polyline points={pts(avg)} fill="none" stroke={sunny ? AVG : CLEAN} strokeWidth={2} strokeDasharray={sunny ? "4 3" : undefined} strokeLinejoin="round" />
-      <line x1={x(t)} x2={x(t)} y1={T} y2={T + ph} stroke="#111827" strokeDasharray="3 3" />
+      <line x1={x(t)} x2={x(t)} y1={T} y2={T + ph} stroke="var(--chart-ink, #111827)" strokeDasharray="3 3" />
       <circle cx={x(t)} cy={y(now)} r={4} fill={CLEAN} stroke="#fff" strokeWidth={2} />
-      <text x={Math.min(W - 92, x(t) + 6)} y={Math.max(T + 10, y(now) - 6)} fontSize={10} fill="#111827" fontWeight={600}>
+      <text x={Math.min(W - 92, x(t) + 6)} y={Math.max(T + 10, y(now) - 6)} fontSize={10} fill="var(--chart-ink, #111827)" fontWeight={600}>
         {formatHour(t)}: {now.toFixed(1)} kW{sunny ? ` (avg ${at(avg).toFixed(1)})` : ""}
       </text>
     </svg>

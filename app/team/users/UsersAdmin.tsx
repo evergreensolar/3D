@@ -49,30 +49,30 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
   const headName = (id: string | null) => heads.find((h) => h.id === id)?.name ?? "—";
   return (
     <div className="space-y-6">
-      <section className="card overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <section className="card evg-list-box overflow-x-auto p-0">
+        <table className="evg-list w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-3">Name</th><th className="p-3">Email</th><th className="p-3">Role</th><th className="p-3">Team (design head)</th><th className="p-3">Status</th>{isAdmin && <th className="p-3" />}</tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className="border-t border-slate-100">
-                <td className="p-3 font-medium">{u.name}</td>
-                <td className="p-3">{u.role === ENG ? <span title="Signs in with mobile + OTP at /field">{u.phone ?? "—"}</span> : (
-                  <>
+                <td data-head className="p-3 font-medium">{u.name}</td>
+                <td data-l="Email" data-wide className="p-3">{u.role === ENG ? <span title="Signs in with mobile + OTP at /field">{u.phone ?? "—"}</span> : (
+                  <div>
                     {u.email}
                     <div className="text-xs text-muted">
                       {u.phone ?? (isAdmin ? "No mobile: no WhatsApp code" : "")}
                       {isAdmin && <button className="ml-2 text-brand-700" onClick={() => setPhone(u)}>{u.phone ? "Change mobile" : "Add mobile"}</button>}
                     </div>
-                  </>
+                  </div>
                 )}</td>
-                <td className="p-3">
+                <td data-l="Role" className="p-3">
                   {u.role === ENG ? "Site engineer" : isAdmin ? (
                     <select className="input w-auto py-1 text-xs" defaultValue={roleOf(u)} disabled={u.id === meId} onChange={(e) => patch(u.id, { role: e.target.value })}>
                       {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
                   ) : ROLE_LABEL[roleOf(u)]}
                 </td>
-                <td className="p-3">
+                <td data-l="Team" className="p-3">
                   {u.role !== "DESIGNER" ? <span className="text-xs text-slate-400">{u.role === "DESIGN_HEAD" ? "Leads a team" : u.role === ENG ? "Own surveys, on mobile" : roleOf(u) === "CP" ? "Own quotations only" : "Sees all projects"}</span>
                     : isAdmin ? (
                       <select className="input w-auto py-1 text-xs" defaultValue={u.headId ?? ""} onChange={(e) => patch(u.id, { headId: e.target.value || null })}>
@@ -81,9 +81,9 @@ export function UsersAdmin({ users, heads, meId, isAdmin }: { users: U[]; heads:
                       </select>
                     ) : headName(u.headId)}
                 </td>
-                <td className="p-3">{u.active ? "Active" : "Deactivated"}</td>
+                <td data-l="Status" data-top className="p-3">{u.active ? "Active" : "Deactivated"}</td>
                 {isAdmin && (
-                  <td className="p-3 text-right whitespace-nowrap">
+                  <td className="user-acts p-3 text-right whitespace-nowrap">
                     {u.id !== meId && <button className="text-xs text-brand-700" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? "Deactivate" : "Reactivate"}</button>}
                     {u.role !== ENG && <button className="ml-3 text-xs text-slate-600" onClick={() => resetPw(u)}>Reset password</button>}
                   </td>

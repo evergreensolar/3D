@@ -599,7 +599,7 @@ function LoadingOverlay({ done, error, dl, downloaded, gpu, team, onRetry }: {
   const pct = dl?.total ? (100 * dl.loaded) / dl.total : 0;
   const noGl = gpu && !gpu.webgl;
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-b from-[#d9e8ff] to-[#fff4dc] p-4" data-viewer-loading>
+    <div className="keep-light absolute inset-0 z-20 flex items-center justify-center bg-gradient-to-b from-[#d9e8ff] to-[#fff4dc] p-4" data-viewer-loading>
       <div className="w-72 max-w-full text-center">
         {error || noGl ? (
           <div className="text-sm text-red-700">

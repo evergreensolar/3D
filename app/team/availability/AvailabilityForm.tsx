@@ -63,10 +63,10 @@ export function AvailabilityForm({ userId, slotMinutes, weekly, leave }: {
         <div className="mt-3 space-y-2">
           {rows.map((r, d) => (
             <div key={d} className="flex flex-wrap items-center gap-3 text-sm">
-              <label className="flex w-32 items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={r.on} onChange={(e) => setRows(rows.map((x, i) => (i === d ? { ...x, on: e.target.checked } : x)))} />{DAYS[d]}</label>
-              <input type="time" className="input w-32 py-1.5" disabled={!r.on} value={r.start} onChange={(e) => setRows(rows.map((x, i) => (i === d ? { ...x, start: e.target.value } : x)))} />
+              <label className="flex w-32 items-center max-sm:w-full gap-2"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={r.on} onChange={(e) => setRows(rows.map((x, i) => (i === d ? { ...x, on: e.target.checked } : x)))} />{DAYS[d]}</label>
+              <input type="time" className="input w-32 py-1.5 max-lg:w-[8.9rem]" disabled={!r.on} value={r.start} onChange={(e) => setRows(rows.map((x, i) => (i === d ? { ...x, start: e.target.value } : x)))} />
               <span>to</span>
-              <input type="time" className="input w-32 py-1.5" disabled={!r.on} value={r.end} onChange={(e) => setRows(rows.map((x, i) => (i === d ? { ...x, end: e.target.value } : x)))} />
+              <input type="time" className="input w-32 py-1.5 max-lg:w-[8.9rem]" disabled={!r.on} value={r.end} onChange={(e) => setRows(rows.map((x, i) => (i === d ? { ...x, end: e.target.value } : x)))} />
             </div>
           ))}
         </div>

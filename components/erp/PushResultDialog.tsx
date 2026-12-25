@@ -63,6 +63,6 @@ export function PushResultDialog({ r, note, onClose }: { r: DeliveryResultView; 
         </div>
       </div>
     </div>,
-    document.body,
+    document.querySelector("[data-evg]") ?? document.body,
   );
 }

@@ -233,7 +233,7 @@ export function PanelEditor(p: {
 
   return (
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
-      <div className="relative min-h-[50vh] flex-1 bg-sky-100">
+      <div className="relative min-h-[50vh] flex-1 bg-[#e0f2fe]">
         {root ? (
           <Canvas camera={{ fov: 45 }} dpr={[1, 2]} style={{ touchAction: "none" }} onPointerMissed={() => !multi && setSel([])}>
             <Suspense fallback={null}>
@@ -245,7 +245,7 @@ export function PanelEditor(p: {
             </Suspense>
           </Canvas>
         ) : (
-          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-600">
+          <div className="keep-light flex h-full items-center justify-center p-6 text-center text-sm text-slate-600">
             {loadError ? <span className="text-red-700">Could not open the model: {loadError}</span> : <>Opening the uploaded model… {progress ? `${progress}%` : ""}</>}
           </div>
         )}

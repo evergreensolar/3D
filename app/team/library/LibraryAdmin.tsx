@@ -168,7 +168,7 @@ export function LibraryAdmin({ items }: { items: Item[] }) {
       </section>
       {/* results are shown where the admin is looking, not only at the top of a long page */}
       {(msg || busy) && (
-        <div role="status" className={`fixed bottom-4 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-lg ${busy ? "bg-ink text-white" : msg?.ok ? "bg-green-600 text-white" : "bg-red-600 text-white"}`}>
+        <div role="status" className={`above-tabs fixed bottom-4 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-lg ${busy ? "bg-ink text-white" : msg?.ok ? "bg-green-600 text-white" : "bg-red-600 text-white"}`}>
           <span>{busy ?? msg?.text}</span>
           {!busy && <button type="button" aria-label="Dismiss" className="opacity-80" onClick={() => setMsg(null)}>✕</button>}
         </div>

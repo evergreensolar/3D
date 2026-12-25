@@ -1,0 +1,168 @@
+/* The dark phone look of the team pages: charcoal page, soft raised cards of nearly the same colour (a light shadow
+   top-left, a dark one bottom-right), green accent. Two parts:
+   1. The design tokens get dark values inside [data-evg="dark"], so every utility that uses them follows.
+   2. A few utilities whose token means two things (white = card and white = text; brand-600 = button and = link) are
+      set one by one.
+   What must stay light (drawings, satellite plan, 3D, photos, QR codes) uses fixed colours, not tokens (bg-[#fff]). */
+@media screen and (max-width: 1023.98px) {
+  html:has([data-evg="dark"]) { background: #1c1d21; color-scheme: dark; }
+  body:has([data-evg="dark"]) { background: #1c1d21; }
+  body:has([data-evg="dark"]) .evg-activity-badge { background: #33353c; color: #f1f2f5; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+
+  [data-evg="dark"] {
+    color-scheme: dark;
+    --app-page: #1c1d21;
+    --app-bar: #1c1d21;
+    --app-card: #1f2024;
+    --app-sheet: #212227;
+    --app-raise: -5px -5px 12px rgba(255, 255, 255, 0.035), 7px 7px 16px rgba(0, 0, 0, 0.5);
+    --app-raise-sm: -3px -3px 7px rgba(255, 255, 255, 0.045), 4px 4px 9px rgba(0, 0, 0, 0.5);
+    --app-line: rgba(255, 255, 255, 0.07);
+    --app-press: #2a2b31;
+    --app-count: #35363c;
+    --app-count-text: #b2b5be;
+    --app-waiting: #3d3222;
+    --app-green: #6ccfa6;
+    --app-green-tint: #1d3a30;
+    --app-blue: #86a8f5;
+    --app-amber: #eda455;
+    --app-purple: #b48cf2;
+    --app-rose: #ff8093;
+
+    /* charts (components/ui/charts.tsx, ProjectHeatmap.tsx): the navy series and the grid */
+    --chart-navy: #7f9ce0;
+    --chart-ink: #f1f2f5;
+    --chart-tag: #3f424b;
+    --chart-grid: #30323a;
+    --chart-tick: #9b9fa9;
+    --chart-dot: #1f2024;
+
+    --color-ink: #f1f2f5;
+    --color-muted: #a0a4ae;
+    --color-canvas: #191a1e;
+
+    --color-slate-50: #26272c;
+    --color-slate-100: #2d2f35;
+    --color-slate-200: #3a3c44;
+    --color-slate-300: #50535d;
+    --color-slate-400: #9ca0ab;
+    --color-slate-500: #a3a7b1;
+    --color-slate-600: #b8bbc4;
+    --color-slate-700: #d0d2d9;
+    --color-slate-800: #e3e4e9;
+    --color-slate-900: #f1f2f5;
+
+    --color-brand-50: #1d332c;
+    --color-brand-100: #24443a;
+    --color-brand-200: #2f5a4c;
+    --color-brand-500: #2aa57c;
+    --color-brand-600: #07805a;
+    --color-brand-700: #066b4b;
+    --color-brand-900: #04291d;
+
+    --color-sun-50: #3a2f1c;
+    --color-sun-100: #54421f;
+    --color-sun-600: #f4b04a;
+    --color-money-50: #1c3526;
+    --color-money-500: #1f9d52;
+    --color-money-600: #6fd694;
+    --color-energy-50: #1f2d47;
+    --color-energy-600: #8fb4fb;
+    --color-meet-50: #2e2745;
+    --color-meet-600: #bfa3fa;
+    --color-alert-50: #42222b;
+    --color-alert-600: #ff8da0;
+
+    --color-red-50: #42232a; --color-red-100: #552a32; --color-red-300: #8a3a46;
+    --color-red-600: #ff8f98; --color-red-700: #ffa3aa; --color-red-800: #ffb8bd; --color-red-900: #ffd0d3;
+    --color-amber-50: #3a2f1c; --color-amber-100: #4d3d1e; --color-amber-200: #6b5324; --color-amber-300: #8f6f2c;
+    --color-amber-600: #f4b04a; --color-amber-700: #f7c069; --color-amber-800: #f9cd85; --color-amber-900: #fbdca8; --color-amber-950: #fde9c8;
+    --color-orange-50: #3d2a1c; --color-orange-600: #fb9a55; --color-orange-700: #fcb07a;
+    --color-green-50: #1c3526; --color-green-100: #22432f; --color-green-600: #6fd694; --color-green-700: #85dea5; --color-green-800: #a0e7ba; --color-green-900: #c0f0d2;
+    --color-emerald-50: #1b3430; --color-emerald-700: #6fd6b4; --color-emerald-800: #93e2c8;
+    --color-blue-50: #1f2d47; --color-blue-300: #3f63a6; --color-blue-600: #8fb4fb; --color-blue-700: #a3c1fc; --color-blue-800: #b9d0fd; --color-blue-900: #d2e1fe;
+    --color-sky-50: #1c3040; --color-sky-100: #223b50; --color-sky-700: #7fc4ee; --color-sky-800: #9ad1f2;
+    --color-indigo-50: #26294a; --color-indigo-200: #3e4480; --color-indigo-700: #aab2fb; --color-indigo-900: #ced3fd; --color-indigo-950: #dde0fe;
+    --color-fuchsia-50: #38203d; --color-fuchsia-100: #4a2a50; --color-fuchsia-200: #6a3a72; --color-fuchsia-600: #e59af0; --color-fuchsia-700: #ecaef5;
+    --color-violet-50: #2e2745; --color-violet-200: #4b3d78; --color-violet-300: #6552a3; --color-violet-700: #c0a6fb; --color-violet-800: #d0bdfc;
+  }
+
+  /* amber surfaces keep dark text */
+  [data-evg="dark"] :is(.btn-sun, .hero-sun, .bg-sun-300, .bg-sun-400, .bg-sun-500, .bg-amber-400, .bg-amber-300) { --color-ink: #1b1405; --color-muted: #4a3a10; }
+  /* a light picture with words on it (the 3D view while it loads) keeps today's colours */
+  [data-evg="dark"] .keep-light { color-scheme: light; --color-ink: #0f1e45; --color-muted: #66728a; --color-slate-100: #e8edf5; --color-slate-600: #475569; --color-slate-700: #334155; --color-red-600: #dc2626; --color-red-700: #b91c1c; }
+  /* drawings are ink on paper */
+  [data-evg="dark"] .drawing-paper { background: #fff; border-radius: 12px; }
+  [data-evg="dark"] .brand-logo { aspect-ratio: auto 280 / 214; padding: 4px 7px; border-radius: 14px; background: #fff; }
+  [data-evg="dark"] input::file-selector-button { color: #6ccfa6; }
+  [data-evg="dark"] :is(a, button):is(.hover\:text-brand-600, .hover\:text-brand-700):hover { color: #6ccfa6; }
+  [data-evg="dark"] .num.opacity-70 { opacity: 1; }
+  [data-evg="dark"] ::placeholder { color: #a6aab5; opacity: 1; }
+  [data-evg="dark"] input:is([type="checkbox"], [type="radio"]):not(.toggle) { accent-color: #2aa57c; }
+  /* always-dark surfaces keep their pale text */
+  [data-evg="dark"] :is(.bg-slate-900, .bg-slate-800, .hero-navy) { --color-slate-100: #f1f5f9; --color-slate-200: #e2e8f0; --color-slate-300: #cbd5e1; --color-slate-400: #a3aebf; }
+}
+
+@layer components {
+  @media screen and (max-width: 1023.98px) {
+    [data-evg="dark"] .card { background-color: var(--app-card); border-color: transparent; box-shadow: var(--app-raise); }
+    [data-evg="dark"] .btn-primary { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
+    [data-evg="dark"] .btn-secondary { background-color: #2b2d33; --tw-ring-color: rgba(255, 255, 255, 0.1); }
+    [data-evg="dark"] .input { background-color: #18191c; --tw-ring-color: rgba(255, 255, 255, 0.13); }
+    [data-evg="dark"] .input:focus { --tw-ring-color: var(--color-energy-500); }
+    [data-evg="dark"] .glass { background: rgba(33, 34, 39, 0.86); border-color: rgba(255, 255, 255, 0.09); }
+    [data-evg="dark"] .hero-navy { background: radial-gradient(600px 300px at 90% 0%, rgba(80, 130, 255, 0.2), transparent 60%), #22242b; }
+    [data-evg="dark"] .seg { --seg-thumb: #43464f; --seg-thumb-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+    [data-evg="dark"] .seg[data-tone="brand"] { --seg-thumb: var(--color-brand-600); }
+    [data-evg="dark"] .seg[data-tone="ink"] { --seg-thumb: #4b4e58; }
+    [data-evg="dark"] .seg[data-tone="sun"] { --seg-thumb: var(--color-sun-400); --seg-on: #1b1405; }
+  }
+}
+
+@layer utilities {
+  @media screen and (max-width: 1023.98px) {
+    :where([data-evg="dark"]) :is(.bg-white, .bg-white\/97, .bg-white\/95, .bg-white\/92, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/70, .bg-white\/60) { background-color: #25262b; }
+    :where([data-evg="dark"]) .card.bg-white { background-color: var(--app-card); }
+    :where([data-evg="dark"]) .card :is(.bg-white, .bg-white\/80, .bg-white\/70, .bg-white\/60) { background-color: #2b2d33; }
+    :where([data-evg="dark"]) :is(.from-white) { --tw-gradient-from: #25262b; }
+    :where([data-evg="dark"]) :is(.to-white) { --tw-gradient-to: #25262b; }
+    :where([data-evg="dark"]) :is(.ring-black\/5, .ring-black\/8, .ring-black\/10, .ring-black\/15, .ring-black\/20) { --tw-ring-color: rgba(255, 255, 255, 0.09); }
+    :where([data-evg="dark"]) .ring-white { --tw-ring-color: var(--app-card); }
+    :where([data-evg="dark"]) .ring-offset-2 { --tw-ring-offset-color: var(--app-card); }
+    :where([data-evg="dark"]) .border-black\/5 { border-color: rgba(255, 255, 255, 0.08); }
+    /* ink and brand as text are light; as a background they stay a dark colour under white text */
+    :where([data-evg="dark"]) :is(.text-brand-500, .text-brand-600, .text-brand-700, .text-brand-900) { color: #6ccfa6; }
+    :where([data-evg="dark"]) .bg-ink { background-color: #43464f; }
+    :where([data-evg="dark"]) :is(.bg-ink\/20, .bg-ink\/15, .bg-ink\/10) { background-color: rgba(255, 255, 255, 0.1); }
+    :where([data-evg="dark"]) :is(.bg-ink\/40, .bg-ink\/50, .bg-ink\/60) { background-color: rgba(0, 0, 0, 0.62); }
+    :where([data-evg="dark"]) :is(.bg-ink\/80, .bg-ink\/85, .bg-ink\/90) { background-color: rgba(12, 13, 16, 0.88); }
+    :where([data-evg="dark"]) :is(.bg-slate-900, .bg-slate-900\/90, .bg-slate-900\/80) { background-color: #101114; }
+    :where([data-evg="dark"]) .bg-slate-900\/70 { background-color: rgba(0, 0, 0, 0.7); }
+    :where([data-evg="dark"]) :is(.bg-slate-800, .bg-slate-700) { background-color: #33353c; }
+    :where([data-evg="dark"]) :is(.bg-money-600, .bg-green-600) { background-color: #12833d; }
+    :where([data-evg="dark"]) .bg-money-500.text-white { background-color: #12833d; }
+    :where([data-evg="dark"]) :is(.bg-amber-500, .bg-amber-500\/95).text-white { background-color: #b45309; }
+    :where([data-evg="dark"]) .bg-amber-500\/95 .bg-white\/25 { background-color: rgba(0, 0, 0, 0.22); }
+    :where([data-evg="dark"]) .bg-energy-500.text-white { background-color: #2563eb; }
+    :where([data-evg="dark"]) .bg-green-500.text-white { background-color: #12833d; }
+    :where([data-evg="dark"]) .text-white.bg-slate-400 { background-color: #5b6070; }
+    :where([data-evg="dark"]) .bg-orange-500.text-white { background-color: #c2410c; }
+    :where([data-evg="dark"]) .bg-alert-500.text-white { background-color: #d01c43; }
+    :where([data-evg="dark"]) .text-red-500 { color: #ff8f98; }
+    :where([data-evg="dark"]) .bg-meet-600 { background-color: #7c3aed; }
+    :where([data-evg="dark"]) .bg-alert-600 { background-color: #d01c43; }
+    :where([data-evg="dark"]) .bg-amber-600 { background-color: #b45309; }
+    :where([data-evg="dark"]) .bg-orange-600 { background-color: #c2410c; }
+    :where([data-evg="dark"]) .bg-violet-600 { background-color: #7c3aed; }
+    :where([data-evg="dark"]) .bg-emerald-600 { background-color: #047857; }
+    :where([data-evg="dark"]) .bg-fuchsia-600 { background-color: #a21caf; }
+    :where([data-evg="dark"]) :is(.bg-emerald-700, .bg-emerald-800) { background-color: #065f46; }
+    :where([data-evg="dark"]) :is(.bg-red-600, .bg-red-600\/95, .bg-red-700) { background-color: #c81e2b; }
+  }
+}
+
+/* the pipeline picture on Home (components/home/HeroScene.tsx): an evening sky, the drawing slightly dimmed */
+@media screen and (max-width: 1023.98px) {
+  [data-evg="dark"] .hero-scene { background: linear-gradient(180deg, #22304d, #232b3a 45%, #1f2024); box-shadow: var(--app-raise); --tw-ring-shadow: 0 0 #0000; }
+  [data-evg="dark"] .hero-scene svg[role="img"] { filter: brightness(0.86) saturate(0.95); }
+}

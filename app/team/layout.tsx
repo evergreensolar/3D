@@ -5,6 +5,9 @@ import { projectScope } from "@/lib/scope";
 import { logout } from "@/app/login/actions";
 import { db } from "@/lib/db";
 import { TopNav, type NavItem } from "@/components/ui/TopNav";
+import { AppFrame } from "@/components/ui/AppFrame";
+import { designWaiting, salesWaiting } from "@/lib/home-waiting";
+import { TEAM_APP_METADATA, teamViewport } from "@/lib/ui-theme-server";
 import { eventText } from "@/lib/projects";
 import { formatIST } from "@/lib/time";
 import { fileState } from "@/lib/storage/state";
@@ -13,40 +16,58 @@ import { getSettings as getQuoteSettings, isModuleEnabledFor } from "@/modules/c
 // Never pre-render team pages at build time (the database is configured at runtime via /setup).
 export const dynamic = "force-dynamic";
 
+export const metadata = TEAM_APP_METADATA;
+export const generateViewport = teamViewport;
+
 export default async function TeamLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTeamUser(undefined, { channelPartnerOk: true });
   // shown inside the Design Studio (site survey beside the drawing): the page alone, no menu
   if ((await headers()).get("x-evg-embed") === "1") return <div className="min-h-full">{children}</div>;
   const scope = await projectScope(user);
-  const [byStatus, events, quoteSettings] = await Promise.all([
+  const noDesign = user.role === "SALES"; // salespeople and channel partners: quotations only
+  const [byStatus, events, quoteSettings, waits, quotesWaiting] = await Promise.all([
     db.project.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
     // Admin and sales see everything (scope {}): no project filter, so the newest events come straight from the createdAt index.
     db.projectEvent.findMany({ where: Object.keys(scope).length ? { project: scope } : {}, orderBy: { createdAt: "desc" }, take: 8, include: { project: { select: { id: true, code: true, customerName: true } } } }),
     getQuoteSettings().catch(() => null),
+    noDesign ? null : designWaiting(user),
+    noDesign ? salesWaiting(user.id) : 0,
   ]);
   // Salespeople see only what they need: their leads (home) and their quotations. Other pages stay reachable by link
   // (e.g. a converted quotation's design project), just not in the menu.
   const sales = user.role === "SALES" && !user.channelPartner;
   const design = user.role === "DESIGNER" || user.role === "DESIGN_HEAD";
-  const items: NavItem[] = user.channelPartner ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : sales ? [
-    { href: "/team", label: "My leads", icon: "home" },
-    { href: "/team/quotes", label: "Quotes", icon: "rupee" },
+  const admin = user.role === "ADMIN", lead = admin || user.role === "DESIGN_HEAD";
+  const projects = byStatus.reduce((n, b) => n + b._count._all, 0);
+  // group, tone, short and count are for the phone menu (components/ui/AppShell.tsx); the desktop bar shows label + icon
+  const quotes: NavItem = { href: "/team/quotes", label: "Quotes", icon: "rupee", tone: "sun", count: quotesWaiting, hot: true };
+  const items: NavItem[] = user.channelPartner ? [quotes] : sales ? [
+    { href: "/team", label: "My leads", icon: "home", tone: "energy" },
+    quotes,
   ] : [
-    { href: "/team", label: "Home", icon: "home" },
-    { href: "/team/surveys", label: "Design requests", icon: "clipboard" },
-    { href: "/team/projects", label: "Projects", icon: "folder" },
-    { href: "/team/calendar", label: "Calendar", icon: "calendar" },
-    { href: "/team/availability", label: "Hours", icon: "clock" },
+    { href: "/team", label: "Home", icon: "home", tone: "money" },
+    { href: "/team/surveys", label: "Design requests", short: "Requests", icon: "clipboard", tone: "energy", count: waits?.requests, hot: true },
+    { href: "/team/projects", label: "Projects", icon: "folder", tone: "money", count: projects },
+    { href: "/team/calendar", label: "Calendar", icon: "calendar", tone: "meet" },
+    { href: "/team/availability", label: "Hours", icon: "clock", tone: "meet" },
     // The design team (designers and the design head / CTO) see only design work: no quotations in their menu.
-    ...(!design && quoteSettings && isModuleEnabledFor(quoteSettings, user.role) ? [{ href: "/team/quotes", label: "Quotes", icon: "rupee" }] : []),
-    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/ai", label: "AI", icon: "spark" }] : []),
-    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/library", label: "Library", icon: "layers" }] : []),
-    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/users", label: "Team", icon: "users" }] : []),
-    ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/survey-form", label: "Survey form", icon: "clipboard" }] : []),
-    ...(user.role === "ADMIN" ? [{ href: "/team/sales-team", label: "Sales team", icon: "users" }] : []),
-    ...(user.role === "ADMIN" ? [{ href: "/team/logs", label: "Logs", icon: "shield" }] : []),
-    ...(user.role === "ADMIN" ? [{ href: "/team/storage", label: "File storage", icon: "layers" }] : []),
+    ...(!design && quoteSettings && isModuleEnabledFor(quoteSettings, user.role) ? [quotes] : []),
+    ...(lead ? [
+      { href: "/team/ai", label: "AI", icon: "spark", group: "Set-up", tone: "sun" },
+      { href: "/team/library", label: "Library", icon: "layers", group: "Set-up", tone: "energy" },
+      { href: "/team/users", label: "Team", icon: "users", group: "Set-up", tone: "meet" },
+      { href: "/team/survey-form", label: "Survey form", icon: "clipboard", group: "Set-up", tone: "money" },
+    ] : []),
+    ...(admin ? [
+      { href: "/team/sales-team", label: "Sales team", icon: "users", group: "Admin", tone: "sun" },
+      { href: "/team/logs", label: "Logs", icon: "shield", group: "Admin", tone: "alert" },
+      { href: "/team/storage", label: "File storage", icon: "layers", group: "Admin", tone: "energy" },
+    ] : []),
   ];
+  // the phone's bottom bar: the places this role opens most ("Menu" is added there)
+  const newQuote: NavItem = { href: "/team/quotes/new", label: "New quote", icon: "plus" };
+  const tabs: NavItem[] = noDesign ? [...items, newQuote]
+    : ["/team", "/team/surveys", "/team/projects", items.includes(quotes) ? "/team/quotes" : "/team/calendar"].map((h) => items.find((x) => x.href === h)!);
   // A salesperson's bell: what happened on their own quotations (new lead, customer opened / changed / sent it).
   const SALES_EVENT: Record<string, string> = { ASSIGNED: "New lead for you", SELF_CREATED: "Customer started a quotation", OPENED: "Customer opened the quotation", SAVED: "Customer changed the quotation", SUBMITTED: "Customer sent it to you", FINALIZED: "Quotation approved", REASSIGNED: "Lead moved" };
   const salesBell = sales ? await db.quote3DEvent.findMany({
@@ -66,10 +87,12 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   // Admins: the files moved to Cloudflare R2, or that needs a look (lib/storage/job.ts)
   const fileNotices = user.role === "ADMIN" ? ((await fileState()).data.notices ?? []).filter((n) => Date.parse(n.at) > Date.now() - 14 * 86400000).slice(0, 3) : [];
   return (
-    <div className="min-h-full">
+    <AppFrame>
       <TopNav
         items={items}
-        user={{ name: user.name, role: user.role }}
+        tabs={tabs}
+        waiting={waits?.total ?? quotesWaiting}
+        user={{ name: user.name, role: user.role, phoneRole: user.channelPartner ? "Channel partner" : undefined }}
         logout={logout}
         canCreate={user.role !== "SALES"}
         review={sales ? null : {
@@ -94,6 +117,6 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
         }))].sort((x, y) => y.at.localeCompare(x.at)).slice(0, 10)}
       />
       {children}
-    </div>
+    </AppFrame>
   );
 }

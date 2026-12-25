@@ -68,7 +68,7 @@ export function HeroScene({ stages, total }: { stages: HeroStage[]; total: numbe
   const open = stages.filter((s) => s.key !== "approved").reduce((a, s) => a + s.count, 0);
 
   return (
-    <div className={`relative h-full overflow-hidden rounded-[28px] bg-gradient-to-b transition-colors duration-700 ${day ? "from-[#d9e8ff] via-[#eef5ff] to-[#fff4dc]" : "from-[#c8d3ec] via-[#e4e9f5] to-[#f3f0ea]"} ring-1 ring-black/5 shadow-[var(--shadow-card)]`}>
+    <div className={`hero-scene relative h-full overflow-hidden rounded-[28px] bg-gradient-to-b transition-colors duration-700 ${day ? "from-[#d9e8ff] via-[#eef5ff] to-[#fff4dc]" : "from-[#c8d3ec] via-[#e4e9f5] to-[#f3f0ea]"} ring-1 ring-black/5 shadow-[var(--shadow-card)]`}>
       <div className="relative z-10 flex flex-wrap items-start justify-between gap-3 p-5 sm:p-7">
         <div className="max-w-md">
           <p className="eyebrow text-brand-500">Work pipeline · {total} projects</p>

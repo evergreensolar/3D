@@ -301,7 +301,7 @@ export function SocChart({ r }: { r: BatteryResult }) {
         ))}
         {[0, 50, 100].map((v) => (
           <g key={v}>
-            <line x1={L} x2={L + pw} y1={y(v)} y2={y(v)} stroke="#e2e8f0" strokeWidth={1} />
+            <line x1={L} x2={L + pw} y1={y(v)} y2={y(v)} stroke="var(--chart-grid, #e2e8f0)" strokeWidth={1} />
             <text x={L - 4} y={y(v) + 3} textAnchor="end" fontSize={9} fill="var(--color-muted)">{v} %</text>
           </g>
         ))}
@@ -320,7 +320,7 @@ export function SocChart({ r }: { r: BatteryResult }) {
             <line x1={x(hover + 0.5)} x2={x(hover + 0.5)} y1={T} y2={T + ph} stroke="var(--color-muted)" strokeWidth={1} />
             <circle cx={x(hover + 0.5)} cy={y(soc[hover])} r={4} fill="var(--color-energy-600)" stroke="#fff" strokeWidth={2} />
             <g transform={`translate(${Math.min(x(hover + 0.5) + 8, L + pw - 96)},${Math.max(T + 2, y(soc[hover]) - 30)})`}>
-              <rect width={92} height={24} rx={5} fill="#fff" stroke="#e2e8f0" />
+              <rect width={92} height={24} rx={5} fill="var(--chart-tag, #fff)" stroke="var(--chart-grid, #e2e8f0)" />
               <text x={8} y={15.5} fontSize={10} fill="var(--color-ink)">{hhmm(hover)}–{hhmm(hover + 1)} · <tspan fontWeight={700}>{Math.round(soc[hover])} %</tspan></text>
             </g>
           </g>

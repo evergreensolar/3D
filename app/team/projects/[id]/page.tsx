@@ -345,7 +345,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             <CardHead icon="upload" tone="navy" title="Versions" subtitle="Newest is shown to the customer" chip={<Chip tone="navy">v{latest?.number ?? 0}</Chip>} />
             <ul className="mt-2 divide-y divide-slate-100 text-sm">
               {p.versions.map((v) => (
-                <li key={v.id} className="flex items-center justify-between gap-2 py-2">
+                <li key={v.id} className="flex items-center justify-between gap-2 py-2 max-sm:flex-wrap">
                   <div>
                     <div className="font-medium">Version {v.number}</div>
                     <div className="text-xs text-slate-500">{v.originalFilename} · {v.uploadedBy.name} · {formatIST(v.createdAt, { dateStyle: "medium" })}</div>

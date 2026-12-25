@@ -1128,12 +1128,12 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         {tool === "move" && xf?.base && pick && (() => { const to = moveTo(); return to ? label(to, `Move ${fmtLen(Math.hypot(to[0] - xf.base![0], to[1] - xf.base![1]), d.units)}`, "mv", "#1e3a8a") : null; })()}
       </svg>
       {tool === "dim" && (
-        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 w-max max-w-[92%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
+        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 max-lg:bottom-[140px] w-max max-w-[92%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
           {dimA ? "Click the second point — the dimension stays on the drawing" : "Dimension (D): click two points (snaps to corners, midpoints, centres). Erase it with the Eraser."}
         </div>
       )}
       {(tool === "line" || tool === "rect" || tool === "circle" || tool === "offset" || tool === "pushpull" || tool === "move" || tool === "rotate") && (
-        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 w-max max-w-[92%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
+        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 max-lg:bottom-[140px] w-max max-w-[92%] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
           <span className="text-white/60">{tool === "rect" ? "Dimensions:" : tool === "circle" ? "Radius:" : tool === "offset" || tool === "move" ? "Distance:" : tool === "pushpull" ? "Height:" : tool === "rotate" ? "Angle:" : "Length:"}</span>{" "}
           <b className="font-mono">{typed || (tool === "rect" ? "type 5,3 (or 5 for a square)" : "type a number")}</b>{" "}
           <span className="text-white/60">({tool === "rotate" ? "degrees" : d.units === "ft" ? "feet" : d.units === "mm" ? "mm" : "metres"}) ↵</span>
@@ -1153,7 +1153,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         </div>
       )}
       {skSel && (selFace || selLine || skSel.t?.kind === "roof") && (
-        <div className="absolute bottom-14 left-3 z-10 w-max max-w-[calc(100%-5.5rem)] rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-orange-300" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute bottom-14 left-3 z-10 max-lg:bottom-[140px] w-max max-w-[calc(100%-5.5rem)] rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-orange-300" onPointerDown={(e) => e.stopPropagation()}>
           <span className="font-semibold text-orange-600">Selected:</span>{" "}
           {selLine ? `Line · ${fmtLen(Math.hypot(selLine.b[0] - selLine.a[0], selLine.b[1] - selLine.a[1]), d.units)}`
             : skSel.t?.kind === "roof" ? "Roof"
@@ -1166,13 +1166,13 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
         </div>
       )}
       {tool === "outline" && (
-        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
+        <div className="pointer-events-none absolute bottom-14 left-1/2 z-10 max-lg:bottom-[140px] -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
           <span className="text-white/60">Length:</span> <b className="font-mono">{typed || "type a number"}</b> {typed && <span className="text-white/60">↵ Enter</span>}
           <span className="ml-3 text-white/60">Backspace = remove last corner · Enter / right-click = finish · Esc = stop</span>
         </div>
       )}
       {tool === "select" && selV !== null && (
-        <div className="absolute bottom-14 left-1/2 z-10 -translate-x-1/2 rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute bottom-14 left-1/2 z-10 max-lg:bottom-[140px] -translate-x-1/2 rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10" onPointerDown={(e) => e.stopPropagation()}>
           Corner {selV + 1} selected · Move tool (M) drags it ·{" "}
           <button className="font-semibold text-red-600" disabled={ol.length <= 3} onClick={() => { update((q) => { q.building.outline.splice(selV, 1); return q; }); setSelV(null); }}>Delete corner</button>
           <span className="ml-2 text-slate-500">(or press Delete)</span>
@@ -1266,6 +1266,8 @@ const BAR_KEY = (where: string) => `studio-toolbar:${where}`;
 export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }: { tool: Tool; setTool: (t: Tool) => void; units: Units; setUnits: (u: Units) => void; where?: "plan" | "3d" }) {
   const prefs = useContext(ToolbarPrefs);
   const [edit, setEdit] = useState(false);
+  const [open, setOpen] = useState(false); // phones: the tools open from one button, the drawing stays free
+  const shut = open ? "" : "max-lg:hidden";
   const [pick, setPick] = useState<Set<Tool>>(new Set());
   // where the bar sits and which way it runs: moved by its grip, kept in this browser for each view
   const [at, setAt] = useState<BarPlace>(null);
@@ -1301,7 +1303,7 @@ export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }
     const t = setTimeout(fit, 0);
     window.addEventListener("resize", fit);
     return () => { clearTimeout(t); window.removeEventListener("resize", fit); };
-  }, [placed, row, inside, prefs.shown]);
+  }, [placed, row, open, inside, prefs.shown]);
   const grab = (e: React.PointerEvent) => {
     const el = box.current, host = el?.offsetParent as HTMLElement | null;
     if (!el || !host || e.button !== 0) return;
@@ -1326,10 +1328,14 @@ export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }
   const tipAt = row ? "left-1/2 top-full mt-2 -translate-x-1/2" : onRight ? "right-full top-1/2 mr-2 -translate-y-1/2" : "left-full top-1/2 ml-2 -translate-y-1/2";
   return (
     <div ref={box} style={at ? { left: at.x, top: at.y } : undefined} data-toolbar={where}
-      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : "left-3 top-1/2 -translate-y-1/2"} ${row ? "flex items-center gap-1" : ""}`}
+      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${open ? "max-lg:z-[36]" : ""} ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : `left-3 top-1/2 -translate-y-1/2 max-lg:top-auto max-lg:translate-y-0 ${where === "3d" ? "max-lg:bottom-[84px]" : "max-lg:bottom-9"}`} ${row ? "flex items-center gap-1" : ""}`}
       onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+      <button type="button" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(!open); redraw((n) => n + 1); }}
+        className="flex h-10 items-center gap-2 rounded-lg px-2.5 text-xs font-semibold text-slate-700 lg:hidden">
+        <ToolIcon tool={tool} />{open ? "Close" : tool === "select" ? "Tools" : SKETCH_TOOLBAR.find((t) => t.tool === tool)?.name ?? "Tools"}<span aria-hidden>{open ? "▾" : "▴"}</span>
+      </button>
       {/* the grip: drag it to move the bar anywhere; ↔ lays the bar flat; double-click puts it back */}
-      <div className={`flex items-center justify-center gap-0.5 ${row ? "flex-col" : "mb-1"}`}>
+      <div className={`${shut} flex items-center justify-center gap-0.5 ${row ? "flex-col" : "mb-1"}`}>
         <div role="button" tabIndex={-1} aria-label="Move the toolbar" title="Drag to move the toolbar · double-click to put it back"
           onPointerDown={grab} onPointerMove={slide} onPointerUp={drop} onPointerCancel={drop} onDoubleClick={reset}
           className={`flex cursor-grab touch-none select-none items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing ${row ? "h-9 w-4" : "h-4 flex-1"}`}>
@@ -1338,10 +1344,10 @@ export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }
         <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={turn} title={row ? "Stand the toolbar up" : "Lay the toolbar flat"} aria-label="Turn the toolbar"
           className={`flex items-center justify-center rounded-md text-[11px] leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-600 ${row ? "h-5 w-4" : "h-4 w-5"}`}>{row ? "↕" : "↔"}</button>
       </div>
-      <div className={row ? (two ? "grid grid-flow-col grid-rows-2 gap-0.5" : "flex flex-row gap-0.5") : two ? "grid grid-cols-2 gap-0.5" : "flex flex-col gap-0.5"}>
+      <div className={`${shut} ${row ? (two ? "grid grid-flow-col grid-rows-2 gap-0.5 max-sm:grid-rows-4" : "flex flex-row gap-0.5") : two ? "grid grid-cols-2 gap-0.5 max-lg:grid-cols-5" : "flex flex-col gap-0.5"}`}>
         {list.map((t) => (
           <div key={t.tool} className="group relative">
-            <button onMouseDown={(e) => e.preventDefault()} onClick={() => setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool)} aria-label={t.name}
+            <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setTool(tool === t.tool && t.tool !== "select" ? "select" : t.tool); setOpen(false); }} aria-label={t.name}
               className={`flex h-9 w-9 items-center justify-center rounded-lg ${tool === t.tool ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}><ToolIcon tool={t.tool} /></button>
             {/* the name comes up at once on hover (a browser tooltip waits a second) */}
             <span role="tooltip" className={`pointer-events-none invisible absolute ${tipAt} z-50 w-max max-w-[220px] rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-lg transition-opacity duration-75 group-hover:visible group-hover:opacity-100`}>
@@ -1351,7 +1357,7 @@ export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }
           </div>
         ))}
       </div>
-      <div className={`flex ${row ? "flex-col" : two ? "mt-1 flex-row" : "mt-1 flex-col"} items-center gap-0.5`}>
+      <div className={`${shut} flex ${row ? "flex-col" : two ? "mt-1 flex-row" : "mt-1 flex-col"} items-center gap-0.5`}>
         <select value={units} onChange={(e) => { const u = e.target.value as Units; e.target.blur(); setUnits(u); }} title="Units for typed lengths" className="w-9 appearance-none rounded-md bg-slate-100 px-0 py-1 text-center text-[11px] font-bold">
           <option value="ft">ft</option><option value="m">m</option><option value="mm">mm</option>
         </select>

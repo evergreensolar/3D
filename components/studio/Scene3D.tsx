@@ -1155,7 +1155,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         </div>
       )}
       {putBack && !part && (
-        <div className="absolute bottom-16 left-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-xl bg-white/95 px-2 py-1.5 text-xs shadow ring-1 ring-black/10" data-put-back>
+        <div className="absolute bottom-16 left-1/2 z-10 flex max-lg:bottom-[136px] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-xl bg-white/95 px-2 py-1.5 text-xs shadow ring-1 ring-black/10" data-put-back>
           <span className="font-semibold text-slate-700">🙈 {[putBack.sides ? `${putBack.sides} side${putBack.sides > 1 ? "s" : ""} hidden` : "", putBack.parts ? `${putBack.parts} part${putBack.parts > 1 ? "s" : ""} removed` : ""].filter(Boolean).join(" · ")}</span>
           <button className="rounded-lg bg-brand-600 px-2 py-1 font-semibold text-white" onClick={putBack.lastBack} title="Put back the last side or part hidden">↶ Put back the last</button>
           {putBack.sides > 0 && putBack.parts > 0 && <button className="rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-700" onClick={putBack.sidesBack}>Put back the sides</button>}
@@ -1222,7 +1222,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         </div>
       )}
       {shade && (
-        <div className="absolute inset-x-2 bottom-[68px] z-10 flex justify-center">
+        <div className="absolute inset-x-2 bottom-[68px] z-10 flex max-lg:bottom-[136px] justify-center">
           <div className="max-w-[95%] rounded-xl bg-white/95 px-3 py-2 text-xs shadow ring-1 ring-black/10">
             {shade.total === 0 ? "No panels yet." : shade.night ? <span className="font-semibold text-slate-600">The sun is down at {timeText}, {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} 21 — move the time to daylight.</span> : shade.count === 0
               ? <span className="font-semibold text-green-700">No panel in shade at {timeText}, {["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} 21.</span>

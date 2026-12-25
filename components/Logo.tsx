@@ -11,7 +11,7 @@ export function Logo({ className = "", subtitle, size = "md" }: { className?: st
   const h = size === "lg" ? "h-16" : size === "sm" ? "h-9" : "h-11";
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
-      <img src="/brand/evergreen-logo-sm.png" alt="Evergreen Solar" className={`${h} w-auto`} width={280} height={214} />
+      <img src="/brand/evergreen-logo-sm.png" alt="Evergreen Solar" className={`brand-logo ${h} w-auto`} width={280} height={214} />
       {subtitle && <span className="border-l border-slate-200 pl-2.5 text-[11px] leading-tight font-semibold text-muted">{subtitle}</span>}
     </span>
   );

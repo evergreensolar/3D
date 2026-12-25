@@ -78,13 +78,13 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           <Icon name="search" className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input name="q" defaultValue={q} placeholder="Search name, code, mobile, address" className="input pl-10" />
         </label>
-        <select name="designer" defaultValue={designer ?? ""} className="input w-auto" aria-label="Designer">
+        <select name="designer" defaultValue={designer ?? ""} className="input w-auto max-sm:w-full" aria-label="Designer">
           <option value="">All designers</option>
           <option value="none">Unassigned</option>
           {designers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
-        <input type="date" name="from" defaultValue={from} className="input w-auto" aria-label="Created from" />
-        <input type="date" name="to" defaultValue={to} className="input w-auto" aria-label="Created to" />
+        <input type="date" name="from" defaultValue={from} className="input w-auto max-sm:min-w-0 max-sm:flex-1 max-sm:px-3" aria-label="Created from" />
+        <input type="date" name="to" defaultValue={to} className="input w-auto max-sm:min-w-0 max-sm:flex-1 max-sm:px-3" aria-label="Created to" />
         {status && <input type="hidden" name="status" value={status} />}
         <button className="btn-primary">Filter</button>
         {filtered && <Link href="/team/projects" className="btn-ghost">Clear</Link>}

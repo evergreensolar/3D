@@ -1,0 +1,158 @@
+/* The team pages on phones and small tablets (below lg), like the company's mobile app: soft raised cards, a slim top
+   bar, a drawer, sheets, a bottom tab bar. Everything sits under .evg-app (components/ui/AppFrame.tsx) and below lg,
+   on screen only: desktop, customer pages, print and the embedded survey view are untouched. Colours come from the
+   --app-* values here (light) and in app-dark.css (dark). */
+@media screen and (max-width: 1023.98px) {
+  .evg-app {
+    --app-page: transparent;
+    --app-bar: #f4f6f9;
+    --app-card: #fff;
+    --app-sheet: #fff;
+    --app-raise: 0 8px 22px rgba(20, 30, 60, 0.08), 0 1px 2px rgba(20, 30, 60, 0.05);
+    --app-raise-sm: 0 3px 9px rgba(20, 30, 60, 0.10), 0 1px 2px rgba(20, 30, 60, 0.06);
+    --app-line: rgba(15, 30, 69, 0.08);
+    --app-press: #f1f3f7;
+    --app-count: #e9edf4;
+    --app-count-text: #4b5670;
+    --app-waiting: #fff1d6;
+    --app-green: #0a7d54;
+    --app-green-tint: #dcf5e8;
+    --app-blue: #2563eb;
+    --app-amber: #b86a00;
+    --app-purple: #7c3aed;
+    --app-rose: #d61f45;
+    --app-tabs: 60px;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    background: var(--app-page);
+    color: var(--color-ink);
+  }
+  .evg-app > * { width: 100%; }
+  /* a finished entrance must not leave a layer behind: dialogs inside the page have to cover the tab bar */
+  .evg-app :is(.page-in, .reveal) { animation-fill-mode: backwards; }
+
+  /* top bar: 57px, the height the Design Studio counts with */
+  .evg-bar {
+    position: sticky; top: 0; z-index: 45; /* above the 3D view's and the studio's own controls (up to 40), below dialogs (50) */
+    display: flex; align-items: center; gap: 2px;
+    height: calc(57px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    background: var(--app-bar); color: var(--color-ink);
+  }
+  .evg-app > [data-app-shell] { display: contents; }
+  .evg-bar-btn { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 46px; height: 46px; border-radius: 999px; color: var(--color-ink); transition: background-color 150ms; }
+  .evg-bar-btn:active { background: var(--app-press); }
+  .evg-bar-back { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 46px; margin-right: -4px; color: var(--color-muted); }
+  .evg-bar-title { flex: 1; min-width: 0; padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 21px; font-weight: 600; letter-spacing: -0.01em; }
+  @media (max-width: 389.98px) { .evg-bar-btn { width: 41px; } .evg-bar-title { font-size: 18px; } }
+  .evg-badge {
+    position: absolute; top: 2px; right: 1px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px;
+    background: #d93036; color: #fff; font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; font-variant-numeric: tabular-nums;
+  }
+
+  /* bottom tab bar (its own height is kept free under the page by the order: the page grows, the bar sticks) */
+  .evg-tabs {
+    order: 9; position: sticky; bottom: 0; z-index: 45; margin-top: auto; flex: none;
+    display: flex; align-items: stretch; height: calc(var(--app-tabs) + env(safe-area-inset-bottom)); padding: 0 4px env(safe-area-inset-bottom);
+    background: var(--app-bar); border-top: 1px solid var(--app-line);
+  }
+  .evg-tab { position: relative; display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 16px; color: var(--color-muted); font-size: 11px; font-weight: 600; }
+  .evg-tab:active { background: var(--app-press); }
+  .evg-tab[aria-current] { color: var(--app-green); }
+  .evg-tab .evg-badge { top: -7px; right: -12px; }
+  body:has(.evg-tabs) :is(.evg-toasts, .evg-activity-badge, .above-tabs) { margin-bottom: var(--app-tabs, 60px); }
+  body:has([role="dialog"][aria-modal="true"]) .evg-tabs { visibility: hidden; }
+  body:has([role="dialog"][aria-modal="true"]) .evg-bar { z-index: 30; }
+  html:has(dialog.evg-sheet[open]) { overflow: hidden; }
+
+  /* drawer and sheets */
+  .evg-sheet { position: fixed; margin: 0; padding: 0; border: 0; max-width: none; max-height: none; background: var(--app-sheet); color: var(--color-ink); transition: transform 220ms var(--ease); overscroll-behavior: contain; }
+  .evg-sheet[open] { display: block; }
+  .evg-sheet::backdrop { background: rgba(0, 0, 0, 0.55); animation: fade 200ms ease-out; }
+  .evg-sheet[data-side="left"] { inset: 0 auto 0 0; width: min(86vw, 350px); height: 100dvh; border-radius: 0 28px 28px 0; animation: evg-from-left 260ms var(--ease); }
+  .evg-sheet[data-side="bottom"] { inset: auto 0 0 0; width: 100%; border-radius: 28px 28px 0 0; animation: evg-from-below 260ms var(--ease); }
+  .evg-sheet[data-side="left"][data-closing] { transform: translateX(-102%) !important; }
+  .evg-sheet[data-side="bottom"][data-closing] { transform: translateY(102%) !important; }
+  .evg-sheet[data-closing]::backdrop { opacity: 0; transition: opacity 180ms; }
+  .evg-sheet-in { display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
+  .evg-sheet[data-side="left"] > .evg-sheet-in { height: 100%; padding-top: env(safe-area-inset-top); }
+  .evg-sheet[data-side="bottom"] > .evg-sheet-in { max-height: 82dvh; max-width: 640px; margin: 0 auto; }
+  .evg-sheet-grab { flex: none; width: 40px; height: 4px; margin: 10px auto; border-radius: 9px; background: var(--color-slate-300); }
+  .evg-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 10px; border-radius: 18px; font-size: 15px; font-weight: 600; color: var(--color-ink); }
+  .evg-row.text-alert-600 { color: var(--color-alert-600); }
+  .evg-row:active { background: var(--app-press); }
+  .evg-row[aria-current] { background: var(--app-green-tint); color: var(--app-green); }
+  .evg-count, .evg-pill-count { flex: none; min-width: 26px; padding: 2px 8px; border-radius: 999px; background: var(--app-count); color: var(--app-count-text); font-size: 12.5px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+  .evg-count[data-hot] { background: #d93036; color: #fff; }
+  .evg-pill-count[data-tone="money"] { background: var(--app-green-tint); color: var(--app-green); }
+
+  /* the app's own pieces: raised card, round icon badge, tiles, pills, section headings */
+  .evg-card { background: var(--app-card); border-radius: 26px; box-shadow: var(--app-raise); }
+  a.evg-card, button.evg-card { transition: transform 160ms var(--ease), box-shadow 160ms var(--ease); }
+  .evg-tile { display: flex; flex-direction: column; min-height: 112px; padding: 15px 16px 14px; }
+  .evg-round { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 999px; background: var(--app-card); box-shadow: var(--app-raise-sm); color: var(--color-muted); }
+  .evg-round-lg { width: 46px; height: 46px; }
+  :is(.evg-round, .evg-square)[data-tone="energy"] { color: var(--app-blue); }
+  :is(.evg-round, .evg-square)[data-tone="money"] { color: var(--app-green); }
+  :is(.evg-round, .evg-square)[data-tone="sun"] { color: var(--app-amber); }
+  :is(.evg-round, .evg-square)[data-tone="meet"] { color: var(--app-purple); }
+  :is(.evg-round, .evg-square)[data-tone="alert"] { color: var(--app-rose); }
+  .evg-square { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 12px; background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent); }
+  .evg-solid { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 46px; height: 46px; border-radius: 999px; background: #07805a; color: #fff; }
+  .evg-line { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+  .evg-role { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: #07805a; color: #fff; font-size: 13px; font-weight: 700; }
+  .evg-section { position: relative; padding-left: 12px; font-size: 13.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted); }
+  .evg-section::before { content: ""; position: absolute; left: 0; top: 50%; width: 4px; height: 15px; margin-top: -7.5px; border-radius: 4px; background: #12b886; }
+  p.evg-section { padding-left: 20px; font-size: 12px; }
+  p.evg-section::before { left: 8px; height: 12px; margin-top: -8px; }
+  .evg-waiting { display: flex; width: 100%; align-items: center; gap: 16px; padding: 15px 14px 15px 15px; border-radius: 26px; border-left: 5px solid #e0860d; background: var(--app-waiting); transition: transform 160ms var(--ease); }
+  .evg-waiting-n { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 54px; height: 54px; padding: 0 12px; border-radius: 999px; background: #c96f08; color: #fff; font-size: 24px; font-weight: 700; }
+  [data-evg="light"] :is(.evg-waiting .text-muted, .evg-sheet .seg-item:not([aria-checked="true"])) { color: #596479; }
+  .evg-pills { display: flex; gap: 12px; margin: -10px -16px; padding: 10px 16px 14px; overflow-x: auto; scrollbar-width: none; }
+  .evg-pills::-webkit-scrollbar { display: none; }
+  .evg-pill { display: inline-flex; flex: none; align-items: center; gap: 9px; min-height: 46px; padding: 0 14px; border-radius: 999px; font-size: 14px; font-weight: 700; color: var(--color-ink); }
+  .evg-report { display: flex; align-items: center; gap: 11px; min-height: 68px; padding: 10px 13px 10px 12px; }
+
+  /* pages in the same style */
+  .evg-app main { padding-bottom: 32px; }
+  .evg-app .card { border-radius: 26px; border-color: transparent; }
+  .evg-app main .page-head h1 { font-size: 23px; line-height: 1.2; }
+  .evg-app main .page-head .eyebrow { position: relative; padding-left: 12px; letter-spacing: 0.08em; }
+  .evg-app main .page-head .eyebrow::before { content: ""; position: absolute; left: 0; top: 50%; width: 4px; height: 13px; margin-top: -6.5px; border-radius: 4px; background: #12b886; }
+  .evg-app main :is(section, [id]) { scroll-margin-top: 76px; }
+  /* press feedback */
+  .evg-app :is(a.card, a.evg-card, button.evg-card, .evg-waiting):active { transform: scale(0.98); }
+  .evg-app a.card.card-hover:hover, .evg-app .card-hover:hover { transform: none; box-shadow: var(--app-raise); }
+  .evg-app a.card.card-hover:active { transform: scale(0.98); }
+  /* fingers: 44px targets, 16px text in fields (a phone zooms into smaller ones). The studio, the 3D viewer and the
+     quotation configurator have their own compact controls and are not inside <main>. */
+  .evg-app main :is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-sun) { min-height: 44px; }
+  .evg-app main :is(a.chip, button.chip) { position: relative; min-height: 38px; }
+  .evg-app main :is(a.chip, button.chip)::before { content: ""; position: absolute; inset: -4px 0; }
+  .evg-app main :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]), select, textarea) { font-size: 16px; min-height: 44px; }
+  .evg-app main input:is([type="checkbox"], [type="radio"]):not(.toggle) { width: 20px; height: 20px; flex: none; }
+}
+
+/* a table with class "evg-list" is a list of cards on phones: the data-head cell is the title (its link covers the
+   card), a data-top cell sits in the top-right corner, the others stand two by two under their column's name (data-l) */
+@media screen and (max-width: 767.98px) {
+  .evg-app .evg-list-box { overflow: visible; background: none; box-shadow: none; border: 0; padding: 0; }
+  .evg-app table.evg-list { display: block; min-width: 0; }
+  .evg-app table.evg-list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .evg-app table.evg-list > tbody { display: grid; gap: 12px; }
+  .evg-app table.evg-list > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px 14px; position: relative; border: 0; padding: 14px 16px 15px; border-radius: 24px; background: var(--app-card); box-shadow: var(--app-raise); }
+  .evg-app table.evg-list > tbody > tr > td { display: block; min-width: 0; padding: 0; border: 0; text-align: left; font-size: 13.5px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+  .evg-app table.evg-list > tbody > tr > td::before { content: attr(data-l); display: block; font-size: 11.5px; font-weight: 500; letter-spacing: 0; color: var(--color-muted); }
+  .evg-app table.evg-list > tbody > tr > td:is([data-head], [data-wide], :not([data-l])) { grid-column: 1 / -1; }
+  .evg-app table.evg-list > tbody > tr > td:is([data-head], [data-top], :not([data-l]))::before { content: none; }
+  .evg-app table.evg-list > tbody > tr > td[data-head] { font-size: 16px; font-weight: 700; padding-right: 128px; }
+  .evg-app table.evg-list > tbody > tr > td[data-head] > a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+  .evg-app table.evg-list > tbody > tr > td[data-top] { position: absolute; top: 13px; right: 14px; max-width: 170px; text-align: right; }
+  .evg-app table.evg-list td :is(button, select, .chip) { position: relative; z-index: 1; }
+  .evg-app table.evg-list td .chip { padding: 4px 9px; font-size: 11.5px; min-height: 0; }
+  .evg-app table.evg-list td select { width: 100%; }
+}
+
+@keyframes evg-from-left { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes evg-from-below { from { transform: translateY(100%); } to { transform: none; } }
+@media screen and (max-width: 767.98px) { .evg-app .user-acts button { margin: 0 8px 0 0; padding: 10px 14px; border-radius: 999px; background: var(--app-count); color: var(--color-ink); font-size: 13px; font-weight: 600; } }

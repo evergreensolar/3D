@@ -161,7 +161,7 @@ export function AdminConsole() {
 
   return (
     <div className="space-y-4">
-      <nav className="flex flex-wrap items-center gap-2" aria-label="Catalogue sections">
+      <nav className="flex flex-wrap items-center gap-2 max-lg:mt-5" aria-label="Catalogue sections">
         <Segmented kind="tabs" tone="brand" wrap size="custom" ariaLabel="Main sections" value={tab} onChange={setTab}
           trackClassName="gap-1 rounded-3xl bg-white p-1 ring-1 ring-slate-200" itemClassName="rounded-full px-3 py-2 text-sm"
           options={MAIN.map((t) => ({ value: t.id, label: t.label }))} />

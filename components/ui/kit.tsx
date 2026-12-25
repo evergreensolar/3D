@@ -17,7 +17,7 @@ export function Chip({ tone = "neutral", dot, children, className = "" }: { tone
 
 export function PageHeader({ eyebrow, title, sentence, right }: { eyebrow: string[]; title: React.ReactNode; sentence: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-6">
+    <div className="page-head flex flex-wrap items-end justify-between gap-6">
       <div className="min-w-0 max-w-2xl">
         <div {...rv(0)}><p className="eyebrow">{eyebrow.join(" · ")}</p></div>
         <h1 {...rv(1)} className="reveal mt-2 text-3xl font-bold tracking-tight text-ink sm:text-[40px] sm:leading-[1.1]">{title}</h1>

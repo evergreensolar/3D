@@ -151,7 +151,7 @@ function Lock({ c, busy, call, setNote }: { c: Client; busy: boolean; call: (u: 
           </ul>
         </div>
       )}
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-sm max-sm:block max-sm:[&>input]:mr-2 max-sm:[&>input]:align-middle">
         <input type="checkbox" name="ipLock" defaultChecked={c.ipLock} className="h-4 w-4 accent-brand-600" />
         <b>Accept calls only from PVERP&apos;s addresses</b> — any other address gets 403 and is logged as refused
       </label>
@@ -166,7 +166,7 @@ function TestMode({ c, busy, call }: { c: Client; busy: boolean; call: (u: strin
   return (
     <div className={`flex flex-wrap items-center gap-2 rounded-xl p-3 text-sm ring-1 ${c.testUntil ? "bg-sun-50 ring-sun-500/40" : "bg-canvas ring-slate-200"}`}>
       <Chip tone={c.testUntil ? "sun" : "neutral"}>{c.testUntil ? `Test mode on until ${c.testUntil}` : "Test mode off"}</Chip>
-      <span className="min-w-0 flex-1 text-xs text-muted">{c.testUntil
+      <span className="min-w-0 flex-1 text-xs text-muted max-sm:order-1 max-sm:basis-full">{c.testUntil
         ? "Calls need only the API key (no signature, from any address — Postman works), and the portal may call PVERP on any host (e.g. ngrok). Switches itself off at that time."
         : "For PVERP's development: calls need only the API key (no signature, any address) and any host may be called, for the days you choose."}</span>
       {c.testUntil
@@ -311,7 +311,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site,
       <section className="card space-y-3 p-5">
         <h2 className="font-bold text-ink">Sign-in from PVERP</h2>
         <p className="text-sm text-muted">PVERP's server asks for a one-minute, one-time link (<code>POST {baseUrl}/sso</code>) and opens it — the salesperson lands on the quotation already signed in. No password.</p>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm max-sm:block max-sm:[&>input]:mr-2 max-sm:[&>input]:align-middle">
           <input type="checkbox" checked={ssoOnly} disabled={busy} className="h-4 w-4 accent-brand-600"
             onChange={async (e) => { const on = e.target.checked; if (on && !confirm("Only admins will sign in with a password. Everybody else must open the portal from PVERP. Switch on only when PVERP's sign-in button works.")) return; await call("/api/team/erp-settings", "POST", { passwordAdminsOnly: on }); }} />
           <b>Password sign-in for admins only</b> — sales and design team come in from PVERP
@@ -409,7 +409,7 @@ export function ErpAdmin({ baseUrl, clients, deliveries, ssoOnly, sellers, site,
         <table className="mt-2 w-full min-w-[640px] text-xs">
           <thead><tr className="text-left text-muted"><th className="py-1">When</th><th>Survey</th><th>Event</th><th>Status</th><th>Tries</th><th>Last answer</th><th /></tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {deliveries.length === 0 && <tr><td colSpan={7} className="py-4 text-center text-muted">Nothing sent yet.</td></tr>}
+            {deliveries.length === 0 && <tr><td colSpan={7} className="py-4 text-center text-muted max-lg:text-left">Nothing sent yet.</td></tr>}
             {deliveries.map((d) => (
               <tr key={d.id}>
                 <td className="py-1.5">{d.at}</td>

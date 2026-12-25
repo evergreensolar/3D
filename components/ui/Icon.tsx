@@ -25,6 +25,16 @@ const P: Record<string, React.ReactNode> = {
   search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>,
   ruler: <><path d="M3 17L17 3l4 4L7 21z" /><path d="M7 13l2 2M10 10l2 2M13 7l2 2" /></>,
   spark: <><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></>,
+  menu: <><path d="M3.5 7h17M3.5 12h17M3.5 17h17" /></>,
+  back: <><path d="M14.5 5.5L8 12l6.5 6.5" /></>,
+  next: <><path d="M9.5 5.5L16 12l-6.5 6.5" /></>,
+  close: <><path d="M6 6l12 12M18 6L6 18" /></>,
+  user: <><circle cx="12" cy="12" r="9.5" /><circle cx="12" cy="9.8" r="3.2" fill="currentColor" stroke="none" /><path d="M6.3 18.2c1.1-2.4 3.2-3.7 5.7-3.7s4.6 1.3 5.7 3.7" /></>,
+  file: <><path d="M6 3h8l4.5 4.5V21H6z" /><path d="M13.5 3v5h5M9 12.5h6M9 16.5h6" /></>,
+  case: <><rect x="3" y="7" width="18" height="13" rx="2.5" /><path d="M8.5 7V5.5A1.5 1.5 0 0110 4h4a1.5 1.5 0 011.5 1.5V7M3 12.5h7M14 12.5h7M10 11.5h4v2.5h-4z" /></>,
+  link: <><path d="M10 14a4.5 4.5 0 006.4 0l3-3A4.5 4.5 0 0013 4.6L11.8 5.8" /><path d="M14 10a4.5 4.5 0 00-6.4 0l-3 3A4.5 4.5 0 0011 19.4l1.2-1.2" /></>,
+  plug: <><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4" /></>,
+  key: <><circle cx="8" cy="15" r="4.5" /><path d="M11.3 11.7L20 3M16 7l3 3M13.5 9.5l2 2" /></>,
   clipboard: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3" /></>,
 };
 

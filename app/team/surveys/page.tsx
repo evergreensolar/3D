@@ -128,10 +128,10 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
           </Link>
         ))}
         {whoName && <Chip tone="navy">{whoName}</Chip>}
-        <form className="ml-auto"><input type="hidden" name="g" value={group.key} />{who && <input type="hidden" name="who" value={who} />}<input name="q" defaultValue={q} placeholder="Search name, design ID, address" className="input w-64" /></form>
+        <form className="ml-auto max-sm:w-full"><input type="hidden" name="g" value={group.key} />{who && <input type="hidden" name="who" value={who} />}<input name="q" defaultValue={q} placeholder="Search name, design ID, address" className="input w-64 max-sm:w-full" /></form>
       </div>
-      <div {...rv(5)} className="reveal card mt-3 overflow-x-auto">
-        <table className="w-full min-w-[760px] text-sm">
+      <div {...rv(5)} className="reveal card evg-list-box mt-3 overflow-x-auto">
+        <table className="evg-list w-full min-w-[760px] text-sm">
           <thead><tr className="text-left text-[11px] text-muted uppercase">
             <th className="px-4 py-2.5 font-semibold">Design ID</th><th className="px-3 font-semibold">Customer</th><th className="px-3 font-semibold">Roof · route</th>
             <th className="px-3 font-semibold">Site survey</th><th className="px-3 font-semibold">Requested by</th><th className="px-3 font-semibold">Status</th><th className="px-3 font-semibold">Assigned to</th><th className="px-3 font-semibold">Received</th>
@@ -145,19 +145,19 @@ export default async function SurveysPage({ searchParams }: { searchParams: Prom
               const failed = s.files.filter((f) => f.status === "FAILED").length;
               return (
                 <tr key={s.id} className="hover:bg-canvas">
-                  <td className="px-4 py-2.5"><Link href={`/team/surveys/${s.id}`} className="font-semibold text-brand-600">{s.code}</Link><div className="text-[11px] text-muted">{s.liveDetails ? "ERP survey" : "Full survey · ERP"} {s.erpSurveyId}</div>{s.replacedBy ? <div className="text-[11px] text-alert-600">Replaced by {s.replacedBy.code}</div> : s.replaces ? <div className="text-[11px] text-muted">Replaces {s.replaces.code}</div> : null}</td>
-                  <td className="px-3"><div className="font-medium text-ink">{s.customerName}</div><div className="max-w-[220px] truncate text-[11px] text-muted">{s.address}</div></td>
-                  <td className="px-3"><div>{s.roofType.replace(/_/g, " ")} · {s.capacityKw} kW</div><div className="text-[11px] text-muted">{s.aiEligible ? "AI-eligible" : "Designer"}{s.mandatoryReview ? " · review needed" : ""}</div></td>
-                  <td className="px-3">{s.liveDetails ? <span className="text-xs text-muted">In {s.erpClient?.name ?? "the ERP"} · opens live</span> : <><span className={have < exp.length ? "text-alert-600" : "text-money-600"}>{have}/{exp.length}</span>{failed > 0 && <div className="text-[11px] text-alert-600">{failed} failed</div>}</>}</td>
-                  <td className="px-3 text-xs">{(s.liveDetails ? requesterLabel(s.requestNote, sellers) : s.engineer?.name) ?? "—"}</td>
-                  <td className="px-3"><Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip>{s.project && <div className="text-[11px] text-muted">{s.project.code}{s.project.designer ? ` · ${s.project.designer.name}` : ""}</div>}</td>
-                  <td className="px-3 py-2">
+                  <td data-head className="px-4 py-2.5"><Link href={`/team/surveys/${s.id}`} className="font-semibold text-brand-600">{s.code}</Link><div className="text-[11px] text-muted">{s.liveDetails ? "ERP survey" : "Full survey · ERP"} {s.erpSurveyId}</div>{s.replacedBy ? <div className="text-[11px] text-alert-600">Replaced by {s.replacedBy.code}</div> : s.replaces ? <div className="text-[11px] text-muted">Replaces {s.replaces.code}</div> : null}</td>
+                  <td data-l="Customer" className="px-3"><div className="min-w-0"><div className="font-medium text-ink">{s.customerName}</div><div className="max-w-[220px] truncate text-[11px] text-muted">{s.address}</div></div></td>
+                  <td data-l="Roof" className="px-3"><div><div>{s.roofType.replace(/_/g, " ")} · {s.capacityKw} kW</div><div className="text-[11px] text-muted">{s.aiEligible ? "AI-eligible" : "Designer"}{s.mandatoryReview ? " · review needed" : ""}</div></div></td>
+                  <td data-l="Site survey" className="px-3">{s.liveDetails ? <span className="text-xs text-muted">In {s.erpClient?.name ?? "the ERP"} · opens live</span> : <div><span className={have < exp.length ? "text-alert-600" : "text-money-600"}>{have}/{exp.length}</span>{failed > 0 && <div className="text-[11px] text-alert-600">{failed} failed</div>}</div>}</td>
+                  <td data-l="Requested by" className="px-3 text-xs">{(s.liveDetails ? requesterLabel(s.requestNote, sellers) : s.engineer?.name) ?? "—"}</td>
+                  <td data-l="Status" className="px-3"><div><Chip tone={SURVEY_STATUS_TONE[s.status]}>{SURVEY_STATUS_LABEL[s.status]}</Chip>{s.project && <div className="text-[11px] text-muted">{s.project.code}{s.project.designer ? ` · ${s.project.designer.name}` : ""}</div>}</div></td>
+                  <td data-l="Assigned to" className="px-3 py-2"><div>
                     {head && !["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status)
                       ? <AssignSelect id={s.id} current={s.assignee?.id ?? null} designers={designers} compact />
                       : <span className="text-xs font-semibold text-ink">{s.assignee?.name ?? <span className="text-alert-600">Not assigned</span>}</span>}
                     {s.workedBy && <div className="mt-0.5"><Chip tone="meet">worked by {s.workedBy.name}</Chip></div>}
-                  </td>
-                  <td className="px-3 text-xs text-muted">{formatIST(s.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</td>
+                  </div></td>
+                  <td data-l="Received" className="px-3 text-xs text-muted">{formatIST(s.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</td>
                 </tr>
               );
             })}

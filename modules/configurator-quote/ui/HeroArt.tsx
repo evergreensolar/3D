@@ -62,9 +62,9 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <span className="flex items-center gap-2 text-sm font-bold text-ink">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={compact ? "/brand/evergreen-mark-64.png" : "/brand/evergreen-logo-sm.png"} alt="Evergreen Solar" className={compact ? "h-9 w-9 object-contain sm:hidden" : "h-10 w-auto"} />
+      <img src={compact ? "/brand/evergreen-mark-64.png" : "/brand/evergreen-logo-sm.png"} alt="Evergreen Solar" className={compact ? "h-9 w-9 object-contain sm:hidden" : "brand-logo h-10 w-auto"} />
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {compact && <img src="/brand/evergreen-logo-sm.png" alt="" aria-hidden className="hidden h-10 w-auto sm:block" />}
+      {compact && <img src="/brand/evergreen-logo-sm.png" alt="" aria-hidden className="brand-logo hidden h-10 w-auto sm:block" />}
     </span>
   );
 }

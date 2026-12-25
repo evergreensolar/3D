@@ -20,3 +20,10 @@ export function AutoRefresh({ ms = 45000 }: { ms?: number }) {
   }, [router, ms]);
   return null;
 }
+
+/** The India time as plain text ("Fri, 25 Dec, 2:46 pm IST"), ticking: the phone menu's header. */
+export function ClockText() {
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => { setNow(new Date()); const t = setInterval(() => setNow(new Date()), 15000); return () => clearInterval(t); }, []);
+  return <>{now ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(now) + " IST" : "\u00a0"}</>;
+}

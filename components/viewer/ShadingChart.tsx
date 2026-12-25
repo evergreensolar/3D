@@ -32,7 +32,7 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
             return (
               <g key={t}>
                 <line x1={L} x2={W - 4} y1={y} y2={y} stroke={t === 0 ? "#9ca3af" : "#e5e7eb"} strokeWidth={1} />
-                <text x={L - 5} y={y + 3.5} textAnchor="end" fontSize={9} fill="#6b7280">{t % 1 ? t.toFixed(1) : t}%</text>
+                <text x={L - 5} y={y + 3.5} textAnchor="end" fontSize={9} fill="var(--chart-tick, #6b7280)">{t % 1 ? t.toFixed(1) : t}%</text>
               </g>
             );
           })}
@@ -51,8 +51,8 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
                     opacity={shown === null || shown === i ? 1 : 0.55}
                   />
                 )}
-                {selected && <rect x={x - 3} y={T - 2} width={bw + 6} height={plotH + 4} rx={4} fill="none" stroke="#111827" strokeWidth={1} strokeDasharray="2 2" />}
-                <text x={x + bw / 2} y={H - 6} textAnchor="middle" fontSize={9} fill={selected ? "#111827" : "#6b7280"} fontWeight={selected ? 700 : 400}>
+                {selected && <rect x={x - 3} y={T - 2} width={bw + 6} height={plotH + 4} rx={4} fill="none" stroke="var(--chart-ink, #111827)" strokeWidth={1} strokeDasharray="2 2" />}
+                <text x={x + bw / 2} y={H - 6} textAnchor="middle" fontSize={9} fill={selected ? "var(--chart-ink, #111827)" : "var(--chart-tick, #6b7280)"} fontWeight={selected ? 700 : 400}>
                   {MONTHS[i][0]}
                 </text>
                 {/* generous hit target */}
