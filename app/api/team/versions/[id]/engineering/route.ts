@@ -1,3 +1,4 @@
+import { isStorageUnavailable } from "@/lib/storage/errors";
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -12,6 +13,8 @@ import { env } from "@/lib/env";
 
 export const runtime = "nodejs";
 
+const STORAGE_DOWN = "The file storage is not answering, so the design was not saved. Please try again in a minute.";
+
 /** Saves the electrical design of a version (module, inverter, strings, cable runs) and rebuilds its PDF. */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await getTeamUser();
@@ -23,13 +26,16 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid design" }, { status: 400 });
   const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true, panelsKey: true, engineering: true, project: { select: { northOffsetDeg: true, latitude: true, longitude: true } } } });
   if (!v) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const { panelSize } = await versionGroups(v.project, v);
+  const found = await versionGroups(v.project, v).catch((e) => { if (isStorageUnavailable(e)) return null; throw e; });
+  if (!found) return NextResponse.json({ error: STORAGE_DOWN }, { status: 503 });
+  const { panelSize } = found;
   const fit = panelSizeMatch(p.data.module, panelSize);
   if (!fit.ok && panelSize) {
     return NextResponse.json({ error: `The panels in the 3D model are ${panelSize.longMm} × ${panelSize.shortMm} mm but ${p.data.module.make} ${p.data.module.model} is ${Math.max(p.data.module.lengthMm, p.data.module.widthMm)} × ${Math.min(p.data.module.lengthMm, p.data.module.widthMm)} mm. Pick a module of the model's size, or resize the panels and upload / design again.` }, { status: 409 });
   }
   if (v.lockedAt) return NextResponse.json({ error: "This version is approved and locked. Upload or design a new version to change it." }, { status: 409 });
-  const stringShade = await versionStringShade(v.project, v, p.data).catch(() => null);
+  const stringShade = await versionStringShade(v.project, v, p.data).catch((e) => (isStorageUnavailable(e) ? undefined : null));
+  if (stringShade === undefined) return NextResponse.json({ error: STORAGE_DOWN }, { status: 503 });
   const design = { ...p.data, stringShade, savedAt: new Date().toISOString(), savedBy: user.name };
   await db.designVersion.update({ where: { id }, data: { engineering: design as unknown as Prisma.InputJsonValue } });
   // the design's module is the project's panel; the system size is its Wp × the panels (lib/engineering/size.ts),

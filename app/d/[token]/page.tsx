@@ -106,7 +106,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
     approval ? st.getUrl(approval.videoKey, { expiresInSec: hours }) : null,
   ]);
   const modelUrl = models?.modelUrl ?? null, modelGzUrl = models?.modelGzUrl ?? null;
-  const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName }) })));
+  const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName, viaPortal: true }) })));
   const facts = d?.pkg?.facts ?? null;
   // packages made with the P50/P90 model carry the poor-year figure; older ones stay as they were (conservative)
   const p90Kwh = (d?.summary as { annualGenerationP90Kwh?: number | null } | undefined)?.annualGenerationP90Kwh ?? null;

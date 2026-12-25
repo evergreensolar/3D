@@ -22,6 +22,8 @@ export async function startup() {
   // the admin's survey form (which photos are required): the server checks follow it from the start
   await import("@/lib/survey/slot-config-server").then((m) => m.getSurveyFormConfig(true)).catch(() => {});
   startScheduler(); // meeting reminders
+  // files on Cloudflare R2: goes on where it stopped (nothing to do without a connection)
+  await import("@/lib/storage/job").then((m) => m.startFileJob()).catch((e) => console.error("[files]", e));
   // design requests waiting without a designer (from before assignments, or a designer who left): assign them now
   void import("@/lib/erp/assign").then((m) => m.assignWaitingQuietly()).catch(() => {});
   // models processed before compression existed: made small in the background, one at a time

@@ -5,7 +5,7 @@ import { ElectricalPanel } from "@/components/engineering/ElectricalPanel";
 import { SavingsPanel } from "@/components/finance/SavingsPanel";
 import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fetchFile, mbText, type FetchProgress } from "@/lib/net/fetchFile";
+import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFile";
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
 import type { ShadingSummary } from "@/lib/scene/shading";
@@ -80,7 +80,7 @@ const PLAY_SECONDS = 14;
  */
 function useSameFile<T extends string | null | undefined>(url: T): T {
   const r = useRef(url);
-  const path = (u: string | null | undefined) => (u ? u.split("?")[0] : u);
+  const path = (u: string | null | undefined) => (u ? fileOf(u) : u); // the same file, from the portal or straight from R2
   if (path(url) !== path(r.current)) r.current = url;
   return r.current;
 }

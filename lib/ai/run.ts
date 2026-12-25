@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
+import { isStorageUnavailable } from "@/lib/storage/errors";
 import { expectedSlots, MAX_FILE_BYTES, type SurveyPayload } from "@/lib/erp/schema";
 import { safeDownload, type Via } from "@/lib/erp/fetch";
 import { surveyDetails } from "@/lib/erp/live";
@@ -56,6 +57,7 @@ async function loadImages(sources: ImageSource[]): Promise<{ images: AiImage[]; 
       images.push({ slot: f.slot, mimeType: mime, base64: buf.toString("base64") });
       hashes.push({ slot: f.slot, sha });
     } catch (e) {
+      if (isStorageUnavailable(e)) throw e; // later with all photos, not now without some
       console.error("[ai] image", f.slot, e);
     }
   }

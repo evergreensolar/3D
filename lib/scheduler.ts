@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { runMeetingReminder } from "@/lib/meetings";
 import { buildFinal, downloadSurveyFiles, runDeliveries, syncSurveys } from "@/lib/erp/service";
 import { queueAiDrafts, runAiDraft } from "@/lib/ai/run";
+import { isStorageUnavailable } from "@/lib/storage/errors";
 
 const TYPES = ["meeting_reminder", "survey_files", "erp_final", "ai_draft"];
 let running = false;
@@ -49,6 +50,11 @@ async function runJobs() {
       await runScheduledJob(job.type, job.payload);
       await db.job.update({ where: { id: job.id }, data: { status: "DONE", lockedAt: null } });
     } catch (e) {
+      // the file storage does not answer: that is no failed try of the job (for some days)
+      if (isStorageUnavailable(e) && Date.now() - job.createdAt.getTime() < 7 * 86400_000) {
+        await db.job.update({ where: { id: job.id }, data: { status: "PENDING", lockedAt: null, attempts: job.attempts, lastError: String(e).slice(0, 2000), runAfter: new Date(Date.now() + 5 * 60_000) } });
+        continue;
+      }
       const final = job.attempts + 1 >= job.maxAttempts;
       await db.job.update({
         where: { id: job.id },

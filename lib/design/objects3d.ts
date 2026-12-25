@@ -26,7 +26,9 @@ export function fitModel(o: THREE.Object3D): { object: THREE.Object3D; size: [nu
 
 export function loadObject(url: string): Promise<THREE.Object3D> {
   if (!cache.has(url)) {
-    const p = loadModel(url, "GLB").then((o) => { prepareModel(o); const f = fitModel(o).object; done.set(url, f); return f; });
+    // the fixed address answers with a freshly signed link; the link itself is loaded, so it can fall back when needed
+    const link = OBJECT_URL.test(url) ? fetch(`${url}?link=1`).then((r) => { if (!r.ok) throw new Error(`server answered ${r.status}`); return r.json() as Promise<{ url: string }>; }).then((j) => j.url) : Promise.resolve(url);
+    const p = link.then((u) => loadModel(u, "GLB")).then((o) => { prepareModel(o); const f = fitModel(o).object; done.set(url, f); return f; });
     p.catch(() => cache.delete(url)); // tried again next time
     cache.set(url, p);
   }

@@ -1328,3 +1328,57 @@ model ViewerLoadLog {
   @@index([at])
   @@index([userId, at])
 }
+
+/**
+ * Cloudflare R2 (lib/storage): one row for each stored file the copy to R2 knows, so a page never has to ask R2
+ * whether a file is there. `id` = SHA-256 of the key (keys are case-sensitive and long). `onR2`: R2 holds a checked
+ * copy of what the row describes. `localDeletedAt`: when the clean-up removed the server's own copy (null = still on
+ * the disk). `gen` goes up with every write, so a copy that started before a file was replaced is never marked done.
+ */
+model StorageObject {
+  id             String    @id @db.Char(64)
+  key            String    @db.VarChar(700)
+  state          String    @db.VarChar(10) // PENDING (to copy) | COPIED | WRITING | DELETING | MISSING
+  gen            Int       @default(0)
+  onR2           Boolean   @default(false)
+  size           Float     @default(0) // bytes (a double holds them exactly, and sums do not overflow)
+  contentType    String?   @db.VarChar(200)
+  sha256         String?   @db.Char(64)
+  etag           String?   @db.VarChar(100)
+  localTag       String?   @db.VarChar(60)
+  attempts       Int       @default(0)
+  lastError      String?   @db.Text
+  nextTryAt      DateTime  @default(now())
+  copiedAt       DateTime?
+  localDeletedAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([state, nextTryAt])
+  @@index([localDeletedAt])
+}
+
+/** Where the files are read from now, and how far the copy, the clean-up or the way back is (one row, "main"). */
+model StorageState {
+  id         String    @id @db.VarChar(20)
+  stage      String    @db.VarChar(12) // LOCAL | COPYING | R2 | RETURNING
+  data       Json
+  rev        Int       @default(0)
+  leaseBy    String?   @db.VarChar(120)
+  leaseUntil DateTime?
+  updatedAt  DateTime  @updatedAt
+}
+
+/** What the storage job did with a file: removed from the server's disk after its check, found different on R2 … */
+model StorageLog {
+  id     String   @id @default(cuid())
+  at     DateTime @default(now())
+  action String   @db.VarChar(20) // LOCAL_DELETED | MISMATCH | BROUGHT_BACK | SWITCH | ERROR
+  key    String   @db.VarChar(700)
+  size   Float    @default(0)
+  sha256 String?  @db.Char(64)
+  note   String?  @db.Text
+
+  @@index([at])
+  @@index([action, at])
+}

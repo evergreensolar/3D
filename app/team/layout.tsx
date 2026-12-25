@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { TopNav, type NavItem } from "@/components/ui/TopNav";
 import { eventText } from "@/lib/projects";
 import { formatIST } from "@/lib/time";
+import { fileState } from "@/lib/storage/state";
 import { getSettings as getQuoteSettings, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
 
 // Never pre-render team pages at build time (the database is configured at runtime via /setup).
@@ -44,6 +45,7 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
     ...(user.role === "ADMIN" || user.role === "DESIGN_HEAD" ? [{ href: "/team/survey-form", label: "Survey form", icon: "clipboard" }] : []),
     ...(user.role === "ADMIN" ? [{ href: "/team/sales-team", label: "Sales team", icon: "users" }] : []),
     ...(user.role === "ADMIN" ? [{ href: "/team/logs", label: "Logs", icon: "shield" }] : []),
+    ...(user.role === "ADMIN" ? [{ href: "/team/storage", label: "File storage", icon: "layers" }] : []),
   ];
   // A salesperson's bell: what happened on their own quotations (new lead, customer opened / changed / sent it).
   const SALES_EVENT: Record<string, string> = { ASSIGNED: "New lead for you", SELF_CREATED: "Customer started a quotation", OPENED: "Customer opened the quotation", SAVED: "Customer changed the quotation", SUBMITTED: "Customer sent it to you", FINALIZED: "Quotation approved", REASSIGNED: "Lead moved" };
@@ -61,6 +63,8 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
   // only while it is the request's newest design push: a later delivery (a "Send now" or a correction) settles it
   const newestPush = pushWarned.length ? await db.erpDelivery.findMany({ where: { event: "design.push", surveyId: { in: [...new Set(pushWarned.map((d) => d.surveyId))] } }, orderBy: { createdAt: "desc" }, select: { id: true, surveyId: true } }) : [];
   const pushIssues = pushWarned.filter((d) => newestPush.find((n) => n.surveyId === d.surveyId)?.id === d.id).slice(0, 5);
+  // Admins: the files moved to Cloudflare R2, or that needs a look (lib/storage/job.ts)
+  const fileNotices = user.role === "ADMIN" ? ((await fileState()).data.notices ?? []).filter((n) => Date.parse(n.at) > Date.now() - 14 * 86400000).slice(0, 3) : [];
   return (
     <div className="min-h-full">
       <TopNav
@@ -75,7 +79,9 @@ export default async function TeamLayout({ children }: { children: React.ReactNo
         bell={sales ? salesBell.map((e) => ({
           id: e.id, at: e.createdAt.toISOString(), href: `/team/quotes/${e.quote.id}`,
           text: SALES_EVENT[e.type] ?? e.type, sub: `${e.quote.customerName} · ${formatIST(e.createdAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
-        })) : [...pushIssues.map((d) => ({
+        })) : [...fileNotices.map((n) => ({
+          id: n.id, at: n.at, href: "/team/storage", text: n.text, sub: `${n.sub.slice(0, 110)} · ${formatIST(new Date(n.at), { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,
+        })), ...pushIssues.map((d) => ({
           id: `push-${d.id}-${d.updatedAt.getTime()}`, at: d.updatedAt.toISOString(), href: `/team/surveys/${d.survey.id}`,
           text: d.status === "DELIVERED" ? `PVERP did not store all files of ${d.survey.code}` : `Approved design not delivered to PVERP: ${d.survey.code}`,
           sub: `${(d.warning ?? "").slice(0, 90)} · ${formatIST(d.updatedAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`,

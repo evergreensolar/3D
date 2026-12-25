@@ -1,4 +1,5 @@
 import { createReadStream, promises as fs } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { StorageProvider, PutOptions, UrlOptions } from "./types";
 import { signedQuery } from "./sign";
@@ -6,9 +7,9 @@ import { signedQuery } from "./sign";
 /** Stores objects on local disk; files are served by /api/files/<key> with signed URLs. */
 export class LocalStorage implements StorageProvider {
   readonly name = "local";
-  constructor(private root: string) {}
+  constructor(protected root: string) {}
 
-  private file(key: string) {
+  protected file(key: string) {
     const p = path.resolve(this.root, key);
     if (!p.startsWith(path.resolve(this.root) + path.sep)) throw new Error("Invalid storage key");
     return p;
@@ -19,19 +20,32 @@ export class LocalStorage implements StorageProvider {
     await fs.mkdir(path.dirname(p), { recursive: true });
     // written beside it, then swapped in: a reader never sees a half-written file (models are replaced while viewed)
     const tmp = `${p}.${process.pid}.${Date.now()}.part`;
-    await fs.writeFile(tmp, body);
-    await fs.rename(tmp, p);
+    try {
+      await fs.writeFile(tmp, body);
+      await fs.rename(tmp, p);
+    } catch (e) {
+      // a full disk: the half-written file does not stay and take the rest of the space
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
     await fs.writeFile(p + ".meta.json", JSON.stringify({ contentType: opts.contentType }));
   }
 
   async putFile(key: string, file: string, _bytes: number, opts: PutOptions) {
     const p = this.file(key);
     await fs.mkdir(path.dirname(p), { recursive: true });
-    await fs.copyFile(file, p);
+    const tmp = `${p}.${process.pid}.${Date.now()}.part`;
+    try {
+      await fs.copyFile(file, tmp);
+      await fs.rename(tmp, p);
+    } catch (e) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
     await fs.writeFile(p + ".meta.json", JSON.stringify({ contentType: opts.contentType }));
   }
 
-  async get(key: string) {
+  async get(key: string): Promise<Buffer> {
     return fs.readFile(this.file(key));
   }
 
@@ -43,10 +57,10 @@ export class LocalStorage implements StorageProvider {
   /**
    * The file (or a byte range of it) as a stream: big models are sent without loading them into memory. Pull-based,
    * so a slow client (or a proxy / antivirus that reads slowly) holds the file open instead of the whole file
-   * being pushed into memory at once.
+   * being pushed into memory at once. `opened`: the file already opened (it may be removed from the disk meanwhile).
    */
-  stream(key: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
-    const node = createReadStream(this.file(key), { ...(range ? { start: range.start, end: range.end } : {}), highWaterMark: 256 * 1024 });
+  stream(key: string, range?: { start: number; end: number }, opened?: FileHandle): ReadableStream<Uint8Array> {
+    const node = createReadStream(this.file(key), { ...(opened ? { fd: opened } : {}), ...(range ? { start: range.start, end: range.end } : {}), highWaterMark: 256 * 1024 });
     let done = false;
     return new ReadableStream<Uint8Array>({
       start(ctrl) {

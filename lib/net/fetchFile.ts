@@ -2,6 +2,13 @@
 // watchdog that aborts a part when no bytes arrive for a while and tries it again, and a browser-side copy so the
 // same model is not downloaded again on the next visit. A proxy (Cloudflare / LiteSpeed on the host) that holds or
 // drops one long response used to leave the viewer on "Loading 3D design…" for ever.
+//
+// A file on Cloudflare R2 comes with a link straight to R2 (the portal's server does not carry the bytes), with the
+// portal's own address, the size and the SHA-256 behind the "#". The bucket only has to allow GET from this website
+// (CORS); nothing else is needed from it: the browser may not read Content-Range, ETag or Accept-Ranges there, so the
+// size comes from the link, parts are asked with a plain "Range: bytes=a-b" (allowed without a preflight in today's
+// browsers) and never with If-Range, and the SHA-256 tells that the parts belong together. Whatever goes wrong there
+// (no CORS, a blocked host, an old link, R2 down): one plain request, then the portal's own address.
 
 export interface FetchProgress {
   loaded: number;
@@ -44,6 +51,20 @@ function rangeable(url: string) {
     return false;
   }
 }
+
+export interface DirectLink { url: string; portal: string; size: number; sha256: string }
+/** A link straight to R2 (lib/storage/managed.ts getUrl) taken apart, or null for any other address. */
+export function directLink(url: string): DirectLink | null {
+  const at = url.indexOf("#");
+  if (at < 0 || !/^https?:\/\//i.test(url)) return null;
+  const q = new URLSearchParams(url.slice(at + 1));
+  const portal = q.get("evg") ?? "", size = Number(q.get("n"));
+  if (!portal.startsWith("/api/files/") || !Number.isSafeInteger(size) || size < 0) return null;
+  return { url: url.slice(0, at), portal, size, sha256: q.get("v") ?? "" };
+}
+
+/** Which file an address is for, whether it goes to R2 or to the portal, and however it is signed. */
+export const fileOf = (url: string) => (directLink(url)?.portal ?? url).split(/[?#]/)[0];
 
 const cacheKey = (url: string) => {
   const u = new URL(url, typeof location !== "undefined" ? location.href : "http://localhost");
@@ -103,8 +124,78 @@ class Changed extends Error {}
 const fatal = (m: string) => Object.assign(new Error(m), { fatal: true });
 const size = (parts: Uint8Array[]) => parts.reduce((n, b) => n + b.byteLength, 0);
 
+/** SHA-256 as hex; "" where the browser has no crypto (a page not on https). */
+async function sha256(buf: ArrayBuffer): Promise<string> {
+  try {
+    if (!globalThis.crypto?.subtle) return "";
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";
+  }
+}
+
+// What this browser could not do with R2 lately: not tried again for every file. "ranges": parts; "all": anything.
+const OFF_MS = 10 * 60_000;
+const off = { ranges: 0, all: 0 };
+/** For tests. */
+export const resetDirect = () => { off.ranges = 0; off.all = 0; };
+
+/** Straight from R2: in parts, else in one plain request. Throws when the portal's address has to be used. */
+async function direct(d: DirectLink, opts: FetchFileOptions): Promise<ArrayBuffer> {
+  const o = { ...opts, tries: Math.min(2, opts.tries ?? 2), stallMs: Math.min(15_000, opts.stallMs ?? 15_000) };
+  const partBytes = opts.partBytes ?? 4 * MB;
+  const right = async (buf: ArrayBuffer) => {
+    if (buf.byteLength !== d.size) throw new Error(`Download incomplete (${buf.byteLength} of ${d.size} bytes)`);
+    const sha = d.sha256 ? await sha256(buf) : "";
+    if (sha && sha !== d.sha256) throw new Changed("the file changed while it was downloaded");
+    return buf;
+  };
+  if (d.size > partBytes && Date.now() - off.ranges > OFF_MS) {
+    try {
+      return await right(await download(d.url, o, { size: d.size }));
+    } catch (e) {
+      if (opts.signal?.aborted || e instanceof Changed) throw e; // this file only: the portal has the new one
+      off.ranges = Date.now();
+    }
+  }
+  try {
+    return await right(await download(d.url, o, {}));
+  } catch (e) {
+    if (!opts.signal?.aborted && !(e instanceof Changed)) off.all = Date.now();
+    throw e;
+  }
+}
+
+/** A copy kept in this browser of exactly this version (by its SHA-256), from R2 or from the portal. */
+async function keptCopy(d: DirectLink): Promise<ArrayBuffer | null> {
+  if (!d.sha256) return null;
+  try {
+    const hit = await (await openCache())?.match(cacheKey(d.portal));
+    const buf = await hit?.arrayBuffer();
+    return buf && buf.byteLength === d.size && (await sha256(buf)) === d.sha256 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Downloads a file as an ArrayBuffer. Throws a readable Error when every try failed. */
 export async function fetchFile(url: string, opts: FetchFileOptions = {}): Promise<ArrayBuffer> {
+  const d = directLink(url);
+  if (d) {
+    const kept = opts.cache ? await keptCopy(d) : null;
+    if (kept) { opts.onProgress?.({ loaded: d.size, total: d.size, cached: true }); return kept; }
+    if (Date.now() - off.all > OFF_MS) {
+      try {
+        const buf = await direct(d, opts);
+        if (opts.cache) await keep(d.portal, buf, "", "application/octet-stream");
+        return buf;
+      } catch (e) {
+        if (opts.signal?.aborted) throw e;
+        console.warn("The file could not be read straight from the file storage; it comes through the portal instead.", (e as Error).message);
+      }
+    }
+    return fetchFile(`${d.portal}${d.portal.includes("?") ? "&" : "?"}direct=0`, opts);
+  }
   try {
     return await download(url, opts);
   } catch (e) {
@@ -113,15 +204,17 @@ export async function fetchFile(url: string, opts: FetchFileOptions = {}): Promi
   }
 }
 
-async function download(url: string, opts: FetchFileOptions): Promise<ArrayBuffer> {
+/** `r2`: straight from R2; with `size` in parts, without reading any answer header (see the top of this file). */
+async function download(url: string, opts: FetchFileOptions, r2?: { size?: number }): Promise<ArrayBuffer> {
   const partBytes = opts.partBytes ?? 4 * MB;
   const stallMs = opts.stallMs ?? 30_000;
   const tries = opts.tries ?? 5;
   const parallel = Math.max(1, opts.parallel ?? 3);
-  const ranges = rangeable(url);
-  const cache = opts.cache && ranges ? await openCache() : null;
+  const known = r2?.size;
+  const ranges = r2 ? known !== undefined : rangeable(url);
+  const cache = opts.cache && ranges && !r2 ? await openCache() : null;
 
-  let total = 0;
+  let total = known ?? 0;
   let etag: string | null = null;
   let loaded = 0;
   const report = (extra: Partial<FetchProgress> = {}) => opts.onProgress?.({ loaded, total, ...extra });
@@ -153,9 +246,12 @@ async function download(url: string, opts: FetchFileOptions): Promise<ArrayBuffe
         }
         const r = await fetch(url, { headers, signal: ctrl.signal, cache: ranges ? "no-store" : "default" });
         clearTimeout(firstByte);
+        if (known !== undefined && r.status !== 206) throw fatal(`the file storage answered ${r.status}`);
         if (r.status === 403) throw fatal("The link to this file has expired. Reload the page.");
         if (r.status === 404) throw fatal("The file was not found on the server.");
         if (r.status === 416 && res) return { parts, res };
+        // the file storage does not answer and the server has no copy of its own: said as it is, after the tries
+        if (r.status === 503) throw new Error((await r.json().catch(() => null))?.error ?? "the server is busy (503)");
         if (!r.ok) throw new Error(`server answered ${r.status}`);
         if (res && r.status !== 206) throw new Changed();
         if (!res && r.status !== 206) parts.length = 0; // whole file in one answer
@@ -171,6 +267,8 @@ async function download(url: string, opts: FetchFileOptions): Promise<ArrayBuffe
         clearTimeout(firstByte);
         if (e instanceof Changed || (e as { fatal?: boolean }).fatal || opts.signal?.aborted) throw e;
         last = ctrl.signal.reason instanceof StallError ? ctrl.signal.reason : e;
+        // refused by the browser before a byte came (no CORS, a blocked host): asking again changes nothing
+        if (r2 && !loaded && e instanceof TypeError) throw e;
         if (size(parts) > have) fails = 0; // it moved on: not counted
         if (++fails >= tries) throw new Error(`Download failed after ${tries} tries: ${(last as Error)?.message ?? "network error"}`);
         report({ retry: { attempt: fails + 1, of: tries, reason: (last as Error)?.message ?? "network error" } });
@@ -191,8 +289,8 @@ async function download(url: string, opts: FetchFileOptions): Promise<ArrayBuffe
     return join(first.parts, total);
   }
   const cr = /\/(\d+)\s*$/.exec(first.res.headers.get("content-range") ?? "");
-  total = cr ? Number(cr[1]) : size(first.parts);
-  etag = first.res.headers.get("etag");
+  total = known ?? (cr ? Number(cr[1]) : size(first.parts));
+  etag = r2 ? null : first.res.headers.get("etag");
 
   // The same file (same ETag) kept from an earlier visit?
   if (cache && etag) {
@@ -224,17 +322,22 @@ async function download(url: string, opts: FetchFileOptions): Promise<ArrayBuffe
   const all = [...first.parts, ...results.flat()];
   const buf = join(all, size(all));
   if (buf.byteLength !== total) throw new Error(`Download incomplete (${buf.byteLength} of ${total} bytes)`);
-  if (cache && etag) {
-    try {
-      const key = cacheKey(url);
-      await cache.delete(key);
-      await cache.put(key, new Response(buf.slice(0), { headers: { "x-evg-etag": etag, "content-type": first.res.headers.get("content-type") ?? "application/octet-stream" } }));
-      // keep the last few models only (oldest first in the list)
-      const keys = await cache.keys();
-      for (const k of keys.slice(0, Math.max(0, keys.length - KEEP))) await cache.delete(k);
-    } catch { /* storage full or private mode: fine */ }
-  }
+  if (cache && etag) await keep(url, buf, etag, first.res.headers.get("content-type") ?? "application/octet-stream");
   return buf;
+}
+
+/** Keeps a copy in this browser under the file's address on the portal (without its signature). */
+async function keep(url: string, buf: ArrayBuffer, etag: string, type: string) {
+  try {
+    const cache = await openCache();
+    if (!cache) return;
+    const key = cacheKey(url);
+    await cache.delete(key);
+    await cache.put(key, new Response(buf.slice(0), { headers: { "x-evg-etag": etag, "content-type": type } }));
+    // keep the last few models only (oldest first in the list)
+    const keys = await cache.keys();
+    for (const k of keys.slice(0, Math.max(0, keys.length - KEEP))) await cache.delete(k);
+  } catch { /* storage full or private mode: fine */ }
 }
 
 /** "12.3 of 85.0 MB" */

@@ -8,6 +8,7 @@ import { requireTeamUser } from "@/lib/auth/session";
 import { canAccessProject } from "@/lib/scope";
 import { STATUS_LABEL, STATUS_STYLE, VERSION_STATUS_LABEL } from "@/lib/projects";
 import { storage } from "@/lib/storage";
+import { isStorageUnavailable } from "@/lib/storage/errors";
 import { env } from "@/lib/env";
 import { formatIST } from "@/lib/time";
 import { projectDetails, kwLabel } from "@/lib/details";
@@ -62,11 +63,13 @@ async function storedSha256(key: string) {
   return h.digest("hex");
 }
 
+/** Null: the file storage does not answer right now, which says nothing about the video. */
 async function videoMatches(approval: { id: string; videoKey: string; videoSha256: string }) {
   const k = `${approval.id}|${approval.videoSha256}`;
   const hit = videoChecks.get(k);
   if (hit && Date.now() - hit.at < (hit.ok ? 12 * 3600000 : 10 * 60000)) return hit.ok;
-  const ok = await storedSha256(approval.videoKey).then((h) => h === approval.videoSha256, () => false);
+  const ok = await storedSha256(approval.videoKey).then((h) => h === approval.videoSha256, (e) => (isStorageUnavailable(e) ? null : false));
+  if (ok === null) return null;
   if (videoChecks.size > 1000) videoChecks.clear(); // a simple cap
   videoChecks.set(k, { ok, at: Date.now() });
   return ok;
@@ -121,7 +124,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const video = videoProvider();
   const meetings = await db.meeting.findMany({ where: { projectId: p.id }, orderBy: { startsAt: "desc" }, take: 20, include: { designer: { select: { name: true } } } });
   const approval = await db.approval.findFirst({ where: { projectId: p.id }, orderBy: { approvedAt: "desc" } });
-  let approvalCheck: { videoOk: boolean; recordOk: boolean; url: string } | null = null;
+  let approvalCheck: { videoOk: boolean | null; recordOk: boolean; url: string } | null = null;
   if (approval) {
     approvalCheck = {
       videoOk: await videoMatches(approval),
@@ -280,8 +283,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 <div><dt className="inline font-medium">IP / device:</dt> <dd className="inline break-all">{approval.ip ?? "–"} · {approval.userAgent?.slice(0, 90) ?? "–"}</dd></div>
                 <div><dt className="inline font-medium">Video SHA-256:</dt> <dd className="inline break-all font-mono">{approval.videoSha256}</dd></div>
               </dl>
-              <p className={`mt-2 rounded-lg p-2 text-xs font-semibold ${approvalCheck.videoOk && approvalCheck.recordOk ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>
-                {approvalCheck.videoOk && approvalCheck.recordOk ? "Integrity check passed — the video and record are unchanged." : `Integrity check FAILED — ${!approvalCheck.videoOk ? "video file changed or missing" : "record was edited"}.`}
+              <p className={`mt-2 rounded-lg p-2 text-xs font-semibold ${approvalCheck.videoOk && approvalCheck.recordOk ? "bg-green-50 text-green-800" : approvalCheck.videoOk === null && approvalCheck.recordOk ? "bg-slate-50 text-muted" : "bg-red-50 text-red-700"}`}>
+                {approvalCheck.videoOk === null && approvalCheck.recordOk ? "The video cannot be checked right now: the file storage is not answering. Open this page again in a minute." : approvalCheck.videoOk && approvalCheck.recordOk ? "Integrity check passed — the video and record are unchanged." : `Integrity check FAILED — ${approvalCheck.videoOk === false ? "video file changed or missing" : "record was edited"}.`}
               </p>
             </section>
           )}

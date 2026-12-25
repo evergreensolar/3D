@@ -2,6 +2,7 @@
 import type { DesignVersion, Project } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
+import { nullIfMissing } from "@/lib/storage/errors";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { readEstimate } from "@/lib/energy/model";
 import { chainFactor, type LossKey } from "@/lib/energy/losschain";
@@ -142,7 +143,7 @@ function panelShape(p: PanelsFile["panels"][number]): PanelShape {
 export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null; panelSize: ModelPanelSize | null }> {
   const none = { groups: [], of: [], shapes: [], panelCount: 0, wp: null, panelSize: null };
   if (!v.panelsKey) return none;
-  const buf = await storage().get(v.panelsKey).catch(() => null);
+  const buf = await storage().get(v.panelsKey).catch(nullIfMissing);
   if (!buf) return none;
   const f = JSON.parse(buf.toString("utf8")) as PanelsFile;
   const normals = f.panels.map((x) => x.normal as [number, number, number]);
@@ -160,7 +161,7 @@ export function designStringShade(p: Pick<Project, "latitude" | "longitude" | "n
 /** Reads the version's panels.json and works out the design's string-wise shading. */
 export async function versionStringShade(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">): Promise<StringShade | null> {
   if (!v.panelsKey) return null;
-  const buf = await storage().get(v.panelsKey).catch(() => null);
+  const buf = await storage().get(v.panelsKey).catch(nullIfMissing);
   if (!buf) return null;
   return designStringShade(p, (JSON.parse(buf.toString("utf8")) as PanelsFile).panels, d);
 }

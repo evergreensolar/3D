@@ -6,6 +6,7 @@ import type { User } from "@prisma/client";
 import { getTeamUser } from "@/lib/auth/session";
 import { getSettings, isModuleEnabledFor } from "./settings";
 import { QuoteError } from "./quotes";
+import { isStorageUnavailable } from "@/lib/storage/errors";
 
 export const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
 export const fail = (status: number, error: string, code?: string) => json({ error, ...(code ? { code } : {}) }, status);
@@ -46,6 +47,7 @@ export async function requireModuleUser(req?: Request): Promise<User | NextRespo
 export function handleError(e: unknown) {
   if (e instanceof QuoteError) return fail(e.status, e.message, e.code);
   if (e instanceof ZodError) return fail(400, `${e.issues[0]?.path.join(".") || "input"}: ${e.issues[0]?.message ?? "invalid"}`, "VALIDATION");
+  if (isStorageUnavailable(e)) return fail(503, (e as Error).message, "STORAGE_UNAVAILABLE");
   console.error("[cq]", e);
   return fail(500, "Something went wrong. Please try again.");
 }

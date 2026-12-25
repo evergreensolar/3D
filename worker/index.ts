@@ -4,6 +4,7 @@
 //   npm run worker
 import { applyConfig, isConfigured, reloadFromFile } from "@/lib/config";
 import { db } from "@/lib/db";
+import { isStorageUnavailable } from "@/lib/storage/errors";
 import { processVersion } from "./process-version";
 import { runScheduledJob } from "@/lib/scheduler";
 import { closeBrowser } from "./browser";
@@ -72,6 +73,12 @@ async function loop() {
       console.log(`[worker] done ${job.id} in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // the file storage does not answer: no failed try of the job, it waits (lib/scheduler.ts does the same)
+      if (isStorageUnavailable(e)) {
+        console.error(`[worker] ${job.id} waits: ${msg}`);
+        await db.job.update({ where: { id: job.id }, data: { status: "PENDING", attempts: { decrement: 1 }, lastError: msg.slice(0, 2000), lockedAt: null, runAfter: new Date(Date.now() + 5 * 60_000) } });
+        continue;
+      }
       const final = job.attempts >= job.maxAttempts;
       console.error(`[worker] failed ${job.id}: ${msg}${final ? " (giving up)" : " (will retry)"}`);
       await db.job.update({

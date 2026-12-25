@@ -15,6 +15,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!v?.reportKey) return NextResponse.json({ error: "Report not ready" }, { status: 404 });
   await freshReport(v.id); // a PDF made by an older report layout is rebuilt first
   const inline = new URL(req.url).searchParams.has("view");
-  const url = await storage().getUrl(v.reportKey, { expiresInSec: 600, downloadName: inline ? undefined : `${v.project.code}-design-v${v.number}.pdf` });
+  const url = await storage().getUrl(v.reportKey, { expiresInSec: 600, sure: true, downloadName: inline ? undefined : `${v.project.code}-design-v${v.number}.pdf` });
   return NextResponse.redirect(publicUrl(req, url));
 }

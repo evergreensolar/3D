@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ActivityIndicator } from "@/components/ui/ActivityIndicator";
+import { FileFallback } from "@/components/ui/FileFallback";
 import { ToastHost } from "@/components/ui/Toast";
 
 export const metadata: Metadata = {
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
         <ActivityIndicator />
         <ToastHost />
+        <FileFallback />
       </body>
     </html>
   );

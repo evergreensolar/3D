@@ -8,6 +8,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { storage } from "@/lib/storage";
+import { isStorageUnavailable } from "@/lib/storage/errors";
 import { checkSignature, hashKey, signatureHeaders } from "./sign";
 import { expectedSlots, MAX_FILE_BYTES, surveyHash, type SurveyPayload } from "./schema";
 import { routeSurvey } from "./routing";
@@ -452,7 +453,7 @@ export interface Deliverables {
 export async function deliverableLinks(d: Deliverables) {
   const s = storage();
   return Promise.all(d.files.map(async ({ key, ...f }) => {
-    const url = await s.getUrl(key, { expiresInSec: 24 * 3600, downloadName: f.fileName });
+    const url = await s.getUrl(key, { expiresInSec: 24 * 3600, downloadName: f.fileName, viaPortal: true });
     return { ...f, downloadUrl: /^https?:\/\//.test(url) ? url : env.appUrl + url };
   }));
 }
@@ -479,6 +480,7 @@ export async function buildFinal(surveyId: string) {
       await st.put(key, buf, { contentType: mimeType, downloadName: fileName });
       files.push({ kind, fileName, mimeType, sizeBytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex"), key });
     } catch (e) {
+      if (isStorageUnavailable(e)) throw e; // tried again later, instead of a package without this part
       problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`);
       console.error(`[erp] final file ${kind} for ${s.code}`, e);
     }
@@ -488,7 +490,7 @@ export async function buildFinal(surveyId: string) {
   const { buildSld, sldSvgString } = await import("@/lib/engineering/sld");
   const { finalEstimate } = await import("@/lib/engineering/yield");
   let eng: ReturnType<typeof savedEngineering> = null;
-  try { eng = await projectEngineering(p, v); } catch (e) { problems.push(`engineering: ${(e as Error).message}`); }
+  try { eng = await projectEngineering(p, v); } catch (e) { if (isStorageUnavailable(e)) throw e; problems.push(`engineering: ${(e as Error).message}`); }
   const { readEstimate } = await import("@/lib/energy/model");
   // one figure: the design's P50 for the kWp in its strings (older estimates are converted to the current model first)
   let estimate: import("@/lib/energy/model").EnergyEstimate | null = null;

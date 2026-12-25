@@ -5,6 +5,7 @@ import { storeModel } from "./modelfiles";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { storage, keys } from "@/lib/storage";
+import { nullIfMissing } from "@/lib/storage/errors";
 import { buildReportPdf, type ReportImage } from "@/lib/report/pdf";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { logEvent } from "@/lib/projects";
@@ -175,7 +176,7 @@ async function doRebuildReport(versionId: string, opts: { strict?: boolean }) {
   const v = await db.designVersion.findUnique({ where: { id: versionId }, include: { project: true } });
   if (!v || v.status !== "READY" || !v.energyEstimate || !v.shadingSummary || !v.layout) throw new Error("Version is not processed");
   const s = storage();
-  const read = (key: string) => (opts.strict ? s.get(key) : s.get(key).catch(() => null));
+  const read = (key: string) => (opts.strict ? s.get(key) : s.get(key).catch(nullIfMissing));
   const images: ReportImage[] = [];
   for (const meta of (v.snapshots as unknown as (SnapshotMeta & { key?: string })[] | null) ?? []) {
     if (!meta.key) continue;

@@ -20,7 +20,6 @@ function gltfLoader(manager?: THREE.LoadingManager) {
 }
 
 export async function loadModel(url: string, format: ModelFormat, onProgress?: (fraction: number, loaded: number, total: number) => void): Promise<THREE.Object3D> {
-  const progress = (e: ProgressEvent) => e.lengthComputable && onProgress?.(e.loaded / e.total, e.loaded, e.total);
   // 4 MB parts with retries when a part stalls (a proxy or an antivirus holding the download used to hang here)
   const download = () => fetchFile(url, { onProgress: (p) => { if (p.total) onProgress?.(p.loaded / p.total, p.loaded, p.total); } });
   if (format === "GLB") {
@@ -28,8 +27,7 @@ export async function loadModel(url: string, format: ModelFormat, onProgress?: (
     return gltf.scene;
   }
   if (format === "DAE") {
-    const dae = await new ColladaLoader().loadAsync(url, progress);
-    return dae.scene;
+    return new ColladaLoader().parse(new TextDecoder().decode(await download()), THREE.LoaderUtils.extractUrlBase(url.split("#")[0])).scene;
   }
   // ZIP: find the .dae and serve its textures from memory.
   const buf = new Uint8Array(await download());

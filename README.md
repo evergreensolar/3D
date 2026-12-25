@@ -594,8 +594,25 @@ address ("Mr. Amit Roy" / "Sir/Ma'am").
 2. Deploy from GitHub: framework Next.js, Node 22.x, build `npm run build`, output `.next`. **Leave environment variables empty.**
 3. Open the site. The setup page appears: enter the database details (host as shown in hPanel, usually `localhost`) and your admin login, then click **Install**.
 4. Uploaded files are kept in `~/.evergreen-portal/storage`. They are streamed, and a browser that already has a model
-   gets "not modified" instead of downloading it again (file links stay the same for up to an hour; `lib/storage`). For many projects, switch to S3-compatible storage (e.g. Cloudflare R2) via `STORAGE_DRIVER=s3`.
+   gets "not modified" instead of downloading it again (file links stay the same for up to an hour; `lib/storage`). To keep them on Cloudflare R2, so big
+   files come straight from Cloudflare: Admin → File storage (below). `STORAGE_DRIVER=s3` is for a new installation only: it does not copy files that are on the disk already.
 5. To test the customer link before an SMS provider is set up, add `DEV_SHOW_OTP=true` (it shows the code on screen). Remove it before sending links to real customers.
+
+### Files on Cloudflare R2
+Admin → File storage. The bucket stays private, needs an API token "Object Read & Write" for that bucket only, and the
+CORS policy shown on the page (GET and HEAD from the portal's address, with the `Range` header allowed). Enter the account, bucket and the two keys
+once and press **Connect**; the page tests them (also from the browser). When the test passes, everything else happens by itself:
+1. **Copying.** Every file is uploaded slowly in the background and checked (size, MD5, SHA-256). Files are still read from the
+   server. It goes on after a restart and tries failed files again.
+2. **On R2.** When every file is copied and checked, models, PDFs, photos and videos come straight from Cloudflare. A new file is
+   still saved on the server first and follows to R2 within seconds, so an upload never fails because of R2.
+3. **Clean-up.** After 24 hours without an R2 error each file is read back from R2, compared by SHA-256 and only then removed from
+   the server (list in the table `StorageLog`). Unknown files are left and listed on the page.
+
+"Back to this server's disk" first copies everything back and checks it. R2 then stays off until an admin presses Connect again.
+With `R2_ACCOUNT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` on the host the same starts at server start. The
+CORS policy cannot be tested then: without it the 3D viewer still works, through the portal's own address, but slower.
+After the clean-up a backup of the server no longer holds the files; the database and `config.json` still have to be backed up.
 
 ### VPS
 Install Node 22 and MySQL/MariaDB, then run `npm ci && npm run build`. Run `npm start` under pm2/systemd behind Nginx/Caddy with HTTPS
@@ -613,7 +630,7 @@ components/viewer/       DesignViewer (UI), Scene3D (react-three-fiber), Shading
 lib/scene/               sun maths, model loading, panel detection, BVH shading, DesignStage
 lib/report/pdf.ts        PDF report
 lib/notify/              providers, templates (respectful address), dispatcher
-lib/storage/             local + S3 drivers
+lib/storage/             local + S3 drivers; Cloudflare R2 behind the local driver (state.ts, managed.ts, job.ts, connect.ts)
 worker/                  job loop, headless rendering, GLB optimisation
 prisma/                  schema (all phases), migrations, seed
 scripts/                 make-sample-model.ts, diag-shading.ts

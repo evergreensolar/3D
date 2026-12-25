@@ -1,3 +1,4 @@
+import { isStorageUnavailable } from "@/lib/storage/errors";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
@@ -44,13 +45,15 @@ export default async function EngineeringPage({ params, searchParams }: { params
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("Upload or design the system first. Once the 3D model is processed, the panel directions are found and you can choose the inverter and strings here.")}</main>;
   }
 
-  const [{ groups, of, shapes, panelCount, wp, panelSize }, modules, inverters, batteries, supply] = await Promise.all([
-    versionGroups(project, version),
+  const [found, modules, inverters, batteries, supply] = await Promise.all([
+    versionGroups(project, version).catch((e) => { if (isStorageUnavailable(e)) return null; throw e; }),
     listEquipment<ModuleSpec>("module"),
     listEquipment<InverterSpec>("inverter"),
     listEquipment<BatterySpec>("battery"),
     projectSupply(project.id),
   ]);
+  if (!found) return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("The file storage is not answering, so this version's panels cannot be read right now. Please try again in a minute; nothing is lost.")}</main>;
+  const { groups, of, shapes, panelCount, wp, panelSize } = found;
   // monthly units from the project's savings inputs (battery simulation, when the design and the survey have none)
   const fu = (project.finance as { monthlyUnits?: unknown } | null)?.monthlyUnits;
   const financeUnits = typeof fu === "number" && Number.isFinite(fu) && fu > 0 ? fu : null;
