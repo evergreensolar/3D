@@ -1382,3 +1382,27 @@ model StorageLog {
   @@index([at])
   @@index([action, at])
 }
+
+/**
+ * The saved satellite photo of a site, laid under the 3D model (lib/site-photo.ts). `id` = hash of the project and
+ * everything the photo depends on (point, imagery, size): a corrected location or another imagery release is another
+ * row, so an old photo is never shown for a new place. No `storageKey` yet: being made, or tried again at `nextTryAt`.
+ */
+model SitePhoto {
+  id          String   @id @db.Char(32)
+  projectId   String
+  lat         Float
+  lng         Float
+  release     Int? // the Esri Wayback release chosen in the design; null = the portal's map
+  across      Float // metres from edge to edge
+  zoom        Int?
+  storageKey  String?  @db.VarChar(300)
+  attribution String?  @db.VarChar(300)
+  attempts    Int      @default(0)
+  lastError   String?  @db.Text
+  nextTryAt   DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([projectId, createdAt])
+}

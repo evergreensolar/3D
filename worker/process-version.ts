@@ -3,6 +3,7 @@
 import { db } from "@/lib/db";
 import { signedQuery } from "@/lib/storage/sign";
 import { claimVersion, failVersion, finalizeVersion } from "@/lib/processing/server";
+import { prepareSitePhoto } from "@/lib/site-photo";
 import type { ProcessingOutput } from "@/lib/processing/types";
 import { getBrowser } from "./browser";
 
@@ -31,6 +32,7 @@ export async function processVersion(versionId: string, finalAttempt: boolean) {
       snapshots: r.snapshots.map(({ dataUrl, ...m }) => ({ ...m, jpeg: Buffer.from(dataUrl.split(",")[1], "base64") })),
       summary: r.summary, energy: r.energy, layout: r.layout, totalWp: r.totalWp, panelsFile: r.panelsFile, panelCount: r.panelCount, bbox: r.bbox, log: r.log,
     });
+    void prepareSitePhoto(versionId); // the satellite photo under the model, in the background
   } catch (e) {
     await failVersion(versionId, e instanceof Error ? e.message : String(e), consoleLines.slice(-80).join("\n"), finalAttempt);
     throw e;

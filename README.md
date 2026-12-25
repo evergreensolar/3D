@@ -190,6 +190,13 @@ When creating a project, choose **Design in the portal**.
     its date, cm per pixel and satellite, and the newest and sharpest are marked.
   - The choice is kept with the design and used on the team page and the customer link too. Free imagery is 30–60 cm
     per pixel, so check details against the site survey.
+- **Satellite photo under the 3D view** (team page, customer link, approved link; uploaded and studio designs): the
+  server saves one photo of the site (about 160 m across, more around a big plant) with the project's files and lays it
+  under the model, turned to true north. It is made in the background when a version is processed, or the first time an
+  older project is opened, and again when the location or the chosen photo changes. An uploaded model is put with its
+  middle on the project's latitude / longitude; a studio design lies where it was drawn. The imagery's owner is named
+  in small text on the view. A model with a terrain of its own, or a project without a location, gets none. If the map
+  does not answer, nothing is saved and it is tried again later (5 minutes, then longer).
 - Example library file: `public/samples/structure-2x3-550.glb` (elevated GI, 2 × 3 modules of 550 Wp).
 - **Draw like SketchUp** (toolbar on the left of the plan; same keys as SketchUp):
   - **Line (L):** click point to point. It snaps to endpoints (green), midpoints (cyan), edges (red square) and the

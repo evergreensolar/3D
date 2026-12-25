@@ -9,6 +9,8 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { DesignStage, type SunResult } from "@/lib/scene/stage";
 import type { Panel } from "@/lib/scene/panels";
+import { layPhoto } from "@/lib/scene/sitePhoto";
+import type { SiteGround } from "@/lib/site-photo";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
 
 export interface StageOpts {
@@ -47,7 +49,7 @@ export interface Scene3DProps {
   date: Date;
   highlight: boolean;
   onSun: (r: SunResult) => void;
-  onReady: (info: { panelCount: number; normals: [number, number, number][]; weights: number[] }) => void;
+  onReady: (info: { panelCount: number; normals: [number, number, number][]; weights: number[]; ownTerrain: boolean }) => void;
   /** Receives the camera's true compass heading (degrees) whenever the view changes. */
   onHeading?: (deg: number) => void;
   onApi?: (api: ViewApi) => void;
@@ -58,13 +60,15 @@ export interface Scene3DProps {
   /** Numbered comment pins on the model. */
   pins?: Pin[];
   onPinClick?: (id: string) => void;
-  /** Satellite photo on the ground (designs made in the Design Studio: origin = the site's lat/lng). */
-  ground?: { tileUrl: string } | null;
+  /** The site's satellite photo, ready to lie on the ground (useSitePhoto.ts). */
+  photo?: { sheet: HTMLCanvasElement; across: number; atOrigin: boolean } | null;
+  /** Live map tiles on the ground instead (Design Studio designs until their photo is there: origin = the site's lat/lng). */
+  tiles?: SiteGround["tiles"];
 }
 
 export interface Pin { id: string; n: number; point: Vec3; resolved: boolean; active: boolean }
 
-function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick, ground }: Scene3DProps) {
+function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick, photo, tiles }: Scene3DProps) {
   const gltf = useLoader(GLTFLoader, url, (loader) => {
     const draco = new DRACOLoader();
     draco.setDecoderPath("/draco/");
@@ -103,6 +107,7 @@ function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, o
       panelCount: stage.panels.length,
       normals: stage.panels.map((x) => [x.normal.x, x.normal.y, x.normal.z] as [number, number, number]),
       weights: stage.panels.map((x) => x.wp ?? 1),
+      ownTerrain: !stage.ownGround,
     });
     invalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,6 +171,16 @@ function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, o
     invalidate();
   }, [stage, highlight, invalidate]);
 
+  useEffect(() => {
+    if (!photo) return;
+    const t = new THREE.CanvasTexture(photo.sheet);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = lite ? 1 : Math.min(8, gl.capabilities.getMaxAnisotropy());
+    const off = layPhoto(stage, t, photo.across, photo.atOrigin);
+    invalidate();
+    return () => { off?.(); t.dispose(); invalidate(); };
+  }, [stage, photo, lite, gl, invalidate]);
+
   const lastHeading = useRef(NaN);
   useFrame(() => {
     if (!onHeading) return;
@@ -190,7 +205,7 @@ function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, o
   return (
     <>
       <primitive object={stage.group} onClick={onPick ? pick : undefined} />
-      {ground && <SatelliteGround lat={opts.lat} lng={opts.lng} tileUrl={ground.tileUrl} y={stage.groundY} northOffsetDeg={opts.northOffsetDeg} plain={false} />}
+      {tiles && <SatelliteGround lat={tiles.lat} lng={tiles.lng} tileUrl={tiles.tileUrl} y={stage.groundY} northOffsetDeg={opts.northOffsetDeg} plain={false} />}
     </>
   );
 }

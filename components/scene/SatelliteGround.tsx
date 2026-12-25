@@ -1,19 +1,13 @@
 "use client";
 // The satellite photo of the site laid on the ground of a 3D scene (free imagery tiles): a sharp area
-// around the building on a wider, coarser surround. Used by the Design Studio and by the design viewer
-// (team page and customer link) for designs made in the studio, whose origin is the site's lat/lng
-// (+x east, −z north, metres). Never deeper than the imagery that exists at the site.
+// around the building on a wider, coarser surround. Used by the Design Studio, whose origin is the site's lat/lng
+// (+x east, −z north, metres), and by the design viewer for a studio design until the site's saved photo
+// (lib/site-photo.ts) is there. Never deeper than the imagery that exists at the site.
 import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 import { maxImageryZoom } from "@/lib/design/imagery";
-
-const R = 6378137;
-const mercator = (lat: number, lng: number, z: number) => {
-  const n = 256 * 2 ** z, s = Math.sin((lat * Math.PI) / 180);
-  return { x: ((lng + 180) / 360) * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
-};
-const metersPerPixel = (lat: number, z: number) => (2 * Math.PI * R * Math.cos((lat * Math.PI) / 180)) / (256 * 2 ** z);
+import { mercator, metersPerPixel } from "@/lib/scene/sitePhoto";
 
 /** Tiles of one zoom level covering ±half metres around the site (+x east, +z south). */
 export function groundTiles(lat: number, lng: number, zoom: number, half: number, tileUrl: string) {

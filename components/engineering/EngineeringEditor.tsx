@@ -538,7 +538,7 @@ export function EngineeringEditor(p: {
             {r.losses.map((l) => (
               <div key={l.label} className="flex items-baseline justify-between gap-3 text-sm">
                 <span className="min-w-0 truncate text-slate-600" title={l.note}>{l.label}</span>
-                <span className={`tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : "text-ink"}`}>{f1(l.pct)} %</span>
+                <span className={`shrink-0 tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : "text-ink"}`}>{f1(l.pct)} %</span>
               </div>
             ))}
             {r.bifacial.gainPct > 0 && (

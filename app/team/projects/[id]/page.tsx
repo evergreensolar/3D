@@ -1,7 +1,6 @@
 import { modelUrls } from "@/lib/processing/modelfiles";
 import Link from "next/link";
-import { mapTiles } from "@/lib/map";
-import { imageryFor } from "@/lib/design/imagery";
+import { siteGround } from "@/lib/site-photo";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireTeamUser } from "@/lib/auth/session";
@@ -134,6 +133,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   }
   const { modelUrl, modelGzUrl } = ready?.modelKey ? await modelUrls(ready.modelKey, 6 * 3600) : { modelUrl: null, modelGzUrl: null };
   const panelsUrl = ready?.panelsKey ? await storage().getUrl(ready.panelsKey, { expiresInSec: 6 * 3600 }) : null;
+  const ground = modelUrl && ready ? await siteGround(p, ready) : null;
   const link = `${env.appUrl}/p/${p.shareToken}`;
   const canEdit = user.role !== "SALES";
   const noPanels = ready?.detectedPanelCount === 0;
@@ -216,7 +216,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               electrical={electricalView(p, ready, addressCustomer(p), readyEng)}
               savings={savings}
               heightMarks={(ready.layout as unknown as Layout | null)?.heightMarks ?? null}
-              satellite={ready.designJson ? { tileUrl: imageryFor(ready.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null}
+              ground={ground}
               reportUrl={`/api/team/versions/${ready.id}/report`}
               loadLogVersionId={ready.id}
             />

@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { detectPanels, type Panel, type PanelTag } from "./panels";
 import { ShadingEngine, isSeeThrough } from "./shading";
+import { GROUND_COLOR } from "./ground";
 import { sunState, bearingVector, type SunState } from "./sun";
 
 export interface StageOptions {
@@ -102,6 +103,8 @@ export class DesignStage {
   readonly focus = new THREE.Vector3();
   focusRadius = 10;
   hasTerrain = false;
+  /** Whether there is a plain ground of ours (`__ground`): not under a terrain the model brings itself. */
+  readonly ownGround: boolean;
   highlight = true;
   last: SunResult | null = null;
 
@@ -115,6 +118,7 @@ export class DesignStage {
     const site = new THREE.Box3();
     const mb = new THREE.Box3();
     const ms = new THREE.Vector3();
+    const flats: THREE.Box3[] = [];
     model.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
@@ -123,13 +127,17 @@ export class DesignStage {
       // wide and flat relative to its size (also catches SketchUp 3D terrain with gentle slopes)
       const wide = Math.max(ms.x, ms.z);
       const terrain = wide > 60 && ms.y < Math.max(3, wide * 0.08);
-      if (terrain) { mesh.userData.evgTerrain = true; this.hasTerrain = true; }
+      if (terrain) { mesh.userData.evgTerrain = true; this.hasTerrain = true; if (Math.min(ms.x, ms.z) > 5) flats.push(mb.clone()); }
       else site.union(mb);
     });
     this.bbox.copy(site.isEmpty() ? all : site);
     this.bbox.getCenter(this.center);
     this.radius = Math.max(this.bbox.getSize(new THREE.Vector3()).length() / 2, 1);
     this.groundY = this.bbox.min.y;
+    // a factory's flat roof is as wide and flat as a terrain, but it stands above the site and ends with it (and a long
+    // low wall is only wide one way): under those there is ground
+    const b = this.bbox;
+    this.ownGround = flats.every((f) => f.min.y > b.min.y + 2 && f.min.x > b.min.x - 5 && f.max.x < b.max.x + 5 && f.min.z > b.min.z - 5 && f.max.z < b.max.z + 5);
 
     // Tag paths refer to the model AFTER prepareModel (the panel editor prepares it the same way).
     this.panels = opts.panels?.length ? opts.panels : detectPanels(model, opts.tags);
@@ -160,7 +168,7 @@ export class DesignStage {
     // Ground
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(this.radius * 6, 64),
-      new THREE.MeshStandardMaterial({ color: "#cfc8b8", roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: GROUND_COLOR, roughness: 1 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(this.center.x, this.groundY - Math.max(0.05, this.radius * 0.002), this.center.z);
@@ -168,7 +176,7 @@ export class DesignStage {
     ground.userData.evgHelper = true;
     ground.name = "__ground";
     // A model with its own terrain gets no extra ground (two overlapping grounds flicker).
-    if (!this.hasTerrain) this.group.add(ground);
+    if (this.ownGround) this.group.add(ground);
 
     // Compass rose on the ground, pointing to true north
     const size = Math.max(1.2, this.radius * 0.18);

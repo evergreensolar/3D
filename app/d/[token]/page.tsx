@@ -14,8 +14,7 @@ import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate } from "@/lib/engineering/yield";
 import { systemSize } from "@/lib/engineering/size";
 import { addressCustomer } from "@/lib/notify/address";
-import { mapTiles } from "@/lib/map";
-import { imageryFor } from "@/lib/design/imagery";
+import { siteGround } from "@/lib/site-photo";
 import { formatIST } from "@/lib/time";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import type { Layout } from "@/lib/scene/layout";
@@ -106,6 +105,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
     approval ? st.getUrl(approval.videoKey, { expiresInSec: hours }) : null,
   ]);
   const modelUrl = models?.modelUrl ?? null, modelGzUrl = models?.modelGzUrl ?? null;
+  const ground = modelUrl ? await siteGround(p, v) : null;
   const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName, viaPortal: true }) })));
   const facts = d?.pkg?.facts ?? null;
   // packages made with the P50/P90 model carry the poor-year figure; older ones stay as they were (conservative)
@@ -163,7 +163,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   electrical={electricalView(p, v, addressCustomer(p), eng)}
                   annotations={v.annotations as unknown as Measure[] | null}
                   heightMarks={(v.layout as unknown as Layout | null)?.heightMarks ?? null}
-                  satellite={v.designJson ? { tileUrl: imageryFor(v.designJson as { site?: { imagery?: unknown } }, mapTiles().tileUrl) } : null}
+                  ground={ground}
                   comments={null}
                 />
               ) : <p className="grid h-full place-items-center text-sm text-muted">The 3D model is not available.</p>}

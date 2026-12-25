@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { canAccessVersion } from "@/lib/scope";
 import { finalizeVersion, failVersion } from "@/lib/processing/server";
+import { prepareSitePhoto } from "@/lib/site-photo";
 import type { SnapshotMeta } from "@/lib/processing/types";
 
 export const runtime = "nodejs";
@@ -36,6 +37,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       snapshots, summary: meta.summary, energy: meta.energy, layout: meta.layout, totalWp: meta.totalWp, panelsFile, panelCount: meta.panelCount, bbox: meta.bbox,
       log: [...meta.log, `processed in browser: ${req.headers.get("user-agent")?.slice(0, 120)}`],
     });
+    void prepareSitePhoto(id); // the satellite photo under the model, in the background
     return NextResponse.json({ ok: true });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

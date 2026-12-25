@@ -17,6 +17,8 @@ import { NavPad } from "./NavPad";
 import { CommentsPanel } from "./CommentsPanel";
 import type { CommentDTO } from "@/lib/comments";
 import type { Measure, Vec3, ViewApi } from "./Scene3D";
+import type { SiteGround } from "@/lib/site-photo";
+import { useSitePhoto } from "./useSitePhoto";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
 import { deserializePanels, type Panel, type PanelsFile } from "@/lib/scene/panels";
@@ -65,8 +67,8 @@ export interface DesignViewerProps {
   heightMarks?: { a: Vec3; b: Vec3; label: string }[] | null;
   /** Bill savings from the saved tariff and consumption. */
   savings?: { inputs: FinanceInputs; result: FinanceResult } | null;
-  /** Satellite photo under the model (designs made in the Design Studio). */
-  satellite?: { tileUrl: string } | null;
+  /** The site's satellite photo under the model (lib/site-photo.ts); null = plain ground. */
+  ground?: SiteGround | null;
   /** Team: report how long the 3D took to open on this computer (admin Logs → 3D loading). */
   loadLogVersionId?: string | null;
 }
@@ -228,6 +230,12 @@ export function DesignViewer(p0: DesignViewerProps) {
     return () => { ac.abort(); if (url) URL.revokeObjectURL(url); };
   }, [p.modelUrl, p.modelGzUrl, attempt]);
   useEffect(() => { if (dl?.cached) timing.current.cached = true; }, [dl]);
+  // the satellite photo under the model: after the model itself, which matters more on a slow phone
+  const site = useSitePhoto(p.ground ?? null, !!blobUrl);
+  // a model with a terrain of its own has no ground of ours for the photo (a studio design keeps its map tiles then)
+  const [ownTerrain, setOwnTerrain] = useState(false);
+  const photo = ownTerrain ? null : site.photo, tiles = ownTerrain ? p.ground?.tiles : site.tiles;
+  const imageryBy = photo?.attribution || tiles?.attribution;
   // One line per opening in the admin log: which computer, how long the download and the 3D took, what went wrong.
   const post = useCallback((ok: boolean, err: string | undefined, now: number) => {
     const t = timing.current;
@@ -332,8 +340,9 @@ export function DesignViewer(p0: DesignViewerProps) {
               date={date}
               highlight={highlight}
               onSun={setSun}
-              ground={p.satellite ?? null}
-              onReady={(i) => { setPanelCount(i.panelCount); setNormals(i.normals); setWeights(i.weights); }}
+              photo={photo}
+              tiles={tiles}
+              onReady={(i) => { setOwnTerrain(i.ownTerrain); setPanelCount(i.panelCount); setNormals(i.normals); setWeights(i.weights); }}
               onHeading={onHeading}
               onApi={setApi}
               onPick={measuring ? onPick : commentPicking ? onCommentPick : null}
@@ -347,6 +356,10 @@ export function DesignViewer(p0: DesignViewerProps) {
         <LoadingOverlay done={panelCount !== null} error={error} dl={dl} downloaded={!!blobUrl && panels !== undefined} gpu={gpu}
           team={!!p.loadLogVersionId} onRetry={() => { setError(null); setAttempt((a) => a + 1); }} />
 
+        {/* whose satellite photo it is: in the free strip below the status and time bars */}
+        {imageryBy && panelCount !== null && (
+          <div className="pointer-events-none absolute bottom-0 right-0 z-10 max-w-full truncate rounded-tl bg-white/60 px-1.5 text-[9px] leading-3 text-slate-700" data-imagery>{imageryBy}</div>
+        )}
         {full ? (
           <button className="absolute left-3 top-3 z-40 rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(15,30,69,0.3)]" onClick={() => (history.state?.evgFull ? history.back() : exitFull())}>
             ← Back
