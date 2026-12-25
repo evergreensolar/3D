@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 export function SurveyActions(p: {
   id: string; role: string; closed: boolean; projectId: string | null; projectCode: string | null; designers: { id: string; name: string }[]; meId: string; assigneeId?: string | null;
   missing: number; hasFailed: boolean; hasEngineer: boolean; aiEligible: boolean; hasDraft: boolean; canPushDesign?: boolean;
+  /** From an ERP: an admin may send the current request's status to the ERP again (current: that request's design id). */
+  erpResend?: { current: string; self: boolean } | null;
 }) {
   const router = useRouter();
   const [designer, setDesigner] = useState(p.assigneeId && p.designers.some((d) => d.id === p.assigneeId) ? p.assigneeId : p.designers.some((d) => d.id === p.meId) ? p.meId : (p.designers[0]?.id ?? ""));
@@ -54,6 +56,13 @@ export function SurveyActions(p: {
         )}
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && p.canPushDesign && (
           <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => act({ action: "push_design" }, () => { setMsg({ ok: true, text: "Making the final package and sending it to PVERP — see “Sent to the ERP” in a minute or two" }); router.refresh(); })}>Make final package and send to PVERP</button>
+        )}
+        {p.role === "ADMIN" && p.erpResend && (
+          <button className="btn-ghost px-2 py-1 text-xs" disabled={busy}
+            title={p.erpResend.self ? "Sends this request's status to the ERP again, as a new event" : `This request was replaced: sends the status of the current request ${p.erpResend.current} again`}
+            onClick={() => act({ action: "resend_status" }, (j) => { setMsg({ ok: true, text: `Sent again: ${String(j.designId)} ${String(j.status)} (${(j.events as string[]).join(", ")}). See “Sent to the ERP” in a minute.` }); router.refresh(); })}>
+            Send the current status to the ERP again{p.erpResend.self ? "" : ` (${p.erpResend.current})`}
+          </button>
         )}
         {(p.role === "ADMIN" || p.role === "DESIGN_HEAD") && !p.closed && (
           <button className="btn-ghost px-2 py-1 text-xs text-alert-600" disabled={busy} onClick={() => { const reason = prompt("Why is this design request being cancelled?"); if (reason !== null) act({ action: "cancel", reason }); }}>Cancel request</button>

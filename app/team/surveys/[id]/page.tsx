@@ -12,6 +12,7 @@ import { blockedFileHosts, urlBlocked } from "@/lib/erp/guard";
 import { SurveyJson } from "./SurveyJson";
 import { PverpSurvey } from "./PverpSurvey";
 import { pverpView } from "@/lib/erp/pverp-view";
+import { chainFields } from "@/lib/erp/lookup";
 import { parapetMm, parapetText, surveyReport, teamLookupIds } from "@/lib/erp/survey-report";
 import { SurveyReport } from "./SurveyReport";
 import { requesterOf, salesPersonOf, usersByErpId, withSurveyRequester } from "@/lib/erp/requester";
@@ -71,6 +72,9 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
   const deliverables = s.deliverables as { files?: { kind: string; fileName: string }[] } | null;
   // the ERP asked for more work on it (POST /design-requests/{designId}/reopen): the latest such step
   const reopened = [...s.events].reverse().find((e) => e.by === "erp" && e.note?.startsWith("Reopened by "));
+  // the request that counts for this survey (the newest in its "replaces" chain), as the ERP is told it
+  const chain = s.erpClient ? await chainFields(s) : null;
+  const currentId = chain?.superseded ? (await db.surveyRequest.findFirst({ where: { code: chain.current.designId }, select: { id: true } }))?.id ?? null : null;
   return (
     <main className="mx-auto max-w-6xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       <MediaViewerHost />
@@ -85,6 +89,14 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
               {s.replacedBy && <><Chip tone="alert">Replaced</Chip> by the newer request <Link href={`/team/surveys/${s.replacedBy.id}`} className="font-semibold text-brand-600">{s.replacedBy.code}</Link> for the same survey</>}
               {s.replaces && <><Chip tone="navy">New request</Chip> replaces <Link href={`/team/surveys/${s.replaces.id}`} className="font-semibold text-brand-600">{s.replaces.code}</Link> (same survey)</>}
+            </p>
+          )}
+          {chain?.superseded && (
+            <p className="mt-1 text-sm">
+              <b>The request that counts for this survey:</b>{" "}
+              {currentId ? <Link href={`/team/surveys/${currentId}`} className="font-semibold text-brand-600">{chain.current.designId}</Link> : chain.current.designId}{" "}
+              <Chip tone={SURVEY_STATUS_TONE[chain.current.status]}>{SURVEY_STATUS_LABEL[chain.current.status]}</Chip>
+              <span className="text-xs text-muted"> · the ERP is told this one is superseded</span>
             </p>
           )}
           {reopened && !closed && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><Chip tone="alert">Reopened</Chip> {fmt(reopened.createdAt)} · {reopened.note!.replace(/^Reopened by /, "by ")}</p>}
@@ -114,7 +126,7 @@ export default async function SurveyPage({ params, searchParams }: { params: Pro
             </div>
           )}
         </div>
-        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} assigneeId={s.assigneeId} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} />
+        <SurveyActions id={s.id} role={user.role} closed={closed} projectId={s.project?.id ?? null} projectCode={s.project?.code ?? null} designers={designers} meId={user.id} assigneeId={s.assigneeId} missing={missing} hasFailed={!s.liveDetails && s.files.some((f) => f.status === "FAILED" && f.sourceUrl)} hasEngineer={!s.liveDetails && !!s.engineer?.phone} aiEligible={s.aiEligible} hasDraft={!!s.aiDraft} canPushDesign={(s.status === "FINAL_READY" || s.status === "APPROVED") && !!s.erpClient?.erpTokenEnc} erpResend={chain ? { current: chain.current.designId, self: !chain.superseded } : null} />
       </div>
 
       {pv && <div {...rv(1)} className="reveal mt-6"><PverpSurvey v={pv} linkOk={linkOk} /></div>}

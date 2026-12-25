@@ -2,7 +2,7 @@
 // See docs/erp-api.md.
 import { NextResponse } from "next/server";
 import type { SurveyStatus } from "@prisma/client";
-import { acceptSurvey, authenticateErp, erpError, listForClient, rawBody, statusView } from "@/lib/erp/service";
+import { acceptSurvey, authenticateErp, erpError, listForClient, rawBody, statusBodies } from "@/lib/erp/service";
 import { crossCheck, surveySchema, zodErrors } from "@/lib/erp/schema";
 import { withApiLog } from "@/lib/erp/apilog";
 
@@ -46,7 +46,7 @@ async function handleGET(req: Request) {
   if (status && !STATUSES.includes(status as SurveyStatus)) return erpError(400, `status must be one of ${STATUSES.join(", ")}`);
   const take = Math.min(200, Math.max(1, Number(q.get("limit")) || 100));
   const rows = await listForClient(auth.client.id, { ...(since ? { updatedAt: { gt: new Date(since) } } : {}), ...(status ? { status: status as SurveyStatus } : {}) }, take + 1);
-  const items = rows.slice(0, take).map((s) => statusView(s));
+  const items = await statusBodies(rows.slice(0, take));
   return NextResponse.json({ items, hasMore: rows.length > take, nextUpdatedSince: items.length ? items[items.length - 1].updatedAt : since });
 }
 

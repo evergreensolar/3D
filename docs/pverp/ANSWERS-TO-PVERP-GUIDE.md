@@ -49,7 +49,7 @@ All four use the base URL entered on our ERP page (it can be changed there when 
 
 ## A second design request for a survey that already has one (December 2026)
 
-Thank you for the clear write-up. Short answers; the details are in DESIGN-REQUEST-API.md A.9–A.12.
+Thank you for the clear write-up. Short answers; the details are in DESIGN-REQUEST-API.md A.9–A.13.
 
 1. **DR-2026-000005 (survey D9B2F1CB).** A plain `POST /design-requests` for D9B2F1CB answers DR-2026-000005 on purpose: that is the retry protection, and it stays. To see where it stands, call `GET /api/erp/v1/design-requests/DR-2026-000005?include=history` (`status`, `currentOwner`, `history`). Then:
    - to keep working on it under the same id: `POST /api/erp/v1/design-requests/DR-2026-000005/reopen` with `{ "reason": "…" }`;
@@ -74,3 +74,19 @@ Thank you for the clear write-up. Short answers; the details are in DESIGN-REQUE
 
 7. **Webhook events.** No new event names. A reopen sends the event of the new status (`design.customer_rejected` for `REVISION`, `design.received` or `design.in_progress` for a reopened cancelled one) with `"reopened": true` and your `reason`. Events of a replaced or replacing request carry `replacedBy` / `replaces`.
 
+## Many requests for one survey: which one to make the project from (December 2026)
+
+You told us that one survey now has five design requests (the original and four re-applies with `replaces`), and that project creation in PVERP stops because it cannot tell which one counts. Short answer: **the newest one counts, and every answer and webhook now says which it is.** Details in DESIGN-REQUEST-API.md A.13.
+
+1. **Two new fields, everywhere.** `GET /design-requests/{designId}`, the lists (`GET /design-requests`, `GET /surveys?updatedSince=`), the answers of create / reopen / cancel (their `409` refusals too), `GET …/deliverables`, and every webhook (progress events, the approved design's `data`, `survey.status_changed`, `design.final_ready`) now carry:
+   - `"current": { "designId", "status", "customerStatus", "designVersion" }`: the request that counts for the survey (the newest in the `replaces` chain);
+   - `"superseded": true | false`: `true` when this request was replaced.
+   Nothing else changed; no field was renamed or removed.
+
+2. **The rule.** For one survey / enquiry, use the request whose `superseded` is `false` (`current.designId`). Ignore superseded ones; never create a project from them. Create the project when `current.status` is `APPROVED` or `FINAL_READY`.
+
+3. **Your survey with five requests.** `GET` on any of the four older design ids (or on your survey id) now answers `current.designId` = the newest request, `current.status` = `APPROVED`. The four older ones stay `CANCELLED` ("Replaced by …"), each with `"superseded": true`.
+
+4. **Why we do not mark the older requests approved.** The customer approved one design, on one request, with an OTP and a video. Marking the other four approved would put an approval on record that the customer never gave, and would still leave PVERP with five "approved" requests to choose from. `current` / `superseded` answer the question directly instead.
+
+5. **If an event went missing.** Our admin can now press **Send the current status to the ERP again** on any request of the survey: the current request's event (`design.customer_approved` for an approved one) is sent again, built the same way, with a new `eventId` and `"resent": true`. Tell us the survey id and we will do it. You can also call `GET /design-requests/{your survey id}` at any time.

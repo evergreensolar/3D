@@ -2,7 +2,7 @@
 // the linked project's status, building the final files and delivering webhooks (API 3).
 import { assignWaitingQuietly } from "@/lib/erp/assign";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { ErpClient, Prisma, SurveyRequest, SurveyStatus } from "@prisma/client";
+import type { ErpClient, Prisma, Role, SurveyRequest, SurveyStatus } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -17,7 +17,7 @@ import { safeDownload } from "./fetch";
 import { erpFetch, noteCall } from "./apilog";
 import { callerIp, inboundBlocked } from "./guard";
 import { baseOf, DESIGN_PUSH_PATH, pverpHeaders, resolveUrl, testOpen } from "./pverp";
-import { latestForSurvey } from "./lookup";
+import { chainFields, chainFieldsFor, latestForSurvey, type ChainFields } from "./lookup";
 
 // ------------------------------------------------------------------ auth
 
@@ -217,8 +217,8 @@ export function customerLink(s: { project: { shareToken: string; sentToCustomerA
   return s.project?.sentToCustomerAt ? `${env.appUrl}/p/${s.project.shareToken}` : null;
 }
 
-/** API 2 body. */
-export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; status: SurveyStatus; by: string }[]) {
+/** API 2 body. `chain` (chainFieldsFor) adds `current` and `superseded`: every answer to the ERP has them (statusBody). */
+export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; status: SurveyStatus; by: string }[], chain?: ChainFields | null) {
   return {
     designId: s.code,
     erpSurveyId: s.erpSurveyId,
@@ -234,9 +234,28 @@ export function statusView(s: SurveyWithLinks, history?: { createdAt: Date; stat
     // a newer design request for the same survey replaced this one / this one replaced an earlier one
     replaces: s.replaces?.code ?? null,
     replacedBy: s.replacedBy?.code ?? null,
+    // the request that counts for this survey (the newest in the chain), and whether this one was replaced by it
+    ...(chain ? chain : {}),
     updatedAt: iso(s.updatedAt),
     ...(history ? { history: history.map((h) => ({ at: iso(h.createdAt), status: h.status, by: h.by })) } : {}),
   };
+}
+
+/** statusView with `current` / `superseded`: the body of every API answer about one request. */
+export async function statusBody(s: SurveyWithLinks, history?: { createdAt: Date; status: SurveyStatus; by: string }[]) {
+  return statusView(s, history, await chainFields(s));
+}
+
+/** statusBody for a list, with one lookup of the current requests. */
+export async function statusBodies(list: SurveyWithLinks[]) {
+  const chains = await chainFieldsFor(list);
+  return list.map((s) => statusView(s, undefined, chains.get(s.id)));
+}
+
+/** `current` / `superseded` of a request, worked out when a webhook is sent (so a retry hours later is still right). */
+async function chainNow(surveyId: string): Promise<ChainFields | Record<string, never>> {
+  const s = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { id: true, erpClientId: true, erpSurveyId: true } });
+  return (s && (await chainFields(s))) || {};
 }
 
 /**
@@ -324,10 +343,18 @@ async function queueProgress(s: ForProgress, note: StepNote = {}) {
   const last = await db.erpDelivery.findFirst({ where: { surveyId: s.id, event: { in: PROGRESS_EVENTS } }, orderBy: { createdAt: "desc" }, select: { event: true, payload: true } });
   const lastVersion = (last?.payload as { designVersion?: number | null } | null)?.designVersion ?? null;
   if (last?.event === event && (event !== "design.sent_to_customer" || lastVersion === version)) return;
-  const base = { designVersion: version, status: s.status, customerStatus: customerStatus(s.project) };
-  const queue = (ev: string, extra: Record<string, unknown> = {}) =>
-    db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event: ev, erpClientId: s.erpClient.id, surveyId: s.id, payload: { ...base, ...extra, occurredAt: new Date().toISOString() } as Prisma.InputJsonValue } });
-  if (!last && event !== "design.received") await queue("design.received");
+  if (!last && event !== "design.received") await queueProgressEvent(s, "design.received", {});
+  await queueProgressEvent(s, event, await progressExtra(s, event, note));
+}
+
+/** Queues one progress event of this request (its status now, plus `extra`). */
+function queueProgressEvent(s: ForProgress, event: string, extra: Record<string, unknown>) {
+  const base = { designVersion: s.project?.versions[0]?.number ?? null, status: s.status, customerStatus: customerStatus(s.project) };
+  return db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event, erpClientId: s.erpClient.id, surveyId: s.id, payload: { ...base, ...extra, occurredAt: new Date().toISOString() } as Prisma.InputJsonValue } });
+}
+
+/** The extra fields of a progress event: customerLink, reason, reopened, replaces / replacedBy. */
+async function progressExtra(s: ForProgress, event: string, note: StepNote) {
   const extra: Record<string, unknown> = {};
   if (event === "design.sent_to_customer") extra.customerLink = customerLink(s);
   if (note.reopened) { extra.reopened = true; extra.reason = note.reason ?? null; } // PVERP asked for more work on it
@@ -338,19 +365,70 @@ async function queueProgress(s: ForProgress, note: StepNote = {}) {
   if (event === "design.cancelled") extra.reason = s.cancelledReason ?? null;
   if (s.replaces) extra.replaces = s.replaces.code;
   if (s.replacedBy) extra.replacedBy = s.replacedBy.code;
-  await queue(event, extra);
+  return extra;
 }
 
-/** POSTs one progress event to PVERP: { eventId, event, designId, erpSurveyId, designVersion, status, customerStatus, occurredAt, customerLink?, reason? }. */
-async function sendProgress(d: { eventId: string; event: string; surveyId: string; payload: unknown; erpClient: ErpClient }) {
+/**
+ * Admin action: the current request of this request's survey (the newest in its chain) sends its status to the ERP
+ * again, as new deliveries (new eventIds) built the same way as the first time: PVERP's progress event of its status
+ * (FINAL_READY: design.customer_approved, the approval), survey.status_changed when status events are on, and
+ * design.final_ready to the webhook URL for a request whose final files are made. For an ERP that missed the event.
+ */
+export async function resendCurrentStatus(surveyId: string, actor: { id: string; role: Role }): Promise<{ ok: true; designId: string; status: SurveyStatus; events: string[] } | { ok: false; status: 403 | 404 | 409; error: string }> {
+  if (actor.role !== "ADMIN") return { ok: false, status: 403, error: "Only admins can send the status to the ERP again" };
+  const by = `user:${actor.id}`;
+  const asked = await db.surveyRequest.findUnique({ where: { id: surveyId }, select: { id: true, code: true, erpClientId: true, erpSurveyId: true } });
+  if (!asked) return { ok: false, status: 404, error: "Design request not found" };
+  const chain = await chainFields(asked);
+  const s = chain && await db.surveyRequest.findFirst({ where: { code: chain.current.designId }, include: { ...withLinks, erpClient: true } });
+  if (!s?.erpClient) return { ok: false, status: 409, error: "This request did not come from an ERP" };
+  if (!s.erpClient.active) return { ok: false, status: 409, error: `The ERP connection ${s.erpClient.name} is switched off` };
+  const c = s.erpClient;
+  const events: string[] = [];
+  const add = async (event: string, payload: Prisma.InputJsonValue) => {
+    await db.erpDelivery.create({ data: { eventId: `evt_${randomUUID()}`, event, erpClientId: c.id, surveyId: s.id, payload } });
+    events.push(event);
+  };
+  if (c.erpTokenEnc && c.progressEvents) {
+    const event = progressEvent(s.status) ?? "design.customer_approved"; // FINAL_READY: approved, its files went by A.7
+    const extra = { ...(await progressExtra({ ...s, erpClient: c }, event, {})), resent: true };
+    await queueProgressEvent({ ...s, erpClient: c }, event, extra);
+    events.push(event);
+  }
+  if (c.webhookUrl && c.statusEvents) await add("survey.status_changed", statusView(s) as unknown as Prisma.InputJsonValue);
+  if (c.webhookUrl && s.status === "FINAL_READY" && s.deliverables) await add("design.final_ready", {});
+  if (!events.length) return { ok: false, status: 409, error: `${c.name} takes no status events (no PVERP token with "Tell PVERP each step", and no webhook URL with status events)` };
+  const note = `Current status sent to the ERP again${s.id !== asked.id ? ` (from ${asked.code})` : ""}: ${s.code} ${s.status} · ${events.join(", ")}`;
+  await db.surveyEvent.create({ data: { surveyId: s.id, status: s.status, by, note } });
+  if (s.id !== asked.id) {
+    const was = await db.surveyRequest.findUnique({ where: { id: asked.id }, select: { status: true } });
+    await db.surveyEvent.create({ data: { surveyId: asked.id, status: was!.status, by, note } });
+  }
+  return { ok: true, designId: s.code, status: s.status, events };
+}
+
+/** The JSON of one progress event, built when it is sent (`current` / `superseded` as they are then). */
+export async function progressBody(d: { eventId: string; event: string; surveyId: string; payload: unknown }) {
   const s = await db.surveyRequest.findUnique({ where: { id: d.surveyId }, select: { code: true, erpSurveyId: true } });
   if (!s) throw new Error("The design request is gone");
+  return { code: s.code, body: JSON.stringify({ eventId: d.eventId, event: d.event, designId: s.code, erpSurveyId: s.erpSurveyId, ...(d.payload as object), ...(await chainNow(d.surveyId)) }) };
+}
+
+/** The JSON of one call to the ERP's webhook URL (survey.status_changed, design.final_ready), built when it is sent. */
+export async function webhookBody(d: { eventId: string; event: string; surveyId: string; payload: unknown }) {
+  return JSON.stringify(d.event === "design.final_ready"
+    ? await finalPayload(d.surveyId, d.eventId, new Date())
+    : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object), ...(await chainNow(d.surveyId)) });
+}
+
+/** POSTs one progress event to PVERP: { eventId, event, designId, erpSurveyId, designVersion, status, customerStatus, occurredAt, customerLink?, reason?, current, superseded }. */
+async function sendProgress(d: { eventId: string; event: string; surveyId: string; payload: unknown; erpClient: ErpClient }) {
+  const { code, body } = await progressBody(d);
   const url = baseOf(d.erpClient) + PROGRESS_PATH;
-  const body = JSON.stringify({ eventId: d.eventId, event: d.event, designId: s.code, erpSurveyId: s.erpSurveyId, ...(d.payload as object) });
   return erpFetch(d.erpClient, url, {
     method: "POST", body, timeoutMs: 15_000,
     headers: { "content-type": "application/json", "idempotency-key": d.eventId, "user-agent": "EvergreenDesignPortal/1 (progress)", ...pverpHeaders(d.erpClient, url, body) },
-  }, { what: `Progress ${d.event} to PVERP (${s.code})`, maxBytes: 200_000 });
+  }, { what: `Progress ${d.event} to PVERP (${code})`, maxBytes: 200_000 });
 }
 
 export interface Deliverable { kind: string; fileName: string; mimeType: string; sizeBytes: number; sha256: string; key: string }
@@ -483,6 +561,7 @@ async function finalPayload(surveyId: string, eventId: string, sentAt: Date) {
   return {
     event: "design.final_ready", eventId, sentAt: iso(sentAt), designId: s.code, erpSurveyId: s.erpSurveyId, portalSurveyId: s.code, designVersion: d.version,
     approval: { approvedAt: d.approvedAt, recordHash: d.recordHash }, summary: d.summary, files: await deliverableLinks(d),
+    ...(await chainNow(surveyId)),
   };
 }
 
@@ -546,6 +625,7 @@ export async function designPushForm(surveyId: string, eventId: string) {
     },
     ...(bom ? { bom } : {}),
     remarks: `${remarks}. Final files attached: ${d.files.map((x) => x.fileName).join(", ") || "none"}.`,
+    ...(await chainNow(surveyId)),
   };
   const st = storage();
   const form = new FormData();
@@ -593,9 +673,7 @@ export async function runDeliveries() {
       } else {
         const hook = resolveUrl(d.erpClient, d.erpClient.webhookUrl);
         if (!hook) throw new Error("No webhook URL set for this ERP");
-        const body = JSON.stringify(d.event === "design.final_ready"
-          ? await finalPayload(d.surveyId, d.eventId, new Date())
-          : { event: d.event, eventId: d.eventId, sentAt: iso(new Date()), ...(d.payload as object) });
+        const body = await webhookBody(d);
         const res = await erpFetch(d.erpClient, hook, {
           method: "POST", body, timeoutMs: 10_000,
           headers: { "content-type": "application/json", "user-agent": "EvergreenDesignPortal/1 (webhook)", ...pverpHeaders(d.erpClient, hook, body) },
@@ -717,8 +795,8 @@ const REOPENS: SurveyStatus[] = ["CANCELLED", "SENT_TO_CUSTOMER", "APPROVED", "F
 export async function reopenDesign(clientId: string, id: string, by: string, r: z.infer<typeof reopenSchema>): Promise<{ status: 200 | 404 | 409; body: Record<string, unknown> }> {
   const s = await surveyForClient(clientId, id);
   if (!s) return { status: 404, body: { error: "No design request or survey with this id" } };
-  if (s.replacedBy) return { status: 409, body: { error: `${s.code} was replaced by ${s.replacedBy.code}; reopen that one`, designId: s.code, replacedBy: s.replacedBy.code } };
-  if (!REOPENS.includes(s.status)) return { status: 200, body: { ...statusView(s), reopened: false } };
+  if (s.replacedBy) return { status: 409, body: { error: `${s.code} was replaced by ${s.replacedBy.code}; reopen that one`, designId: s.code, replacedBy: s.replacedBy.code, ...(await chainFields(s)) } };
+  if (!REOPENS.includes(s.status)) return { status: 200, body: { ...(await statusBody(s)), reopened: false } };
   const project = s.project;
   const approved = s.status === "APPROVED" || s.status === "FINAL_READY" || project?.status === "APPROVED";
   // where it goes: REVISION for a design the customer has seen or approved; a cancelled one goes back to its step
@@ -736,10 +814,10 @@ export async function reopenDesign(clientId: string, id: string, by: string, r: 
     await tx.surveyEvent.create({ data: { surveyId: s.id, status: to, by: "erp", note } });
     return true;
   });
-  if (!claimed) return { status: 200, body: { ...statusView((await surveyForClient(clientId, s.code))!), reopened: false } };
+  if (!claimed) return { status: 200, body: { ...(await statusBody((await surveyForClient(clientId, s.code))!)), reopened: false } };
   // the earlier approval's final files are not sent any more if still waiting (they stay on record)
   if (approved) await db.erpDelivery.updateMany({ where: { surveyId: s.id, status: "PENDING", event: { in: ["design.final_ready", DESIGN_PUSH] } }, data: { status: "FAILED", lastResponse: "Reopened for more design work" } });
   await assignWaitingQuietly(s.id); // the same designer while still active, else the next in turn
   await statusChanged(s.id, { reopened: true, reason: r.reason }); // the route then kicks the scheduler to send it
-  return { status: 200, body: { ...statusView((await surveyForClient(clientId, s.code))!), reopened: true } };
+  return { status: 200, body: { ...(await statusBody((await surveyForClient(clientId, s.code))!)), reopened: true } };
 }

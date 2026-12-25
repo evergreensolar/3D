@@ -17,7 +17,7 @@ import { requesterNoteLine } from "./requester";
 import { urlBlocked } from "./guard";
 import type { SlotView } from "./view";
 import { DEFAULT_SURVEY_PATH, fillIds, pverpHeaders, resolveUrl } from "./pverp";
-import { latestForSurvey } from "./lookup";
+import { chainFields, latestForSurvey } from "./lookup";
 
 const mobile = z.string().transform((v, ctx) => {
   const n = normaliseMobile(v);
@@ -77,13 +77,28 @@ async function nextDesignCode() {
   return prefix + String((last ? parseInt(last.code.slice(prefix.length), 10) : 0) + 1).padStart(6, "0");
 }
 
-/** The answer to POST /design-requests. `replaces` is there only for a request that replaced an earlier one. */
-export const designBody = (s: SurveyRequest & { replaces?: { code: string } | null }) => ({
-  designId: s.code, erpSurveyId: s.erpSurveyId,
-  status: s.status === "AI_DRAFTING" || s.status === "ROUTED_TO_HUMAN" ? "RECEIVED" : s.status,
-  route: s.route, routeReason: s.routeReason, routeNote: s.routeNote,
-  ...(s.replaces ? { replaces: s.replaces.code } : {}),
-});
+/** A status as POST /design-requests answers it: still waiting for a designer or the AI reads RECEIVED. */
+const postStatus = (st: SurveyStatus) => (st === "AI_DRAFTING" || st === "ROUTED_TO_HUMAN" ? "RECEIVED" : st);
+
+/**
+ * The answer to POST /design-requests. `replaces` is there only for a request that replaced an earlier one.
+ * `current` / `superseded`: the request that counts for this survey (the newest in the chain) and whether this one
+ * was replaced; current.status in the same words as `status` here.
+ */
+export async function designBody(s: SurveyRequest & { replaces?: { code: string } | null }) {
+  return {
+    designId: s.code, erpSurveyId: s.erpSurveyId,
+    status: postStatus(s.status),
+    route: s.route, routeReason: s.routeReason, routeNote: s.routeNote,
+    ...(s.replaces ? { replaces: s.replaces.code } : {}),
+    ...(await postChain(s)),
+  };
+}
+/** `current` / `superseded` of a request as POST /design-requests answers them (current.status as `status` there). */
+async function postChain(s: Pick<SurveyRequest, "id" | "erpClientId" | "erpSurveyId">) {
+  const chain = await chainFields(s);
+  return chain ? { current: { ...chain.current, status: postStatus(chain.current.status) }, superseded: chain.superseded } : {};
+}
 const withReplaces = { replaces: { select: { code: true } } } as const;
 
 /** One line for the designer's list: "Backup: Power cuts a day 2 · Backup wanted 4 h · …" (null when not given). */
@@ -127,8 +142,8 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
   if (existing) {
     if (existing.erpClientId !== client.id || !existing.liveDetails)
       return { status: 409, body: { error: "This erpSurveyId was already sent as a full survey", designId: existing.code } };
-    if (CLOSED.includes(existing.status)) return { status: 409, body: { error: "The customer has already approved this design", designId: existing.code, status: existing.status, next: `For more work on it: POST /design-requests/${existing.code}/reopen. For a new design request: send this again with "replaces": "${existing.code}"` } };
-    if (existing.payloadHash === hash && existing.status !== "CANCELLED") return { status: 200, body: designBody(existing) };
+    if (CLOSED.includes(existing.status)) return { status: 409, body: { error: "The customer has already approved this design", designId: existing.code, status: existing.status, next: `For more work on it: POST /design-requests/${existing.code}/reopen. For a new design request: send this again with "replaces": "${existing.code}"`, ...(await postChain(existing)) } };
+    if (existing.payloadHash === hash && existing.status !== "CANCELLED") return { status: 200, body: await designBody(existing) };
     const reopen = existing.status === "CANCELLED";
     const by = await requesterNoteLine(r.requestedBy);
     const status: SurveyStatus = reopen ? (existing.projectId ? "DESIGN_IN_PROGRESS" : fresh) : existing.status;
@@ -144,18 +159,18 @@ export async function acceptDesignRequest(client: ErpClient, r: DesignRequest, a
     });
     if (reopen) await assignWaitingQuietly(); // its designer may have left meanwhile
     if (reopen || status !== existing.status) await onChange(s.id);
-    return { status: 200, body: designBody(s) };
+    return { status: 200, body: await designBody(s) };
   }
   for (let attempt = 0; ; attempt++) {
     try {
       const s = await createRequest(client, r, hash, route, fresh);
       await assignWaitingQuietly(); // to the next designer in turn
       await onChange(s.id);
-      return { status: 202, body: designBody(s) };
+      return { status: 202, body: await designBody(s) };
     } catch (e) {
       if ((e as { code?: string }).code === "P2002") {
         const again = await latestForSurvey(r.erpSurveyId, {}, withReplaces); // the same request, sent twice at once
-        if (again) return { status: 200, body: designBody(again) };
+        if (again) return { status: 200, body: await designBody(again) };
         if (attempt < 3) continue; // design code race
       }
       throw e;
@@ -194,13 +209,13 @@ async function replaceDesignRequest(client: ErpClient, r: DesignRequest, hash: s
   if (!old) return refuse(422, `"replaces": there is no design request ${code} on this connection`, field("Unknown design id"));
   if (old.erpSurveyId !== r.erpSurveyId) return refuse(422, `"replaces": ${old.code} is for survey ${old.erpSurveyId}, not ${r.erpSurveyId}`, { designId: old.code, ...field("A design request of another survey") });
   if (!old.liveDetails) return refuse(409, "This erpSurveyId was sent as a full survey; it cannot be replaced by a design request", { designId: old.code });
-  const already = (o: NonNullable<Awaited<ReturnType<typeof find>>>): DesignResult | null => {
+  const already = async (o: NonNullable<Awaited<ReturnType<typeof find>>>): Promise<DesignResult | null> => {
     const n = o.replacedBy;
     if (!n) return null;
-    if (n.payloadHash === hash) return { status: 200, body: designBody(n) }; // a retry of the same replace
-    return refuse(409, `${o.code} was already replaced by ${n.code}. To change ${n.code}, send the request without "replaces"; for another new design request, send "replaces": "${n.code}"`, { designId: n.code, replacedBy: n.code });
+    if (n.payloadHash === hash) return { status: 200, body: await designBody(n) }; // a retry of the same replace
+    return refuse(409, `${o.code} was already replaced by ${n.code}. To change ${n.code}, send the request without "replaces"; for another new design request, send "replaces": "${n.code}"`, { designId: n.code, replacedBy: n.code, ...(await postChain(n)) });
   };
-  const done = already(old);
+  const done = await already(old);
   if (done) return done;
   const { route, fresh } = await routeFor(r, aiNow);
   let s: Awaited<ReturnType<typeof createRequest>>;
@@ -212,7 +227,7 @@ async function replaceDesignRequest(client: ErpClient, r: DesignRequest, hash: s
       if ((e as { code?: string }).code === "P2002") {
         // the same replace sent twice at once: replacesId (and erpSurveyId + surveySeq) are unique, so one is made
         const now = await find();
-        const res = now && already(now);
+        const res = now && await already(now);
         if (res) return res;
         if (attempt < 3) continue; // design code race
       }
@@ -236,7 +251,7 @@ async function replaceDesignRequest(client: ErpClient, r: DesignRequest, hash: s
   }
   await assignWaitingQuietly(); // to the next designer in turn
   await onChange(s.id);
-  return { status: 202, body: designBody(s) };
+  return { status: 202, body: await designBody(s) };
 }
 
 // ------------------------------------------------------------------ reading the survey from the ERP

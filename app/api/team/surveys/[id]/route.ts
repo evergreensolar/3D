@@ -8,6 +8,8 @@
 //   push_design → send the approved design and its final files to PVERP again (admins / design heads)
 //   assign  → move it to another designer (admins / design heads); the project, if any, moves with it
 //   assign_waiting → give every unassigned request to the designers in turn now (admins / design heads)
+//   resend_status → the current request of this survey (the newest in its "replaces" chain) sends its status to the
+//                   ERP again, as new deliveries (admins only; for an ERP that missed the event)
 // A designer may act only on the requests assigned to them (or whose project is theirs).
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -16,7 +18,7 @@ import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { canAccessProject, teamIds } from "@/lib/scope";
 import { logEvent, newShareToken, nextProjectCode } from "@/lib/projects";
-import { kick, notifyEngineer, setSurveyStatus } from "@/lib/erp/service";
+import { kick, notifyEngineer, resendCurrentStatus, setSurveyStatus } from "@/lib/erp/service";
 import { assignWaiting, moveRequest } from "@/lib/erp/assign";
 
 const body = z.discriminatedUnion("action", [
@@ -29,6 +31,7 @@ const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("push_design") }),
   z.object({ action: z.literal("assign"), designerId: z.string().min(1).max(40) }),
   z.object({ action: z.literal("assign_waiting") }),
+  z.object({ action: z.literal("resend_status") }),
 ]);
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -53,6 +56,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   const closed = ["CANCELLED", "APPROVED", "FINAL_READY"].includes(s.status);
   const by = `user:${user.id}`;
+
+  if (b.action === "resend_status") {
+    const r = await resendCurrentStatus(s.id, user); // admins only (checked there)
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+    kick();
+    return NextResponse.json(r);
+  }
 
   if (b.action === "start" || b.action === "link") {
     if (user.role === "SALES") return NextResponse.json({ error: "Only designers can take a survey into design" }, { status: 403 });

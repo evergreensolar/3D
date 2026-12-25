@@ -170,9 +170,13 @@ const sig = "sha256=" + crypto.createHmac("sha256", secret).update(`${ts}.${body
   "status": "RECEIVED",
   "route": "HUMAN",
   "routeReason": "RCC_SIMPLE",
-  "routeNote": "RCC roof, simple shape. AI drafting is switched off, so it goes to the designer queue."
+  "routeNote": "RCC roof, simple shape. AI drafting is switched off, so it goes to the designer queue.",
+  "current": { "designId": "DR-2026-000123", "status": "RECEIVED", "customerStatus": "NOT_SENT", "designVersion": null },
+  "superseded": false
 }
 ```
+
+`current` and `superseded` are in every answer about a design request (A.13). For a new request, `current.designId` is its own `designId`.
 
 **`200 OK`:** this survey already has a design request, and the answer carries the same `designId`. Sending again is always safe:
 
@@ -215,6 +219,9 @@ Add `?include=history` for the full history. The `erpSurveyId` works in place of
   "designId": "DR-2026-000123", "erpSurveyId": "81246CDC", "status": "DESIGN_IN_PROGRESS", "route": "HUMAN",
   "currentOwner": { "role": "DESIGNER", "name": "Designer Name" },
   "openQuestions": 0, "customerStatus": "NOT_SENT", "designVersion": 1, "portalProjectCode": "EGS-2026-0042",
+  "replaces": null, "replacedBy": null,
+  "current": { "designId": "DR-2026-000123", "status": "DESIGN_IN_PROGRESS", "customerStatus": "NOT_SENT", "designVersion": 1 },
+  "superseded": false,
   "updatedAt": "2026-12-13T10:40:00+05:30",
   "history": [{ "at": "2026-12-13T09:00:00+05:30", "status": "RECEIVED", "by": "erp" }]
 }
@@ -237,19 +244,21 @@ The answer also carries `portalSurveyId`, which has the same value as `designId`
 
 - `customerStatus` is one of `NOT_SENT`, `SENT`, `COMMENTS_PENDING`, `MEETING_BOOKED`, `APPROVED`.
 - `replaces` / `replacedBy`: the design id this request replaced, and the newer design id that replaced it (A.10); `null` when none.
+- `current`: **the request that counts for this survey**: the newest one in its chain of `replaces` (A.13). Fields: `designId`, `status`, `customerStatus`, `designVersion`, the same as that request's own `GET` gives. For the current request itself, `current.designId` is its own `designId`.
+- `superseded`: `true` when a newer request replaced this one (this one is not `current`), else `false`.
 - With the `erpSurveyId` in place of the design id, the answer is the survey's **newest** request. An older, replaced request is always reached by its own design id.
 - An unknown id answers `404`.
 
 ## A.4 Many designs at once: `GET /design-requests?updatedSince=<ISO time>&status=<status>&limit=100`
 
-- The answer is `{ "items": [ …same objects as A.3… ], "hasMore", "nextUpdatedSince" }`.
+- The answer is `{ "items": [ …same objects as A.3… ], "hasMore", "nextUpdatedSince" }`. Each item has `current` and `superseded` (A.13).
 - To keep PVERP in sync, poll with `updatedSince = nextUpdatedSince`, at most once a minute.
-- Or ask the admin to switch on **status events**: every status change is then POSTed to PVERP's webhook URL as `survey.status_changed`, with the A.3 body plus `event`, `eventId` and `sentAt`.
+- Or ask the admin to switch on **status events**: every status change is then POSTed to PVERP's webhook URL as `survey.status_changed`, with the A.3 body plus `event`, `eventId` and `sentAt` (`current` and `superseded` as they are when it is sent).
 
 ## A.5 Cancel: `POST /design-requests/{designId}/cancel`
 
 - Body (optional): `{ "reason": "Customer dropped" }`.
-- The answer is the A.3 body with `status: "CANCELLED"`.
+- The answer is the A.3 body with `status: "CANCELLED"` (with `current` and `superseded`).
 - An approved design cannot be cancelled: the answer is `409`.
 - To open it again later, call reopen (A.9) or send the design request again (A.2).
 - `Idempotency-Key` works here too (A.11).
@@ -268,6 +277,7 @@ When the customer approves, the portal POSTs `design.final_ready` to PVERP's web
 - **Links work for 24 hours.** Fresh ones: `GET /design-requests/{designId}/deliverables`.
 - **Can arrive twice.** Ignore a repeated `eventId`.
 - **Is retried** after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h when PVERP does not answer `2xx`.
+- **Carries `current` and `superseded`** (A.13), worked out when it is sent.
 
 The full webhook body is in [`../erp-api.md`](../erp-api.md#5-api-3-final-files-webhook-to-the-erp).
 
@@ -324,6 +334,7 @@ Content-Type: multipart/form-data
 - **Retries.** A `2xx` answer ends it. `400`, `404` and `422` are not retried; anything else (and no answer within 2 minutes) is retried after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h, with the **same `eventId`**.
 - **Signature.** By default only the token is sent. With "Also send our X-Signature" ticked, the multipart upload is signed over `"<X-Timestamp>."` (an empty body), as PVERP's guide asks.
 - **Making it again.** An admin or design head can press **Make final package and send to PVERP** on the design request page (for an approved request, also one stuck before its files were made). The request page shows the approved-design link, any part that could not be made, and every attempt under "Sent to the ERP".
+- **`current` and `superseded`** (A.13) are also in `data`. An approved design is normally the current request (`"superseded": false`).
 - **The survey's written details** (not its photos or videos) are kept with the approved design, so the package and the page still show them if PVERP is down later.
 
 ## A.8 Each step, told to PVERP (PVERP's API 2): `POST {base URL}/api/external/evergreen-design/webhook`
@@ -343,11 +354,23 @@ With the token set and "Tell PVERP each step" ticked (on by default), the portal
 ```json
 { "eventId": "evt_…", "event": "design.sent_to_customer", "designId": "DR-2026-000002", "erpSurveyId": "74FF99AC",
   "designVersion": 2, "status": "SENT_TO_CUSTOMER", "customerStatus": "SENT",
-  "customerLink": "https://design.evergreensolar.co.in/p/<token>", "occurredAt": "2026-12-13T09:00:00.000Z" }
+  "customerLink": "https://design.evergreensolar.co.in/p/<token>", "occurredAt": "2026-12-13T09:00:00.000Z",
+  "current": { "designId": "DR-2026-000002", "status": "SENT_TO_CUSTOMER", "customerStatus": "SENT", "designVersion": 2 },
+  "superseded": false }
 ```
 
+| Field | In every event | Meaning |
+|---|---|---|
+| `designId`, `erpSurveyId` | Yes | The request this event is about |
+| `status`, `customerStatus`, `designVersion` | Yes | That request's own status at the step |
+| `current` | Yes | The request that counts for the survey **when the event is sent** (A.13): `{ designId, status, customerStatus, designVersion }` |
+| `superseded` | Yes | `true` when this event's request was replaced by a newer one |
+| `replaces` / `replacedBy` | When set | The chain (A.10) |
+| `reopened`, `reason`, `customerLink` | Some events | As below |
+| `resent` | When sent again by our admin | `true`: the same step sent again with a new `eventId` (A.13) |
+
 - **Reopen (A.9):** the event of the new status also carries `"reopened": true` and the `reason` PVERP gave.
-- **A new request in place of an earlier one (A.10):** the earlier one's `design.cancelled` carries `"replacedBy"`; the new one's events carry `"replaces"`.
+- **A new request in place of an earlier one (A.10):** the earlier one's `design.cancelled` carries `"replacedBy"`; the new one's events carry `"replaces"`. Every event carries `current` and `superseded` (A.13).
 
 `Idempotency-Key` carries the `eventId`. Retries are the same as in A.7. A later step of the same request waits until the earlier one has gone through, so PVERP never sees the steps out of order.
 
@@ -383,12 +406,14 @@ More design work on the **same design id**: the designer keeps the request, the 
   "currentOwner": { "role": "DESIGNER", "name": "Designer Name" },
   "openQuestions": 0, "customerStatus": "COMMENTS_PENDING", "designVersion": 2, "portalProjectCode": "EGS-2026-0042",
   "customerLink": "https://design.evergreensolar.co.in/p/<token>", "replaces": null, "replacedBy": null,
+  "current": { "designId": "DR-2026-000123", "status": "REVISION", "customerStatus": "COMMENTS_PENDING", "designVersion": 2 },
+  "superseded": false,
   "updatedAt": "2026-12-23T11:05:00+05:30", "reopened": true
 }
 ```
 
 - **Webhook (A.8):** the event of the new status (`design.customer_rejected` for `REVISION`, `design.received` or `design.in_progress` for a cancelled one), with `"reopened": true` and `"reason"`.
-- **Errors:** `400` no `reason`; `404` unknown design id; `409` this request was replaced by a newer one (`{ "replacedBy": "DR-…" }`): reopen that one.
+- **Errors:** `400` no `reason`; `404` unknown design id; `409` this request was replaced by a newer one (`{ "replacedBy": "DR-…", "current": {…}, "superseded": true }`): reopen `current.designId`.
 
 ## A.10 A new design request for the same survey: `POST /design-requests` with `"replaces"`
 
@@ -413,7 +438,9 @@ When the site really needs a **fresh** design under a **new design id** (the old
   "erpSurveyId": "81246CDC",
   "status": "RECEIVED",
   "route": "HUMAN", "routeReason": "RCC_SIMPLE", "routeNote": "RCC roof, simple shape. …",
-  "replaces": "DR-2026-000123"
+  "replaces": "DR-2026-000123",
+  "current": { "designId": "DR-2026-000140", "status": "RECEIVED", "customerStatus": "NOT_SENT", "designVersion": null },
+  "superseded": false
 }
 ```
 
@@ -424,7 +451,7 @@ When the site really needs a **fresh** design under a **new design id** (the old
 - **A retry is safe,** with or without an `Idempotency-Key`: sending the same body with the same `replaces` again answers `200` with the request already made (`DR-2026-000140`), never a second one.
 - **Refused:**
   - `422`: `replaces` is a design id of **another survey**, or one this connection does not have.
-  - `409`: that request was already replaced with **other details** (`{ "replacedBy": "DR-…" }`). To change the new one, send it without `replaces`; for yet another design, send `"replaces": "<the newest design id>"`.
+  - `409`: that request was already replaced with **other details** (`{ "replacedBy": "DR-…", "current": {…} }`). To change the new one, send it without `replaces`; for yet another design, send `"replaces": "<the newest design id>"`.
 
 ## A.11 `Idempotency-Key` (optional)
 
@@ -445,6 +472,45 @@ Idempotency-Key: 6f1c2a9e-3b4d-4c5e-8f70-112233445566
 ## A.12 Survey ids with a suffix (`81246CDC-R1`): do not use
 
 The portal does not treat `81246CDC-R1` as a version of `81246CDC`. It would be a **different survey** with its own request, and the portal would also send `81246CDC-R1` to PVERP wherever the site-survey URL uses `{erpSurveyId}`. Use `replaces` (A.10) for a new design id, or reopen (A.9) for more work on the same one.
+
+## A.13 Which request counts: `current` and `superseded`
+
+A survey can have several design requests over time (the original and each `replaces`, A.10). **Only one of them counts: the newest.** Every answer and every webhook about a design request says which one it is:
+
+- `current`: `{ "designId", "status", "customerStatus", "designVersion" }` of the request that counts for this survey on this connection: follow `replacedBy` to the end (the same as `GET /design-requests/{erpSurveyId}`). For the current request itself, `current.designId` is its own `designId`.
+- `superseded`: `true` when this request was replaced (it is not the current one), else `false`.
+
+They are in: `GET /design-requests/{designId}` (A.3), the lists `GET /design-requests` and `GET /surveys?updatedSince=` (A.4), the answers of `POST /design-requests` (A.2, A.10; also its `409` "already approved" and "already replaced"), `/cancel` (A.5, also its `409`), `/reopen` (A.9, also its `409`) and `GET …/deliverables` (also its `409` "not ready": asked on a superseded id, it points at `current.designId`), and every webhook: PVERP's progress events (A.8), the approved design's `data` (A.7), `survey.status_changed` and `design.final_ready` (A.4, A.6). In webhooks they are worked out **when the event is sent**, so a retry hours later is still right. In the answers of `POST /design-requests`, `current.status` uses the same words as `status` there (`RECEIVED` until a designer or the AI has it).
+
+> **Rule for PVERP.** For one survey / enquiry, use the request whose `superseded` is `false` (that is `current.designId`). **Ignore superseded requests; never create a project from them.** Create the project when the current request is approved (`current.status` `APPROVED` or `FINAL_READY`, `current.customerStatus` `APPROVED`).
+
+The older requests are **not** marked approved: each keeps its own status (normally `CANCELLED`, "Replaced by DR-…"), and their approval, if any, is not copied. A design is approved only where the customer approved it.
+
+**Example: one survey, five requests** (the original, then four re-applies; the customer approved version 1 of the newest):
+
+| `designId` | own `status` | `replacedBy` | `superseded` | `current` |
+|---|---|---|---|---|
+| DR-2026-000101 | `CANCELLED` ("Replaced by DR-2026-000102"; its version 2 was with the customer) | DR-2026-000102 | `true` | DR-2026-000105, `APPROVED` |
+| DR-2026-000102 | `CANCELLED` | DR-2026-000103 | `true` | DR-2026-000105, `APPROVED` |
+| DR-2026-000103 | `CANCELLED` | DR-2026-000104 | `true` | DR-2026-000105, `APPROVED` |
+| DR-2026-000104 | `CANCELLED` | DR-2026-000105 | `true` | DR-2026-000105, `APPROVED` |
+| DR-2026-000105 | `APPROVED` | `null` | `false` | DR-2026-000105, `APPROVED` |
+
+`GET /design-requests/DR-2026-000102`:
+
+```json
+{
+  "designId": "DR-2026-000102", "erpSurveyId": "81246CDC", "status": "CANCELLED",
+  "replaces": "DR-2026-000101", "replacedBy": "DR-2026-000103",
+  "current": { "designId": "DR-2026-000105", "status": "APPROVED", "customerStatus": "APPROVED", "designVersion": 1 },
+  "superseded": true,
+  "updatedAt": "2026-12-24T15:20:00+05:30"
+}
+```
+
+The `design.cancelled` events PVERP got for DR-2026-000101…104 carry the same `current` (as it was when each was sent; one sent before the newest was approved names its status then). The newest request's `design.customer_approved` carries `"superseded": false` and `"replaces": "DR-2026-000104"`. No extra events are sent for the older requests when the newest is approved.
+
+**An event that went missing.** If PVERP missed the current request's last event, our admin can press **Send the current status to the ERP again** on any request of the survey. It sends the current request's event for its status once more (`design.customer_approved` for an approved one; also `survey.status_changed` / `design.final_ready` when those are set up), built as before, with a **new `eventId`** and `"resent": true`. Or call `GET /design-requests/{erpSurveyId}` at any time.
 
 ---
 
@@ -666,6 +732,7 @@ Every file is one entry in `files[]`:
 - [ ] Signature checked against the test vector; the exact signed text is sent; the server clock uses NTP.
 - [ ] `designId` saved against the survey; the status shown in PVERP (A.3, A.4 or status events).
 - [ ] For more work on a design: `POST …/reopen` (A.9). For a new design id for the same survey: `"replaces"` (A.10), and the new design id saved too. No `-R1` suffixes on survey ids (A.12).
+- [ ] One survey, one project: the project is made only from the request whose `superseded` is `false` (`current.designId`), once `current.status` is `APPROVED` or `FINAL_READY`. Superseded requests are ignored (A.13).
 - [ ] Optional: a new `Idempotency-Key` (UUID) for each new create / reopen / cancel, the same key on its retries (A.11).
 - [ ] On `5xx` or a timeout, the same body resent; on `400`, the listed fields shown to the user.
 - [ ] Webhook: signature checked, repeated `eventId`s ignored, `2xx` within 10 s, files downloaded.
