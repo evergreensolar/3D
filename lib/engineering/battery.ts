@@ -10,6 +10,7 @@
 import { PROFILE_HOURS } from "@/lib/energy/model";
 import { loadProfile, resolveMonthlyUnits, DAYS_IN_MONTH, type LoadProfile, type MonthlyUnitsSource } from "@/lib/energy/loadprofile";
 import { batteryLife, outageFit, outageMask, outageText, simulateStorage, SLOT_H, SLOTS, type StorageEff, type StorageParams } from "@/lib/energy/storage";
+import { acBreaker, backupResidualText, breakerText, AC_CABLE_FLEX_BIG, type Breaker } from "./ratings";
 import { defaultBackup, defaultLoad } from "./supply";
 import { BATTERY_CHEM_LABEL, isLeadAcid, takesBattery } from "./types";
 import type {
@@ -32,7 +33,7 @@ export const BAT_CABLE: [number, number][] = [[16, 100], [25, 130], [35, 160], [
 export const DC_BREAKERS = [63, 80, 100, 125, 160, 200, 250, 315, 400];
 const MCBS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125];
 const RCCBS = [25, 40, 63, 80, 100];
-const CHANGEOVERS = [32, 40, 63, 80, 100, 125];
+const CHANGEOVERS = [32, 40, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3200];
 /** Cu flexible multicore PVC (IS 694, derated) — same table as the AC "cu-flex" cable in calc.ts. */
 const EPS_CABLE: [number, number][] = [[1.5, 15], [2.5, 20], [4, 27], [6, 34], [10, 46], [16, 62], [25, 80], [35, 99]];
 const BAT_DROP_MAX = 1; // %
@@ -159,23 +160,26 @@ export function batteryCable(o: { dischargeKw: number; chargeKw?: number; packVM
 }
 
 /** Backup (EPS) output: MCB, RCCB, bypass changeover and the cable to the backup DB. Null without a backup port. */
-export function epsSide(inv: InverterSpec, o: { units: number; runM: number; grid: boolean }) {
+export function epsSide(inv: InverterSpec, o: { units: number; runM: number; grid: boolean; /** Ratings as approved earlier. */ old?: boolean }) {
   const bk = inv.backup;
   if (!bk || bk.port === "none" || !(bk.kw > 0)) return null;
   const kw = bk.kw * o.units;
   const three = inv.phase === 3;
   const iA = (kw * 1000) / (three ? 3 * 230 : 230);
-  const mcbA = STD(MCBS, 1.25 * iA);
+  const br: Breaker = o.old ? { kind: "MCB", a: STD(MCBS, 1.25 * iA) } : acBreaker(1.25 * iA);
+  const mcbA = br.a;
   const v = three ? 415 : 230;
   const drop = (mm2: number) => (((three ? Math.sqrt(3) : 2) * o.runM * iA * RHO_CU) / (mm2 * v)) * 100;
-  const mm2 = EPS_CABLE.find(([s, a]) => a >= mcbA && drop(s) <= EPS_DROP_MAX)?.[0] ?? EPS_CABLE[EPS_CABLE.length - 1][0];
+  // sizes above the usual list are used only when the breaker needs them
+  const table = !o.old && EPS_CABLE[EPS_CABLE.length - 1][1] < mcbA ? [...EPS_CABLE, ...AC_CABLE_FLEX_BIG] : EPS_CABLE;
+  const [mm2, ampacityA] = table.find(([s, a]) => a >= mcbA && drop(s) <= EPS_DROP_MAX) ?? table[table.length - 1];
   const poles = three ? "4-pole" : "2-pole";
   const cores = three ? "4C" : "3C";
   return {
-    kw, mcbA, iA,
-    mcb: `${poles} MCB ${mcbA} A, C-curve, 10 kA (backup DB)`,
-    rccb: `${poles} RCCB ${STD(RCCBS, mcbA)} A, 30 mA, Type A (backup DB — check the inverter's neutral–earth link on backup)`,
-    changeover: o.grid ? `Manual bypass changeover ${poles} ${STD(CHANGEOVERS, mcbA)} A, on-load — runs the critical loads from the grid while the inverter is serviced` : null,
+    kw, mcbA, iA, kind: br.kind, ampacityA,
+    mcb: `${breakerText(br, poles)} (backup DB)`,
+    rccb: o.old ? `${poles} RCCB ${STD(RCCBS, mcbA)} A, 30 mA, Type A (backup DB — check the inverter's neutral–earth link on backup)` : backupResidualText(mcbA, poles),
+    changeover: o.grid ? `Manual bypass changeover ${poles} ${STD(o.old ? CHANGEOVERS.slice(0, 6) : CHANGEOVERS, mcbA)} A, on-load — runs the critical loads from the grid while the inverter is serviced` : null,
     cable: { label: "Backup (EPS) AC", mm2, designA: 1.25 * iA, dropPct: drop(mm2), lengthM: o.runM, spec: `${cores} × ${mm2} mm² Cu flexible PVC, 1.1 kV (IS 694), in conduit` } as CableSize,
   };
 }
@@ -429,7 +433,11 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
   add("ok", "life", `About ${f1(life.years)} years (${life.limitedBy === "calendar" ? `calendar life ${spec.calendarYears} y at ${spec.calendarRefC} °C → ${f1(life.calendarYears)} y at ${tempC} °C` : `${spec.cycles} cycles at ${spec.cyclesAtDodPct} % ÷ ${f1(efc)} full cycles a year`}); replace around year ${Math.max(1, Math.floor(life.years))}.`);
 
   // backup side, protection, BOM
-  const eps = epsSide(inv, { units: pw.units, runM: backup.epsRunM ?? 5, grid });
+  const eps = epsSide(inv, { units: pw.units, runM: backup.epsRunM ?? 5, grid, old: ctx.oldRatings });
+  if (eps && !ctx.oldRatings) {
+    if (eps.ampacityA < eps.mcbA) add("fail", "backup cable too thin", `Even ${eps.cable.mm2} mm² Cu flexible cable carries only about ${eps.ampacityA} A — less than the ${eps.mcbA} A ${eps.kind} the ${f1(eps.kw)} kW backup output needs. Use parallel cables sized by an engineer.`);
+    if (eps.cable.dropPct > EPS_DROP_MAX) add("warn", "backup cable voltage drop", `${f2(eps.cable.dropPct)} % over ${eps.cable.lengthM} m even with ${eps.cable.mm2} mm² (limit ${EPS_DROP_MAX} %): put the backup DB closer.`);
+  }
   const cables: CableSize[] = [cab.cable, ...(eps ? [eps.cable] : [])];
   const protection: BatteryEval["protection"] = {
     batteryBreaker: cab.breaker,
@@ -442,7 +450,7 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
     { item: "Battery DC breaker / fuse", spec: cab.breaker, qty: 1, unit: "nos" },
     ...(spec.bms && spec.bmsComm.some((c) => c !== "NONE") ? [{ item: "BMS communication cable", spec: `${(shared.length ? shared : spec.bmsComm.filter((c) => c !== "NONE")).join(" / ")} (RJ45), battery BMS ↔ inverter`, qty: 1, unit: "nos" }] : []),
     ...(eps ? [
-      { item: "Backup (EPS) DB", spec: `MCB ${eps.mcbA} A + RCCB 30 mA (ratings in Protection)`, qty: 1, unit: "set" },
+      { item: "Backup (EPS) DB", spec: `${eps.kind} ${eps.mcbA} A + RCCB 30 mA (ratings in Protection)`, qty: 1, unit: "set" },
       ...(eps.changeover ? [{ item: "Bypass changeover switch", spec: eps.changeover.split(" — ")[0], qty: 1, unit: "nos" }] : []),
       { item: "Backup AC cable", spec: eps.cable.spec.split(",")[0], qty: Math.ceil((backup.epsRunM ?? 5) * 1.1), unit: "m (approx.)" },
     ] : []),
@@ -476,7 +484,7 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
     cableOptions: { auto: cab.autoMm2, options: cab.options },
     grid, exportAllowed: params.exportAllowed,
     ...(kRate < 1 ? { rateK: kRate } : {}),
-    ...(eps ? { eps: { kw: eps.kw, mcbA: eps.mcbA, cable: eps.cable } } : {}),
+    ...(eps ? { eps: { kw: eps.kw, mcbA: eps.mcbA, ...(eps.kind === "MCB" ? {} : { dev: eps.kind }), cable: eps.cable } } : {}),
   };
   return { result, checks, cables, protection, bom, earthing: ["Battery rack / enclosure (battery negative left floating unless the maker requires otherwise)"] };
 }

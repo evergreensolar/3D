@@ -3,7 +3,7 @@
 import type { EngineeringDesign, EngineeringResult } from "./types";
 import { BATTERY_CHEM_LABEL } from "./types";
 import { acVolts } from "./inverter-data";
-import { breakerOf, stringsText } from "./ratings";
+import { breakerOf, earthSize, stringsText } from "./ratings";
 
 export type Pt = [number, number];
 export type Tone = "pv" | "dc" | "inv" | "ac" | "grid" | "earth" | "la" | "bat";
@@ -199,7 +199,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     if (eps) {
       const ex = INV.x + 55;
       items.push({ type: "wire", pts: [[ex, bot0], [ex, yw], [ex + 80, yw]], kind: "ac", label: `EPS · ${eps.cable.mm2} mm² Cu`, labelAt: [ex + 6, y0 + 14] });
-      items.push({ type: "sym", kind: "mcb", x: ex + 95, y: yw, label: `${eps.mcbA} A` });
+      items.push({ type: "sym", kind: "mcb", x: ex + 95, y: yw, label: `${eps.mcbA} A`, ...(eps.dev ? { dev: eps.dev } : {}) });
       items.push({ type: "wire", pts: [[ex + 110, yw], [ex + 150, yw]], kind: "ac" });
       items.push({ type: "sym", kind: "rccb", x: ex + 165, y: yw, label: "RCCB 30 mA" });
       const co = !!r.protection.changeover;
@@ -366,4 +366,4 @@ function fitBox(b: Extract<SldItem, { type: "box" }>, growTo?: number) {
   const need = BOX_TEXT.lineY + (b.lines.length - 1) * BOX_TEXT.lineStep + BOX_TEXT.bottom;
   return Math.max(b.h, need);
 }
-const earthTxt = (c: { mm2: number; spec: string }) => (c.spec.includes("GI") ? "19 × 3 GI strip" : `${c.mm2} mm² Cu`);
+const earthTxt = (c: { mm2: number; spec: string }) => (c.spec.includes("GI") ? "19 × 3 GI strip" : `${earthSize(c)} Cu`);

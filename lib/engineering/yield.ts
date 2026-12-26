@@ -14,6 +14,8 @@ import { estimateAssumptions } from "./sim";
 import type { EngineeringDesign, EngineeringResult } from "./types";
 
 type VersionRow = Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown; lockedAt?: Date | string | null };
+/** Version columns the final estimate reads: `lockedAt` too, an approved design keeps the cables it was approved with. */
+export const ESTIMATE_COLUMNS = { energyEstimate: true, engineering: true, shadingSummary: true, detectedPanelCount: true, layout: true, lockedAt: true } as const;
 type Site = Pick<Project, "latitude" | "longitude" | "northOffsetDeg">;
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */

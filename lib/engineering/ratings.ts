@@ -46,9 +46,19 @@ export function cableByCurrent(table: [number, number][], a: number): { runs: nu
   for (let runs = 1; ; runs++) {
     const k = runs > 1 ? runs * GROUPED : 1;
     const hit = table.find(([, amp]) => amp * k >= a);
-    if (hit || runs >= 20) { const [mm2, amp] = hit ?? table[table.length - 1]; return { runs, mm2, amp: Math.floor(amp * k) }; }
+    if (hit || runs >= 100) { const [mm2, amp] = hit ?? table[table.length - 1]; return { runs, mm2, amp: Math.floor(amp * k) }; }
   }
 }
+
+/** Backup (EPS) side: one 30 mA RCCB behind the breaker up to 125 A; above that one on each outgoing circuit of the backup DB. */
+export function backupResidualText(a: number, poles: string) {
+  const r = sizeFor(RCCBS, a);
+  return r ? `${poles} RCCB ${r} A, 30 mA, Type A (backup DB — check the inverter's neutral–earth link on backup)`
+    : `RCCB 30 mA, Type A, on each outgoing circuit of the backup DB (too large for one RCCB; check the inverter's neutral–earth link on backup)`;
+}
+
+/** An earth wire as drawn: "50 mm²", or "2 × 50 mm²" when one runs with each parallel cable. */
+export const earthSize = (c: { mm2: number; spec: string }) => `${c.spec.match(/^\d+ × (?=\d+ mm²)/)?.[0] ?? ""}${c.mm2} mm²`;
 
 /** Modules of each string of an MPPT that has any. */
 export const stringLengths = (d: Pick<EngineeringDesign, "mppts">, mp: Pick<MpptResult, "index">) =>
@@ -59,6 +69,10 @@ export function stringsText(d: Pick<EngineeringDesign, "mppts">, mp: Pick<MpptRe
   const n = old ? [] : stringLengths(d, mp);
   return n.length && n.some((x) => x !== n[0]) ? n.join(" + ") : `${mp.strings}${times}${mp.seriesMax}`;
 }
+
+/** The same with how many MPPT inputs they use: "1 × 6 + 1 × 6 on 2 MPPTs". */
+export const stringsOnMppts = (d: Pick<EngineeringDesign, "mppts">, used: Pick<MpptResult, "index" | "strings" | "seriesMax">[], times = " × ", old = false) =>
+  `${allStringsText(d, used, times, old)} on ${used.length} MPPT${used.length > 1 ? "s" : ""}`;
 
 /** Every MPPT's strings in one line; unequal ones in brackets when there are more MPPTs: "(13 + 12) + 1 × 13". */
 export function allStringsText(d: Pick<EngineeringDesign, "mppts">, used: Pick<MpptResult, "index" | "strings" | "seriesMax">[], times = " × ", old = false) {

@@ -556,7 +556,7 @@ export interface BatteryResult {
   /** Battery cable sizes the designer can pick (A rating, drop at this run). */
   cableOptions: { auto: number; options: { mm2: number; amp: number; dropPct: number; ok: boolean }[] };
   /** Backup (EPS) output: kW, MCB and cable to the backup DB (absent without a backup port). */
-  eps?: { kw: number; mcbA: number; cable: CableSize };
+  eps?: { kw: number; mcbA: number; /** Breaker type when it is not an MCB. */ dev?: "MCCB" | "ACB"; cable: CableSize };
   /** Grid present (false = OFF_GRID) and PV surplus may be exported (false = solar PCU or a 0 kW export limit). */
   grid?: boolean;
   exportAllowed?: boolean;

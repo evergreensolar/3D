@@ -50,6 +50,8 @@ export function EngineeringEditor(p: {
   shapes?: { center: number[]; tris: number[]; normal: number[]; bypass?: string; shade?: string; skyShade?: number }[]; of?: string[];
   /** Moments per half hour in the panels' shade (panels.json shadeMoments). */
   shadeMoments?: number;
+  /** Shaded area by month for the older shade codes, as saving the design uses it. */
+  shadeArea?: number[];
   /** Design temperatures from the site location. */
   climate?: { minC: number; maxAmbC: number; from: string };
   /** Grid operator name for the connection diagram. */
@@ -73,8 +75,8 @@ export function EngineeringEditor(p: {
   const ctx = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
-  // the panels' shade is read once; the older codes take their area from the estimate, as when the design is saved
-  const area = p.energy?.series?.area;
+  // the panels' shade is read once; the older codes take the same area as when the design is saved
+  const area = p.shadeArea;
   const shade = useMemo(() => (p.shapes?.length ? panelShade(p.shapes, p.shadeMoments, area ? (m) => area[m] : undefined)?.shade ?? null : null), [p.shapes, p.shadeMoments, area]);
   // an approved design keeps the string loss it was approved with, as on every other page
   const kept = p.locked && p.saved, savedShade = p.initial.stringShade ?? null;

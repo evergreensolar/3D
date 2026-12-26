@@ -18,7 +18,7 @@ import { designWaiting, REQUEST_QUEUE, UNSENT_MS } from "@/lib/home-waiting";
 import { getSettings as getQuoteSettings, isModuleEnabledFor } from "@/modules/configurator-quote/server/settings";
 import { SalesHome } from "./SalesHome";
 import { memo } from "@/lib/memo";
-import { finalEstimate } from "@/lib/engineering/yield";
+import { ESTIMATE_COLUMNS, finalEstimate } from "@/lib/engineering/yield";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Home" };
@@ -45,7 +45,7 @@ function expectedMonthly(scope: Prisma.ProjectWhereInput) {
       where: { ...scope, versions: { some: { status: "READY" } } },
       select: { latitude: true, longitude: true, northOffsetDeg: true, systemSizeKw: true, finance: true,
         versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1,
-          select: { energyEstimate: true, engineering: true, shadingSummary: true, detectedPanelCount: true, layout: true } } },
+          select: ESTIMATE_COLUMNS } },
     });
     const monthly = Array(12).fill(0) as number[];
     for (const p of rows) {

@@ -4,11 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules } from "@/lib/engineering/catalog";
 import { evaluate, orientationGroups, stringLimits, suggestDesign } from "@/lib/engineering/calc";
-import { batteryCable, suggestBattery } from "@/lib/engineering/battery";
+import { batteryCable, epsSide, suggestBattery } from "@/lib/engineering/battery";
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
 import { buildConnection } from "@/lib/engineering/connection";
 import { parsePvsyst } from "@/lib/engineering/pvsyst";
-import { evaluateSaved } from "@/lib/engineering/yield";
+import { ESTIMATE_COLUMNS, evaluateSaved } from "@/lib/engineering/yield";
+import { cableByCurrent, stringsOnMppts, AC_CABLE_FLEX_BIG } from "@/lib/engineering/ratings";
+import { electricalOf } from "@/lib/erp/final-package";
 import type { DesignBackup, EngineeringDesign, InverterSpec, ModuleSpec } from "@/lib/engineering/types";
 
 const D2R = Math.PI / 180;
@@ -150,4 +152,84 @@ test("an approved design keeps the ratings it was approved with; a newly approve
   assert.match(old.protection.dcIsolator, /1000 V DC/);
   assert.match(now.protection.acMcb, /MCCB 200 A/);
   assert.deepEqual(open.protection, now.protection);
+});
+
+test("package: the main cable of several inverters shows no voltage drop, because its length is not known", () => {
+  const { d, r } = strung(inv("MIC 3000TL-X"), [[6], [6]], { acCable: "al" }, mod, 2);
+  const rows = electricalOf({ eng: { design: d, result: r }, estimate: null, kwp: null, adjusted: null })!.cables;
+  const main = rows.find((c) => c.label.startsWith("AC main cable"))!.value;
+  assert.match(main, /A design current, voltage drop not worked out \(length not entered\)$/);
+  assert.ok(!rows.some((c) => c.value.includes("0.00 %")), rows.map((c) => c.value).join(" | "));
+  // cables with a length keep theirs
+  assert.match(rows.find((c) => c.label.startsWith("AC cable"))!.value, new RegExp(`${r.cables[1].dropPct.toFixed(2)} % voltage drop at full sun$`));
+});
+
+test("main cable of several cables in parallel: one earth wire with each, together at least half the phase", () => {
+  for (const [count, runs] of [[2, 2], [3, 3], [5, 4]]) {
+    const { d, r } = strung(big, Array.from({ length: 10 * count }, () => [18]), { acCable: "al" }, mod, count);
+    const main = r.cables.find((c) => c.label.startsWith("AC main cable"))!, earth = r.cables[3];
+    assert.match(main.spec, new RegExp(`^${runs} in parallel`));
+    assert.match(earth.spec, new RegExp(`^${runs} × ${earth.mm2} mm² Cu`));
+    assert.ok(runs * earth.mm2 >= (runs * main.mm2 * 0.61) / 2, `${runs} × ${earth.mm2} mm² for ${runs} × ${main.mm2} mm² Al`);
+    const note = r.checks.find((c) => c.title === "AC earth conductor")!.detail;
+    assert.ok(note.includes(`${runs} × ${main.mm2} mm² Al`) && note.includes(`Use ${runs} × ${earth.mm2} mm² Cu`) && !note.includes("GI strip"), note);
+    assert.ok(texts(d, r).includes(`3 pits · 4 / ${runs} × ${earth.mm2} mm² Cu`));
+    assert.ok(buildSld(d, r).items.some((x) => x.type === "wire" && x.label === `AC earth bus · ${runs} × ${earth.mm2} mm² Cu`));
+    assert.ok(r.earthing[1].conductor.startsWith(`${runs} × ${earth.mm2} mm² Cu`) && r.bom.find((b) => b.item === "Earthing")!.spec.includes(`4 / ${runs} × ${earth.mm2} mm² Cu`));
+  }
+  // GI strip chosen: warned where one strip is not enough, as before on a home
+  const gi = { acCable: "al" as const, earthing: { pits: 3, laType: "conventional" as const, material: "gi" as const } };
+  const warned = (r: ReturnType<typeof evaluate>) => r.checks.some((c) => c.level === "warn" && c.title === "AC earth conductor");
+  assert.ok(warned(strung(big, Array.from({ length: 10 }, () => [18]), gi).r));
+  assert.ok(!warned(strung(inv("MIC 3000TL-X"), [[6]], gi).r));
+});
+
+test("main cable: parallel cables are added until they carry the breaker, also for the largest entry", () => {
+  const c = cableByCurrent(AC_CABLE_FLEX_BIG, 10000); // 20 inverters of 400 A × 1.25
+  assert.ok(c.amp >= 10000, `${c.runs} × ${c.mm2} mm² carries ${c.amp} A`);
+});
+
+test("backup (EPS) side: breaker, residual protection, changeover and cable carry a large backup output, or an error says so", () => {
+  const h = defaultHybridInverters().find((i) => i.phase === 3)!, bat = defaultBatteries().find((b) => b.bus === "HV")!;
+  const run = (kw: number, o: { old?: boolean; runM?: number } = {}) => {
+    const spec: InverterSpec = { ...h, acKw: kw, maxAcA: kw * 1.52, mpptCount: 4, backup: { ...h.backup!, kw } };
+    const d = suggestDesign(south(40), mod, spec, 1, undefined, { systemType: "HYBRID", battery: bat });
+    if (o.runM) d.backup = { ...d.backup!, epsRunM: o.runM };
+    const r = evaluate(d, { ...ctx(40), oldRatings: o.old });
+    return { d, r, cable: r.cables.find((c) => c.label.startsWith("Backup"))!, bad: r.checks.filter((c) => c.level === "fail" && c.title === "Battery: backup cable too thin") };
+  };
+  const p80 = run(80), need = (1.25 * 80000) / 690; // 145 A
+  for (const t of [p80.r.protection.backupMcb!, p80.r.protection.changeover!]) assert.ok(amps(t) >= need, t);
+  assert.match(p80.r.protection.backupMcb!, /MCCB 160 A/);
+  assert.match(p80.r.protection.backupRccb!, /on each outgoing circuit/);
+  assert.equal(p80.cable.mm2, 95); // 185 A
+  assert.equal(p80.bad.length, 0);
+  assert.ok(texts(p80.d, p80.r).some((t) => t.startsWith("MCCB 160 A · RCCB 30 mA")));
+  assert.ok(buildSld(p80.d, p80.r).items.some((x) => x.type === "sym" && x.dev === "MCCB" && x.label === "160 A"));
+  assert.match(p80.r.bom.find((b) => b.item === "Backup (EPS) DB")!.spec, /^MCCB 160 A/);
+  // 125 kW: 226 A, more than one flexible cable carries
+  assert.equal(run(125).bad.length, 1);
+  assert.match(run(125).r.protection.backupMcb!, /MCCB 250 A/);
+  // 65 kW: a 125 A breaker is not left behind a 100 A RCCB
+  assert.match(epsSide({ ...h, backup: { ...h.backup!, kw: 65 } }, { units: 1, runM: 5, grid: true })!.rccb, /RCCB 125 A/);
+  assert.ok(run(20, { runM: 300 }).r.checks.some((c) => c.level === "warn" && c.title === "Battery: backup cable voltage drop"));
+  // the library sizes are as before; so is a design approved earlier
+  for (const kw of [5, 10, 20, 40]) assert.deepEqual([run(kw).r.protection, run(kw).r.cables], [run(kw, { old: true }).r.protection, run(kw, { old: true }).r.cables]);
+  assert.match(run(80, { old: true }).r.protection.backupMcb!, /MCB 125 A/);
+});
+
+test("two inverters: the pages and the drawing name the same MPPT count, and the drawing's table how many inverters", () => {
+  const { d, r } = strung(inv("MIC 3000TL-X"), [[6], [6]], {}, mod, 2), used = r.mppts.filter((m) => m.strings);
+  assert.equal(stringsOnMppts(d, used, "×"), "1×6 + 1×6 on 2 MPPTs");
+  assert.ok(texts(d, r).includes("1×6 + 1×6 on 2 MPPT"));
+  assert.ok(texts(d, r).some((t) => /^2 × .* 3 kW 1-ph$/.test(t)), texts(d, r).filter((t) => /kW/.test(t)).join(" | "));
+});
+
+test("home page sum: the columns it loads keep an earlier approved design on its approved cable", () => {
+  const { d } = strung(big, Array.from({ length: 10 }, () => [18]), { acCable: "al" });
+  const row = { engineering: d as never, energyEstimate: null, shadingSummary: null, detectedPanelCount: 180, layout: null, lockedAt: new Date() };
+  const loaded = Object.fromEntries(Object.entries(row).filter(([k]) => k in ESTIMATE_COLUMNS)) as typeof row;
+  const p = { latitude: 22.57, longitude: 88.36, northOffsetDeg: 0 };
+  assert.deepEqual(evaluateSaved(p, loaded)!.result.cables, evaluateSaved(p, row)!.result.cables);
+  assert.equal(evaluateSaved(p, loaded)!.result.cables[1].mm2, 70);
 });

@@ -10,7 +10,7 @@ import { chainFactor, type LossKey } from "@/lib/energy/losschain";
 import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules, vikram630 } from "./catalog";
 import { equipmentKey } from "./equipment-key";
 import { adjustedYield, orientationGroups } from "./calc";
-import { allStringsText } from "./ratings";
+import { stringsOnMppts } from "./ratings";
 import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
 import { BATTERY_CHEM_LABEL, type BatterySpec, type EngineeringDesign, type EngineeringResult, type InverterSpec, type ModuleSpec, type OrientationGroup } from "./types";
@@ -160,8 +160,11 @@ function panelShape(p: PanelsFile["panels"][number]): PanelShape {
   return { center: p.center.map((x) => Math.round(x * 100) / 100), tris: h.flat().map((x) => Math.round(x * 100) / 100), normal: p.normal.map((x) => Math.round(x * 1e4) / 1e4), ...(p.shade !== undefined ? { shade: p.shade } : { bypass: p.bypass }), skyShade: p.skyShade };
 }
 
-/** Panel directions of a processed version (from its panels.json). */
-export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null; panelSize: ModelPanelSize | null; shadeMoments?: number }> {
+/**
+ * Panel directions of a processed version (from its panels.json). With the site and estimate also the shaded area of the
+ * older shade codes by month (fileShade), so the open editor works out the strings' loss exactly as saving does.
+ */
+export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">, o?: { site: ShadeSite; estimate: EnergyEstimate | null }): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null; panelSize: ModelPanelSize | null; shadeMoments?: number; shadeArea?: number[] }> {
   const none = { groups: [], of: [], shapes: [], panelCount: 0, wp: null, panelSize: null };
   if (!v.panelsKey) return none;
   const buf = await storage().get(v.panelsKey).catch(nullIfMissing);
@@ -170,7 +173,7 @@ export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<
   const normals = f.panels.map((x) => x.normal as [number, number, number]);
   const wps = f.panels.map((x) => x.wp).filter((x): x is number => !!x);
   const wp = wps.length ? Math.round(wps.reduce((a, b) => a + b, 0) / wps.length) : null;
-  return { ...orientationGroups(normals, p.northOffsetDeg, f.panels.map((x) => x.heightM ?? null)), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels), shadeMoments: f.shadeMoments };
+  return { ...orientationGroups(normals, p.northOffsetDeg, f.panels.map((x) => x.heightM ?? null)), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels), shadeMoments: f.shadeMoments, ...(o ? { shadeArea: fileShade(o.site, f, o.estimate)?.area } : {}) };
 }
 
 type ShadeFile = Pick<PanelsFile, "panels" | "shadeMoments">;
@@ -192,9 +195,9 @@ export function fileShade(p: ShadeSite, f: ShadeFile, estimate?: EnergyEstimate 
   const area = none.map((n, m) => {
     const e = estimate.months[m], beam = n.area - full[m].area;
     const got = e && e.noShade > 0 ? Math.min(1, e.clean / e.noShade) : 1;
-    return beam > 1e-6 * n.free ? Math.min(1.5, Math.max(0, (n.area - got * n.free) / beam)) : 1;
+    return beam > 1e-6 * n.free ? Math.round(Math.min(1.5, Math.max(0, (n.area - got * n.free) / beam)) * 1e4) / 1e4 : 1;
   });
-  return { ...panelShade(f.panels, undefined, (m) => area[m])!, area: area.map((x) => Math.round(x * 1e4) / 1e4) };
+  return { ...panelShade(f.panels, undefined, (m) => area[m])!, area };
 }
 
 /** String-wise shading of a design on a version's panels (null without panels or per-section shade data). */
@@ -307,7 +310,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "Solar modules", value: `${r.panelsUsed} × ${d.module.make} ${d.module.wp} Wp${d.module.dcr ? " (DCR)" : ""}` },
       { label: "Inverter", value: `${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${d.inverter.make} ${d.inverter.model}` },
       { label: "Inverter type", value: `${d.inverter.acKw} kW · ${d.inverter.phase === 1 ? "single" : "three"} phase · ${d.inverter.mpptCount === 1 ? "single MPPT" : `${d.inverter.mpptCount} MPPT`}` },
-      { label: "Strings", value: allStringsText(d, used, " × ", r.oldRatings) + ` on ${used.length} MPPT${used.length > 1 ? "s" : ""}` },
+      { label: "Strings", value: stringsOnMppts(d, used, " × ", r.oldRatings) },
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
       ...batteryRows(d, r),
       ...(y && y.adjusted > 0 ? [{ label: "Expected generation", value: `${Math.round(y.p50).toLocaleString("en-IN")} units a year (P50, average year) · poor year, 1 in 10 (P90): ${Math.round(y.p90).toLocaleString("en-IN")}${y.pr ? ` · PR ${y.pr.toFixed(2)}` : ""}` }] : []),

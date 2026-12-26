@@ -36,7 +36,7 @@ import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
 import { electricalLossPct, electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
-import { allStringsText } from "@/lib/engineering/ratings";
+import { stringsOnMppts } from "@/lib/engineering/ratings";
 import { stringsNote, systemSize } from "@/lib/engineering/size";
 import { financeInputs, monthlyKwh, profileOf, projectFinance } from "@/lib/finance/view";
 import { batterySplit } from "@/lib/finance/model";
@@ -339,7 +339,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                     <div key={k} className="rounded-xl bg-slate-50 py-2"><dt className="text-[11px] text-muted">{k}</dt><dd className="text-sm font-semibold tabular-nums text-ink">{v}</dd></div>
                   ))}
                 </dl>
-                <p className="mt-2 text-xs text-muted">{d.module.make} {d.module.wp} Wp · {allStringsText(d, r.mppts.filter((m) => m.strings), "×", r.oldRatings)} on {d.inverter.mpptCount} MPPT{d.inverter.mpptCount > 1 ? "s" : ""}</p>
+                <p className="mt-2 text-xs text-muted">{d.module.make} {d.module.wp} Wp · {stringsOnMppts(d, r.mppts.filter((m) => m.strings), "×", r.oldRatings)}</p>
                 <Link href={`/team/projects/${p.id}/engineering`} className="btn-secondary mt-3 w-full">Open SLD, earthing & BOM</Link>
               </section>
             );

@@ -48,18 +48,22 @@ export const directionName = (az: number) => NAMES[compassPoint(az)] ?? compassP
 // ---------------------------------------------------------------- earthing conductors (company standard)
 
 const CU_SIZES = [4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150];
-/** DC / AC equipment earth and LA down conductor for the chosen material. */
-export function earthConductors(material: "copper" | "gi", acMm2: number) {
+/** A 19 × 3 mm GI strip earths about as well as this copper size (steel against copper, IS 3043 k factors). */
+const STRIP_AS_CU = 22;
+/** DC / AC equipment earth and LA down conductor for the chosen material; `runs` AC cables in parallel get one earth wire each. */
+export function earthConductors(material: "copper" | "gi", acMm2: number, runs = 1) {
+  const stripOk = (runs * acMm2) / 2 <= STRIP_AS_CU;
   if (material === "gi") {
     const strip = "19 × 3 mm GI strip";
-    return { dcMm2: 57, acMm2: 57, laMm2: 57, dc: strip, ac: strip, la: strip, acBumped: false, short: "19 × 3 mm GI strip for DC, AC and LA earth" };
+    return { dcMm2: 57, acMm2: 57, laMm2: 57, dc: strip, ac: strip, la: strip, acBumped: false, stripOk, short: "19 × 3 mm GI strip for DC, AC and LA earth" };
   }
   // 4 mm² Cu is enough while the AC phase conductor is small; above 10 mm² follow IS 3043 (≥ half the phase size)
   const acNeed = acMm2 > 10 ? CU_SIZES.find((x) => x >= acMm2 / 2) ?? 150 : 4;
+  const n = runs > 1 ? `${runs} × ` : "";
   return {
-    dcMm2: 4, acMm2: acNeed, laMm2: 10,
-    dc: "4 mm² Cu, green, PVC insulated", ac: `${acNeed} mm² Cu, green, PVC insulated`, la: "10 mm² Cu",
-    acBumped: acNeed > 4, short: `${acNeed > 4 ? `4 / ${acNeed}` : "4"} mm² Cu green earth wire, 10 mm² Cu for LA`,
+    dcMm2: 4, acMm2: acNeed, laMm2: 10, stripOk,
+    dc: "4 mm² Cu, green, PVC insulated", ac: `${n}${acNeed} mm² Cu, green, PVC insulated${n ? " (one with each parallel main cable)" : ""}`, la: "10 mm² Cu",
+    acBumped: acNeed > 4, short: `${acNeed > 4 ? `4 / ${n}${acNeed}` : "4"} mm² Cu green earth wire, 10 mm² Cu for LA`,
   };
 }
 
@@ -517,8 +521,11 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const mainBr = nInv > 1 && !old ? acBreaker(1.25 * acI * nInv) : null;
   const mainCable = mainBr ? cableByCurrent([...acType.table, ...acType.big], mainBr.a) : null;
   const acBig = mainCable && mainCable.mm2 > acMm2 ? mainCable.mm2 : acMm2; // the thickest AC phase conductor
-  const E = earthConductors(d.earthing.material ?? "copper", acAl ? acBig * 0.61 : acBig);
-  if (E.acBumped) add("warn", "AC earth conductor", `The AC ${acBig > acMm2 ? "main " : ""}cable is ${acBig} mm² ${acMetal}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${E.acMm2} mm² Cu, or 19 × 3 mm GI strip.`);
+  const acRuns = mainCable?.runs ?? 1, acCu = acAl ? acBig * 0.61 : acBig;
+  const E = earthConductors(d.earthing.material ?? "copper", acCu, acRuns);
+  const acPhase = `The AC ${acBig > acMm2 || acRuns > 1 ? "main " : ""}cable is ${acRuns > 1 ? `${acRuns} × ` : ""}${acBig} mm² ${acMetal}`;
+  if (E.acBumped) add("warn", "AC earth conductor", `${acPhase}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${acRuns > 1 ? `${acRuns} × ` : ""}${E.acMm2} mm² Cu${acRuns > 1 ? ", one with each parallel cable" : ""}${E.stripOk ? ", or 19 × 3 mm GI strip" : ""}.`);
+  else if (!E.stripOk) add("warn", "AC earth conductor", `${acPhase}. One 19 × 3 mm GI strip is less than half of that (IS 3043), so it is too small for the inverter/ACDB earth: use a larger strip sized by an engineer, or copper.`);
   const cables: CableSize[] = [
     { label: "DC string cable", mm2: dcMm2, designA: dcDesignA, dropPct: dcDrop(dcMm2), lengthM: d.dcRunM, spec: `${dcMm2} mm² Cu solar cable, 1.5 kV DC, EN 50618 / IS 17293 (red +, black −)` },
     { label: "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² ${acType.spec}${acAl ? ", Al-Cu bimetallic lugs at the inverter & MCB" : ""}` },

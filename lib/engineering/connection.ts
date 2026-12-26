@@ -4,7 +4,7 @@
 // drawing renders as SVG on screen and with pdfkit in the report (no SVG library needed in the PDF).
 import type { EngineeringDesign, EngineeringResult } from "./types";
 import { BATTERY_CHEM_LABEL } from "./types";
-import { allStringsText, breakerOf } from "./ratings";
+import { allStringsText, breakerOf, earthSize } from "./ratings";
 
 export type Shape =
   | { t: "rect"; x: number; y: number; w: number; h: number; r?: number; fill?: string; stroke?: string; sw?: number }
@@ -148,12 +148,12 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
     ["Size", `${r.dcKwp.toFixed(2)} kWp DC / ${r.acKw} kW AC`],
     ["Panels", `${r.panelsUsed} × ${d.module.wp} Wp ${d.module.dcr ? "DCR" : "non-DCR"}`],
     ["Strings", listStrings(" × ")],
-    ["Inverter", `${inv.make} ${inv.acKw} kW ${ph1 ? "1-ph" : "3-ph"}`],
+    ["Inverter", `${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${inv.make} ${inv.acKw} kW ${ph1 ? "1-ph" : "3-ph"}`],
     ["DC cable", `${r.cables[0].mm2} mm² Cu solar`],
     ["AC cable", r.cables[1].spec.split(",")[0].replace(" XLPE armoured", " armoured").replace(" PVC", "")],
     ["DCDB", `Isolator ${isoA} A · SPD ${spdDcV} V`],
     ["ACDB", `${acdb} ${poles} · ${residual === "RCCB" ? "RCCB" : "ELR"} · SPD`],
-    ["Earthing", `3 pits · ${r.cables[2].spec.split(" ")[0] === "19" ? "GI strip" : `${r.cables[2].mm2}${!r.oldRatings && r.cables[3].mm2 !== r.cables[2].mm2 ? ` / ${r.cables[3].mm2}` : ""} mm² Cu`}`],
+    ["Earthing", `3 pits · ${r.cables[2].spec.split(" ")[0] === "19" ? "GI strip" : `${r.cables[2].mm2}${!r.oldRatings && r.cables[3].mm2 !== r.cables[2].mm2 ? ` / ${earthSize(r.cables[3])}` : " mm²"} Cu`}`],
     ...(o.unitsYear ? [["Generation", `≈ ${o.unitsYear.toLocaleString("en-IN")} units / year`] as [string, string]] : []),
     ...(bat ? [
       ["Battery", `${bat.res.nomKwh.toFixed(2)} kWh ${bat.des.spec.chem === "LFP" ? "LFP" : "lead-acid"} · ${bat.des.series}×${bat.des.parallel}`] as [string, string],
@@ -334,7 +334,7 @@ function batteryRow(B: NonNullable<EngineeringResult["battery"]>, des: NonNullab
     g.breaker(494, Y + 15, 2);
     rect(526, Y + 15, 30, 46, "#e5e7eb", "#64748b", 2, 1);
     text(541, Y + 43, "RC", 8, { anchor: "middle", bold: true });
-    caption(550, Y + 140, [`MCB ${eps.mcbA} A · RCCB 30 mA`, `${eps.cable.mm2} mm² Cu · ${eps.cable.lengthM} m`]);
+    caption(550, Y + 140, [`${eps.dev ?? "MCB"} ${eps.mcbA} A · RCCB 30 mA`, `${eps.cable.mm2} mm² Cu · ${eps.cable.lengthM} m`]);
     let x0 = 620;
     if (g.grid) {
       wire([[620, Y + 16], [700, Y + 16]], 7);
