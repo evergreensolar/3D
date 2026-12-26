@@ -142,9 +142,9 @@ export function batteryPower(spec: BatterySpec, b: Pick<DesignBattery, "series" 
   return { chargeKw, dischargeKw, packChargeKw: packCh, packDischargeKw: packDis, units };
 }
 
-/** Battery DC cable and breaker: I_design = 1.25 × P_dis ÷ (pack V empty × η_inv); breaker ≥ I_design; cable ≥ breaker with ≤ 1 % drop. */
-export function batteryCable(o: { dischargeKw: number; packVMin: number; packV: number; etaInv: number; runM: number; mm2?: number | null; bus: "LV" | "HV"; packVMax: number }) {
-  const iMax = (o.dischargeKw * 1000) / (Math.max(1, o.packVMin) * o.etaInv);
+/** Battery DC cable and breaker: I_design = 1.25 × P_dis ÷ (pack V empty × η_inv), or 1.25 × the charge current when that is larger; breaker ≥ I_design; cable ≥ breaker with ≤ 1 % drop. */
+export function batteryCable(o: { dischargeKw: number; chargeKw?: number; packVMin: number; packV: number; etaInv: number; runM: number; mm2?: number | null; bus: "LV" | "HV"; packVMax: number }) {
+  const iMax = Math.max((o.dischargeKw * 1000) / (Math.max(1, o.packVMin) * o.etaInv), ((o.chargeKw ?? 0) * 1000) / Math.max(1, o.packV));
   const designA = 1.25 * iMax;
   const breakerA = STD(DC_BREAKERS, designA);
   const drop = (mm2: number) => ((2 * o.runM * RHO_CU * designA) / (mm2 * Math.max(1, o.packV))) * 100;
@@ -249,6 +249,8 @@ export interface BatteryContext {
   surveyBackup?: SiteBackup | null;
   /** Project finance monthly units. */
   financeUnits?: number | null;
+  /** A design approved before (ratings.ts RATING_RULES): its hours and ratings as approved. */
+  oldRatings?: boolean;
 }
 
 export interface BatteryEval {
@@ -281,10 +283,14 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
   const sizing = sizeBank(spec, inv, backup, { socMaxPct: socMax * 100, socMinPct: socMin * 100 });
   const need = sizing.needKwh;
   const lead = isLeadAcid(spec.chem);
+  // a lead-acid string emptied faster than its 10-hour rate gives less: the hours use the factor the sizing uses
+  const perStringA = (pCrit * 1000) / (pk.packV * e.inv * pk.parallel);
+  const kRate = !ctx.oldRatings && lead && perStringA > spec.ah / 10 + 1e-9 ? K_RATE_LEAD : 1;
+  const outBk = outK * kRate;
 
   // reserve (BACKUP): enough above the minimum to carry the need in a cut, leaving at least 15 % below SOC max for daily use
   // (off-grid there is no grid-up state: the battery may use its whole window every day, floor = minimum)
-  const computed = socMin + need / Math.max(1e-6, E * outK);
+  const computed = socMin + need / Math.max(1e-6, E * outBk);
   const cap = Math.max(socMin, socMax - 0.15);
   const userReserve = bat.reservePct != null ? Math.min(socMax, Math.max(socMin, bat.reservePct / 100)) : null;
   const reserve = userReserve ?? Math.min(cap, computed);
@@ -293,7 +299,7 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
   const floor = grid ? Math.min(socMax, Math.max(socMin, wantFloor)) : socMin;
   if (grid && bat.strategy === "BACKUP" && userReserve === null && computed > cap) add("warn", "reserve capped", `Carrying ${f1(need)} kWh in a cut would need ${pc(computed)} kept in reserve; it is held at ${pc(cap)} so the battery still does some daily work. Add battery capacity for the full backup time.`);
   if (grid && bat.strategy !== "BACKUP" && wantFloor > socMax - 0.05) add("warn", "no room for daily use", `The highest charge (${pc(socMax)}) is at or below the ${pc(wantFloor)} normal-use floor, so with the grid up the battery does no daily work. Raise the highest charge or use the BACKUP strategy.`);
-  const hoursAt = (from: number) => Math.max(0, ((from - socMin) * E * outK) / pCrit);
+  const hoursAt = (from: number) => Math.max(0, ((from - socMin) * E * outBk) / pCrit);
   const backupHoursFull = hoursAt(socMax), backupHoursEol = backupHoursFull * (spec.eolPct / 100);
   // off-grid: the autonomy from a full battery (no reserve is kept)
   const backupHoursGuaranteed = grid ? hoursAt(floor) : backupHoursFull;
@@ -345,14 +351,17 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
   const fromReserve = grid && bat.strategy === "BACKUP";
   const noCuts = grid && !outageMask(backup).some(Boolean);
   const basis = fromReserve ? backupHoursGuaranteed : backupHoursFull;
-  let autoLevel: CheckLevel = basis < 0.5 * want ? "fail" : basis < want - 0.05 ? "warn" : "ok";
+  // a list of loads that run for different hours: judged on their energy, as the bank is sized
+  const listed = !ctx.oldRatings && (backup.criticalLoads ?? []).some((l) => l.watts * l.qty * l.hours > 0);
+  const have = basis * pCrit;
+  let autoLevel: CheckLevel = listed ? (have < 0.5 * need ? "fail" : have < 0.985 * need ? "warn" : "ok") : basis < 0.5 * want ? "fail" : basis < want - 0.05 ? "warn" : "ok";
   if ((grid && !fromReserve) || noCuts) autoLevel = autoLevel === "fail" ? "warn" : autoLevel;
   const autoDetail = !grid
     ? `${f1(backupHoursFull)} h at ${f2(pCrit)} kW from a full battery down to ${pc(socMin)} (${f1(backupHoursEol)} h at end of warranty); ${f1(want)} h wanted.`
     : fromReserve
       ? `${f1(backupHoursGuaranteed)} h guaranteed at ${f2(pCrit)} kW from the ${pc(floor)} reserve (${f1(backupHoursFull)} h from full, ${f1(backupHoursEol)} h at end of warranty); ${f1(want)} h wanted.`
       : `${f1(backupHoursFull)} h at ${f2(pCrit)} kW from full (${f1(backupHoursEol)} h at end of warranty); ${bat.strategy === "TOU" ? "time-of-use" : "self-use"} cycles the battery daily, so a cut may find it as low as the ${pc(floor)} floor (${f1(backupHoursGuaranteed)} h); ${f1(want)} h wanted.`;
-  add(autoLevel, autoLevel === "ok" ? "backup time" : "backup time short", `${autoDetail}${noCuts ? " No power cuts entered." : ""}`);
+  add(autoLevel, autoLevel === "ok" ? "backup time" : "backup time short", `${autoDetail}${listed ? ` The listed loads, each for its own hours, need ${f2(need)} kWh; the battery gives ${f2(have)} kWh.` : ""}${noCuts ? " No power cuts entered." : ""}`);
   if (bat.strategy === "SELF_USE" && lead) add("warn", "daily cycling of lead-acid", "Self-use cycles the battery every day; tubular / VRLA batteries last much longer kept full for backup (BACKUP strategy).");
   // 11: BMS
   if (spec.chem === "LFP" && !spec.bms) add("fail", "lithium battery without a BMS", "An LFP battery must have its own battery management system.");
@@ -365,7 +374,7 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
   // 13: lead-acid
   if (lead) add("ok", "ventilation", "Lead-acid batteries give off hydrogen when charging: a ventilated room, away from the inverter and the DB, no sparks nearby.");
   // 14: cable
-  const cab = batteryCable({ dischargeKw: pw.dischargeKw, packVMin: pk.packVMin, packV: pk.packV, packVMax: pk.packVMax, etaInv: e.inv, runM: bat.runM, mm2: bat.mm2, bus: spec.bus });
+  const cab = batteryCable({ dischargeKw: pw.dischargeKw, ...(ctx.oldRatings ? {} : { chargeKw: pw.chargeKw }), packVMin: pk.packVMin, packV: pk.packV, packVMax: pk.packVMax, etaInv: e.inv, runM: bat.runM, mm2: bat.mm2, bus: spec.bus });
   if (cab.breakerA > cab.ampacityA) add("fail", "battery cable too thin", `${cab.cable.mm2} mm² carries ${cab.ampacityA} A — less than the ${cab.breakerA} A breaker (design ${f1(cab.designA)} A). Use ${cab.autoMm2} mm² or more.`);
   else if (cab.cable.dropPct > BAT_DROP_MAX) add("warn", "battery cable voltage drop", `${f2(cab.cable.dropPct)} % over ${bat.runM} m of ${cab.cable.mm2} mm² (limit 1 %): put the battery closer or use a thicker cable.`);
   else add("ok", "battery cable", `${cab.cable.mm2} mm² Cu, ${cab.breakerA} A breaker for ${f1(cab.designA)} A design current; drop ${f2(cab.cable.dropPct)} % over ${bat.runM} m.`);
@@ -444,6 +453,7 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
   const result: BatteryResult = {
     nomKwh: E, usableKwh, packV: pk.packV, packVMin: pk.packVMin, packVMax: pk.packVMax,
     reservePct: r1(floor * 100),
+    ...(userReserve !== null && bat.strategy === "BACKUP" ? { reserveFrom: "hand" as const } : userReserve === null && computed > cap && bat.strategy === "BACKUP" ? { reserveFrom: "cap" as const } : {}),
     backupHoursGuaranteed, backupHoursFull, backupHoursEol,
     sizing: { needKwh: need, formula: sizing.formula, recommendedSeries: sizing.series, recommendedParallel: sizing.parallel },
     cRateCharge, cRateDischarge, chargeKw: pw.chargeKw, dischargeKw: pw.dischargeKw,
@@ -461,10 +471,11 @@ export function evaluateBattery(d: EngineeringDesign & { battery: DesignBattery 
       pvKwp: ctx.dcKwp, clearDayPvKwh: clearDay !== null ? r1(clearDay) : null, maxUserKw: r2(lp.peakKw), avgUserKw: r2(lp.avgKw),
       chargeHoursFullSun: pw.chargeKw > 0 ? r1(usableKwh / pw.chargeKw) : null,
       dischargeHoursAvgLoad: lp.avgKw > 0 ? r1((usableKwh * outK) / lp.avgKw) : null,
-      dischargeHoursCritical: r1((usableKwh * outK) / pCrit),
+      dischargeHoursCritical: r1((usableKwh * outBk) / pCrit),
     },
     cableOptions: { auto: cab.autoMm2, options: cab.options },
     grid, exportAllowed: params.exportAllowed,
+    ...(kRate < 1 ? { rateK: kRate } : {}),
     ...(eps ? { eps: { kw: eps.kw, mcbA: eps.mcbA, cable: eps.cable } } : {}),
   };
   return { result, checks, cables, protection, bom, earthing: ["Battery rack / enclosure (battery negative left floating unless the maker requires otherwise)"] };

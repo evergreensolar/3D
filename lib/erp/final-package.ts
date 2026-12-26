@@ -15,6 +15,7 @@ import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/typ
 import type { EnergyAssumptions, EnergyEstimate } from "@/lib/energy/model";
 import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { pdfText } from "@/lib/report/engineering";
+import { stringsText } from "@/lib/engineering/ratings";
 import { formatIST } from "@/lib/time";
 import type { PverpView } from "./pverp-view";
 import "@/lib/report/pdf"; // registers pdfkit's standard fonts (bundled hosts cannot find them on disk)
@@ -146,11 +147,12 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
     if (d.module.voc != null) params.push({ label: "Module", value: `Voc ${d.module.voc} V, Vmp ${d.module.vmp} V, Isc ${d.module.isc} A, Imp ${d.module.imp} A, ${d.module.tkPmax} %/°C` });
     for (const m of r.mppts.filter((x) => x.strings > 0)) {
       const n = inv.mpptCount || 1;
-      mppts.push({ label: `${d.inverterCount > 1 ? `Inverter ${Math.floor(m.index / n) + 1} · ` : ""}MPPT ${(m.index % n) + 1}`, value: `${m.strings} string${m.strings > 1 ? "s" : ""} × up to ${m.seriesMax} panels · ${r1(m.kwp)} kWp · Voc ${Math.round(m.vocCold)} V at the coldest morning · Vmp ${Math.round(m.vmpHot)}–${Math.round(m.vmpCold)} V · ${r1(m.impTotal)} A (Isc ${r1(m.iscTotal)} A)${m.fuseA ? ` · ${m.fuseA} A string fuses` : ""} · ${m.isolatorA} A isolator` });
+      mppts.push({ label: `${d.inverterCount > 1 ? `Inverter ${Math.floor(m.index / n) + 1} · ` : ""}MPPT ${(m.index % n) + 1}`, value: `${m.strings} string${m.strings > 1 ? "s" : ""}${stringsText(d, m, " × ", r.oldRatings).includes("+") ? `: ${stringsText(d, m)} panels` : ` × up to ${m.seriesMax} panels`} · ${r1(m.kwp)} kWp · Voc ${Math.round(m.vocCold)} V at the coldest morning · Vmp ${Math.round(m.vmpHot)}–${Math.round(m.vmpCold)} V · ${r1(m.impTotal)} A (Isc ${r1(m.iscTotal)} A)${m.fuseA ? ` · ${m.fuseA} A string fuses` : ""} · ${m.isolatorA} A isolator` });
     }
     for (const c of r.cables) cables.push({ label: c.label, value: [c.spec || `${c.mm2} mm²`, c.lengthM > 0 ? `${c.lengthM} m` : null, c.designA > 0 ? `${r1(c.designA)} A design current, ${c.dropPct.toFixed(2)} % voltage drop at full sun` : null].filter(Boolean).join(", ") });
     const pr = r.protection;
-    protection.push(...rows([["DC surge protection", pr.dcSpd], ["AC surge protection", pr.acSpd], ["AC breaker", pr.acMcb], ["DC isolator", pr.dcIsolator], ["Residual current", pr.rccb], ["String fuses", pr.fuses]]));
+    protection.push(...rows([["DC surge protection", pr.dcSpd], ["AC surge protection", pr.acSpd], ["AC breaker", pr.acMcb], ["Common AC breaker", pr.acMain], ["DC isolator", pr.dcIsolator], ["Residual current", pr.rccb], ["String fuses", pr.fuses],
+      ["Battery breaker", pr.batteryBreaker], ["Backup breaker", pr.backupMcb], ["Backup residual current", pr.backupRccb], ["Bypass changeover", pr.changeover]]));
     for (const x of r.earthing) earthing.push({ label: x.pit, value: `${x.purpose}: ${x.connects.join(", ")} (${x.conductor})` });
   }
   const losses: LossRow[] = [];

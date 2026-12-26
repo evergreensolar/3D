@@ -38,6 +38,11 @@ const num = (m: Map<string, string>, ...keys: string[]) => {
   return undefined;
 };
 const str = (m: Map<string, string>, ...keys: string[]) => { for (const k of keys) { const v = m.get(k.toLowerCase()); if (v) return v.replace(/^"|"$/g, ""); } return undefined; };
+/** "620.0,725.0,850.0": the three voltages of the efficiency curves; the middle one is the nominal. */
+const midVoltage = (s?: string) => {
+  const v = (s ?? "").split(/[,;]\s*/).map(Number).filter((x) => Number.isFinite(x) && x > 0);
+  return v.length >= 3 ? v[1] : v[0];
+};
 const r2 = (x: number, d = 2) => +x.toFixed(d);
 
 /** "Point_n=a,b" lines of one block (e.g. the IAM profile), in order. */
@@ -226,7 +231,7 @@ function parseOnd(m: Map<string, string>, text = ""): Parsed<InverterSpec> {
     maxAcA: iMax ?? iNom,
     maxDcV: num(m, "VAbsMax"),
     mpptMinV: num(m, "VMppMin", "VMPPMin"), mpptMaxV: num(m, "VMppMax", "VMPPMax"),
-    nomDcV: num(m, "VmppNom", "VNomEff"),
+    nomDcV: num(m, "VmppNom") ?? midVoltage(str(m, "VNomEff")),
     mpptCount: mppt,
     stringsPerMppt: inputs && mppt ? Math.max(1, Math.round(inputs / mppt)) : 1,
     maxInputA: iDc !== undefined ? r2(iDc / mppt, 1) : undefined,

@@ -10,6 +10,7 @@ import { chainFactor, type LossKey } from "@/lib/energy/losschain";
 import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules, vikram630 } from "./catalog";
 import { equipmentKey } from "./equipment-key";
 import { adjustedYield, orientationGroups } from "./calc";
+import { allStringsText } from "./ratings";
 import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
 import { BATTERY_CHEM_LABEL, type BatterySpec, type EngineeringDesign, type EngineeringResult, type InverterSpec, type ModuleSpec, type OrientationGroup } from "./types";
@@ -306,7 +307,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "Solar modules", value: `${r.panelsUsed} × ${d.module.make} ${d.module.wp} Wp${d.module.dcr ? " (DCR)" : ""}` },
       { label: "Inverter", value: `${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${d.inverter.make} ${d.inverter.model}` },
       { label: "Inverter type", value: `${d.inverter.acKw} kW · ${d.inverter.phase === 1 ? "single" : "three"} phase · ${d.inverter.mpptCount === 1 ? "single MPPT" : `${d.inverter.mpptCount} MPPT`}` },
-      { label: "Strings", value: used.map((m) => `${m.strings} × ${m.seriesMax}`).join(" + ") + ` on ${used.length} MPPT${used.length > 1 ? "s" : ""}` },
+      { label: "Strings", value: allStringsText(d, used, " × ", r.oldRatings) + ` on ${used.length} MPPT${used.length > 1 ? "s" : ""}` },
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
       ...batteryRows(d, r),
       ...(y && y.adjusted > 0 ? [{ label: "Expected generation", value: `${Math.round(y.p50).toLocaleString("en-IN")} units a year (P50, average year) · poor year, 1 in 10 (P90): ${Math.round(y.p90).toLocaleString("en-IN")}${y.pr ? ` · PR ${y.pr.toFixed(2)}` : ""}` }] : []),
@@ -318,7 +319,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       ...(mountingSummary(d) ? [{ label: "Mounting", value: mountingSummary(d)! }] : []),
       ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below${r.bifacial.parts?.some((x) => x.flush) ? "; raised panels only" : ""})` }] : []),
       { label: "Heat loss", value: `${r.thermal.annualLossPct.toFixed(1)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },
-      { label: "Protection", value: `DC & AC surge protection, ${r.protection.acMcb.split(",")[0]}` },
+      { label: "Protection", value: `DC & AC surge protection, ${r.protection.acMain ? `${d.inverterCount} × ` : ""}${r.protection.acMcb.split(",")[0]}${r.protection.acMain ? `, main ${r.protection.acMain.split(",")[0]}` : ""}` },
     ],
     earthing: r.earthing.map((e) => ({ pit: e.pit, purpose: e.purpose, connects: e.connects })),
     score: r.score,

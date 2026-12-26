@@ -9,6 +9,7 @@ import { logEvent } from "@/lib/projects";
 import { rebuildReport, syncSystemSize } from "@/lib/processing/server";
 import { versionGroups, versionStringShade } from "@/lib/engineering/store";
 import { panelSizeMatch } from "@/lib/engineering/calc";
+import { RATING_RULES } from "@/lib/engineering/ratings";
 import { healShadeLoss } from "@/lib/processing/shade-heal";
 import { env } from "@/lib/env";
 
@@ -39,7 +40,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (v.lockedAt) return NextResponse.json({ error: "This version is approved and locked. Upload or design a new version to change it." }, { status: 409 });
   const stringShade = await versionStringShade(v.project, v, p.data).catch((e) => (isStorageUnavailable(e) ? undefined : null));
   if (stringShade === undefined) return NextResponse.json({ error: STORAGE_DOWN }, { status: 503 });
-  const design = { ...p.data, stringShade, savedAt: new Date().toISOString(), savedBy: user.name };
+  const design = { ...p.data, ratingRules: RATING_RULES, stringShade, savedAt: new Date().toISOString(), savedBy: user.name };
   await db.designVersion.update({ where: { id }, data: { engineering: design as unknown as Prisma.InputJsonValue } });
   // the design's module is the project's panel; the system size is its Wp × the panels (lib/engineering/size.ts),
   // set before the PDF is rebuilt so the PDF, the pages and the messages show one size

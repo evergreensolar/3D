@@ -16,4 +16,6 @@ export const PIPELINE_VERSION = 9;
 // 3 = one system size: with a saved electrical design, its module Wp × the panels (lib/engineering/size.ts); panels
 //     left out of the strings are a note under the size. The .rev file also keeps the size the PDF was made with.
 // 4 = shade as power lost (with its electrical effect on the strings), hours with shade, worst month.
-export const REPORT_REV = 4;
+// 5 = breakers, isolators and cables above the home sizes, a common breaker for several inverters, unequal strings written
+//     out, lead-acid backup hours at the real discharge rate (lib/engineering/ratings.ts RATING_RULES).
+export const REPORT_REV = 5;
