@@ -1188,7 +1188,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       )}
       <SketchToolbar tool={tool} setTool={setTool} units={d.units} setUnits={(u) => update((q) => { q.units = u; return q; })} />
       {/* north–south: the plan is always north-up (kept low, clear of the toolbars above) */}
-      <div className="pointer-events-none absolute bottom-3 right-14 z-20 flex h-[4.5rem] w-9 flex-col items-center justify-between rounded-full bg-white/95 py-1 text-[11px] font-bold shadow ring-1 ring-black/10" data-north title="North is up on the plan">
+      <div className="pointer-events-none absolute bottom-5 right-14 z-20 flex h-[4.5rem] w-9 flex-col items-center justify-between rounded-full bg-white/95 py-1 text-[11px] font-bold shadow ring-1 ring-black/10" data-north title="North is up on the plan">
         <span className="leading-none text-red-600">N</span>
         <svg viewBox="0 0 10 30" className="h-7 w-2.5" aria-hidden><path d="M5 0 L9 13 L5 11 L1 13 Z" fill="#dc2626" /><path d="M5 30 L1 17 L5 19 L9 17 Z" fill="#475569" /></svg>
         <span className="leading-none text-slate-600">S</span>
@@ -1336,7 +1336,7 @@ export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }
   const tipAt = row ? "left-1/2 top-full mt-2 -translate-x-1/2" : onRight ? "right-full top-1/2 mr-2 -translate-y-1/2" : "left-full top-1/2 ml-2 -translate-y-1/2";
   return (
     <div ref={box} style={at ? { left: at.x, top: at.y } : undefined} data-toolbar={where}
-      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${open ? "max-lg:z-[36]" : ""} ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : `left-3 top-1/2 -translate-y-1/2 max-lg:top-auto max-lg:translate-y-0 ${where === "3d" ? "max-lg:bottom-[84px]" : "max-lg:bottom-9"}`} ${row ? "flex items-center gap-1" : ""}`}
+      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${open ? "max-lg:z-[36]" : ""} ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : `left-3 top-1/2 -translate-y-1/2 max-lg:top-auto max-lg:translate-y-0 ${where === "3d" ? "max-lg:bottom-[84px]" : "max-lg:bottom-[52px]"}`} ${row ? "flex items-center gap-1" : ""}`}
       onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       <button type="button" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(!open); redraw((n) => n + 1); }}
         className="flex h-10 items-center gap-2 rounded-lg px-2.5 text-xs font-semibold text-slate-700 lg:hidden">

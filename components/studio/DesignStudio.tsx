@@ -783,6 +783,14 @@ export function DesignStudio(p: {
     if (planNeeded && surveyAt === "2d") setSurveySide("3d"); // the plan is needed: the survey goes to the other side
   };
 
+  // the colours of the heat map and the height it looks from
+  const heatKey = <>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 max-lg:gap-x-2">
+      <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
+      {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 whitespace-nowrap"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
+    </div>
+    <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof).${landNote}`}</div>
+  </>;
   return (
     <ToolbarPrefs.Provider value={toolPrefs}>
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
@@ -812,7 +820,7 @@ export function DesignStudio(p: {
           );
         })}
       </nav>
-      <div style={{ ["--studio-top" as string]: `${topH}px` }} className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200 max-lg:min-h-[64dvh] max-lg:pt-[var(--studio-top)]">
+      <div style={{ ["--studio-top" as string]: `${topH}px` }} className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200 max-lg:min-h-[max(64dvh,calc(var(--studio-top)+300px))] max-lg:pt-[var(--studio-top)]">
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyAt === "3d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="3d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("2d") : undefined} onLocation={() => setImgOpen(true)} />}
@@ -910,9 +918,11 @@ export function DesignStudio(p: {
               </label>
             </>
           )}
+          {/* on a phone in the bar itself: over the picture it would lie on the roof or on the 3D view's buttons */}
+          {heatAll && <div data-heat-legend className="basis-full px-2 pb-1 text-[11px] lg:hidden">{heatKey}</div>}
         </div>
         {show2d && (
-          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${heatAll ? "max-lg:hidden" : ""} ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             {hint ? (
               <div className="pointer-events-auto max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
                 {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
@@ -977,16 +987,8 @@ export function DesignStudio(p: {
             </div>
           </div>
         )}
-        {/* on a phone in the place of the step's hint: lower down it would lie on the roof */}
-        {heatAll && (
-          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 max-lg:bottom-auto max-lg:top-[calc(var(--studio-top)+8px)] max-lg:w-max max-lg:max-w-[96%] rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 max-lg:gap-x-2">
-              <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
-              {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 whitespace-nowrap"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
-            </div>
-            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof).${landNote}`}</div>
-          </div>
-        )}
+        {/* beside the plan it stays in the 3D half, clear of the plan's tools; on a phone it is in the bar at the top */}
+        {heatAll && <div data-heat-legend className={`pointer-events-none absolute z-30 -translate-x-1/2 max-lg:hidden ${view === "split" ? "bottom-[148px] left-1/4" : "bottom-24 left-1/2"} rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10`}>{heatKey}</div>}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
         {show2d && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
       </div>
