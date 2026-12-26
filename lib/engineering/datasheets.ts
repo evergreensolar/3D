@@ -47,7 +47,24 @@ const PREMIER_STC: Record<number, [number, number, number, number]> = { // Voc, 
   620: [48.98, 16.1, 40.6, 15.28], 625: [49.18, 16.16, 40.64, 15.39], 630: [49.38, 16.22, 40.67, 15.5],
 };
 
+// Vikram Solar "HYPERSOL 615-640W" datasheet VSL/ENG/SC/327-V14/STD (HYPERSOL VSMDH.66.615.05 … 640.05). The PAN
+// (DEKRA) has the same STC values; it says only "mono" and has no NOCT, fuse, degradation, warranty or load.
+const VIKRAM_HYPERSOL: Partial<ModuleSpec> = {
+  tech: "N-type bifacial (G12R)", cells: "132 half-cut", tkPmax: -0.29, tkVoc: -0.24, tkIsc: 0.04, noct: 45,
+  maxSystemV: 1500, maxSeriesFuseA: 30, bifacial: true, bifaciality: 0.8, lengthMm: 2382, widthMm: 1134, depthMm: 30, weightKg: 32.1,
+  tolLowPct: 0, tolUpPct: 3, warrantyYears: 30, productWarrantyYears: 12, degr1Pct: 1, degrYrPct: 0.4, windPa: 2400, snowPa: 5400,
+};
+const VIKRAM_STC: Record<number, [number, number, number, number]> = { // Voc, Isc, Vmp, Imp
+  615: [48.9, 15.89, 41, 15], 620: [49.1, 15.95, 41.2, 15.05], 625: [49.3, 16, 41.4, 15.1], 630: [49.5, 16.05, 41.6, 15.15],
+  635: [49.7, 16.11, 41.8, 15.2], 640: [49.9, 16.16, 42, 15.25],
+};
+
 function moduleSheet(make: string | undefined, model: string | undefined): Datasheet<"module"> | null {
+  const vs = key(model).match(/^(?:HYPERSOL)?VSMDH66(\d{3})05$/);
+  if (key(make).startsWith("VIKRAM") && vs && VIKRAM_STC[+vs[1]]) {
+    const wp = +vs[1], [voc, isc, vmp, imp] = VIKRAM_STC[wp];
+    return { title: "Vikram Solar HYPERSOL 615–640 W datasheet (V14)", values: { ...VIKRAM_HYPERSOL, wp, voc, isc, vmp, imp } };
+  }
   const pe = key(model).match(/^PE132(\d{3})THGBG12R$/);
   if (key(make).startsWith("PREMIER") && pe && PREMIER_STC[+pe[1]]) {
     const wp = +pe[1], [voc, isc, vmp, imp] = PREMIER_STC[wp];

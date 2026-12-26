@@ -2,6 +2,7 @@
 // "Key=Value" lines in nested blocks (PVObject_=pvModule / pvGInverter …). The key set is not formally
 // documented and varies between PVsyst versions, so keys are matched case-insensitively and every value
 // that is missing or guessed is reported back for the admin to check before saving.
+import { equipmentMake } from "./equipment-key";
 import type { InverterSpec, ModuleSpec } from "./types";
 import { datasheetFor, genericTech, withDatasheet } from "./datasheets";
 import { acAmps, dcFileIsPerMppt, dcNoteText, euroFromCurve, perMpptFromIsc, phaseFromCurrent, pmaxDcIsOnlyRating, PV_PER_AC, pvNoteText } from "./inverter-data";
@@ -106,7 +107,7 @@ function parsePan(m: Map<string, string>, text = ""): Parsed<ModuleSpec> {
   const tech = (str(m, "Technol") ?? "").toLowerCase();
   const bif = (num(m, "BifacialityFactor") ?? 0) > 0;
   const spec: Partial<ModuleSpec> = {
-    make: str(m, "Manufacturer"), model: str(m, "Model"), wp: num(m, "PNom"),
+    make: equipmentMake(str(m, "Manufacturer") ?? "") || undefined, model: str(m, "Model"), wp: num(m, "PNom"),
     voc, isc, vmp, imp,
     // PVsyst only says "mono"; the cell type is often in the remarks (e.g. "G12R TOPCON solar cell")
     tech: (tech.includes("hit") || tech.includes("hjt") || /\bhjt\b|heterojunction/i.test(text) ? "HJT" : tech.includes("cdte") ? "CdTe thin film" : tech.includes("poly") ? "Poly"

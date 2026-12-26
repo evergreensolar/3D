@@ -79,7 +79,7 @@ connector, cable length, warranty. The fuse rating is used for string fuses. It 
 ## Rule: the file's values are used; the datasheet checks them and fills gaps
 
 The PAN / OND file is the source. For models whose datasheet the team supplied
-(`lib/engineering/datasheets.ts`: Premier PE-132 G12R 600–630 W, PVBLINK 2–4 kW Mini):
+(`lib/engineering/datasheets.ts`: Premier PE-132 G12R 600–630 W, Vikram HYPERSOL 615–640 W, PVBLINK 2–4 kW Mini):
 - Every value read from the file stays. The import records these in `fromFile`.
 - The file is checked against the datasheet. A value matches when it is within the datasheet's tolerance:
   ±3 % for STC values, currents, weight and PV power; ±0.01 %/°C for coefficients; exact for voltages and counts.
@@ -98,6 +98,11 @@ The PAN / OND file is the source. For models whose datasheet the team supplied
 | Tolerance + | 2 % | 3 % | **differs** |
 | Frame depth | 30 mm | 35 mm | **differs** |
 | Filled from the datasheet | — | NOCT 45 °C, fuse 30 A, TOPCon, degradation 1 % then 0.4 %/yr, 30/12-year warranty, 2400/5400 Pa | |
+
+Vikram HYPERSOL VSMDH.66.630.05 (DEKRA PAN): every value the PAN shares with the datasheet matches (Voc 49.5 V, Isc 16.05 A,
+Vmp 41.6 V, Imp 15.15 A are identical). Filled from the datasheet: NOCT 45 °C, fuse 30 A, N-type, degradation 1 % then 0.4 %/yr,
+30/12-year warranty, 2400/5400 Pa. The portal adds this panel to every Library once ("vikram-630-seeded"), marked DCR
+(neither file says so; Evergreen confirmed it) and not offered on the quote page until an admin saves its price.
 
 PVBLINK PVBSM3.3K-M1: all 12 values in the OND match. Filled from the datasheet: start 40 V, Isc 22 A,
 max PV power 4.95 kWp (the file's PMaxDC 3.3 kW is only the DC rating), power factor 0.8.

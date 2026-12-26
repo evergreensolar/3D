@@ -557,6 +557,7 @@ function LibraryPrices({ onMsg }: { onMsg: (m: { ok: boolean; text: string } | n
                     <td className="px-3 py-2">
                       <div className="font-medium text-ink">{e.model}</div>
                       <div className="text-xs text-muted">{kind === "module" ? `${e.rating} Wp` : `${(e.rating / 1000).toFixed(1)} kW`}{o.spec.tech ? ` · ${String(o.spec.tech)}` : o.spec.phase ? ` · ${String(o.spec.phase)}-phase` : ""}{!o.active ? " · hidden from quotes" : ""}</div>
+                      {o.active && o.spec.awaitingPrice === true && <span className="mt-1 inline-block rounded-full bg-sun-50 px-2 py-0.5 text-[11px] font-bold text-sun-600" title="Not offered to customers until a price is saved. The price shown is only a guess.">⚠ waiting for a price</span>}
                     </td>
                     <td className="px-2 py-2">
                       <label className="block text-[11px] font-semibold text-muted">PVERP product ID</label>

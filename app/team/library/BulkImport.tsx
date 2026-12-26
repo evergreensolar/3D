@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { unzipSync } from "fflate";
+import { equipmentKey } from "@/lib/engineering/equipment-key";
 import { parsePvsyst } from "@/lib/engineering/pvsyst";
 import { batterySpecSchema, inverterSpecSchema, moduleSpecSchema } from "@/lib/engineering/schema";
 import { Chip } from "@/components/ui/kit";
@@ -106,7 +107,7 @@ export function rowsFrom(files: { name: string; text: string }[], all: KindItem[
     try {
       const p = parsePvsyst(f.text, f.name);
       const clean = Object.fromEntries(Object.entries(p.spec).filter(([, v]) => v !== undefined && v !== "")) as Record<string, unknown>;
-      const ex = all.find((i) => i.kind === p.kind && i.make.toLowerCase() === String(clean.make ?? "").toLowerCase() && i.model.toLowerCase() === String(clean.model ?? "").toLowerCase());
+      const ex = all.find((i) => i.kind === p.kind && equipmentKey(i) === equipmentKey(clean));
       const old = (ex?.spec ?? {}) as unknown as Record<string, unknown>;
       const guessed = p.guessed.filter((g) => !g.startsWith("DCR")); // DCR is chosen with the checkbox
       let spec: Record<string, unknown>;

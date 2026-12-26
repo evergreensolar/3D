@@ -6,6 +6,7 @@ import { BATTERY_CHEM_LABEL, takesBattery, type BatterySpec, type InverterSpec, 
 import { Chip } from "@/components/ui/kit";
 import { BulkImport, type KindItem } from "./BulkImport";
 import { dcIssue, derateText, effAt, phaseIssue, pvIssue } from "@/lib/engineering/inverter-data";
+import { equipmentKey } from "@/lib/engineering/equipment-key";
 import { datasheetChanges, datasheetCheck, datasheetFor, withDatasheet } from "@/lib/engineering/datasheets";
 
 type Kind = "module" | "inverter" | "battery";
@@ -320,7 +321,7 @@ export function EquipmentAdmin({ kind, items, all }: { kind: Kind; items: EqItem
           <span className="ml-auto" />
           <BulkImport all={all} kind={kind} onEdit={(k, spec, chk) => {
             if (k !== kind) { setMsg({ ok: false, text: `That is ${A_KIND[k]} — open the ${PLURAL[k][0].toUpperCase()}${PLURAL[k].slice(1)} tab to edit it there, or import it from this list.` }); return; }
-            const ex = items.find((i) => i.make.toLowerCase() === String(spec.make ?? "").toLowerCase() && i.model.toLowerCase() === String(spec.model ?? "").toLowerCase());
+            const ex = items.find((i) => equipmentKey(i) === equipmentKey(spec));
             setEdit({ id: ex?.id ?? null, v: toForm({ ...BLANK[kind], ...spec }), fromFile: true }); setCheck(chk); setMsg(null);
           }} />
           <button className="btn-primary" onClick={() => { setEdit({ id: null, v: { ...BLANK[kind] } }); setMsg(null); setCheck(null); }}>Add {kind}</button>

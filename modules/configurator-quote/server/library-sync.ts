@@ -7,12 +7,14 @@
 // so a battery can move the customer to one. A hybrid inverter or a battery without an admin price also carries
 // `awaitingPrice`: it is never offered to anyone until an admin saves its price (a placeholder never reaches a customer).
 // A generic Library hybrid ("Typical values") always starts waiting, even when an old hybrid of its size had a price.
+// The Vikram 630 Wp panel, which the portal adds to the Library by itself, also waits for an admin's price.
 // Library batteries with the maker's datasheet (not the generic typical values) become options of the battery slot.
 //
 // planLibrarySync() is pure (tested); syncFromLibrary() applies the plan to the database.
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db } from "@/lib/db";
-import { listEquipment, type EquipmentRow } from "@/lib/engineering/store";
+import { vikram630 } from "@/lib/engineering/catalog";
+import { hasModule, listEquipment, type EquipmentRow } from "@/lib/engineering/store";
 import { takesBattery, type BatterySpec, type InverterSpec, type ModuleSpec } from "@/lib/engineering/types";
 import { BATTERY_SLOT, isHybridInverter } from "../engine/battery";
 import type { CatalogOption, CatalogPackage, Preset } from "../engine/types";
@@ -123,6 +125,9 @@ export function planLibrarySync(o: {
     const price = prev ? { rate: rateOf(prev), placeholder: !!prev.spec.pricePlaceholder } : panelPrice(m, bk);
     const key = prev?.key ?? `m-${slug(e.make)}-${slug(e.model)}`;
     if (price.placeholder) placeholders.push(`panels:${key}`);
+    // a panel the portal added by itself (no admin imported it) is for designs until an admin saves its price
+    // (unless it is the only panel: then there would be nothing to quote with)
+    const awaiting = prev ? prev.spec.awaitingPrice === true : price.placeholder && o.modules.length > 1 && hasModule([e], vikram630());
     const bifacial = !!m.bifacial || /bifacial/i.test(m.tech);
     return {
       key, slotKey: "panels", brandKey: bk, sort: Math.round(m.wp),
@@ -131,7 +136,7 @@ export function planLibrarySync(o: {
       warranty: m.warrantyYears ? { en: `${m.warrantyYears}-year performance warranty`, bn: `${m.warrantyYears} বছর পারফরম্যান্স ওয়ারেন্টি` } : prev?.warranty,
       spec: {
         wp: m.wp, areaM2: Math.round((m.lengthMm * m.widthMm) / 1e4) / 100, dcr: !!m.dcr, bifacial, tech: m.tech,
-        lengthMm: m.lengthMm, widthMm: m.widthMm, equipmentId: e.id, ...(price.placeholder ? { pricePlaceholder: true } : {}),
+        lengthMm: m.lengthMm, widthMm: m.widthMm, equipmentId: e.id, ...(price.placeholder ? { pricePlaceholder: true } : {}), ...(awaiting ? { awaitingPrice: true } : {}),
       },
       terms: [{ type: "DELTA_VS_BASELINE_SKU", rate: price.rate, label: { en: "Panel price", bn: "প্যানেলের দাম" } }],
       erpMaterials: prev?.erpMaterials ?? [{ code: `PV-${slug(e.make).toUpperCase()}-${m.wp}`, name: `${e.make} ${e.model}`, qty: 1, per: "PANEL" }],
@@ -200,7 +205,7 @@ export function planLibrarySync(o: {
   for (const x of gone.filter((y) => y.slotKey === "panels")) {
     const wp = num(x.spec.wp);
     const bk = x.brandKey ?? PREFERRED_PANEL_BRAND;
-    const cand = [...panels].sort((a, b) =>
+    const cand = panels.filter((p) => !p.spec.awaitingPrice).sort((a, b) =>
       Math.abs(num(a.spec.wp) - wp) - Math.abs(num(b.spec.wp) - wp)
       || Number(b.spec.dcr === x.spec.dcr) - Number(a.spec.dcr === x.spec.dcr)
       || Number(b.brandKey === bk) - Number(a.brandKey === bk)

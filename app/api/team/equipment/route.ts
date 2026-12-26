@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
 import { batterySpecSchema, inverterSpecSchema, isEquipmentKind, moduleSpecSchema, ratingFor } from "@/lib/engineering/schema";
+import { equipmentKey } from "@/lib/engineering/equipment-key";
 import { listEquipment } from "@/lib/engineering/store";
 
 import { scheduleLibraryResync } from "@/modules/configurator-quote/server/library-sync";
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
   const rating = ratingFor(kind, spec);
   // the same make and model already in the list: replace it only when the person said yes (overwrite)
   const same = (await db.equipment.findMany({ where: { kind }, select: { id: true, make: true, model: true } }))
-    .find((e) => e.make.trim().toLowerCase() === spec.make.trim().toLowerCase() && e.model.trim().toLowerCase() === spec.model.trim().toLowerCase());
+    .find((e) => equipmentKey(e) === equipmentKey(spec));
   if (same && !p.data.overwrite) return NextResponse.json({ error: `${spec.make} ${spec.model} is already in the list.`, exists: same.id }, { status: 409 });
   if (same) {
     await db.equipment.update({ where: { id: same.id }, data: { make: spec.make, model: spec.model, rating, spec, seeded: false, active: true } });

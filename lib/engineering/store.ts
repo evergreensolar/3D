@@ -6,7 +6,8 @@ import { nullIfMissing } from "@/lib/storage/errors";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { readEstimate } from "@/lib/energy/model";
 import { chainFactor, type LossKey } from "@/lib/energy/losschain";
-import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules } from "./catalog";
+import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules, vikram630 } from "./catalog";
+import { equipmentKey } from "./equipment-key";
 import { adjustedYield, orientationGroups } from "./calc";
 import { buildSld } from "./sld";
 import { buildConnection, discomFor } from "./connection";
@@ -76,12 +77,13 @@ export function modelPanelSize(panels: { tris: ArrayLike<number>; sizeMm?: numbe
 export interface EquipmentRow<T> { id: string; make: string; model: string; rating: number; spec: T; seeded: boolean; active: boolean }
 
 let seeding: Promise<void> | null = null;
-/** Adds the typical modules and inverters on first use, and the generic hybrid inverters and batteries (each once; never again after that). */
+/** Adds the typical modules and inverters on first use, the generic hybrid inverters and batteries, and the Vikram 630 Wp (each once; never again after that). */
 export async function ensureCatalog() {
   if (!seeding) {
     seeding = (async () => {
       await seedEquipment();
       await seedBatteries();
+      await seedVikram630();
     })().catch((e) => { seeding = null; throw e; });
   }
   await seeding;
@@ -117,6 +119,21 @@ async function seedBatteries() {
   const data = batterySeedRows(have);
   if (data.length) await db.equipment.createMany({ data });
   await db.appSetting.upsert({ where: { key: "battery-seeded" }, create: { key: "battery-seeded", value: true }, update: {} });
+}
+
+/** Is this panel (same maker and model, however they are written) in the list already? */
+export function hasModule(have: { make: string; model: string }[], m: { make: string; model: string }) {
+  return have.some((e) => equipmentKey(e) === equipmentKey(m));
+}
+
+/** Vikram Solar HYPERSOL 630 Wp, added once to every install (AppSetting "vikram-630-seeded"); not again if the team deletes it. */
+async function seedVikram630() {
+  const key = "vikram-630-seeded";
+  if (await db.appSetting.findUnique({ where: { key } })) return;
+  const m = vikram630();
+  const have = await db.equipment.findMany({ where: { kind: "module" }, select: { make: true, model: true } });
+  if (!hasModule(have, m)) await db.equipment.create({ data: { kind: "module", make: m.make, model: m.model, rating: m.wp, spec: m as object, seeded: false } });
+  await db.appSetting.upsert({ where: { key }, create: { key, value: true }, update: {} });
 }
 
 export async function listEquipment<T extends ModuleSpec | InverterSpec | BatterySpec>(kind: EquipmentKind, includeInactive = false): Promise<EquipmentRow<T>[]> {

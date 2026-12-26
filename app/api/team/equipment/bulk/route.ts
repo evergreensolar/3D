@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getTeamUser } from "@/lib/auth/session";
+import { equipmentKey } from "@/lib/engineering/equipment-key";
 import { EQUIPMENT_KINDS, ratingFor, specSchemaFor } from "@/lib/engineering/schema";
 
 import { scheduleLibraryResync } from "@/modules/configurator-quote/server/library-sync";
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid data" }, { status: 400 });
 
   const existing = await db.equipment.findMany({ select: { id: true, kind: true, make: true, model: true } });
-  const key = (k: string, make: string, model: string) => `${k}|${make.trim().toLowerCase()}|${model.trim().toLowerCase()}`;
+  const key = (k: string, make: string, model: string) => `${k}|${equipmentKey({ make, model })}`;
   const byKey = new Map(existing.map((e) => [key(e.kind, e.make, e.model), e.id]));
   const results: { make: string; model: string; status: "added" | "updated" | "exists" | "error"; error?: string }[] = [];
   for (const it of p.data.items) {

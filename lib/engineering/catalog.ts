@@ -1,6 +1,7 @@
 // Default equipment catalogue. Electrical values are TYPICAL datasheet values for each module class /
 // inverter model, good for design; admins should check them against the exact datasheet (Library →
 // Modules / Inverters) before quoting a project.
+import { datasheetFor, withDatasheet } from "./datasheets";
 import type { BatterySpec, InverterSpec, ModuleSpec } from "./types";
 
 type Class = Omit<ModuleSpec, "make" | "model" | "dcr" | "note">;
@@ -53,6 +54,29 @@ export function defaultModules(): ModuleSpec[] {
   for (const c of TOPCON_132.filter((x) => x.wp !== 605)) out.push({ ...c, make: "Premier Energies", model: `TOPCon ${c.wp} Wp (DCR)`, dcr: true, note });
   for (const c of TOPCON_132.filter((x) => x.wp >= 610 && x.wp <= 620)) out.push({ ...c, make: "Waaree", model: `TOPCon ${c.wp} Wp (DCR)`, dcr: true, note });
   return out;
+}
+
+// ---------------------------------------------------------------- real panels (maker's files)
+/** Vikram Solar HYPERSOL 630 Wp, exactly as the portal reads the maker's PVsyst file (HYPERSOL VSMDH.66.630.05, DEKRA). */
+const VIKRAM_630_PAN: Omit<ModuleSpec, "make" | "model" | "dcr"> = {
+  wp: 630, voc: 49.5, isc: 16.05, vmp: 41.6, imp: 15.15, tech: "Mono bifacial", cells: "132 half-cut",
+  tkIsc: 0.045, tkVoc: -0.25, tkPmax: -0.28, lengthMm: 2382, widthMm: 1134, weightKg: 32.1, maxSystemV: 1500,
+  bifacial: true, bifaciality: 0.801, source: "pan", depthMm: 30, tolLowPct: 0, tolUpPct: 3,
+  cellLayout: "Twin half cells", cellMm: [182, 105], nDiodes: 3, frontSurface: "AR-coated glass", dataSource: "DEKRA Testing and Certification",
+  iam: [[0, 1], [20, 1], [40, 1], [65, 1], [70, 0.98], [75, 0.96], [80, 0.852], [85, 0.649], [90, 0]],
+  lowLight: [[800, 0.39], [600, 0.53], [400, -0.17], [200, -1.26]],
+  diode: { rs: 0.169, rsh: 500, rsh0: 22222, rshExp: 5.5, gamma: 1.06, muGamma: -0.0003, ncs: 66, ncp: 2, muIscMa: 7.15 },
+  measured: [{ g: 1000, t: 25, voc: 49.5, isc: 16.05, vmp: 41.6, imp: 15.15, pmp: 630.24 }],
+  maxSeriesFuseA: 30,
+  fromFile: ["wp", "voc", "isc", "vmp", "imp", "cells", "tkIsc", "tkVoc", "tkPmax", "lengthMm", "widthMm", "weightKg", "maxSystemV", "bifacial", "bifaciality",
+    "depthMm", "tolLowPct", "tolUpPct", "cellLayout", "cellMm", "nDiodes", "frontSurface", "dataSource", "iam", "lowLight", "diode", "measured"],
+};
+
+/** Panel added once to every install from the maker's PAN file and datasheet (lib/engineering/store.ts). Neither file
+ *  says whether it is DCR; Evergreen confirmed that the one they buy is. */
+export function vikram630(): ModuleSpec {
+  const make = "Vikram Solar", model = "HYPERSOL VSMDH.66.630.05";
+  return withDatasheet("module", { make, model, dcr: true, ...VIKRAM_630_PAN }, datasheetFor("module", make, model)!);
 }
 
 const inv = (o: Omit<InverterSpec, "note"> & { note?: string }): InverterSpec => ({ note: "Typical datasheet values — check before use.", ...o });
