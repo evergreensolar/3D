@@ -85,7 +85,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
       </header>
       <div className="flex items-center gap-2 bg-gradient-to-r from-sun-50 via-white to-energy-50 px-4 py-2 text-xs text-slate-700">
         <i className="h-1.5 w-1.5 shrink-0 rounded-full bg-sun-500 breathe" />
-        <span className="truncate"><b className="font-semibold text-ink">Namaskar {addressCustomer(project)}</b> — pick any month and time to see the sun and shadows on your roof.</span>
+        <span className="min-w-0 leading-snug"><b className="font-semibold text-ink">Namaskar {addressCustomer(project)}</b> — pick any month and time to see the sun and shadows on your roof.</span>
       </div>
       <div className="min-h-0 flex-1">
         <CustomerDesign

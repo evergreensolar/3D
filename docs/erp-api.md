@@ -204,7 +204,7 @@ A photo of the existing inverter or battery can go in the slot `EXTRA_INVERTER_B
 
 The portal downloads the files in the background, retrying a few times.
 
-- If a link has expired or a file cannot be read, the slot is marked failed and the site engineer gets an SMS asking for that photo.
+- If a link has expired or a file cannot be read, the slot is marked failed and the site engineer gets a WhatsApp message asking for that photo.
 - The engineer can then add the photo from the phone. **Make signed links valid for at least 1 hour.**
 
 ### Upload instead of a URL

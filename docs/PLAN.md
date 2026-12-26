@@ -13,15 +13,16 @@
 Panels are found by name ("Solar Panel…" components) or by material ("Solar Panel/PV Glass…").
 For each panel, 64 points are spread evenly over its top glass surface. A ray is cast towards the sun from
 each point against a BVH of the whole model. A blocked ray, or a sun behind the panel plane, counts as shaded.
-The yearly summary samples the 21st of each month, 9:00–16:00 IST, every 30 min. Viewer shadows come
+The yearly table of the panel area in shade samples the 21st of each month, 9:00–16:00 IST, every 30 min. The units lost
+to shade are worked out separately and finer (README, "Shade and strings"). Viewer shadows come
 from a fitted directional-light shadow map; the panel highlight uses the ray-traced result.
 
 ## Phases
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Upload (GLB/DAE/ZIP), processing worker, 3D viewer with sun/shadows + shaded-panel highlight + monthly summary, PDF + QR, customer link with OTP, send via WhatsApp/SMS/email | **built** |
-| 2 | Pinned + general comments with replies/resolve, versioning (v2, v3…, history), designer availability + leave, slot booking (14 days, no double-booking via a row lock on the designer inside the booking transaction), day/week calendar, embedded Jitsi (IFrame API), reminders (booking, T-1 day, T-15 min), meeting notes | next |
-| 3 | Video consent approval (MediaRecorder) + approval OTP, SHA-256 of the video + record hash, version lock + badge, admin dashboard with status pipeline and filters | later |
+| 1 | Upload (GLB/DAE/ZIP), processing worker, 3D viewer with sun/shadows + shaded-panel highlight + monthly summary, PDF + QR, customer link with OTP, send via WhatsApp/email | **built** |
+| 2 | Pinned + general comments with replies/resolve, versioning (v2, v3…, history), designer availability + leave, slot booking (14 days, no double-booking via a row lock on the designer inside the booking transaction), day/week calendar, embedded Jitsi (IFrame API), reminders (booking, T-1 day, T-15 min), meeting notes | **built** |
+| 3 | Video consent approval (MediaRecorder) + approval OTP, SHA-256 of the video + record hash, version lock + badge, admin dashboard with status pipeline and filters | **built** |
 
 ## Data model (prisma/schema.prisma)
 ```
