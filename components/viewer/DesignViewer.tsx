@@ -419,12 +419,12 @@ export function DesignViewer(p0: DesignViewerProps) {
         {panelCount !== null && !error && (
           <button type="button" aria-pressed={heatOn} onClick={() => setHeatOn(!heatOn)} data-heat={heat.state}
             title={heatOn ? "Hide the heat map" : "Colour the roof and the panels by how much of the year's sun they lose to shade"}
-            className={`absolute left-3 z-30 ${full ? "top-[120px]" : measuring ? "top-[150px]" : "top-[68px]"} rounded-full px-3 py-1.5 text-xs font-semibold ${heatOn ? "bg-orange-600 text-white shadow-[0_8px_20px_rgba(234,88,12,0.35)]" : "glass text-ink"}`}>
+            className={`absolute left-3 z-30 ${measuring ? "top-[150px]" : full ? "top-[120px]" : "top-[68px]"} ${p.overlay ? "max-sm:bottom-[104px] max-sm:top-auto" : ""} min-h-9 rounded-full border px-3 py-1.5 text-xs font-semibold ${heatOn ? "border-orange-600 bg-orange-600 text-white shadow-[0_8px_20px_rgba(234,88,12,0.35)]" : "glass text-ink"}`}>
             🌡 Heat map{heat.state === "busy" ? " …" : ""}
           </button>
         )}
         {heatOn && panelCount !== null && (
-          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass rounded-2xl px-3.5 py-2.5 text-xs sm:right-auto sm:max-w-[70%]`} role="status">
+          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass rounded-2xl px-3.5 py-2.5 text-xs ${p.overlay ? "sm:bottom-16 sm:left-[480px]" : "sm:right-auto sm:max-w-[70%]"}`} role="status">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <b className="text-ink">Sun lost to shade in a year</b>
               {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 text-slate-700"><i className="inline-block h-3 w-3 rounded-sm" style={{ background: c }} />{t}</span>)}
@@ -433,7 +433,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               {heat.state === "busy" || heat.state === "off" ? "Working out the shade for the whole year…"
                 : heat.state === "none" ? "No roof could be found in this model."
                 : heat.state === "failed" ? "The heat map could not be made on this device."
-                : `Green gets nearly all the sun. Roof: at the height of the panels (${heat.heat!.at.toFixed(1)} m above it).`}
+                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heat.heat!.at.toFixed(1)} m above it.`}
             </div>
           </div>
         )}

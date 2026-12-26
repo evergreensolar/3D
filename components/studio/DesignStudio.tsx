@@ -417,12 +417,13 @@ export function DesignStudio(p: {
   const heatFor = async (dd: Design, at: number, cancelled: () => boolean): Promise<HeatMap | null> => {
     const ol = dd.building.outline;
     const tops = (dd.sketch?.solids ?? []).filter((s) => s.h > 0.5);
-    const areas = ol.length >= 3 ? [ol] : tops.map((s) => s.outline);
+    // an uploaded model has its own roof: what is pulled up beside or on it only adds to that
+    const areas = ol.length >= 3 ? [ol] : placed ? [] : tops.map((s) => s.outline);
     if (!areas.length && !placed) return null;
     const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
     const scene = buildDesignScene({ ...dd, blocks: [], objects: (dd.objects ?? []).filter((o) => o.shade !== false) }, {}, loadedObjects());
     if (!areas.length) {
-      // nothing drawn: the roof is found in the uploaded model itself
+      // no outline drawn: the roof is found in the uploaded model itself (blocks pulled up are in the scene too)
       const both = new THREE.Group();
       both.add(scene, placed!.group.clone(true));
       const panels = detectPanels(both);
@@ -439,9 +440,9 @@ export function DesignStudio(p: {
   useEffect(() => {
     if (!heatWanted) return;
     let stop = false;
+    setHeatBusy(true); // from now on, also while waiting for the drawing to settle: no "no roof" before anyone has looked
     const t = setTimeout(async () => {
-      // the roof: the outline, or (no outline drawn) the tops of the blocks pulled up, or the uploaded model's own roof
-      setHeatBusy(true);
+      // the roof: the outline, or (no outline drawn) the uploaded model's own roof, or the tops of the blocks pulled up
       try {
         const h = await heatFor(d, Math.max(0.3, d.array.structureHeight), () => stop);
         if (!stop) setHeat(h);
