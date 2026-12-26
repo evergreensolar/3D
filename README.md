@@ -52,7 +52,11 @@ For development with ready-made team users: put `DATABASE_URL="mysql://…"` and
    glass, which used to mark one edge point of every panel ("6 of 6 panels · 1.6 %") with no real shade.
    Walls, tanks and neighbours right beside a panel still count. The live viewer uses this at once; press
    **Re-process** to refresh the yearly table, generation figures and PDF of an older version.
-   The *Yearly shading* tab shows the monthly chart (tap a month to jump to it) and an hour × month table.
+   The *Shading* tab shows the monthly chart (tap a month to jump to it) and an hour × month table.
+   **Shade-free area**: on the team page, the customer's link and the approved-design page a card opens by itself once
+   the 3D is there: how many m² (and ft²) of the roof are at least 100 / 95 / 90 / 85 / 80 / 75 % shade-free, for the
+   *RCC roof* and the *Tin shed* each, and for both together. Close it with × or Esc; the small *Shade-free* button in
+   the 3D opens it again, and the same figures stand at the top of the *Shading* tab. Details: "Shade-free area" below.
 4. **PDF**: *Download PDF*. It has 4 pages: summary + QR → model views → shading at 9 AM / 12 noon / 3 PM for summer and winter → monthly summary.
 5. **Send to customer**: tick WhatsApp/SMS/email → *Send design to customer*. Check the terminal for the messages
    (all begin "Dear Mr./Mrs. …" or "Dear Sir/Ma'am"). The project status moves to *Sent to customer*.
@@ -60,6 +64,25 @@ For development with ready-made team users: put `DATABASE_URL="mysql://…"` and
    LAN IP, e.g. `http://192.168.1.20:3000`) → *Send code by SMS* → enter the code → the 3D design opens. Wrong codes are
    limited to 5 tries; resends have a 45 s cooldown, max 6 per hour. The session lasts 30 days on that phone.
 7. **Edit details** (e.g. north rotation or coordinates) → the latest version is re-processed with new shading and a new PDF.
+
+### Shade-free area
+
+- **What it says.** A spot is "95 % shade-free" when it gets at least 95 % of the direct sun an unshaded spot gets in a
+  year, at the height the panels stand. The list is cumulative: what counts for 95 % also counts for 90 %. "100 %" means
+  that the loss rounds to 0 % (less than half a percent). The panels and their structure are left out as shade; tanks,
+  stair room, parapet, trees and neighbours count. Places taken by tanks, rooms or the parapet are no free roof.
+- **Which roof.** The surface under the panels, up to its edge, parapet or wall; also the parts without panels that surely
+  belong to it: the other side of a ridge, a terrace running into a shed, a shed standing on the terrace. A roof without
+  panels at another height is left out (it can be the neighbour's). Panels on the ground: the ground within 3 m of them,
+  called "Ground". When nothing can be found for sure, no figure and no card is shown.
+- **RCC roof or Tin shed.** In this order: the team's correction (*Shading* tab on the team page, "Kind of roof"), the
+  Design Studio drawing, names in the model ("Tin shed", "RCC slab", SketchUp's corrugated or concrete materials), the
+  shape (4° or more, a corrugated sheet, or panels lying on a slight slope: tin; level with a raised structure: RCC), and
+  the survey's roof type when the site has one kind of roof. Where these disagree or say nothing it is just "Roof".
+  Corrections are kept in the project's event log, so an approved design, its PDF and its lock do not change.
+- **Where it is worked out.** While processing (kept in the design's shading summary), and for older designs in the viewer
+  itself, without writing anything: `lib/scene/shade-area.ts` in both places. After a change of the method raise
+  `SHADE_AREA_REV` in `lib/scene/shade-area-result.ts`: results kept by an older one are then worked out again on opening.
 
 Automated tests: `npm test` (respectful-address rule, sun maths for Kolkata, input parsing, panel detection and
 shading on the sample model). Type check: `npm run typecheck`.

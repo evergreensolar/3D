@@ -1,6 +1,7 @@
 import { modelUrls } from "@/lib/processing/modelfiles";
 import { notFound } from "next/navigation";
 import { siteGround } from "@/lib/site-photo";
+import { shadeAreaView } from "@/lib/shade-area-types";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { isConfigured } from "@/lib/config";
@@ -60,6 +61,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
   const video = videoProvider();
   const panelsUrl = version.panelsKey ? await storage().getUrl(version.panelsKey, { expiresInSec: 6 * 3600 }) : null;
   const ground = await siteGround(project, version);
+  const shadeArea = await shadeAreaView(project.id, version.id);
   // the same generation figure as the team page and the PDF: design-adjusted P50 for the kWp in the design's strings
   const eng = await projectEngineering(project, version);
   const fin = finalEstimate(project, version, { engineering: eng });
@@ -97,7 +99,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             modelUrl, modelGzUrl, panelsUrl,
             annotations: version.annotations as unknown as Measure[] | null,
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
-            ground,
+            ground, shadeArea,
             summary: version.shadingSummary as unknown as ShadingSummary | null,
             energy: fin.estimate,
             kwp: fin.kwp,

@@ -6,6 +6,7 @@ import { MeshBVH } from "three-mesh-bvh";
 import { isHelper, pushMeshTriangles, SAMPLES_PER_PANEL, type Panel } from "./panels";
 import { sunState, SUMMARY_HOURS, MONTH_DAY, SIM_YEAR } from "./sun";
 import { istDate } from "@/lib/time";
+import type { ShadeAreaResult } from "./shade-area-result";
 
 export interface ShadingSummary {
   year: number;
@@ -22,6 +23,8 @@ export interface ShadingSummary {
   panelAreaM2: number;
   samplesPerPanel: number;
   method: string;
+  /** Roof (and panel) area by how much of the year's direct sun it gets; missing on designs processed before it existed. */
+  shadeArea?: ShadeAreaResult;
 }
 
 /** Occluders closer than this along the sun ray are thin panel parts (frame lip, clamp), not shade. */
@@ -37,6 +40,8 @@ export class ShadingEngine {
   private bvh: MeshBVH | null = null;
   private geometry = new THREE.BufferGeometry();
   readonly totalArea: number;
+  /** Which mesh the triangles belong to (from ≤ number < to), in the order of the model. */
+  readonly parts: { mesh: THREE.Mesh; from: number; to: number }[] = [];
 
   constructor(root: THREE.Object3D, readonly panels: Panel[]) {
     const tris: number[] = [];
@@ -44,7 +49,9 @@ export class ShadingEngine {
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh || isHelper(mesh) || !mesh.visible || isSeeThrough(mesh.material)) return;
+      const from = tris.length / 9;
       pushMeshTriangles(mesh, tris);
+      if (tris.length / 9 > from) this.parts.push({ mesh, from, to: tris.length / 9 });
     });
     if (tris.length) {
       this.geometry.setAttribute("position", new THREE.Float32BufferAttribute(tris, 3));
@@ -102,7 +109,7 @@ export class ShadingEngine {
    * (1 of 64 points → "N of N panels have shade · 1.6 %"), while on a real module the lip is a few mm and the
    * cells start inside it. A solid object (wall, tank, neighbour) is still hit after the skip.
    */
-  private blocked(ray: THREE.Ray): boolean {
+  blocked(ray: THREE.Ray): boolean {
     if (!this.bvh) return false;
     let travelled = 0;
     for (let i = 0; i < 8; i++) {
@@ -131,6 +138,25 @@ export class ShadingEngine {
       if (travelled >= skip) return travelled;
       ray.origin.copy(hit.point).addScaledVector(ray.direction, 0.01);
       travelled += 0.01;
+    }
+    return null;
+  }
+
+  /** World-space triangles of everything that casts shade, 9 floats each (numbered as `castRay` reports them). */
+  get triangles(): ArrayLike<number> {
+    return this.geometry.getAttribute("position")?.array ?? [];
+  }
+
+  /** First surface along a ray (direction of length 1) within `far` metres, passing through the triangles marked in `skip`. */
+  castRay(ray: THREE.Ray, far: number, skip?: Uint8Array | null, near = 0): { distance: number; tri: number } | null {
+    if (!this.bvh) return null;
+    for (let i = 0; i < 200; i++) {
+      const hit = this.bvh.raycastFirst(ray, THREE.DoubleSide, near, far);
+      if (!hit || !hit.face) return null;
+      const tri = Math.floor(hit.face.a / 3); // the BVH sorts the triangles; the corner number still tells which one it is
+      if (!skip || !skip[tri]) return { distance: hit.distance, tri };
+      near = hit.distance + 1e-4;
+      if (near >= far) return null;
     }
     return null;
   }

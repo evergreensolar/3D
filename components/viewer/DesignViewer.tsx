@@ -8,7 +8,7 @@ import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState,
 import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFile";
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
-import type { ShadingSummary } from "@/lib/scene/shading";
+import type { ShadingEngine, ShadingSummary } from "@/lib/scene/shading";
 import { DATE_PRESETS, MONTH_DAY, SIM_YEAR, compassPoint, dayLight } from "@/lib/scene/sun";
 import { MONTHS, formatHour, istDate } from "@/lib/time";
 import { ShadingChart } from "./ShadingChart";
@@ -19,6 +19,9 @@ import type { CommentDTO } from "@/lib/comments";
 import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import type { SiteGround } from "@/lib/site-photo";
 import { useSitePhoto } from "./useSitePhoto";
+import { useShadeArea } from "./useShadeArea";
+import { BelowView, ShadeAreaCard, ShadeAreaChip, ShadeAreaSection } from "./ShadeAreaCard";
+import { shownTypes, type RoofFix } from "@/lib/scene/shade-area-result";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
 import { deserializePanels, type Panel, type PanelsFile } from "@/lib/scene/panels";
@@ -71,6 +74,14 @@ export interface DesignViewerProps {
   ground?: SiteGround | null;
   /** Team: report how long the 3D took to open on this computer (admin Logs → 3D loading). */
   loadLogVersionId?: string | null;
+  /** What the team and the survey say about the kind of roof (lib/shade-area-types.ts), for the shade-free area. */
+  shadeArea?: { fixes: RoofFix[]; survey: string | null } | null;
+  /** Team: where a corrected kind of roof is saved; null = no control. */
+  roofTypesUrl?: string | null;
+  /** Something else has the customer's attention (approval, booking a meeting, the call): the shade-free area stays away. */
+  hold?: boolean;
+  /** The viewer is in a box of fixed height that cuts off what is taller: on a phone the tabs then scroll to their end inside it. */
+  boxed?: boolean;
 }
 
 type Tab = "sun" | "energy" | "savings" | "comments" | "summary" | "details" | "electrical";
@@ -279,6 +290,36 @@ export function DesignViewer(p0: DesignViewerProps) {
   useEffect(() => { if (error) report(false, error); }, [error, report]);
   const compassRef = useRef<HTMLDivElement>(null);
 
+  // ---- shade-free area: opens by itself once the 3D is there, and stays out of the way of everything else
+  const [engine, setEngine] = useState<ShadingEngine | null>(null);
+  const area = useShadeArea({ summary: p.summary, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg });
+  const [fixes, setFixes] = useState<RoofFix[]>(p.shadeArea?.fixes ?? []);
+  const fixesKey = JSON.stringify(p.shadeArea?.fixes ?? []);
+  useEffect(() => setFixes(JSON.parse(fixesKey) as RoofFix[]), [fixesKey]);
+  const survey = p.shadeArea?.survey ?? null;
+  const areaTypes = useMemo(() => (area.state === "ready" ? shownTypes(area.area.surfaces, { fixes, survey }) : []), [area, fixes, survey]);
+  const [areaOpen, setAreaOpen] = useState(true);
+  const closeArea = useCallback(() => setAreaOpen(false), []);
+  const areaReady = area.state !== "none" && panelCount !== null && !error;
+  const areaHeld = full || measuring || commentPicking || !!p.hold || !!p.overlay;
+  const areaShown = areaReady && areaOpen && !areaHeld;
+  // something else was started while the card was open: it has done its part, the small button brings it back
+  const wasShown = useRef(false);
+  useEffect(() => {
+    if (areaHeld && wasShown.current) setAreaOpen(false);
+    wasShown.current = areaShown;
+  }, [areaHeld, areaShown]);
+  // on a phone it lies over the page below the 3D; on a computer it stands below the controls, which scroll in the rest of
+  // their column: neither the panels nor a control is ever behind it
+  const [room, setRoom] = useState<"sheet" | "column" | null>(null);
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)"); // where the controls stand beside the 3D (lg)
+    const look = () => setRoom(wide.matches ? "column" : "sheet");
+    look();
+    wide.addEventListener("change", look);
+    return () => wide.removeEventListener("change", look);
+  }, []);
+
   const light = useMemo(() => dayLight(SIM_YEAR, month, day, p.lat, p.lng), [month, day, p.lat, p.lng]);
   const date = useMemo(() => istDate(SIM_YEAR, month, day, hour), [month, day, hour]);
   const opts = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
@@ -343,6 +384,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               photo={photo}
               tiles={tiles}
               onReady={(i) => { setOwnTerrain(i.ownTerrain); setPanelCount(i.panelCount); setNormals(i.normals); setWeights(i.weights); }}
+              onEngine={setEngine}
               onHeading={onHeading}
               onApi={setApi}
               onPick={measuring ? onPick : commentPicking ? onCommentPick : null}
@@ -377,6 +419,8 @@ export function DesignViewer(p0: DesignViewerProps) {
           ) : <div className="text-slate-600">Sun is below the horizon</div>)}
           </div>
         </div>
+
+        {areaReady && !areaShown && !areaHeld && <ShadeAreaChip onOpen={() => setAreaOpen(true)} className="absolute left-3 top-[68px] z-30" />}
 
         {/* compass HUD */}
         <div className="glass pointer-events-none absolute right-3 top-3 h-12 w-12 rounded-full" title="North">
@@ -438,7 +482,13 @@ export function DesignViewer(p0: DesignViewerProps) {
         </div>
       )}
       {/* controls */}
-      <div className="flex max-h-[54vh] flex-col border-t border-slate-100 bg-white lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
+      <div className={`flex max-h-[54vh] flex-col border-t border-slate-100 bg-white ${p.boxed ? "min-h-0" : ""} lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0`}>
+        {areaShown && room === "sheet" && (
+          <BelowView view={viewRef}>
+            <ShadeAreaCard s={area} types={areaTypes} onClose={closeArea}
+              className="reveal rounded-t-3xl bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(20,30,60,0.14)] ring-1 ring-black/5" />
+          </BelowView>
+        )}
         <div className="shrink-0">{p.topBar}</div>
         {p.reportUrl && (
           <a className="mx-3 mt-2 flex shrink-0 items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold text-brand-600 ring-1 ring-brand-600/20 hover:bg-brand-50" href={p.reportUrl}>
@@ -450,7 +500,7 @@ export function DesignViewer(p0: DesignViewerProps) {
         <Segmented kind="tabs" tone="brand" wrap stretch size="custom" ariaLabel="Design sections" value={tab} onChange={setTab}
           className="mx-3 mt-2 shrink-0" trackClassName="gap-0.5 rounded-2xl bg-slate-100 p-1" itemClassName="rounded-full px-2.5 py-2 text-xs"
           options={([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => ({ value: t, label }))} />
-        <div className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {tab === "sun" && (
             <div className="space-y-4">
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
@@ -523,6 +573,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               onSelect={(id) => setActiveComment(id)} />
           )}
 
+          {tab === "summary" && <ShadeAreaSection s={area} survey={survey} fixes={fixes} onFixes={setFixes} url={p.roofTypesUrl ?? null} />}
           {tab === "summary" && (
             p.summary ? <ShadingChart summary={p.summary} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} />
               : <p className="text-sm text-slate-500">The yearly summary is not available yet.</p>
@@ -577,6 +628,10 @@ export function DesignViewer(p0: DesignViewerProps) {
             </div>
           )}
         </div>
+        {areaShown && room === "column" && (
+          <ShadeAreaCard s={area} types={areaTypes} onClose={closeArea}
+            className="reveal max-h-[60%] shrink-0 overflow-y-auto border-t border-slate-100 bg-white px-4 pb-3 pt-2 shadow-[0_-8px_24px_rgba(20,30,60,0.08)]" />
+        )}
       </div>
     </div>
   );

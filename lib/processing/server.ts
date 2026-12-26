@@ -8,6 +8,7 @@ import { storage, keys } from "@/lib/storage";
 import { nullIfMissing } from "@/lib/storage/errors";
 import { buildReportPdf, type ReportImage } from "@/lib/report/pdf";
 import type { ShadingSummary } from "@/lib/scene/shading";
+import { withCheckedShadeArea } from "@/lib/scene/shade-area-result";
 import { logEvent } from "@/lib/projects";
 import type { SnapshotMeta } from "./types";
 import { PIPELINE_VERSION, REPORT_REV } from "./version";
@@ -82,6 +83,7 @@ export async function optimizeWithMark(input: Buffer, log: string[], markKey: st
 }
 
 export async function finalizeVersion(versionId: string, r: FinalizeInput) {
+  r = { ...r, summary: withCheckedShadeArea(r.summary) }; // it comes from a browser: a shade-free area not in order is left out
   const found = await db.designVersion.findUnique({ where: { id: versionId }, include: { project: true } });
   if (!found) throw new Error("Version not found");
   // System size and structure come from the model, not from the form. With a saved electrical design the size is its
