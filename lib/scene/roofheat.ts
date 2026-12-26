@@ -58,23 +58,33 @@ function facing(t: ArrayLike<number>, tri: number, n: THREE.Vector3): number {
 /**
  * A crown or a ball by its shape: faces that lean to all sides of the compass, a good part of them steeper than any
  * roof without being walls. A roof leans to two or four sides; the webs of a profiled sheet are steep, but to two sides.
+ * A drone scan with its trees in one mesh leans to all sides too, but much of it lies at one height: the ground or a roof.
  */
 function isRound(t: ArrayLike<number>, from: number, to: number): boolean {
   const n = new THREE.Vector3(), sides = new Float64Array(8), every = Math.max(1, Math.floor((to - from) / 5000));
+  const levels = new Map<number, number>(); // m² of rather flat faces in every 25 cm of height
   let all = 0, steep = 0;
   for (let k = from; k < to; k += every) {
     const a = facing(t, k, n);
     if (!(a > 0)) continue;
     all += a;
+    if (n.y > 0.7) { const l = Math.floor(t[k * 9 + 1] * 4); levels.set(l, (levels.get(l) ?? 0) + a); }
     if (n.y < 0.05 || n.y > 0.85) continue;
     if (n.y < 0.5) steep += a;
     sides[Math.round((Math.atan2(n.z, n.x) / Math.PI) * 4 + 8) % 8] += a;
   }
-  return steep > all * 0.15 && sides.filter((a) => a > all * 0.03).length >= 6;
+  if (steep <= all * 0.15 || sides.filter((a) => a > all * 0.03).length < 6) return false;
+  for (const [l, a] of levels) { const flat = a + (levels.get(l + 1) ?? 0); if (flat > all * 0.3 && flat * every > 100) return false; }
+  return true;
 }
 
-/** A mesh as the search for the site sees it. `walled`: it has walls as high as a storey. */
-interface Bulk { box: THREE.Box3; walled: () => boolean }
+/** What stands this much above the ground around it is a building (or stands on one), m. */
+const RAISED = 2;
+/** The smallest house, m² (less: a stair room, a pump house), and the smallest piece of ground that says how high the ground is. */
+const HOUSE = 35, GROUND = 25;
+
+/** A mesh as the search for the site sees it. `walled`: it has walls as high as a storey; `roofed`: enough flat or sloping faces for a house; `solar`: it is a panel. */
+export interface Bulk { box: THREE.Box3; walled: () => boolean; roofed: () => boolean; solar?: boolean }
 
 /** Has this list of triangles walls (upright faces over 2.2 m high) of more than `enough` m² together? */
 export function hasWalls(t: ArrayLike<number>, from = 0, to = t.length / 9, enough = 20): boolean {
@@ -89,17 +99,59 @@ export function hasWalls(t: ArrayLike<number>, from = 0, to = t.length / 9, enou
   return false;
 }
 
+/** Has this list of triangles faces that are no walls of more than the smallest house together? (The rails under the panels have not.) */
+export function hasRoof(t: ArrayLike<number>, from = 0, to = t.length / 9): boolean {
+  const n = new THREE.Vector3();
+  let sum = 0;
+  for (let k = from; k < to; k++) { const m2 = facing(t, k, n); if (n.y > 0.5 && (sum += m2) > HOUSE) return true; }
+  return false;
+}
+
+/**
+ * Land drawn with a thickness: a solid block, or terrain with a skirt and a floor. It looks like a factory hall, wide and
+ * low with upright sides, so it is told by three things together: it is very low for its width (a hall 60 m wide is higher
+ * than 3.6 m), something as large as a house stands on it (on a hall: a stair room, a tank), and there is no wider land
+ * under it.
+ */
+export function landOf(meshes: Bulk[]): Set<Bulk> {
+  const out = new Set<Bulk>();
+  /** The part of a's plan that b covers, m². */
+  const shared = (a: THREE.Box3, b: THREE.Box3) => Math.max(0, Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x)) * Math.max(0, Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z));
+  for (const m of meshes) {
+    const a = m.box, w = a.max.x - a.min.x, d = a.max.z - a.min.z, low = Math.min(w, d) * 0.06;
+    if (m.solar || Math.min(w, d) < 20 || a.max.y - a.min.y > low) continue;
+    const others = meshes.filter((o) => o !== m && shared(a, o.box) > 0);
+    // a sheet: its thickness goes down to what lies under it, for a roof its walls and its floor
+    const foot = a.max.y - a.min.y > RAISED ? a.min.y : others.reduce((y, o) => Math.min(y, o.box.min.y), a.min.y);
+    if (a.max.y - foot > low) continue;
+    const wider = (b: THREE.Box3) => b.min.y + b.max.y < a.min.y + a.max.y && shared(a, b) > (w * d) / 2 && Math.max(a.min.x - b.min.x, b.max.x - a.max.x, a.min.z - b.min.z, b.max.z - a.max.z) > 3;
+    if (others.some((o) => wider(o.box))) continue;
+    const house = (o: Bulk) => { const m2 = shared(a, o.box); return !o.solar && o.box.max.y > a.max.y + RAISED && o.box.min.y > foot + 0.5 && m2 > HOUSE && m2 < (w * d) / 2 && o.roofed(); };
+    if (others.some(house)) out.add(m);
+  }
+  return out;
+}
+
+/** How far under the top of land its skirt and its floor can reach, m. */
+const DOWN = new THREE.Vector3(0, 20, 0);
+
 /**
  * The building and what stands around it, without the wide land it stands on (a SketchUp location picture can be
  * hundreds of metres wide). Land is a wide, rather flat mesh without walls in the lower half of the rest: a factory hall
- * is wide and flat too, but has walls, and its roof, when that is a mesh of its own, lies on top of them.
+ * is wide and flat too, but has walls, and its roof, when that is a mesh of its own, lies on top of them. Land drawn as a
+ * solid block has walls too: see `landOf`.
  */
 export function siteOf(meshes: Bulk[]): THREE.Box3 {
-  const out = new THREE.Box3(), size = new THREE.Vector3(), land: THREE.Box3[] = [];
+  const out = new THREE.Box3(), size = new THREE.Vector3(), land: THREE.Box3[] = [], solid = landOf(meshes);
+  /** Land drawn with a thickness, or a skirt or floor of it. */
+  const ofLand = (m: Bulk) => { for (const l of solid) if (l === m || (m.box.max.y <= l.box.max.y && l.box.clone().expandByScalar(0.1).expandByVector(DOWN).containsBox(m.box))) return true; return false; };
   for (const m of meshes) {
     m.box.getSize(size);
     const wide = Math.max(size.x, size.z);
-    if (wide > 60 && size.y < wide * 0.3 && !m.walled()) land.push(m.box); else out.union(m.box);
+    if (wide <= 60 || size.y >= wide * 0.3) out.union(m.box);
+    else if (ofLand(m)) continue;
+    else if (m.walled()) out.union(m.box);
+    else land.push(m.box);
   }
   const middle = out.isEmpty() ? -Infinity : (out.min.y + out.max.y) / 2;
   for (const b of land) if ((b.min.y + b.max.y) / 2 > middle) out.union(b);
@@ -254,10 +306,6 @@ const cellOf = (g: Grid, x: number, z: number) => {
   const i = Math.floor((x - g.x0) / g.size), j = Math.floor((z - g.z0) / g.size);
   return i >= 0 && j >= 0 && i < g.nx && j < g.nz ? j * g.nx + i : -1;
 };
-/** What stands this much above the ground around it is a building (or stands on one), m. */
-const RAISED = 2;
-/** The smallest house, m² (less: a stair room, a pump house), and the smallest piece of ground that says how high the ground is. */
-const HOUSE = 35, GROUND = 25;
 
 /** Groups of cells that hang together, over the cells and the steps between them that are allowed. */
 function patches(g: Grid, is: (k: number) => boolean, joined: (a: number, b: number) => boolean): number[][] {
@@ -270,6 +318,24 @@ function patches(g: Grid, is: (k: number) => boolean, joined: (a: number, b: num
     out.push(list);
   }
   return out;
+}
+
+/** Does the surface go on from a cell to the one next to it, without a step? */
+function smooth(g: Grid, a: number, b: number): boolean {
+  const rise = Math.abs(b - a) === 1 ? g.gx[a] + g.gx[b] : g.gz[a] + g.gz[b];
+  return Math.abs(g.y[b] - g.y[a] - (rise / 2) * Math.sign(b - a) * g.size) < Math.min(1.5, 0.25 + 0.1 * g.size);
+}
+
+/**
+ * The cells that stand more than 2 m above the ground, given for each cell. A house dug into a slope can be lower than that
+ * on its uphill side: one roof (over its ridges, up to its steps) that is mostly raised is taken whole, down to half a
+ * metre above the ground.
+ */
+function raisedCells(g: Grid, under: (k: number) => number): Uint8Array {
+  const on = new Uint8Array(g.y.length), high = Float32Array.from(g.y, (y, k) => y - under(k));
+  high.forEach((h, k) => { if (h > RAISED) on[k] = 1; });
+  for (const p of patches(g, (k) => high[k] > RAISED / 4, (a, b) => smooth(g, a, b))) if (p.filter((k) => on[k]).length > p.length / 2) for (const k of p) on[k] = 1;
+  return on;
 }
 
 export async function buildRoofHeat(o: {
@@ -290,11 +356,27 @@ export async function buildRoofHeat(o: {
 
   // ---- what to look past: the panels themselves (their rails are too narrow to count), and plants
   const rects = solar.map(rectOf), past = new Uint8Array(count), onPanel = panelIndex(rects, 0.06, () => 0.25);
-  const all = new THREE.Box3(), v = new THREE.Vector3(), meshes: Bulk[] = [], built = new Set<THREE.Object3D>();
+  const all = new THREE.Box3(), v = new THREE.Vector3(), meshes: Bulk[] = [], built = new Set<THREE.Object3D>(), flats = new Map<THREE.Object3D, [number, number]>();
+  const partOf = new Map<Bulk, (typeof parts)[number]>();
   for (const p of parts) {
-    if (await rest()) return null;
-    if (hasWalls(t, p.from, p.to, 80)) for (let q: THREE.Object3D | null = p.mesh; q; q = q.parent) built.add(q);
+    // a building: walls as high as a storey in one mesh, or a group of single walls with a slab or a roof sheet on them (the
+    // trunks of a wood are no walls, and a crown drawn as a block is no slab)
+    let high = 0, walls = 0, slabs = 0;
+    for (let k = p.from; k < p.to && high < 80; k++) {
+      if (k % 2048 === 0 && await rest()) return null;
+      const m2 = facing(t, k, v), s = k * 9, across = (c: number) => Math.max(t[s + c], t[s + c + 3], t[s + c + 6]) - Math.min(t[s + c], t[s + c + 3], t[s + c + 6]);
+      if (!(m2 > 0)) continue;
+      if (v.y < 0.1 && across(1) >= 2.2) high += m2;
+      if (m2 < 1) continue;
+      if (v.y < 0.1 && Math.hypot(across(0), across(2)) > 1) walls += m2; else if (v.y > 0.95 && Math.min(across(0), across(2)) > 1) slabs += m2;
+    }
+    if (high >= 80) for (let q: THREE.Object3D | null = p.mesh; q; q = q.parent) built.add(q);
+    if (walls || slabs) for (let q = p.mesh.parent; q; q = q.parent) {
+      const sum = flats.get(q) ?? [0, 0];
+      flats.set(q, [sum[0] + walls, Math.max(sum[1], walls < slabs / 4 ? slabs : 0)]);
+    }
   }
+  for (const [q, [walls, slabs]] of flats) if (walls > 80 && slabs > HOUSE) built.add(q);
   for (const p of parts) {
     const box = new THREE.Box3();
     let faces = 0, inside = 0;
@@ -306,19 +388,23 @@ export async function buildRoofHeat(o: {
       for (let c = s; c < s + 9; c += 3) {
         box.expandByPoint(v.set(t[c], t[c + 1], t[c + 2]));
         by &&= onPanel(v.x, v.y, v.z);
-        face &&= by && onPanel(v.x, v.y, v.z, 0.07);
+        face &&= by && onPanel(v.x, v.y, v.z, 0.045); // (no deeper: panels can lie right on a finely divided roof)
       }
       if (by) inside++;
       if (face) { past[k] = 1; faces++; }
     }
     if (box.isEmpty()) continue;
     all.union(box);
-    meshes.push({ box, walled: () => hasWalls(t, p.from, p.to) });
+    const bulk = { box, walled: () => hasWalls(t, p.from, p.to), roofed: () => hasRoof(t, p.from, p.to), solar: inside === p.to - p.from };
+    meshes.push(bulk); partOf.set(bulk, p);
     // a mesh with a face in the panels, and nothing further off, is a panel through and through, also one 10 cm thick
     if ((faces && inside === p.to - p.from) || namedPlant(p.mesh, built) || isRound(t, p.from, p.to)) past.fill(1, p.from, p.to);
   }
   if (all.isEmpty()) return null;
   const surface = finder(engine, past), top = all.max.y + 1, low = all.min.y, ray = new THREE.Ray();
+  // land drawn with a thickness: known by its mesh, as it has its own underside deep under it, like a roof
+  const solid = [...landOf(meshes)].map((m) => partOf.get(m)!), notLand = solid.length ? new Uint8Array(count).fill(1) : null;
+  for (const p of solid) notLand!.fill(0, p.from, p.to);
 
   /** The surface under every cell of a grid. */
   const survey = async (b: THREE.Box2, size: number): Promise<Grid | null> => {
@@ -351,34 +437,47 @@ export async function buildRoofHeat(o: {
   /**
    * How high the ground is at every cell: the height of the nearest piece of ground. Ground is a broad surface, not
    * steep, with nothing deep under it (a roof has a floor, a slab, the land under it), and what touches it mostly rises
-   * from it (a roof mostly ends in a drop, or on its walls). The lowest point of the model says little: there can be
-   * piles, a lift pit or a basement. No ground drawn: that point after all.
+   * from it (a roof mostly ends in a drop, or on its walls; also a low roof beside a high part, along its other sides). The
+   * upper land behind a retaining wall ends in a drop on that side only, and where the model ends on others. The lowest
+   * point of the model says little: there can be piles, a lift pit or a basement. No ground drawn: that point after all.
    */
   const groundUnder = async (g: Grid): Promise<Float32Array | null> => {
-    const n = g.y.length, out = new Float32Array(n).fill(NaN), m2 = g.size ** 2, up = new THREE.Vector3(0, 1, 0), flat = new Uint8Array(n);
+    const n = g.y.length, out = new Float32Array(n).fill(NaN), m2 = g.size ** 2, up = new THREE.Vector3(0, 1, 0), down = new THREE.Vector3(0, -1, 0), flat = new Uint8Array(n);
     for (let k = 0; k < n; k++) {
       if (k % 128 === 0 && await rest()) return null;
       if (!(Math.hypot(g.gx[k], g.gz[k]) < 0.45)) continue; // steeper: a stair, a bank
-      ray.origin.set(g.x0 + (k % g.nx + 0.5) * g.size, low - 1, g.z0 + (Math.floor(k / g.nx) + 0.5) * g.size); ray.direction = up;
+      ray.origin.set(g.x0 + (k % g.nx + 0.5) * g.size, g.y[k] + 0.1, g.z0 + (Math.floor(k / g.nx) + 0.5) * g.size); ray.direction = down;
+      if (notLand && engine.castRay(ray, RAISED, notLand)) { flat[k] = 2; continue; }
+      ray.origin.y = low - 1; ray.direction = up;
       const h = engine.castRay(ray, top - low + 1, past);
       if (h && g.y[k] - (low - 1 + h.distance) < RAISED) flat[k] = 1;
     }
-    const slope = (a: number, b: number) => Math.abs(b - a) === 1 ? (g.gx[a] + g.gx[b]) / 2 * Math.sign(b - a) : (g.gz[a] + g.gz[b]) / 2 * Math.sign(b - a);
-    const smooth = (a: number, b: number) => Math.abs(g.y[b] - g.y[a] - slope(a, b) * g.size) < Math.min(1.5, 0.25 + 0.1 * g.size);
-    const queue: number[] = [];
-    for (const p of patches(g, (k) => !!flat[k], smooth)) {
+    const queue: number[] = [], own = new Int32Array(n);
+    let at = 0;
+    for (const p of patches(g, (k) => !!flat[k], (a, b) => smooth(g, a, b))) {
       if (p.length * m2 < GROUND) continue;
-      let rises = 0, drops = 0;
+      at++;
+      for (const k of p) own[k] = at;
+      // steps: drops to a surface further down; open: it ends with neither a wall nor a drop; ends: open, where the model ends
+      let rises = 0, drops = 0, steps = 0, open = 0, ends = 0;
       for (const k of p) beside(g, k).forEach((q, side) => {
-        if (q >= 0 && g.y[q] === g.y[q]) { if (g.y[q] > g.y[k] + RAISED) rises++; else if (g.y[q] < g.y[k] - RAISED) drops++; return; }
+        if (q >= 0 && g.y[q] === g.y[q]) {
+          if (g.y[q] > g.y[k] + RAISED) rises++; else if (g.y[q] < g.y[k] - RAISED) { drops++; steps++; } else if (own[q] !== at) open++;
+          return;
+        }
         // it ends here: with a wall under its edge? Looked for from outside, a little under the edge
         const [dx, dz] = SIDES[side];
         ray.origin.set(g.x0 + (k % g.nx + 0.5 + dx) * g.size, g.y[k] - RAISED - 0.1, g.z0 + (Math.floor(k / g.nx) + 0.5 + dz) * g.size);
         ray.direction = new THREE.Vector3(-dx, 0, -dz);
+        const { x, z } = ray.origin;
         if (engine.castRay(ray, g.size + 1.5, past)) drops++;
+        else { open++; if (q >= 0 || x < all.min.x || x > all.max.x || z < all.min.z || z > all.max.z) ends++; }
       });
       if (await rest()) return null;
-      if (drops > (rises + drops) * 0.6) continue;
+      if (p.filter((k) => flat[k] === 2).length < p.length / 2) {
+        if (drops > (open + drops) * 0.6) continue;
+        if (drops > (rises + drops) * 0.6 && !(ends >= drops && steps > drops * 0.9)) continue;
+      }
       for (const k of p) { out[k] = g.y[k]; queue.push(k); }
     }
     if (!queue.length) return out.fill(low);
@@ -455,7 +554,7 @@ export async function buildRoofHeat(o: {
     const w = look.max.x - look.min.x, d = look.max.y - look.min.y;
     const g = await survey(look, Math.max(0.3, Math.sqrt((w * d) / 6000))), under = g && await groundUnder(g);
     if (!g || !under) return null;
-    const up = (k: number) => g.y[k] - under[k] > RAISED;
+    const raised = raisedCells(g, (k) => under[k]), up = (k: number) => !!raised[k];
     first = g; ground = under; on = roofOf(g, up);
     roofBox.makeEmpty(); count1 = 0;
     on.forEach((q, k) => { if (q) { count1++; roofBox.expandByPoint(new THREE.Vector2(k % g.nx, Math.floor(k / g.nx))); } });
@@ -476,7 +575,8 @@ export async function buildRoofHeat(o: {
   const { nx } = g, xOf = (k: number) => g.x0 + (k % nx + 0.5) * g.size, zOf = (k: number) => g.z0 + (Math.floor(k / nx) + 0.5) * g.size;
   const clamp = (a: number, m: number) => Math.min(m - 1, Math.max(0, Math.floor(a)));
   const groundAt = (x: number, z: number) => ground[clamp((z - first.z0) / first.size, first.nz) * first.nx + clamp((x - first.x0) / first.size, first.nx)];
-  on = roofOf(g, (k) => g.y[k] - groundAt(xOf(k), zOf(k)) > RAISED);
+  const raised = raisedCells(g, (k) => groundAt(xOf(k), zOf(k)));
+  on = roofOf(g, (k) => !!raised[k]);
   // the landing of a stair, the top of a post: too small for a panel
   const level = (a: number, c: number) => Math.abs(g.y[a] - g.y[c]) < 0.25 + g.size * 1.2;
   for (const p of patches(g, (k) => !!on[k], level)) if (p.length * g.size ** 2 < 2) for (const k of p) on[k] = 0;

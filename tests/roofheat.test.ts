@@ -5,7 +5,7 @@ import { buildRoofHeat, disposeHeat, roofHeatMesh, type RoofHeat } from "@/lib/s
 import { heatAt } from "@/lib/scene/heatmap";
 import { detectPanels } from "@/lib/scene/panels";
 import { ShadingEngine } from "@/lib/scene/shading";
-import { siteBox } from "@/lib/design/base";
+import { placeBase, siteBox } from "@/lib/design/base";
 
 const LAT = 22.6, LNG = 88.4;
 const box = (name: string, w: number, h: number, d: number, x: number, y: number, z: number) => {
@@ -188,4 +188,73 @@ test("heat map: a crown is no roof, by its name or by its shape; a building call
 test("heat map: one broken point in the model does no harm", async () => {
   const bad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([NaN, 1, 1, 2, 1, 1, 1, 1, 2], 3)), new THREE.MeshStandardMaterial());
   near(await heatOf(house(bad)), 120);
+});
+
+const plan = (g: THREE.Object3D) => { const s = siteBox(g).getSize(new THREE.Vector3()); return [Math.round(s.x), Math.round(s.z)]; };
+
+test("heat map: land drawn as a thick block or with a skirt is land, a wide hall with a stair room is not", async () => {
+  const skirted = [field("Terrain", 100, 100, 10, 10, (x) => 0.5 * Math.sin(x / 20) - 0.5), field("Floor", 100, 100, 1, 1, () => -5), ...[-50, 50].map((z) => box("Skirt", 100, 4, 0.02, 0, -5, z))];
+  for (const land of [[box("Land", 70, 2.5, 70, 0, -2.5, 0)], [box("Land", 200, 10, 200, 0, -10, 0)], skirted]) for (const more of [[], [panelAt(1, 0, 7, 0)]]) {
+    const g = house(...land, ...more);
+    near(await heatOf(g), 120);
+    assert.deepEqual(plan(g), [12, 10]);
+  }
+  const factory = group(box("Land", 120, 3, 120, 0, -3, 0), box("Factory", 80, 7, 40, 0, 0, 0));
+  near(await heatOf(factory), 3200);
+  assert.deepEqual(plan(factory), [80, 40]);
+  const hall = group(box("Hall", 130, 7, 130, 0, 0, 0), box("Stair room", 5, 2.6, 4, -46, 7, -27)); // no land drawn
+  near(await heatOf(hall), 16900);
+  assert.deepEqual(plan(hall), [130, 130]);
+});
+
+/** Walls and roof without a floor, as SketchUp's Push/Pull leaves them. */
+const shell = (w: number, h: number, d: number, x: number, z: number) => { const m = box("Shell", w, h, d, x, 0, z), i = [...m.geometry.index!.array]; m.geometry.setIndex(i.filter((_, k) => k < 18 || k >= 24)); return m; };
+
+test("heat map: a low roof without a floor beside a higher part is a roof", async () => {
+  const L = [shell(8, 6.5, 16, -4, 0), shell(8, 6.5, 8, 4, -4), shell(8, 3.5, 8, 4, 4)];
+  for (const more of [[], [panelAt(1, -4, 7.5, 0)], [panelAt(1, 4, 4.5, 4)]]) near(await heatOf(group(...L, ...more)), 256);
+  near(await heatOf(group(shell(40, 8, 16, 0, 0), shell(40, 4, 5, 0, 10.5))), 840);
+});
+
+test("heat map: a house dug into a slope is shown whole, the land behind a retaining wall not at all", async () => {
+  const slope = field("Terrain", 80, 80, 40, 40, (_, z) => 1.25 - 0.21 * z);
+  const gable = [box("House", 14, 5.5, 12, 0, -3, 0), field("Roof", 14, 12, 1, 2, (_, z) => 4.6 - Math.abs(z) * 0.27)];
+  for (const more of [[box("House", 14, 6, 12, 0, -2, 0)], gable]) near(await heatOf(group(slope, ...more)), 168);
+  const up = field("Upper land", 60, 21, 1, 1, () => 3), low = field("Lower land", 60, 39, 1, 1, () => 0);
+  up.position.z = -19.5; low.position.z = 10.5;
+  near(await heatOf(house(up, low, box("Retaining wall", 60, 3, 0.1, 0, 0, -9.05))), 120);
+});
+
+test("heat map: a house of single walls in a group called Palm Residency is a building, a group of trees is none", async () => {
+  const home = group(...[-4, 4].map((z) => box("Wall", 10, 3, 0.2, 0, 0, z)), ...[-5, 5].map((x) => box("Wall", 0.2, 3, 8, x, 0, 0)), box("Slab", 10.2, 0.15, 8.2, 0, 3, 0));
+  home.name = "Palm Residency";
+  const land = box("Land", 80, 0.1, 80, 0, -0.1, 0);
+  near(await heatOf(group(land, home)), 10.2 * 8.2);
+  const wood = group(...Array.from({ length: 14 }, (_, i) => [box("Trunk", 0.3, 5, 0.3, 12 + (i % 4) * 4, 0, i * 2 - 14), box("Crown", 3, 3, 3, 12 + (i % 4) * 4, 4, i * 2 - 14)]).flat());
+  wood.name = "Trees";
+  near(await heatOf(house(land, wood)), 120);
+});
+
+test("heat map: a drone scan with trees in its one mesh is not taken for a tree", async () => {
+  const scan = field("Scan", 24, 24, 60, 60, (x, z) => (Math.abs(x) < 6 && Math.abs(z) < 5 ? 6 : 0) + 0.05 * Math.sin(37 * x + 91 * z));
+  const p = [...scan.geometry.getAttribute("position").array];
+  for (const x of [-9.5, 9.5]) for (const r of [1.8, 2, 2.2, 2.4]) p.push(...new THREE.IcosahedronGeometry(r, 2).translate(x, 5, 8).getAttribute("position").array);
+  scan.geometry.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  scan.geometry.deleteAttribute("normal");
+  const h = await heatOf(group(scan));
+  assert.ok(heatAt(h, [0, 0]).loss >= 0 && Number.isNaN(heatAt(h, [0, 10]).loss) && Math.abs(areaOf(h) - 120) < 50, `${areaOf(h)} m²`);
+});
+
+test("heat map: panels lying right on a finely divided roof do not hide it", async () => {
+  const h = await heatOf(group(box("House", 12, 3.5, 10, 0, 0, 0), field("Sheet", 12, 10, 40, 40, () => 6), panelAt(1, 0, 6.03, 0), panelAt(2, 1.2, 6.03, 0)));
+  near(h, 120);
+  assert.deepEqual(heights(h), [6, 6]);
+  assert.ok(h.at < 0.2, `${h.at}`);
+});
+
+test("studio: one broken point in the model does not lose the view of it", () => {
+  const bad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([NaN, 1, 1, 2, 1, 1, 1, 1, 2], 3)), new THREE.MeshStandardMaterial());
+  const { group: placed } = placeBase(house(bad), { northOffsetDeg: 0, hidden: [] } as unknown as Parameters<typeof placeBase>[1], null, 540);
+  assert.ok(Math.abs(placed.position.y) < 1e-9);
+  assert.deepEqual(plan(placed), [12, 10]);
 });

@@ -8,7 +8,7 @@ import { loadModel, type ModelFormat } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { MeshBVH } from "three-mesh-bvh";
 import { detectPanels, isHelper, nodePath, pushMeshTriangles, type PanelTag } from "@/lib/scene/panels";
-import { hasWalls, siteOf } from "@/lib/scene/roofheat";
+import { hasRoof, hasWalls, siteOf, type Bulk } from "@/lib/scene/roofheat";
 import type { Pt } from "./types";
 import type { BaseModel } from "./types";
 
@@ -52,6 +52,7 @@ export function placeBase(loaded: THREE.Object3D, b: BaseModel, tags: PanelTag[]
   turn.add(root);
   turn.rotation.y = (-b.northOffsetDeg * Math.PI) / 180; // model north → true north
   turn.updateMatrixWorld(true);
+  mendBoxes(turn);
   const box = new THREE.Box3().setFromObject(turn);
   const group = new THREE.Group();
   group.name = "Uploaded_Model";
@@ -61,15 +62,59 @@ export function placeBase(loaded: THREE.Object3D, b: BaseModel, tags: PanelTag[]
   return { group, panels: left };
 }
 
+/** One broken point (NaN) in a file would make every size measured from the model unknown: such points are left out of its box. */
+function mendBoxes(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null, pos = g?.getAttribute("position");
+    if (!g || !pos) return;
+    const whole = (b: THREE.Box3 | null) => !!b && Number.isFinite(b.min.x + b.min.y + b.min.z + b.max.x + b.max.y + b.max.z);
+    if (whole(g.boundingBox)) return;
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) if (Number.isFinite(v.fromBufferAttribute(pos, i).x + v.y + v.z)) box.expandByPoint(v);
+    g.boundingBox = box;
+    if (!box.isEmpty()) g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+  });
+}
+
+/** Has a mesh storey-high walls? Only its high triangles are looked at: land can have millions of others. */
+function meshHasWalls(mesh: THREE.Mesh): boolean {
+  const g = mesh.geometry, pos = g.getAttribute("position"), idx = g.index, m = mesh.matrixWorld.elements, high: number[] = [];
+  const y = (i: number) => { const k = idx ? idx.getX(i) : i; return m[1] * pos.getX(k) + m[5] * pos.getY(k) + m[9] * pos.getZ(k); };
+  let next = 900;
+  for (let i = 0, n = idx ? idx.count : pos?.count ?? 0; i + 2 < n; i += 3) {
+    const a = y(i), b = y(i + 1), c = y(i + 2);
+    if (Math.max(a, b, c) - Math.min(a, b, c) < 2.2) continue;
+    pushMeshTriangles(mesh, high, i, 3);
+    if (high.length < next) continue;
+    if (hasWalls(high)) return true;
+    next *= 2;
+  }
+  return hasWalls(high);
+}
+
+/** What was found out about a mesh, kept with its geometry: the view asks again at every change of the design. */
+const known = new WeakMap<THREE.BufferGeometry, Map<string, boolean>>();
+function remember(mesh: THREE.Mesh, what: string, find: () => boolean): boolean {
+  const key = what + mesh.matrixWorld.elements.slice(0, 11).map((x) => x.toFixed(4)).join(), had = known.get(mesh.geometry) ?? new Map<string, boolean>();
+  known.set(mesh.geometry, had);
+  if (!had.has(key)) had.set(key, find());
+  return had.get(key)!;
+}
+
 /** The building and what stands around it, without the wide land it stands on. */
 export function siteBox(group: THREE.Object3D): THREE.Box3 {
-  const meshes: Parameters<typeof siteOf>[0] = [];
+  const meshes: Bulk[] = [];
   group.updateMatrixWorld(true);
+  mendBoxes(group);
   group.traverse((o) => {
-    if (!(o as THREE.Mesh).isMesh) return;
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
     const box = new THREE.Box3().setFromObject(o);
-    const walled = () => { const t: number[] = []; pushMeshTriangles(o as THREE.Mesh, t); return hasWalls(t); };
-    if (!box.isEmpty()) meshes.push({ box, walled });
+    if (!box.isEmpty()) meshes.push({
+      box, solar: /^Solar Panel /.test(panelAncestorName(o)),
+      walled: () => remember(mesh, "walls", () => meshHasWalls(mesh)),
+      roofed: () => remember(mesh, "roof", () => { const t: number[] = []; pushMeshTriangles(mesh, t); return hasRoof(t); }),
+    });
   });
   return siteOf(meshes);
 }
