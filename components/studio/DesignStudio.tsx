@@ -24,11 +24,14 @@ import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { addLoop, BLOCK_COLORS, deleteShape, dimId, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
-import { buildHeatMap, heatAt, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
+import { buildHeatMap, heatAt, HEAT_LEGEND, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
+import { buildRoofHeat } from "@/lib/scene/roofheat";
+import { ShadingEngine } from "@/lib/scene/shading";
+import { detectPanels } from "@/lib/scene/panels";
 import { inFace, interiorPoint } from "@/lib/design/sketch";
 import { autoLayout, blocksOnLevel, slopeAt, type AutoOptions } from "@/lib/design/autolayout";
 import { TREE_SPECIES, speciesOf } from "@/lib/design/trees";
-import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSource } from "@/lib/design/base";
+import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSource, withoutPanels } from "@/lib/design/base";
 import { baseKey, setBaseSurface } from "@/lib/design/base-surface";
 import { imageryFor } from "@/lib/design/imagery";
 import { ImageryPicker, metresBetween } from "./ImageryPicker";
@@ -179,7 +182,7 @@ export function DesignStudio(p: {
   const [satellite, setSatellite] = useState(1);
   const [imgOpen, setImgOpen] = useState(false);
   const [wideMap, setWideMap] = useState(false); // to find the building when the GPS point is off
-  const half = wideMap ? MAP_HALF_WIDE : mapHalf(d, underlay);
+  const half = wideMap ? MAP_HALF_WIDE : mapHalf(d, underlay?.site);
   const tileUrl = imageryFor(d, p.tileUrl); // the photo chosen for this design, else the newest
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -415,11 +418,18 @@ export function DesignStudio(p: {
     const ol = dd.building.outline;
     const tops = (dd.sketch?.solids ?? []).filter((s) => s.h > 0.5);
     const areas = ol.length >= 3 ? [ol] : tops.map((s) => s.outline);
-    if (!areas.length) return null;
+    if (!areas.length && !placed) return null;
     const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
     const scene = buildDesignScene({ ...dd, blocks: [], objects: (dd.objects ?? []).filter((o) => o.shade !== false) }, {}, loadedObjects());
+    if (!areas.length) {
+      // nothing drawn: the roof is found in the uploaded model itself
+      const both = new THREE.Group();
+      both.add(scene, placed!.group.clone(true));
+      const panels = detectPanels(both);
+      return buildRoofHeat({ engine: new ShadingEngine(both, panels), lat: dd.site.lat, lng: dd.site.lng, at: panels.length ? undefined : at, cancelled });
+    }
     const roots: THREE.Object3D[] = [scene];
-    if (placed?.group) roots.push(placed.group);
+    if (placed?.group) roots.push(withoutPanels(placed.group));
     return buildHeatMap({
       roots, bounds: { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) },
       inside: ol.length >= 3 ? (q) => pointInPolygon(q, ol) : (q) => tops.some((s) => inFace(q, s)),
@@ -430,9 +440,7 @@ export function DesignStudio(p: {
     if (!heatWanted) return;
     let stop = false;
     const t = setTimeout(async () => {
-      const ol = d.building.outline;
-      // the roof: the outline, or (no outline drawn) the tops of the blocks pulled up
-      if (ol.length < 3 && !(d.sketch?.solids ?? []).some((s) => s.h > 0.5)) { setHeat(null); return; }
+      // the roof: the outline, or (no outline drawn) the tops of the blocks pulled up, or the uploaded model's own roof
       setHeatBusy(true);
       try {
         const h = await heatFor(d, Math.max(0.3, d.array.structureHeight), () => stop);
@@ -444,6 +452,7 @@ export function DesignStudio(p: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heatKey, heatWanted, placed]);
   const showHeat = heatWanted ? heat : null;
+  const noHeat = p.base && !placed ? (baseError ? "The uploaded model could not be loaded." : "Waiting for the uploaded model…") : placed ? "No roof was found in the uploaded model: draw the roof outline on the plan." : "Draw the roof (or pull up the building) first.";
   /** Each structure's panels in shade (more than 15% of the year's sun lost) and what shades them. */
   const shadeOf = (b: Block) => {
     if (!showHeat) return null;
@@ -974,9 +983,9 @@ export function DesignStudio(p: {
           <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 max-lg:bottom-[140px] max-lg:w-max max-lg:max-w-[92%] rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
             <div className="flex items-center gap-x-3 gap-y-1">
               <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
-              {([["#22c55e", "full sun"], ["#facc15", "5–15%"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
+              {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
             </div>
-            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? "Draw the roof (or pull up the building) first." : `At panel height (${fmtLen(heat.at, d.units)} above the roof)`}</div>
+            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${fmtLen(heat.at, d.units)} above the roof)`}</div>
           </div>
         )}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
@@ -1026,7 +1035,7 @@ export function DesignStudio(p: {
                     {([["#22c55e", "full sun"], ["#facc15", "5–15% lost"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    {heatBusy ? "Working out the shade over the year…" : !heat ? "Draw the roof (or pull up the building) first." : `Share of the year's direct sun lost at panel height (${fmtLen(heat.at, d.units)} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.`}
+                    {heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `Share of the year's direct sun lost at panel height (${fmtLen(heat.at, d.units)} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.`}
                   </p>
                   {selBlock && (() => { const s = shadeOf(selBlock); return s && s.total ? (
                     <p className={`mt-1 text-xs font-semibold ${s.bad.length ? "text-orange-700" : "text-green-700"}`}>

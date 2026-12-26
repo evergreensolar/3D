@@ -60,10 +60,24 @@ export function placeBase(loaded: THREE.Object3D, b: BaseModel, tags: PanelTag[]
   return { group, panels: left };
 }
 
+/** The building and what stands around it, without a wide flat terrain (a SketchUp location picture can be hundreds of metres wide). */
+export function siteBox(group: THREE.Object3D): THREE.Box3 {
+  const out = new THREE.Box3(), b = new THREE.Box3(), s = new THREE.Vector3();
+  group.updateMatrixWorld(true);
+  group.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return;
+    b.setFromObject(o); b.getSize(s);
+    const wide = Math.max(s.x, s.z);
+    if (!(wide > 60 && s.y < Math.max(3, wide * 0.08))) out.union(b);
+  });
+  return out.isEmpty() ? out.setFromObject(group) : out;
+}
+
 /** Top-down picture of the placed model for the plan (north up, east right), with its extent in metres. */
-export function topView(group: THREE.Object3D, maxPx = 2048): { url: string; x0: number; z0: number; x1: number; z1: number } | null {
+export function topView(group: THREE.Object3D, maxPx = 2048): { url: string; x0: number; z0: number; x1: number; z1: number; site: { x0: number; z0: number; x1: number; z1: number } } | null {
   const box = new THREE.Box3().setFromObject(group);
   if (box.isEmpty()) return null;
+  const site = siteBox(group);
   const pad = 0.5;
   const x0 = box.min.x - pad, x1 = box.max.x + pad, z0 = box.min.z - pad, z1 = box.max.z + pad;
   const w = x1 - x0, h = z1 - z0;
@@ -89,7 +103,7 @@ export function topView(group: THREE.Object3D, maxPx = 2048): { url: string; x0:
     cam.left = x0; cam.right = x1; cam.top = -z0; cam.bottom = -z1;
     cam.updateProjectionMatrix();
     renderer.render(scene, cam);
-    return { url: renderer.domElement.toDataURL("image/png"), x0, z0, x1, z1 };
+    return { url: renderer.domElement.toDataURL("image/png"), x0, z0, x1, z1, site: { x0: site.min.x, z0: site.min.z, x1: site.max.x, z1: site.max.z } };
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();
@@ -106,6 +120,14 @@ export function surfaceHeight(group: THREE.Object3D, x: number, z: number): numb
 function panelAncestorName(o: THREE.Object3D): string {
   for (let n: THREE.Object3D | null = o; n; n = n.parent) if (/^Solar Panel /.test(n.name)) return n.name;
   return o.name;
+}
+
+/** A copy of the placed model without its panels (they are not what shades the roof). The geometry is shared: nothing to dispose. */
+export function withoutPanels(group: THREE.Object3D): THREE.Object3D {
+  const c = group.clone(true), gone: THREE.Object3D[] = [];
+  c.traverse((o) => { if (/^Solar Panel /.test(o.name)) gone.push(o); });
+  gone.forEach((o) => o.removeFromParent());
+  return c;
 }
 
 /**

@@ -8,7 +8,8 @@ import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState,
 import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFile";
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
-import type { ShadingSummary } from "@/lib/scene/shading";
+import type { ShadingEngine, ShadingSummary } from "@/lib/scene/shading";
+import { HEAT_LEGEND } from "@/lib/scene/heatmap";
 import { DATE_PRESETS, MONTH_DAY, SIM_YEAR, compassPoint, dayLight } from "@/lib/scene/sun";
 import { MONTHS, formatHour, istDate } from "@/lib/time";
 import { ShadingChart } from "./ShadingChart";
@@ -19,6 +20,7 @@ import type { CommentDTO } from "@/lib/comments";
 import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import type { SiteGround } from "@/lib/site-photo";
 import { useSitePhoto } from "./useSitePhoto";
+import { useRoofHeat } from "./useRoofHeat";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
 import { deserializePanels, type Panel, type PanelsFile } from "@/lib/scene/panels";
@@ -279,6 +281,11 @@ export function DesignViewer(p0: DesignViewerProps) {
   useEffect(() => { if (error) report(false, error); }, [error, report]);
   const compassRef = useRef<HTMLDivElement>(null);
 
+  // ---- heat map: how much of the year's sun each spot of the roof and the panels loses to shade
+  const [engine, setEngine] = useState<ShadingEngine | null>(null);
+  const [heatOn, setHeatOn] = useState(false);
+  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software });
+
   const light = useMemo(() => dayLight(SIM_YEAR, month, day, p.lat, p.lng), [month, day, p.lat, p.lng]);
   const date = useMemo(() => istDate(SIM_YEAR, month, day, hour), [month, day, hour]);
   const opts = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
@@ -338,7 +345,9 @@ export function DesignViewer(p0: DesignViewerProps) {
               opts={opts}
               panels={panels}
               date={date}
-              highlight={highlight}
+              highlight={highlight && !heatOn}
+              heat={heat.heat}
+              onEngine={setEngine}
               onSun={setSun}
               photo={photo}
               tiles={tiles}
@@ -407,8 +416,29 @@ export function DesignViewer(p0: DesignViewerProps) {
           </div>
         )}
 
+        {panelCount !== null && !error && (
+          <button type="button" aria-pressed={heatOn} onClick={() => setHeatOn(!heatOn)} data-heat={heat.state}
+            title={heatOn ? "Hide the heat map" : "Colour the roof and the panels by how much of the year's sun they lose to shade"}
+            className={`absolute left-3 z-30 ${full ? "top-[120px]" : measuring ? "top-[150px]" : "top-[68px]"} rounded-full px-3 py-1.5 text-xs font-semibold ${heatOn ? "bg-orange-600 text-white shadow-[0_8px_20px_rgba(234,88,12,0.35)]" : "glass text-ink"}`}>
+            🌡 Heat map{heat.state === "busy" ? " …" : ""}
+          </button>
+        )}
+        {heatOn && panelCount !== null && (
+          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass rounded-2xl px-3.5 py-2.5 text-xs sm:right-auto sm:max-w-[70%]`} role="status">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <b className="text-ink">Sun lost to shade in a year</b>
+              {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 text-slate-700"><i className="inline-block h-3 w-3 rounded-sm" style={{ background: c }} />{t}</span>)}
+            </div>
+            <div className="mt-0.5 text-slate-600">
+              {heat.state === "busy" || heat.state === "off" ? "Working out the shade for the whole year…"
+                : heat.state === "none" ? "No roof could be found in this model."
+                : heat.state === "failed" ? "The heat map could not be made on this device."
+                : `Green gets nearly all the sun. Roof: at the height of the panels (${heat.heat!.at.toFixed(1)} m above it).`}
+            </div>
+          </div>
+        )}
         {/* shading status */}
-        {sun?.sun.up && panelCount !== null && panelCount > 0 && (
+        {!heatOn && sun?.sun.up && panelCount !== null && panelCount > 0 && (
           <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-3.5 py-2.5 text-xs sm:right-auto sm:max-w-[70%]`}>
             <span className={`chip px-2.5 py-1 ${sun.shadedPanels === 0 ? "bg-money-50 text-money-600 ring-money-500/20" : "bg-sun-50 text-sun-600 ring-sun-100"}`}>
               {sun.shadedPanels === 0 ? "No shade on any panel" : `${sun.shadedPanels} of ${panelCount} panels have shade`}

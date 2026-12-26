@@ -107,7 +107,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   sel: Selection; setSel: (s: Selection) => void; update: (fn: (x: Design) => Design) => void;
   tileUrl: string; snap: boolean; satellite: number; onPlace: (what: string, at: Pt) => void;
   /** Top-down picture of the uploaded model, with its extent (m). */
-  underlay?: { url: string; x0: number; z0: number; x1: number; z1: number } | null;
+  underlay?: { url: string; x0: number; z0: number; x1: number; z1: number; site: { x0: number; z0: number; x1: number; z1: number } } | null;
   /** Select tool: the line / face / block / roof picked (here or in 3D); the next tool works on it. */
   skSel?: SkSel; setSkSel?: (s: SkSel) => void;
   /** Shade heat map of the roof (Panel layout step). */
@@ -525,7 +525,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   }, []);
   // Zoom to fit the roof when the page opens and whenever a new roof is drawn.
   const fit = useCallback(() => {
-    const o: Pt[] = d.building.outline.length >= 2 ? d.building.outline : underlay ? [[underlay.x0, underlay.z0], [underlay.x1, underlay.z1]] : [];
+    const o: Pt[] = d.building.outline.length >= 2 ? d.building.outline : underlay ? [[underlay.site.x0, underlay.site.z0], [underlay.site.x1, underlay.site.z1]] : [];
     if (o.length < 2 || !box.current) return;
     const xs = o.map((q) => q[0]), zs = o.map((q) => q[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...zs) - Math.min(...zs);

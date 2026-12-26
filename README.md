@@ -193,6 +193,12 @@ When creating a project, choose **Design in the portal**.
 - **Only a small piece of map in the studio:** plan and 3D show a square of about 160 m around the site, more only when
   something is drawn near its edge (`lib/design/map-area.ts`). Zooming out stops at that square and loads no more map.
   **🛰 Location & photo → Wider map** shows about 1.6 km, to find the building when the GPS point is off.
+- **🌡 Heat map** (studio top bar; also a button in the 3D of the team page, the customer link and the approved link):
+  colours the roof and the panels by the share of the year's direct sun they lose to shade. Green under 5 %, yellow
+  5–15 %, orange 15–30 %, red over 30 %. In the studio it uses the roof outline or the blocks drawn; with nothing drawn
+  on an uploaded model, and in the viewer, the roof is found in the model itself (`lib/scene/roofheat.ts`), at the height
+  of the panels. Worked out in the browser when it is switched on; nothing is stored. It is lost **sun**, not lost units:
+  a shaded panel also holds back its string, so units fall by more.
 - **⬇ Export GLB** (top bar): downloads the design as it is on the screen as one `.glb`, the same model Save makes
   (building, obstructions, panels, structures and the uploaded model; not the satellite photo). Nothing is saved or sent.
 - **Satellite photo under the 3D view** (team page, customer link, approved link; uploaded and studio designs): the

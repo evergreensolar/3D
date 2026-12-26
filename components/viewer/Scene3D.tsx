@@ -9,6 +9,8 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { DesignStage, type SunResult } from "@/lib/scene/stage";
 import type { Panel } from "@/lib/scene/panels";
+import type { ShadingEngine } from "@/lib/scene/shading";
+import { disposeHeat, roofHeatMesh, type RoofHeat } from "@/lib/scene/roofheat";
 import { layPhoto } from "@/lib/scene/sitePhoto";
 import type { SiteGround } from "@/lib/site-photo";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
@@ -50,6 +52,10 @@ export interface Scene3DProps {
   highlight: boolean;
   onSun: (r: SunResult) => void;
   onReady: (info: { panelCount: number; normals: [number, number, number][]; weights: number[]; ownTerrain: boolean }) => void;
+  /** The open design's shade casters, for the shade-free area (null when it is closed). */
+  onEngine?: (e: ShadingEngine | null) => void;
+  /** The year's shade heat map, laid on the roof and the panels. */
+  heat?: RoofHeat | null;
   /** Receives the camera's true compass heading (degrees) whenever the view changes. */
   onHeading?: (deg: number) => void;
   onApi?: (api: ViewApi) => void;
@@ -68,7 +74,7 @@ export interface Scene3DProps {
 
 export interface Pin { id: string; n: number; point: Vec3; resolved: boolean; active: boolean }
 
-function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, onHeading, onApi, onPick, photo, tiles }: Scene3DProps) {
+function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, onEngine, onHeading, onApi, onPick, photo, tiles, heat }: Scene3DProps) {
   const gltf = useLoader(GLTFLoader, url, (loader) => {
     const draco = new DRACOLoader();
     draco.setDecoderPath("/draco/");
@@ -83,6 +89,11 @@ function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gltf]);
   useEffect(() => () => stage.dispose(), [stage]);
+
+  useEffect(() => {
+    onEngine?.(stage.engine);
+    return () => onEngine?.(null);
+  }, [stage, onEngine]);
 
   // Initial camera: from the south-east, framed on the solar panels (whole model if none).
   const home = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
@@ -180,6 +191,14 @@ function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, o
     invalidate();
     return () => { off?.(); t.dispose(); invalidate(); };
   }, [stage, photo, lite, gl, invalidate]);
+
+  useEffect(() => {
+    if (!heat) return;
+    const m = roofHeatMesh(heat);
+    stage.group.add(m);
+    invalidate();
+    return () => { stage.group.remove(m); disposeHeat(m); invalidate(); };
+  }, [stage, heat, invalidate]);
 
   const lastHeading = useRef(NaN);
   useFrame(() => {

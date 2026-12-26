@@ -9,9 +9,11 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import type { Hit3, WallPlane } from "./draw3d";
 import { Html, OrbitControls } from "@react-three/drei";
 import { buildDesignScene, type LibraryModels } from "@/lib/design/build3d";
+import { siteBox } from "@/lib/design/base";
 import type { Design, TemplateMeta } from "@/lib/design/types";
 import { faceStand, standAt, surfaceAt } from "@/lib/design/layout";
 import { heatColor, type HeatMap } from "@/lib/scene/heatmap";
+import { disposeHeat, isRoofHeat, roofHeatMesh } from "@/lib/scene/roofheat";
 import { loadModel } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { sunState } from "@/lib/scene/sun";
@@ -956,14 +958,14 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, half, bad, compa
 
   // camera and target are fixed from the first view, so editing does not make the camera jump
   // (re-framed once, when the first building appears; the "fit" button re-frames on demand)
-  const frame = useRef<{ c: THREE.Vector3; r: number; empty: boolean; n: number } | null>(null);
+  const frame = useRef<{ c: THREE.Vector3; r: number; empty: boolean; n: number; /** Whether the uploaded model was there when it was framed. */ base: boolean } | null>(null);
   const [fitN, setFitN] = useState(0);
-  if (scene && (!frame.current || (frame.current.empty && d.building.outline.length >= 3) || frame.current.n !== fitN)) {
+  if (scene && (!frame.current || (frame.current.empty && d.building.outline.length >= 3) || (base && !frame.current.base) || frame.current.n !== fitN)) {
     // the building and what is on it — not the endless guide lines (Protractor), which would push the camera far away
     const box = new THREE.Box3();
     for (const ch of scene.children) if (ch.name !== "Guides") box.expandByObject(ch);
-    if (base) box.union(new THREE.Box3().setFromObject(base));
-    frame.current = box.isEmpty() ? { c: new THREE.Vector3(), r: 20, empty: true, n: fitN } : { c: box.getCenter(new THREE.Vector3()), r: Math.max(10, box.getSize(new THREE.Vector3()).length() / 2), empty: d.building.outline.length < 3, n: fitN };
+    if (base) box.union(siteBox(base));
+    frame.current = box.isEmpty() ? { c: new THREE.Vector3(), r: 20, empty: true, n: fitN, base: !!base } : { c: box.getCenter(new THREE.Vector3()), r: Math.max(10, box.getSize(new THREE.Vector3()).length() / 2), empty: d.building.outline.length < 3, n: fitN, base: !!base };
   }
 
   const sun = useMemo(() => {
@@ -1007,6 +1009,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, half, bad, compa
   // the shade heat map, laid just above the roof surface
   const heatMesh = useMemo(() => {
     if (!heat) return null;
+    if (isRoofHeat(heat)) return roofHeatMesh(heat);
     const pos: number[] = [], col: number[] = [];
     const c = new THREE.Color();
     const s = heat.size;
@@ -1026,7 +1029,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, half, bad, compa
     m.raycast = () => {}; // never picked or counted as shade
     m.name = "Shade map";
     return m;
-  }, [heat, d]);
+  }, [heat, isRoofHeat(heat) ? null : d]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (heatMesh) disposeHeat(heatMesh); }, [heatMesh]);
 
   // the picked things, tinted orange (their own colours come back when they are let go)
   const hlKey = highlight.map(editKey).sort().join("|");

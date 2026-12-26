@@ -135,6 +135,9 @@ export function heatColor(loss: number): string {
   return "#dc2626";
 }
 
+/** What the colours mean, in the order of the legend. */
+export const HEAT_LEGEND = [["#22c55e", "full sun"], ["#facc15", "5–15%"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const;
+
 /** A structure's shade: its panels that lose more than `limit` of the year's sun, and what shades them most. */
 export function shadeOnPanels(h: HeatMap, centres: { key: string; p: Pt }[], limit = 0.15) {
   const bad: string[] = [];
