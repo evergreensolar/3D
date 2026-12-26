@@ -21,14 +21,14 @@ async function mkProject(n: number) {
   ids.projects.push(p.id);
   return p.id;
 }
-async function mkVersion(projectId: string, number: number, o: { locked?: boolean; status?: "READY" | "QUEUED"; rev?: number | null } = {}) {
+async function mkVersion(projectId: string, number: number, o: { locked?: boolean; status?: "READY" | "QUEUED"; rev?: number | null; design?: boolean } = {}) {
   const reportKey = `tests/${TAG}/${projectId}/v${number}/report.pdf`;
   await storage().put(reportKey, Buffer.from("%PDF-1.4 test"), { contentType: "application/pdf" });
   ids.keys.push(reportKey, reportRevKey(reportKey));
   if (o.rev != null) await storage().put(reportRevKey(reportKey), Buffer.from(String(o.rev)), { contentType: "text/plain" });
   const v = await db.designVersion.create({ data: {
     projectId, number, status: o.status ?? "READY", originalKey: `tests/${TAG}/${projectId}/v${number}/original.glb`, originalFormat: "GLB", originalFilename: "test.glb", originalBytes: 10,
-    reportKey, lockedAt: o.locked ? new Date() : null, uploadedById: ids.users[0],
+    reportKey, lockedAt: o.locked ? new Date() : null, uploadedById: ids.users[0], ...(o.design ? { engineering: {} } : {}),
   } });
   return { id: v.id, reportKey };
 }
@@ -71,6 +71,13 @@ test("left alone: current layout, an approved version, an older version, an unpr
   const v1 = await mkVersion(pid, 1, { rev: null });
   await mkVersion(pid, 2, { rev: REPORT_REV });
   assert.equal(await freshReport(v1.id, rebuild), "older");
+  // ... unless it is the one the customer sees: the newest with an electrical design
+  const pid2 = await mkProject(11);
+  const seen = await mkVersion(pid2, 1, { rev: null, design: true });
+  await mkVersion(pid2, 2, { rev: REPORT_REV });
+  let seenCalls = 0;
+  assert.equal(await freshReport(seen.id, async () => { seenCalls++; }), "rebuilt");
+  assert.equal(seenCalls, 1);
   assert.equal(await freshReport((await one(6, { status: "QUEUED", rev: null })).id, rebuild), "none");
   assert.equal(calls, 0);
 });

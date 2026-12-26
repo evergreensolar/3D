@@ -582,6 +582,7 @@ export function electricalSummary(el: import("./final-package").Electrical) {
       cleanedKwhPerYear: el.generation.cleaned, notCleanedKwhPerYear: el.generation.notCleaned, kwhPerKwp: el.generation.perKwp,
       ...(el.generation.p90 != null ? { p90KwhPerYear: el.generation.p90 } : {}),
       ...(el.generation.performanceRatio != null ? { performanceRatio: el.generation.performanceRatio } : {}),
+      ...(el.generation.shade ? { shadeLossPctPerYear: el.generation.shade.yearPct, shadeLossWorstMonth: { month: el.generation.shade.worstMonth, pct: el.generation.shade.worstPct } } : {}),
       estimate: el.generation.p90 != null ? "P50 (expected, average year), not guaranteed" : "conservative, not guaranteed",
     } : null,
     losses: el.losses.map((l) => ({ label: l.label, pct: l.pct, inTotal: l.inTotal })),

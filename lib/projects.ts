@@ -76,6 +76,7 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "finance.saved": ["Tariff & consumption saved (bill savings)", "sun", "money"],
     "engineering.saved": ["Electrical design saved (inverter, strings, SLD)", "bolt", "energy"],
     "size.corrected": ["System size matched to the electrical design's module", "bolt", "neutral"],
+    "shade.corrected": ["Units corrected: shade now counts for whole strings, not only for the shaded panels", "sun", "neutral"],
     "report.sent": ["Design sent to the customer", "arrow", "energy"],
     "customer.verified": ["Customer opened the design", "check", "energy"],
     "comment.customer": ["Customer left a comment", "chat", "alert"],

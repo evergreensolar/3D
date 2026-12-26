@@ -18,7 +18,8 @@ import type { Measure } from "@/components/viewer/Scene3D";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { CopyLink, SendToCustomer, Reprocess } from "./ProjectActions";
 import { BrowserProcessor } from "./BrowserProcessor";
-import { PIPELINE_VERSION } from "@/lib/processing/version";
+import { healShadeLoss, needsReprocessing } from "@/lib/processing/shade-heal";
+import { lightOnlyNote, ROUGH_NOTE, SHADE_LEVEL_LABEL, shadeHints, shadeView } from "@/lib/energy/shade-view";
 import { enqueue } from "@/lib/jobs";
 import { UploadVersion } from "./UploadVersion";
 import { MeetingsCard } from "./MeetingsCard";
@@ -33,7 +34,7 @@ import { Liquid } from "@/components/ui/charts";
 import { MONTHS } from "@/lib/time";
 import { eventText } from "@/lib/projects";
 import { electricalLossPct, electricalView, projectEngineering } from "@/lib/engineering/store";
-import { finalEstimate } from "@/lib/engineering/yield";
+import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
 import { stringsNote, systemSize } from "@/lib/engineering/size";
 import { financeInputs, monthlyKwh, profileOf, projectFinance } from "@/lib/finance/view";
 import { batterySplit } from "@/lib/finance/model";
@@ -99,10 +100,12 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const latest = p.versions[0];
   // The newest processed version, read in full (model, shading, estimate, engineering...).
   const readyId = p.versions.find((v) => v.status === "READY")?.id;
-  const ready = readyId ? await db.designVersion.findUnique({ where: { id: readyId } }) : null;
+  let ready = readyId ? await db.designVersion.findUnique({ where: { id: readyId } }) : null;
+  // figures from before shade counted for whole strings: corrected from the stored panels (an approved version is not touched)
+  if (ready && await healShadeLoss(ready.id).catch((e) => { console.error("[shade]", e); return false; })) ready = await db.designVersion.findUnique({ where: { id: ready.id } });
   // Made by an older version of the processing code? Refresh it now (new pictures, PDF, figures).
   let refreshing = false;
-  if (latest && ready && latest.id === ready.id && !ready.lockedAt && ready.pipelineVersion < PIPELINE_VERSION && user.role !== "SALES") {
+  if (latest && ready && latest.id === ready.id && !ready.lockedAt && needsReprocessing(ready) && user.role !== "SALES") {
     const r = await db.designVersion.updateMany({ where: { id: ready.id, status: "READY" }, data: { status: "QUEUED" } });
     if (r.count) {
       await enqueue("process_version", { versionId: ready.id });
@@ -144,10 +147,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const fin = ready ? finalEstimate(p, ready, { engineering: readyEng }) : null;
   const est = fin?.estimate ?? null;
   const kwp = fin?.kwp ?? p.systemSizeKw;
-  const liveFactor = fin?.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
+  const liveFactor = liveFactorOf(fin);
   const shading = ready?.shadingSummary as unknown as ShadingSummary | null;
   const unitsYear = fin?.annualKwh ?? 0;
-  const shadePct = shading ? shading.annualPct : null;
+  // power lost to shade (not the panel area in shade): the figure shown everywhere
+  const shade = shadeView(est), hints = shadeHints(est, shade);
   const sentence = p.status === "APPROVED" ? "The customer has approved this design on video."
     : p.status === "COMMENTS_PENDING" && p.events.find((e) => e.type === "design.reopened" || e.type === "comment.customer")?.type === "design.reopened"
       ? "Reopened by the ERP for more design work: make a new version (an approved version stays locked)."
@@ -168,7 +172,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         right={<StatStrip stats={[
           { label: "System", value: size.kwp ?? 0, decimals: size.kwp != null && Math.abs(size.kwp * 100 - Math.round(size.kwp * 100)) > 1e-6 ? 3 : 2, unit: "kWp", context: sizeNote ?? (size.panels ? `${size.panels} panels${size.source === "design" && size.wp ? ` × ${size.wp} Wp` : ""}` : "size pending") },
           { label: "Units a year (P50)", value: unitsYear, unit: "kWh", context: unitsYear ? `≈ ${Math.round(unitsYear / 12).toLocaleString("en-IN")} a month · poor year (P90) ${(fin?.p90Kwh ?? 0).toLocaleString("en-IN")}` : "after processing" },
-          { label: "Shade", value: shadePct ?? 0, decimals: 1, unit: "%", context: shadePct === null ? "after processing" : shadePct < 3 ? "almost none" : "of panel area, year avg." },
+          { label: "Lost to shade", value: shade?.yearPct ?? 0, decimals: 1, unit: "%", context: !shade ? "after processing" : shade.none ? "practically nothing in any month" : !shade.electrical ? (shade.stringsInUnits ? "light only; the string loss is in the units" : "light only, without the string effect") : `of the units a year · ${MONTHS[shade.worst.month - 1]} ${shade.worst.pct}%` },
         ]} />}
       />
       <div {...rv(4)} className="reveal mt-5 flex flex-wrap items-center gap-2">
@@ -237,15 +241,29 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         <aside {...rv(6)} className="reveal space-y-4">
           {shading && (
             <section className="card card-hover p-5">
-              <CardHead icon="sun" tone="sun" title="Sun on the panels" subtitle="Share of panel area in sunlight, year average" chip={<Chip tone={shading.annualPct < 3 ? "money" : shading.annualPct < 10 ? "sun" : "alert"}>{shading.annualPct < 3 ? "Excellent" : shading.annualPct < 10 ? "Good" : "Shaded"}</Chip>} />
+              <CardHead icon="sun" tone="sun" title="Sun on the panels" subtitle={shade ? (shade.electrical ? "Units lost to shade" : "Light lost to shade") : "Shade on the panels"}
+                chip={shade?.level ? <Chip tone={shade.level === "good" ? "money" : shade.level === "watch" ? "sun" : "alert"}>{SHADE_LEVEL_LABEL[shade.level]}</Chip> : undefined} />
               <div className="mt-4 flex items-center gap-4">
-                <Liquid value={100 - shading.annualPct} tone="sun" size={112} label="in sun" />
+                {shade ? <Liquid value={100 - shade.yearPct} tone="sun" size={112} label="kept" /> : null}
                 <div className="min-w-0 text-xs text-muted">
-                  {est && kwp ? <p><b className="text-ink">{Math.round(est.months[monthNow].clean * kwp).toLocaleString("en-IN")} kWh</b> expected in {MONTHS[monthNow]} (average year) with regular cleaning; <b className="text-ink">{Math.round(est.months[monthNow].dirty * kwp).toLocaleString("en-IN")}</b> if never cleaned.</p> : null}
+                  {shade?.none ? <p>Shade costs this design practically nothing in any month.</p> : shade ? (
+                    <p><b className="text-ink">{shade.yearPct}%</b> of the {shade.electrical ? "units" : "light"} a year lost to shade{kwp && shade.electrical ? <> (about <b className="text-ink">{Math.round(shade.lostPerKwp * kwp).toLocaleString("en-IN")} kWh</b>)</> : null}; worst month <b className="text-ink">{MONTHS[shade.worst.month - 1]}</b> with <b className="text-ink">{shade.worst.pct}%</b>.</p>
+                  ) : null}
+                  {shade && !shade.none && !shade.electrical ? <p className="mt-2">{lightOnlyNote(shade)}</p> : null}
+                  {shade?.rough ? <p className="mt-2">{ROUGH_NOTE} Processing the design again gives the exact ones.</p> : null}
+                  {shade?.hours && shade.touched && shade.hours.shadeWorst > 0 ? <p className="mt-2">Shade on some panel <b className="text-ink">{shade.hours.shadeWorst} h a day</b> in {MONTHS[shade.hours.worstMonth - 1]}, {shade.hours.shadeYear} h over the year; {shade.touched.n} of {shade.touched.of} panels get it.</p> : null}
+                  {est && kwp ? <p className="mt-2"><b className="text-ink">{Math.round(est.months[monthNow].clean * kwp).toLocaleString("en-IN")} kWh</b> expected in {MONTHS[monthNow]} (average year) with regular cleaning; <b className="text-ink">{Math.round(est.months[monthNow].dirty * kwp).toLocaleString("en-IN")}</b> if never cleaned.</p> : null}
                   {est?.migratedFrom ? <p className="mt-2 text-amber-700">Figures converted from the older model; re-process the design for final figures.</p> : null}
-                  <p className="mt-2">Worst month: <b className="text-ink">{MONTHS[[...shading.months].sort((a, b) => b.shadedPct - a.shadedPct)[0].month - 1]}</b> ({[...shading.months].sort((a, b) => b.shadedPct - a.shadedPct)[0].shadedPct.toFixed(1)}% shade).</p>
                 </div>
               </div>
+              {hints.length > 0 && (
+                <div className={`mt-4 rounded-xl p-3 text-xs ${shade?.level === "high" ? "bg-alert-50 text-alert-600" : "bg-sun-50 text-sun-600"}`}>
+                  <b>{shade?.level === "high" ? "High shade loss. Check the layout before sending this design." : "Shade costs this design some units."}</b>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-slate-700">{hints.map((h) => <li key={h}>{h}</li>)}</ul>
+                  <p className="mt-1.5 text-[11px] text-slate-500">Only the team sees these hints. The inverter is taken to work at its best point; under partial shade a real one can stay at a lower one for a while.</p>
+                </div>
+              )}
+              <p className="mt-3 text-[11px] text-slate-500">Panel area in shade, 9 AM–4 PM: {shading.annualPct}% on average. That is not the loss of units: panels in a string share one current.</p>
             </section>
           )}
           {genMonths && kwp ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={kwp} monthlyKwh={genMonths} canEdit
@@ -336,7 +354,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             ) : <p className="mt-2 text-sm text-slate-500">Not generated yet.</p>)}
             {ready && (
               <p className="mt-2 text-xs text-slate-500">
-                Version {ready.number} · {ready.detectedPanelCount} panels found in the model{size.kwp ? ` = ${size.kwp} kWp${size.source === "design" && size.wp ? ` (${size.wp} Wp modules of the electrical design)` : ""}` : ""} · year-average shading {(ready.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? "–"}%
+                Version {ready.number} · {ready.detectedPanelCount} panels found in the model{size.kwp ? ` = ${size.kwp} kWp${size.source === "design" && size.wp ? ` (${size.wp} Wp modules of the electrical design)` : ""}` : ""} · panel area in shade {(ready.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? "–"}% (9 AM–4 PM)
               </p>
             )}
           </section>

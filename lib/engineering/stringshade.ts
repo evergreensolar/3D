@@ -1,18 +1,16 @@
 // Shading loss string by string. Panels in a string are in series, so they all carry the same current: a
 // shaded panel does not just lose its own output — it either holds the current of the whole string down, or
 // its bypass diodes switch it out and the string loses that panel's voltage. The inverter's MPPT picks
-// whichever of these gives more power. Panel-by-panel shading (the 3D model's shading %) misses this.
+// whichever of these gives more power. The light a shadow blocks (panel by panel) misses this.
 //
-// Model: every panel has three bypass-diode sections; processing stores, for each month × half-hour, how much
-// of each section's current is lost to direct shade (0–4 quarters). Each section works at diffuse light +
-// the unshaded share of the beam. A string at current level g keeps every section that can carry g and
-// bypasses the rest: P(g) = g × (sections ≥ g); the MPPT finds the best g. Irradiance on each panel's own tilt
-// and direction (long-term average weather), weighted by the days in each month.
-import { irradianceTable, panelPoa, PROFILE_HOURS, STEP_H } from "@/lib/energy/model";
+// The physics and its assumptions are in lib/energy/shadeloss.ts, the same for the estimate's usual stringing and for
+// this design's own strings. `k` goes into the design's yield in place of the estimate's factor (sim.ts designYield), so
+// the light lost and the electrical loss of this design each count once.
+import { lostPct, panelLevelOf, seriesTotal, seriesYear, YearShade, type DayFactors, type PanelLevel, type ShadePanel } from "@/lib/energy/shadeloss";
 import type { StringPlan } from "./stringplan";
-
-const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const ALBEDO = 0.2;
+import { isFullCell } from "./module-model";
+import { mpptsOf } from "./typical";
+import type { ModuleSpec } from "./types";
 
 export interface StringShadeRow {
   no: number; inverter: number; mppt: number; panels: number;
@@ -31,74 +29,60 @@ export interface StringShade {
   /** All strings together, % of the unshaded output. */
   panelLossPct: number;
   stringLossPct: number;
-  /** Extra loss from series wiring, % of the panel-by-panel output (what the estimate does not hold yet). */
+  /** Extra loss from series wiring, % of the panel-by-panel output. */
   extraPct: number;
   /** Each panel's own loss to shade over the year, % (panels.json order). */
   panelPct: number[];
+  /** Factor of the series wiring on the power after near shading, half hour by half hour (missing = saved before it existed). */
+  k?: DayFactors;
+  /** Panels (panels.json order) of each string of each MPPT, as wired. */
+  mppts?: number[][][];
+  /** Worked out for a module of full cells (no parallel halves). */
+  fullCell?: boolean;
+  /** Loss of all strings as wired by month, %. */
+  months?: number[];
+  /** What would be left with electronics on every panel (micro-inverters / optimisers), %: year and months. */
+  panelLevel?: PanelLevel;
+}
+
+/** Shade data of the panels: the fine one of newer processing, else the coarser codes. */
+export function panelShade(panels: { bypass?: string; shade?: string }[], moments?: number, areaOf?: (month0: number) => number): { shade: YearShade; from: "traced" | "codes" } | null {
+  const fine = YearShade.read(panels, moments);
+  if (fine) return { shade: fine, from: "traced" };
+  const codes = YearShade.fromCodes(panels, areaOf);
+  return codes ? { shade: codes, from: "codes" } : null;
 }
 
 /**
  * @param plan    string plan of the design (panel → string, in panels.json order)
- * @param panels  panels.json entries (normal and the bypass-section shade codes)
+ * @param panels  panels.json entries (normal, sky view and shade)
+ * @param shade   shade already read from the panels (panelShade)
+ * @param module  the design's module: full cells lose more to a shadow than half-cut ones
  */
-export function stringShading(plan: StringPlan, panels: { normal: number[]; bypass?: string }[], ctx: { lat: number; lng: number; northOffsetDeg: number }): StringShade | null {
-  const H = PROFILE_HOURS.length;
-  if (!panels.some((p) => p.bypass && p.bypass.length >= 12 * H * 3)) return null;
-  const members = plan.strings.map((s) => plan.panels.map((x, i) => (x.string === s.no ? i : -1)).filter((i) => i >= 0).sort((a, b) => plan.panels[a].pos - plan.panels[b].pos));
-  const acc = plan.strings.map(() => ({ free: 0, panel: 0, string: 0 }));
-  const own = panels.map(() => ({ free: 0, got: 0 }));
-
-  for (let month = 1; month <= 12; month++) {
-    const table = irradianceTable(ctx.lat, ctx.lng, ctx.northOffsetDeg, month);
-    const w = DAYS[month - 1] * STEP_H;
-    table.forEach((irr, h) => {
-      if (!irr.up) return;
-      const k = ((month - 1) * H + h) * 3;
-      members.forEach((idx, si) => {
-        const cap: number[] = [];
-        let free = 0, panel = 0;
-        for (const i of idx) {
-          const n = panels[i].normal as [number, number, number];
-          const full = panelPoa(n, irr, 0, ALBEDO), diffuse = panelPoa(n, irr, 1, ALBEDO), beam = full - diffuse;
-          const code = panels[i].bypass;
-          let got = 0;
-          for (let s = 0; s < 3; s++) {
-            const q = code && code.length >= k + 3 ? Number(code[k + s]) / 4 : 0;
-            const c = diffuse + beam * (1 - q);
-            cap.push(c);
-            got += c / 3;
-          }
-          free += full; panel += got;
-          own[i].free += full * w; own[i].got += got * w;
-        }
-        // series string with bypass diodes: best current level
-        cap.sort((a, b) => b - a);
-        let best = 0;
-        for (let j = 0; j < cap.length; j++) best = Math.max(best, (cap[j] * (j + 1)) / 3);
-        acc[si].free += free * w; acc[si].panel += panel * w; acc[si].string += best * w;
-      });
-    });
-  }
-
-  const pct = (a: number, b: number) => (b > 0 ? Math.round((1 - a / b) * 1000) / 10 : 0);
-  const rows: StringShadeRow[] = plan.strings.map((s, si) => {
-    const idx = members[si];
-    const losses = idx.map((i) => ({ pos: plan.panels[i].pos, lossPct: pct(own[i].got, own[i].free) }));
+export function stringShading(plan: StringPlan, panels: (ShadePanel & { normal: number[]; bypass?: string; shade?: string })[], ctx: { lat: number; lng: number; northOffsetDeg: number; moments?: number }, shade?: YearShade | null, module?: Pick<ModuleSpec, "cells" | "cellLayout"> | null): StringShade | null {
+  const y = shade ?? panelShade(panels, ctx.moments)?.shade;
+  if (!y || y.panels !== panels.length) return null;
+  const { mppts, of } = mpptsOf(plan);
+  const fullCell = !!module && isFullCell(module);
+  const r = seriesYear({ ...ctx, panels, shade: y, mppts, fullCell });
+  const panelPct = r.panels.map((x) => lostPct(x.area, x.free));
+  const at = new Map(of.flatMap((nos, m) => nos.map((no, s) => [no, r.strings[m][s]] as const)));
+  const rows: StringShadeRow[] = plan.strings.map((s) => {
+    const idx = plan.panels.map((p, i) => (p.string === s.no ? i : -1)).filter((i) => i >= 0).sort((a, b) => plan.panels[a].pos - plan.panels[b].pos);
+    const losses = idx.map((i) => ({ pos: plan.panels[i].pos, lossPct: panelPct[i] }));
     const worst = losses.length ? losses.reduce((a, b) => (b.lossPct > a.lossPct ? b : a)) : null;
+    const t = at.get(s.no)!;
     return {
       no: s.no, inverter: s.inverter, mppt: s.mppt, panels: idx.length,
       shadedPanels: losses.filter((x) => x.lossPct > 1).length,
       worst: worst && worst.lossPct > 0 ? worst : null,
-      panelLossPct: pct(acc[si].panel, acc[si].free),
-      stringLossPct: Math.max(pct(acc[si].string, acc[si].free), pct(acc[si].panel, acc[si].free)),
+      panelLossPct: lostPct(t.area, t.free),
+      stringLossPct: Math.max(lostPct(t.string, t.free), lostPct(t.area, t.free)),
     };
   });
-  const T = acc.reduce((a, b) => ({ free: a.free + b.free, panel: a.panel + b.panel, string: a.string + b.string }), { free: 0, panel: 0, string: 0 });
+  const T = seriesTotal(r);
   return {
-    rows,
-    panelLossPct: pct(T.panel, T.free),
-    stringLossPct: pct(T.string, T.free),
-    extraPct: T.panel > 0 ? Math.max(0, Math.round((1 - T.string / T.panel) * 1000) / 10) : 0,
-    panelPct: own.map((x) => pct(x.got, x.free)),
+    rows, panelLossPct: lostPct(T.area, T.free), stringLossPct: lostPct(T.string, T.free), extraPct: lostPct(T.string, T.area), panelPct,
+    k: r.k, mppts, ...(fullCell ? { fullCell } : {}), months: r.months.map((m) => lostPct(m.string, m.free)), panelLevel: panelLevelOf(r),
   };
 }

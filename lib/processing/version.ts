@@ -3,7 +3,10 @@
 // 5 = close-up report views on the panels, terrain handling, sunny-day curve.
 // 7 = panel size with the frame; shade on each panel's bypass sections for the string-wise shading loss.
 // 8 = PVsyst-style loss chain (energy model revision 4): each panel's sky-view shading and mounting-height Uc.
-export const PIPELINE_VERSION = 8;
+// 9 = shade followed over every cell of the panels and its electrical effect on the strings (lib/energy/shadeloss.ts).
+//     Versions of 8 get that effect on their stored figures without processing (lib/processing/shade-heal.ts); they are
+//     processed again only when shade costs them 1 % or more.
+export const PIPELINE_VERSION = 9;
 
 // Bump when only the PDF's layout changes. A stored PDF made by an older layout is rebuilt from the saved version
 // (as saving the electrical design does) the next time it is opened, downloaded or sent: only the project's newest
@@ -12,4 +15,5 @@ export const PIPELINE_VERSION = 8;
 // 2 = cover page fits on page 1 (no near-blank pages), tiles / tables / SLD text no longer overlap.
 // 3 = one system size: with a saved electrical design, its module Wp × the panels (lib/engineering/size.ts); panels
 //     left out of the strings are a note under the size. The .rev file also keeps the size the PDF was made with.
-export const REPORT_REV = 3;
+// 4 = shade as power lost (with its electrical effect on the strings), hours with shade, worst month.
+export const REPORT_REV = 4;

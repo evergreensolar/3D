@@ -5,6 +5,8 @@
 //    Collares-Pereira/Liu-Jordan diffuse fraction, isotropic sky transposition onto each panel),
 //  • near shading from the 3D model: beam × (1 − ray-traced shaded fraction) at each half hour, sky diffuse ×
 //    (1 − the panel's sky-view loss),
+//  • the electrical effect of that shade on the strings (panels in series), as a factor per half hour on clear and on
+//    cloudy days (lib/energy/shadeloss.ts; a usual stringing until the electrical design is saved),
 //  • then, in PVsyst's order: IAM (Fresnel AR), soiling, irradiance level, temperature (PVsyst Uc), LID, module
 //    mismatch, DC wiring, inverter (generic curve, clipping), AC wiring and unavailability → E_Grid = P50.
 // Every month is run as a mix of clear and cloudy days holding the month's sunshine (lib/energy/losschain.ts).
@@ -17,6 +19,7 @@ import {
   FRESNEL_AR, GENERIC_INV_CURVE, iam, inverterStep, lowLightPct, ohmicAfter, p90Factor, pxx, SOILING_CLEAN_MONTHLY, TYPICAL_LOW_LIGHT,
   ucFor, UC_TIERS, type AgingRow, type LossKey, type LossStep, type Pxx, type UncertaintyTerm,
 } from "./losschain";
+import type { DayFactors, SeriesInfo, ShadeFacts } from "./shadeloss"; // types only: shadeloss.ts imports this file
 
 export type { AgingRow, LossKey, LossStep, Pxx, UncertaintyTerm } from "./losschain";
 
@@ -203,6 +206,10 @@ export interface EnergyEstimate {
   pxx?: Pxx;
   /** 25-year ageing of the yearly yield. */
   aging?: AgingRow[];
+  /** Strings the electrical effect of shade was worked out for, and its factors; missing = the figures hold only the light lost to shade. */
+  series?: SeriesInfo;
+  /** When the shade falls, on which panels and from what. */
+  shade?: ShadeFacts;
   /** Yearly normalised yields (kWh/kWp/day) and PR. */
   normalized?: { yr: number; ya: number; yf: number; lc: number; ls: number; pr: number };
 }
@@ -306,15 +313,16 @@ interface Step {
   poa: number; // after near shading
   thru: number; // after IAM
   geff: number; // after soiling
-  ll: number; temp: number; spec: number; lid: number; mis: number; dc: number; // kW/kWp after each step
+  ll: number; temp: number; spec: number; elec: number; lid: number; mis: number; dc: number; // kW/kWp after each step
 }
-const ZERO: Step = { glob: 0, poa: 0, thru: 0, geff: 0, ll: 0, temp: 0, spec: 0, lid: 0, mis: 0, dc: 0 };
+const ZERO: Step = { glob: 0, poa: 0, thru: 0, geff: 0, ll: 0, temp: 0, spec: 0, elec: 0, lid: 0, mis: 0, dc: 0 };
 
 /**
  * The array at one instant, from the sky to DC: `scale` multiplies the irradiance (the cloudy day of the mixture),
- * `fr` the panels' beam shaded fractions (null = no shade at all, sky view included), `soil` %, `ambC` air °C.
+ * `fr` the panels' beam shaded fractions (null = no shade at all, sky view included), `soil` %, `ambC` air °C, `ke` the
+ * electrical factor of the shade on the strings.
  */
-function arrayStep(ctx: PanelCtx[], wsum: number, irr: IrradianceAt, scale: number, fr: ArrayLike<number> | null, soil: number, ambC: number, a: EnergyAssumptions): Step {
+function arrayStep(ctx: PanelCtx[], wsum: number, irr: IrradianceAt, scale: number, fr: ArrayLike<number> | null, soil: number, ambC: number, a: EnergyAssumptions, ke = 1): Step {
   if (!irr.up || !ctx.length) return ZERO;
   const s = { ...ZERO };
   const tk = a.tempCoeffPctPerC / 100, keepSoil = 1 - soil / 100, keepSp = 1 - a.spectralPct / 100;
@@ -333,10 +341,10 @@ function arrayStep(ctx: PanelCtx[], wsum: number, irr: IrradianceAt, scale: numb
     const pLL = pNom * (1 + lowLightPct(geff, a.lowLight) / 100);
     const tc = cellTemp(ambC, poa, c.uc, { alpha: a.alpha, etaPct: a.etaPct, uv: a.uv });
     const pT = Math.max(0, pLL * (1 + tk * (tc - 25)));
-    const pSp = pT * keepSp, pLid = pSp * keepLid, pMis = pLid * keepMis;
+    const pSp = pT * keepSp, pSe = pSp * ke, pLid = pSe * keepLid, pMis = pLid * keepMis;
     const pDc = Math.max(0, pMis * (1 - (a.dcOhmicStcPct / 100) * pMis)); // I² law: loss fraction ∝ power
     s.glob += glob * c.w; s.poa += poa * c.w; s.thru += thru * c.w; s.geff += geff * c.w;
-    s.ll += pLL * c.w; s.temp += pT * c.w; s.spec += pSp * c.w; s.lid += pLid * c.w; s.mis += pMis * c.w; s.dc += pDc * c.w;
+    s.ll += pLL * c.w; s.temp += pT * c.w; s.spec += pSp * c.w; s.elec += pSe * c.w; s.lid += pLid * c.w; s.mis += pMis * c.w; s.dc += pDc * c.w;
   });
   for (const k of Object.keys(s) as (keyof Step)[]) s[k] /= wsum;
   return s;
@@ -361,6 +369,8 @@ export function instantOutputKw(o: {
   uc?: ArrayLike<number> | number;
   /** "clear" = a sunny day; "average" = long-term average weather (default). */
   sky?: "clear" | "average";
+  /** Electrical effect of the shade on the strings at this moment (shadeloss.ts momentFactor), default 1. */
+  seriesK?: number;
   assumptions?: EnergyAssumptions;
 }) {
   const a = full(o.assumptions);
@@ -375,17 +385,17 @@ export function instantOutputKw(o: {
   }, a));
   const wsum = ctx.reduce((s, c) => s + c.w, 0);
   if (!(wsum > 0)) return 0;
-  const st = arrayStep(ctx, wsum, irr, 1, o.fractions, soil, ambientAt(irr.tempC, istHour(o.date)), a);
+  const st = arrayStep(ctx, wsum, irr, 1, o.fractions, soil, ambientAt(irr.tempC, istHour(o.date)), a, o.seriesK ?? 1);
   return acStage(st.dc, a).ac * o.kwp;
 }
 
 /** Day sums (kWh/m² or kWh/kWp) of the chain's levels plus the DC and AC power at each half hour. */
 interface DayRun {
   ghi: number; dhi: number; glob: number; poa: number; thru: number; geff: number;
-  ll: number; temp: number; spec: number; lid: number; mis: number; dc: number; inv: number; clip: number; ac: number;
+  ll: number; temp: number; spec: number; elec: number; lid: number; mis: number; dc: number; inv: number; clip: number; ac: number;
   dcAt: number[]; acAt: number[];
 }
-const newDay = (): DayRun => ({ ghi: 0, dhi: 0, glob: 0, poa: 0, thru: 0, geff: 0, ll: 0, temp: 0, spec: 0, lid: 0, mis: 0, dc: 0, inv: 0, clip: 0, ac: 0, dcAt: [], acAt: [] });
+const newDay = (): DayRun => ({ ghi: 0, dhi: 0, glob: 0, poa: 0, thru: 0, geff: 0, ll: 0, temp: 0, spec: 0, elec: 0, lid: 0, mis: 0, dc: 0, inv: 0, clip: 0, ac: 0, dcAt: [], acAt: [] });
 
 function addStep(d: DayRun, irr: IrradianceAt, scale: number, s: Step, a: EnergyAssumptions, power: boolean) {
   const h = STEP_H;
@@ -394,18 +404,19 @@ function addStep(d: DayRun, irr: IrradianceAt, scale: number, s: Step, a: Energy
   d.glob += s.glob * h / 1000; d.poa += s.poa * h / 1000; d.thru += s.thru * h / 1000; d.geff += s.geff * h / 1000;
   if (!power) return;
   const ac = acStage(s.dc, a);
-  d.ll += s.ll * h; d.temp += s.temp * h; d.spec += s.spec * h; d.lid += s.lid * h; d.mis += s.mis * h; d.dc += s.dc * h;
+  d.ll += s.ll * h; d.temp += s.temp * h; d.spec += s.spec * h; d.elec += s.elec * h; d.lid += s.lid * h; d.mis += s.mis * h; d.dc += s.dc * h;
   d.inv += ac.inv * h; d.clip += ac.clip * h; d.ac += ac.ac * h;
   d.dcAt.push(s.dc); d.acAt.push(ac.ac);
 }
 
 type Level = Exclude<keyof DayRun, "dcAt" | "acAt">;
-const LEVELS: Level[] = ["ghi", "dhi", "glob", "poa", "thru", "geff", "ll", "temp", "spec", "lid", "mis", "dc", "inv", "clip", "ac"];
-const POWER: Level[] = ["ll", "temp", "spec", "lid", "mis", "dc", "inv", "clip", "ac"];
+const LEVELS: Level[] = ["ghi", "dhi", "glob", "poa", "thru", "geff", "ll", "temp", "spec", "elec", "lid", "mis", "dc", "inv", "clip", "ac"];
+const POWER: Level[] = ["ll", "temp", "spec", "elec", "lid", "mis", "dc", "inv", "clip", "ac"];
 
 /**
  * Full-year estimate. `shadeAt(month, hour)` returns each panel's shaded fraction (0..1), in the same
- * order as `panels`.
+ * order as `panels`. `series` = the electrical effect of that shade on the strings (shadeloss.ts seriesYear on the same
+ * shade); without it the figures hold only the light lost to shade.
  */
 export function estimateEnergy(o: {
   lat: number;
@@ -414,7 +425,10 @@ export function estimateEnergy(o: {
   panels: PanelGeom[];
   shadeAt: (month: number, hour: number) => ArrayLike<number>;
   assumptions?: EnergyAssumptions;
+  series?: SeriesInfo;
+  shade?: ShadeFacts;
 }): EnergyEstimate {
+  const keOf = (sky: keyof DayFactors, month: number, i: number) => o.series?.k[sky]?.[month - 1]?.[i] ?? 1;
   const a = full(o.assumptions);
   const ctx = o.panels.map((p) => panelCtx(p, a));
   const wsum = Math.max(1e-9, ctx.reduce((s, c) => s + c.w, 0));
@@ -439,8 +453,8 @@ export function estimateEnergy(o: {
         const fr = v.shade ? f ?? [] : null;
         const r = runs[j];
         addStep(r.avg, irr, 1, arrayStep(ctx, wsum, irr, 1, fr, v.soil, ambientAt(T, h), a), a, false);
-        addStep(r.clear, clear, 1, arrayStep(ctx, wsum, clear, 1, fr, v.soil, ambientAt(clear.tempC, h), a), a, true);
-        addStep(r.cloudy, clear, CLOUDY_K, arrayStep(ctx, wsum, clear, CLOUDY_K, fr, v.soil, ambientAt(T, h), a), a, true);
+        addStep(r.clear, clear, 1, arrayStep(ctx, wsum, clear, 1, fr, v.soil, ambientAt(clear.tempC, h), a, v.shade ? keOf("clear", month, i) : 1), a, true);
+        addStep(r.cloudy, clear, CLOUDY_K, arrayStep(ctx, wsum, clear, CLOUDY_K, fr, v.soil, ambientAt(T, h), a, v.shade ? keOf("cloudy", month, i) : 1), a, true);
       });
     });
     // each variant: the clear/cloudy mixture holding the average day's effective irradiation
@@ -474,7 +488,7 @@ export function estimateEnergy(o: {
   const globInc = year.glob;
   const lossChain = baseChain({
     globHor: year.ghi, globInc, farShade: globInc * (1 - a.farShadePct / 100), nearShade: year.poa, iam: year.thru, soiling: year.geff, globEff: year.geff,
-    irrLevel: year.ll, temperature: year.temp, spectral: year.spec, lid: year.lid, mismatch: year.mis, dcOhmic: year.dc, eArray: year.dc,
+    irrLevel: year.ll, temperature: year.temp, spectral: year.spec, ...(o.series ? { shadeElec: year.elec } : {}), lid: year.lid, mismatch: year.mis, dcOhmic: year.dc, eArray: year.dc,
     invEff: year.inv, invClip: year.clip, acOhmic: year.ac, unavailability: year.ac * unav, eGrid: year.ac * unav,
   });
   return {
@@ -493,10 +507,13 @@ export function estimateEnergy(o: {
     pxx: pxx(annual.clean, a.uncertainty),
     aging: agingTable(annual.clean, { degradationPctYr: a.degradationPctYr }),
     normalized: normalized(globInc, year.dc, annual.clean),
+    ...(o.series ? { series: o.series } : {}),
+    ...(o.shade ? { shade: o.shade } : {}),
     method:
       "PVsyst-style estimate per kWp (P50, average year): long-term average sunshine for West Bengal (NASA POWER, haze-corrected), sun position " +
       "every 30 min on the 21st of each month as a mix of clear and cloudy days, irradiance on each panel's actual tilt and direction, near shading " +
-      "from the 3D model (direct and sky light), reflection at the glass, dust, low light, panel temperature, first-year settling (LID), mismatch, " +
+      `from the 3D model (direct and sky light)${o.series ? ` and its electrical effect on the strings (${o.series.stringing === "design" ? "as designed" : "a usual stringing, until the electrical design is saved"})` : ""}, ` +
+      "reflection at the glass, dust, low light, panel temperature, first-year settling (LID), mismatch, " +
       "wiring, inverter and grid availability.",
   };
 }
@@ -516,6 +533,7 @@ const CHAIN_META: NonNullable<Parameters<typeof chainFromValues>[1]> = {
   globEff: { source: "model" },
   irrLevel: { source: "model", note: "Typical crystalline module at low light" },
   temperature: { source: "pvsyst", note: "PVsyst thermal model, Uc by mounting height, −0.37 %/°C" },
+  shadeElec: { source: "ray-traced", note: "Panels in a string carry one current: a shadow on one holds back the others or switches part of it out (three bypass diodes per panel)" },
   spectral: { source: "pvsyst", note: "PVsyst: spectral dependency of crystalline silicon is negligible" },
   lid: { source: "pvsyst", note: "PVsyst proposed default for p-type (PERC) modules" },
   mismatch: { source: "pvsyst", note: "PVsyst default 2 % at MPP" },

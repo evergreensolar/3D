@@ -33,6 +33,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const v = await customerVersion(p.id);
   if (!v || v.id !== d.versionId) return NextResponse.json({ error: "A newer design version is available — please review it first." }, { status: 409 });
   if (v.lockedAt) return NextResponse.json({ error: "This design version is already approved." }, { status: 409 });
+  // Nobody approves units that are known to be too high (shade counted panel by panel, before an update of the portal):
+  // they are corrected first, and the customer looks at them again when they changed. Opening the page corrects them too.
+  const { healShadeLoss } = await import("@/lib/processing/shade-heal");
+  if (await healShadeLoss(v.id).catch((e) => { console.error("[shade] before approval", e); return false; })) {
+    const units = (x: unknown) => (x as { annual?: { clean?: number } } | null)?.annual?.clean ?? 0;
+    const now = await db.designVersion.findUnique({ where: { id: v.id }, select: { energyEstimate: true } });
+    if (Math.abs(units(now?.energyEstimate) - units(v.energyEstimate)) > 0.005 * units(v.energyEstimate)) {
+      return NextResponse.json({ error: "The expected units of this design were just corrected. Please open the page again, check them and then approve." }, { status: 409 });
+    }
+  }
 
   const otp = await verifyOtp(p, "APPROVAL", d.code);
   if (!otp.ok) return NextResponse.json({ error: otp.error }, { status: 400 });
@@ -45,6 +55,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   // the size it is approved with follows the electrical design (lib/engineering/size.ts): a stored size from before is
   // corrected, with its PDF, before the version is locked (after that it never changes)
   await import("@/lib/processing/server").then((m) => m.syncSystemSize(p.id, { rebuild: "wait" })).catch((e) => console.error("[size] before approval", e));
+
+  // and the PDF that is locked with it shows the same figures as the page
+  await import("@/lib/processing/server").then((m) => m.freshReport(v.id, undefined, 60_000)).catch((e) => console.error("[report] before approval", e));
 
   const meta = clientMeta(req);
   const approvedAt = new Date();

@@ -28,6 +28,7 @@ import { adjustedYield } from "@/lib/engineering/calc";
 import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
 import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { estimateAssumptions } from "@/lib/engineering/sim";
+import { ROUGH_NOTE, SHADE_LIMITS, shadeSentence, shadeView } from "@/lib/energy/shade-view";
 import { DEFAULT_BACKUP_VALUE_PER_KWH, type FinanceInputs, type FinanceResult } from "@/lib/finance/model";
 
 export interface ReportImage {
@@ -184,6 +185,7 @@ export async function buildReportPdf(o: {
     .text(`Prepared for ${addressCustomer(p)}  ·  ${formatIST(v.processedAt ?? new Date(), { dateStyle: "long" })}`);
   doc.fill(INK).moveDown(0.8);
 
+  const SV = shadeView(FE); // power lost to shade, as on every page
   const rows: [string, string][] = [
     ["Customer", `${addressCustomer(p)}`],
     ["Mobile", p.customerMobile],
@@ -197,7 +199,8 @@ export async function buildReportPdf(o: {
     ["Expected generation (P50, average year)", !o.detectedPanelCount ? "Not available (no panels found)" : F.annualKwh !== null ? `about ${n0(F.annualKwh)} units (kWh) per year${F.kwp && S.kwp && Math.abs(F.kwp - S.kwp) > 0.005 ? ` (for the ${F.kwp.toFixed(2)} kWp connected in strings)` : ""}` : `about ${n0(FE.annual.clean)} units per kWp per year`],
     ...(o.detectedPanelCount ? [["Poor year, 1 in 10 (P90)", F.p90Kwh !== null ? `at least about ${n0(F.p90Kwh)} units (kWh)` : `at least about ${n0(FE.annual.p90 ?? FE.annual.clean * p90Factor(estimateAssumptions(FE).uncertainty))} units per kWp`] as [string, string]] : []),
     ...(o.detectedPanelCount && migratedNote ? [["Note", migratedNote] as [string, string]] : []),
-    ["Annual shading (9 AM–4 PM)", `${summary.annualPct}% of panel area on average`],
+    ...(o.detectedPanelCount && SV?.electrical ? [["Lost to shade", SV.none ? "practically nothing" : `about ${SV.yearPct}% of the units a year${SV.worst.pct >= 1 ? `, most in ${MONTHS[SV.worst.month - 1]} (${SV.worst.pct}%)` : ""}; already counted above`] as [string, string]] : []),
+    [SV?.electrical ? "Panel area in shade (9 AM–4 PM)" : "Annual shading (9 AM–4 PM)", `${summary.annualPct}% of panel area on average`],
     // hybrid / off-grid with a battery (an on-grid summary is unchanged)
     ...(BAT ? [
       ["Battery", pdfText(`${BAT.nomKwh.toFixed(2)} kWh ${o.engineering!.design.battery!.spec.chem === "LFP" ? "lithium (LFP)" : "lead-acid"} (${BAT.usableKwh.toFixed(1)} kWh usable)`)],
@@ -314,12 +317,30 @@ export async function buildReportPdf(o: {
   // ---------------- Page 4: monthly summary
   doc.addPage();
   header("Yearly shading summary");
-  doc.font("Helvetica-Bold").fontSize(13).text("Share of panel area in shade, by month (9 AM – 4 PM)", 40, doc.y);
+  if (o.detectedPanelCount && SV?.electrical) {
+    // what shade costs in units comes first; the panel area in shade below is not the loss
+    doc.font("Helvetica-Bold").fontSize(13).fill(INK).text("Units lost to shade, by month", 40, doc.y);
+    const hrs = SV.hours && SV.hours.shadeWorst > 0 ? ` In ${MONTHS[SV.hours.worstMonth - 1]} shade lies on at least one panel ${SV.hours.shadeWorst} of ${SV.hours.sunWorst} hours of sun a day (${SV.hours.shadeYear} hours a day over the year)${SV.touched ? `; it touches ${SV.touched.n} of ${SV.touched.of} panels` : ""}.` : "";
+    doc.moveDown(0.3).font("Helvetica").fontSize(9).fill(MUTED)
+      .text(SV.none ? shadeSentence(SV) : `Shade costs about ${SV.yearPct}% of the units a year${SV.worst.pct >= 1 ? `, most in ${MONTHS[SV.worst.month - 1]} (${SV.worst.pct}%)` : ""}. Panels in a string carry one current, so a thin shadow on one panel can hold back the whole string: this is counted${FE.series?.stringing === "typical" ? " for a usual stringing until the electrical design is saved" : ""}, on clear and cloudy days, with the inverter at its best working point.${hrs}${SV.rough ? ` ${ROUGH_NOTE}` : ""}`, { width: pageW });
+    doc.moveDown(0.5);
+    if (!SV.none) {
+      const cw = pageW / 13, y0 = doc.y;
+      [...MONTHS, "Year"].forEach((m, i) => {
+        const pct = i < 12 ? SV.months[i] : SV.yearPct;
+        if (pct >= SHADE_LIMITS.good) doc.rect(40 + i * cw + 1, y0 - 3, cw - 2, 27).fill(pct > SHADE_LIMITS.high ? "#ffe4e6" : "#fef3c7");
+        doc.font("Helvetica").fontSize(8).fill(MUTED).text(m, 40 + i * cw, y0, { width: cw, align: "center", lineBreak: false });
+        doc.font("Helvetica-Bold").fontSize(8.5).fill(INK).text(`${pct}%`, 40 + i * cw, y0 + 11, { width: cw, align: "center", lineBreak: false });
+      });
+      doc.y = y0 + 36;
+    }
+  }
+  doc.font("Helvetica-Bold").fontSize(13).fill(INK).text("Share of panel area in shade, by month (9 AM – 4 PM)", 40, doc.y);
   doc.moveDown(0.3).font("Helvetica").fontSize(9).fill(MUTED).text(summary.method, { width: pageW });
   doc.fill(INK).moveDown(0.8);
 
   // Bar chart: single series, recessive grid, value labels on bars only where meaningful.
-  const chartX = 70, chartY = doc.y + 6, chartW = pageW - 40, chartH = 200;
+  const chartX = 70, chartY = doc.y + 6, chartW = pageW - 40, chartH = SV?.electrical && !SV.none ? 150 : 200;
   const maxV = Math.max(10, Math.ceil(Math.max(...summary.months.map((m) => m.shadedPct)) / 5) * 5);
   doc.font("Helvetica").fontSize(8).fill(MUTED);
   for (let t = 0; t <= 4; t++) {
@@ -361,7 +382,7 @@ export async function buildReportPdf(o: {
   doc.y = ty + 12;
   const notes = [
     `Panels found in the 3D model: ${o.detectedPanelCount}. Total panel area analysed: ${summary.panelAreaM2} m².`,
-    "Shading here means the panel surface does not receive direct sunlight at that moment because an object (parapet, water tank, stair room, neighbouring building, tree, another panel row) blocks the sun. Diffuse light and weather are not included.",
+    "Shading here means the panel surface does not receive direct sunlight at that moment because an object (parapet, water tank, stair room, neighbouring building, tree, another panel row) blocks the sun. Diffuse light and weather are not included. The area in shade is not the loss of units.",
     "This report is generated from the design model and is indicative. The installation follows the design version approved by the customer.",
   ];
   doc.font("Helvetica").fontSize(8.5).fill(MUTED);
@@ -383,7 +404,7 @@ export async function buildReportPdf(o: {
       ["Poor year, 1 in 10 (P90)", n0(p90), `${unit} at least`],
       ["Per year, never cleaned", n0(E.annual.dirty * k), `${unit} (${n0((E.annual.clean - E.annual.dirty) * k)} less)`],
       ["Average per day", ((E.annual.clean * k) / 365).toFixed(1), unit],
-      ["Lost to shade per year", n0((E.annual.noShade - E.annual.clean) * k), unit],
+      ["Lost to shade per year", n0((E.annual.noShade - E.annual.clean) * k), SV?.electrical ? `${unit} (${SV.yearPct}% of possible)` : unit],
       ["Performance ratio (PR)", Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(2) : "-", "share of the sunlight on the panels that reaches your meter"],
     ];
     const tw = (pageW - 2 * 10) / 3, ty0 = doc.y;

@@ -30,5 +30,7 @@ export async function startup() {
   setTimeout(() => { void import("@/lib/processing/modelfiles").then((m) => m.upgradeStoredModels()).catch((e) => console.error("[models]", e)); }, 120_000);
   // projects processed before the system size followed the electrical design's module: their stored size is corrected
   setTimeout(() => { void import("@/lib/processing/server").then((m) => m.healSystemSizes()).catch((e) => console.error("[size]", e)); }, 90_000);
+  // designs processed before the estimate held the electrical effect of shade on the strings: their figures are corrected
+  setTimeout(() => { void import("@/lib/processing/shade-heal").then((m) => m.healShadeLosses()).catch((e) => console.error("[shade]", e)); }, 100_000);
 
 }

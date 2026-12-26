@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { isConfigured } from "@/lib/config";
 import { hasCustomerSession } from "@/lib/auth/session";
 import { customerVersion } from "@/lib/projects";
+import { healShadeLoss } from "@/lib/processing/shade-heal";
 import { storage } from "@/lib/storage";
 import { maskMobile } from "@/lib/validation";
 import { addressCustomer } from "@/lib/notify/address";
@@ -20,7 +21,8 @@ import type { Measure } from "@/components/viewer/Scene3D";
 import { OtpGate } from "./OtpGate";
 import { projectDetails } from "@/lib/details";
 import { electricalView, projectEngineering } from "@/lib/engineering/store";
-import { finalEstimate } from "@/lib/engineering/yield";
+import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
+import { customerEstimate } from "@/lib/energy/shade-view";
 import { systemSize } from "@/lib/engineering/size";
 import { projectFinance } from "@/lib/finance/view";
 
@@ -39,7 +41,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
     return <OtpGate token={token} maskedMobile={maskMobile(project.customerMobile)} />;
   }
 
-  const version = await customerVersion(project.id);
+  let version = await customerVersion(project.id);
+  // figures from before shade counted for whole strings: corrected first (an approved version is not touched)
+  if (version && await healShadeLoss(version.id).catch((e) => { console.error("[shade]", e); return false; })) version = await customerVersion(project.id);
   if (!version?.modelKey) {
     return (
       <main className="flex min-h-full items-center justify-center p-6 text-center">
@@ -65,7 +69,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
   const fin = finalEstimate(project, version, { engineering: eng });
   // the same system size as the team page and the PDF: the electrical design's module Wp × the panels
   const size = systemSize(project, version);
-  const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
+  const liveFactor = liveFactorOf(fin);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -99,7 +103,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
             ground,
             summary: version.shadingSummary as unknown as ShadingSummary | null,
-            energy: fin.estimate,
+            energy: customerEstimate(fin.estimate),
             kwp: fin.kwp,
             energySource: fin.source,
             liveFactor,

@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 import { nullIfMissing } from "@/lib/storage/errors";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { readEstimate } from "@/lib/energy/model";
+import { readEstimate, type EnergyEstimate } from "@/lib/energy/model";
+import { seriesYear, YearShade, type SeriesInfo } from "@/lib/energy/shadeloss";
 import { chainFactor, type LossKey } from "@/lib/energy/losschain";
 import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules, vikram630 } from "./catalog";
 import { equipmentKey } from "./equipment-key";
@@ -15,10 +16,12 @@ import { BATTERY_CHEM_LABEL, type BatterySpec, type EngineeringDesign, type Engi
 import type { EquipmentKind } from "./schema";
 import { supplyFromPayload, type ProjectSupply } from "./supply";
 import type { ModelPanelSize, Supply } from "./calc";
-import { stringShading, type StringShade } from "./stringshade";
+import { panelShade, stringShading, type StringShade } from "./stringshade";
 import { mountingSummary } from "./bifacial";
 import { planFromPanels } from "./stringplan";
-import { evaluateSaved } from "./yield";
+import { evaluateSaved, finalEstimate } from "./yield";
+import { shadeView } from "@/lib/energy/shade-view";
+import { MONTHS } from "@/lib/time";
 
 /** Long and short side (m) of a panel's top surface: smallest rectangle around its corners in the panel plane. */
 function panelSides(tris: ArrayLike<number>): { long: number; short: number } | null {
@@ -143,7 +146,7 @@ export async function listEquipment<T extends ModuleSpec | InverterSpec | Batter
 }
 
 /** A panel's centre and plan outline (outline corners as x, y, z triplets) for the string layout drawing. */
-export interface PanelShape { center: number[]; tris: number[]; normal: number[]; bypass?: string }
+export interface PanelShape { center: number[]; tris: number[]; normal: number[]; bypass?: string; shade?: string; skyShade?: number }
 function panelShape(p: PanelsFile["panels"][number]): PanelShape {
   const pts: [number, number, number][] = [];
   for (let i = 0; i + 2 < p.tris.length; i += 3) pts.push([p.tris[i], p.tris[i + 1], p.tris[i + 2]]);
@@ -153,11 +156,11 @@ function panelShape(p: PanelsFile["panels"][number]): PanelShape {
   for (const q of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
   for (const q of [...pts].reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
   const h = pts.length < 3 ? pts : lo.slice(0, -1).concat(up.slice(0, -1));
-  return { center: p.center.map((x) => Math.round(x * 100) / 100), tris: h.flat().map((x) => Math.round(x * 100) / 100), normal: p.normal.map((x) => Math.round(x * 1e4) / 1e4), bypass: p.bypass };
+  return { center: p.center.map((x) => Math.round(x * 100) / 100), tris: h.flat().map((x) => Math.round(x * 100) / 100), normal: p.normal.map((x) => Math.round(x * 1e4) / 1e4), ...(p.shade !== undefined ? { shade: p.shade } : { bypass: p.bypass }), skyShade: p.skyShade };
 }
 
 /** Panel directions of a processed version (from its panels.json). */
-export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null; panelSize: ModelPanelSize | null }> {
+export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">): Promise<{ groups: OrientationGroup[]; of: string[]; shapes: PanelShape[]; panelCount: number; wp: number | null; panelSize: ModelPanelSize | null; shadeMoments?: number }> {
   const none = { groups: [], of: [], shapes: [], panelCount: 0, wp: null, panelSize: null };
   if (!v.panelsKey) return none;
   const buf = await storage().get(v.panelsKey).catch(nullIfMissing);
@@ -166,21 +169,45 @@ export async function versionGroups(p: Pick<Project, "northOffsetDeg">, v: Pick<
   const normals = f.panels.map((x) => x.normal as [number, number, number]);
   const wps = f.panels.map((x) => x.wp).filter((x): x is number => !!x);
   const wp = wps.length ? Math.round(wps.reduce((a, b) => a + b, 0) / wps.length) : null;
-  return { ...orientationGroups(normals, p.northOffsetDeg, f.panels.map((x) => x.heightM ?? null)), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels) };
+  return { ...orientationGroups(normals, p.northOffsetDeg, f.panels.map((x) => x.heightM ?? null)), shapes: f.panels.map(panelShape), panelCount: f.panels.length, wp, panelSize: modelPanelSize(f.panels), shadeMoments: f.shadeMoments };
+}
+
+type ShadeFile = Pick<PanelsFile, "panels" | "shadeMoments">;
+type ShadeSite = Pick<Project, "latitude" | "longitude" | "northOffsetDeg">;
+
+/**
+ * Shade of a version's panels for the string calculation. The older codes hold no exact area: with the version's
+ * estimate its month-by-month light loss sets it, so the light lost and the string effect fit together.
+ */
+export function fileShade(p: ShadeSite, f: ShadeFile, estimate?: EnergyEstimate | null): { shade: YearShade; from: SeriesInfo["from"]; area?: number[] } | null {
+  const found = panelShade(f.panels, f.shadeMoments);
+  if (!found || found.from === "traced" || !estimate) return found;
+  // an estimate that has its string effect keeps the area it was worked out with
+  const kept = estimate.series?.area;
+  if (estimate.series && !kept) return found;
+  if (kept) return { ...panelShade(f.panels, undefined, (m) => kept[m])!, area: kept };
+  const light = (k: number) => seriesYear({ lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg, panels: f.panels, shade: YearShade.fromCodes(f.panels, () => k)!, mppts: [f.panels.map((_, i) => [i])] }).months;
+  const none = light(0), full = light(1);
+  const area = none.map((n, m) => {
+    const e = estimate.months[m], beam = n.area - full[m].area;
+    const got = e && e.noShade > 0 ? Math.min(1, e.clean / e.noShade) : 1;
+    return beam > 1e-6 * n.free ? Math.min(1.5, Math.max(0, (n.area - got * n.free) / beam)) : 1;
+  });
+  return { ...panelShade(f.panels, undefined, (m) => area[m])!, area: area.map((x) => Math.round(x * 1e4) / 1e4) };
 }
 
 /** String-wise shading of a design on a version's panels (null without panels or per-section shade data). */
-export function designStringShade(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, panels: PanelsFile["panels"] | null | undefined, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">): StringShade | null {
-  if (!panels?.length) return null;
-  return stringShading(planFromPanels(panels, d, p.northOffsetDeg), panels, { lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg });
+export function designStringShade(p: ShadeSite, f: ShadeFile | null | undefined, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups"> & { module?: EngineeringDesign["module"] }, estimate?: EnergyEstimate | null): StringShade | null {
+  if (!f?.panels?.length) return null;
+  return stringShading(planFromPanels(f.panels, d, p.northOffsetDeg), f.panels, { lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg }, fileShade(p, f, estimate)?.shade, d.module);
 }
 
 /** Reads the version's panels.json and works out the design's string-wise shading. */
-export async function versionStringShade(p: Pick<Project, "latitude" | "longitude" | "northOffsetDeg">, v: Pick<DesignVersion, "panelsKey">, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">): Promise<StringShade | null> {
+export async function versionStringShade(p: ShadeSite, v: Pick<DesignVersion, "panelsKey"> & { energyEstimate?: unknown }, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups"> & { module?: EngineeringDesign["module"] }): Promise<StringShade | null> {
   if (!v.panelsKey) return null;
   const buf = await storage().get(v.panelsKey).catch(nullIfMissing);
   if (!buf) return null;
-  return designStringShade(p, (JSON.parse(buf.toString("utf8")) as PanelsFile).panels, d);
+  return designStringShade(p, JSON.parse(buf.toString("utf8")) as PanelsFile, d, readEstimate(v.energyEstimate));
 }
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
@@ -267,6 +294,8 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
   const used = r.mppts.filter((m) => m.strings > 0);
   const y = adjustedYield(readEstimate(v.energyEstimate), r, d.inverter);
   const elec = electricalLossPct(r);
+  // the units lost to shade, as the pages show them (older designs: the strings' own figure)
+  const fin = r.stringShade?.k ? shadeView(finalEstimate({ ...p, systemSizeKw: null }, v, { engineering: eng }).estimate) : null;
   return {
     sld: buildSld(d, r, { code: p.code, customer: customer ?? p.customerName, date: d.savedAt?.slice(0, 10) }),
     connection: buildConnection(d, r, {
@@ -284,7 +313,8 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       elec !== null
         ? { label: "Electrical losses", value: `${elec.toFixed(1)} % (string mismatch, DC & AC cables, inverter, clipping, voltage window)` }
         : { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
-      ...(r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
+      ...(fin?.electrical ? [{ label: "Lost to shade", value: fin.none ? "Practically nothing" : `${fin.yearPct.toFixed(1)} % of the units a year, ${fin.worst.pct.toFixed(1)} % in ${MONTHS[fin.worst.month - 1]} (light blocked ${(fin.lightPct ?? 0).toFixed(1)} %, strings held back ${(fin.stringPct ?? 0).toFixed(1)} %)` }]
+        : r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
       ...(mountingSummary(d) ? [{ label: "Mounting", value: mountingSummary(d)! }] : []),
       ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below${r.bifacial.parts?.some((x) => x.flush) ? "; raised panels only" : ""})` }] : []),
       { label: "Heat loss", value: `${r.thermal.annualLossPct.toFixed(1)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },

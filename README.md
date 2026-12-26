@@ -400,7 +400,7 @@ team home) comes from one model, `lib/energy/model.ts` (`MODEL_REV = 4`) with th
 GlobHor → GlobInc (plane of the panels) → far shading / horizon → near shading (ray-traced beam shade on each panel,
 plus the sky light each panel's view of the sky loses) → IAM (reflection at the glass) → soiling (dust) → bifacial
 rear gain → **GlobEff** → irradiance level → temperature (PVsyst Uc by panel height: flush under 0.35 m 20, 0.35–1 m 25,
-raised 1 m and up 29 W/m²K) → spectral → shading by strings (the extra over panel-by-panel shade) → module quality →
+raised 1 m and up 29 W/m²K) → spectral → shade: electrical loss in the string (see below) → module quality →
 LID → module mismatch → mismatch between strings / orientations → DC wiring → **EArray** → inverter efficiency curve →
 clipping → voltage window → power threshold → night use → AC wiring → unavailability → **E_Grid**.
 Weather is NASA POWER monthly data, run as a mixture of a clear and a cloudy day per month (the share of clear days is
@@ -409,6 +409,36 @@ with a saved electrical design (`lib/engineering/yield.ts` `finalEstimate`, `lib
 the module, mounting, strings, cables and inverter steps are replaced by the design's own on the same sky, and the
 inverter / AC / unavailability steps run once from the design's EArray. Each step appears once: no hidden margin and
 no lumped "other losses".
+
+**Shade and strings** (`lib/energy/shadeloss.ts`, PVsyst's "electrical loss according to module strings"). The
+near-shading step takes away the light a shadow blocks. Panels in a string carry one current, so a thin shadow (a pole, a
+lattice tower, a railing) can cost several times that. How the second part is worked out:
+- *Geometry* (`lib/scene/sections.ts`, `yearshade.ts`): everything between the panel and the sun is projected along the
+  sun onto the panel and drawn on its 6 × 24 half-cells (6 points each), softened by the size of the sun's disc; for
+  every half hour of a mean day of each month, at 4 moments in it spread over the month (2 above 60 panels; never 1, which misses half a month of a parapet's shade). Kept in panels.json
+  (`shade`, `shadeMoments`); the older `bypass` codes are still written and still read.
+- *Panel*: half-cut module, 3 bypass diodes, 2 parallel halves (a design whose module is known to have full cells, from
+  its PAN file or cell text: one half, the darker one counts). The most shaded cell of a section sets the direct light
+  the section can use; sky light is reduced by the panel's view of the sky.
+- *String and MPPT*: the I-V curve of every section (one-diode shape, bypass diode at 3 % of the section's voltage), added in series for a
+  string, strings in parallel on one MPPT at one voltage; the inverter takes the best point of the whole curve.
+- *Sky*: a clear and a cloudy day per month that together hold the month's light, as in the rest of the model.
+- *Result*: a factor per month, half hour and sky = strings' power ÷ what the near-shading step alone would leave. The
+  estimate multiplies by it once, after "spectral", so light lost and electrical loss together are the string's loss.
+  With a saved electrical design the factor of its own strings replaces the one of the usual stringing
+  (`lib/engineering/typical.ts`: what the electrical page suggests for the panels' Wp) used before.
+- *Not included, so nobody reads it as a promise*: there is no safety factor; a real inverter can stay at a lower local
+  maximum under partial shade for a while and then loses more. Micro-inverters and optimisers cannot be chosen in the
+  portal; the team sees what they would leave. Mesh or leaves modelled as solid faces shade as solid.
+- *Shown* by `lib/energy/shade-view.ts` everywhere, first on the *Shading* tab: hours a day with shade on any panel,
+  panels touched and units lost ÷ units without shade, under 3 % good, 3–8 % watch, above
+  high, with hints for the team (months, panels, what casts it, panel-level electronics). Prices do not use it.
+- *Older versions* (pipeline 8): `lib/processing/shade-heal.ts` puts the effect on the stored figures from the stored
+  bypass codes when the team or the customer opens them, before an approval, and once in the background after start (the newest
+  version and the one the customer sees); those losing 1 % or more are also
+  processed again when opened. The old codes hold one day of each month: the year is good to about 1 point, single months can be up to 10
+  points off under a parapet, and the pages say "approximate". Approved (locked) versions and their PDFs keep their figures; their page then says that
+  only the light lost is shown.
 
 **P50 / P90.** The headline is the **P50** (E_Grid, expected in an average year, regular cleaning). The **P90** (a poor
 year, 1 in 10 below it) is shown next to it: P90 = P50 × (1 − 1.2816 σ), σ = √Σσᵢ² over the uncertainty terms in the
@@ -644,7 +674,7 @@ app/
   p/[token]/             customer link: OTP gate → 3D viewer
   render/[versionId]/    headless processing page (signed URL, used by the worker only)
   api/…                  upload, send, OTP, signed file serving, report download
-components/viewer/       DesignViewer (UI), Scene3D (react-three-fiber), ShadingChart
+components/viewer/       DesignViewer (UI), Scene3D (react-three-fiber), ShadeLoss (units lost to shade), ShadingChart
 lib/scene/               sun maths, model loading, panel detection, BVH shading, DesignStage
 lib/report/pdf.ts        PDF report
 lib/notify/              providers, templates (respectful address), dispatcher

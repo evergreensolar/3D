@@ -66,7 +66,7 @@ export const STEP_LABEL: Record<LossKey, string> = {
   irrLevel: "PV loss due to irradiance level",
   temperature: "PV loss due to temperature",
   spectral: "Spectral correction",
-  shadeElec: "Shading: electrical loss by strings",
+  shadeElec: "Shade: electrical loss in the string",
   quality: "Module quality loss",
   lid: "LID: light induced degradation",
   mismatch: "Module array mismatch loss",
