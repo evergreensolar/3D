@@ -20,14 +20,15 @@ export function monthlyKwh(est: EnergyEstimate | null, kwp: number | null) {
 /**
  * Savings from the saved finance inputs. `est` is per kWp; `kwp` is the size the figures are for — pass the final
  * estimate's (lib/engineering/yield.ts finalEstimate: the kWp in the design's strings) so the savings use the same
- * units a year as every other figure. Without it, the project's system size.
+ * units a year as every other figure. Without it, the project's system size. `asApproved`: a version approved with
+ * the earlier savings keeps them (lib/processing/server.ts savingsAsApproved).
  */
-export function projectFinance(p: Pick<Project, "finance" | "systemSizeKw">, est: EnergyEstimate | null, kwp?: number | null, battery?: BatteryResult | null): { inputs: FinanceInputs; result: FinanceResult } | null {
+export function projectFinance(p: Pick<Project, "finance" | "systemSizeKw">, est: EnergyEstimate | null, kwp?: number | null, battery?: BatteryResult | null, asApproved = false): { inputs: FinanceInputs; result: FinanceResult } | null {
   const inputs = financeInputs(p);
   const size = kwp && kwp > 0 ? kwp : p.systemSizeKw;
   const months = monthlyKwh(est, size);
   if (!inputs || !months || !size) return null;
-  return { inputs, result: computeFinance(inputs, size, months, financeStorage(inputs, est, size, battery)) };
+  return { inputs, result: computeFinance(inputs, size, months, financeStorage(inputs, est, size, battery, asApproved)) };
 }
 
 /**
@@ -35,8 +36,8 @@ export function projectFinance(p: Pick<Project, "finance" | "systemSizeKw">, est
  * metering is not annual net metering, the PV profile against a home load shape (net metering needs no split, so the
  * savings of an on-grid design stay exactly as before).
  */
-export function financeStorage(inputs: Pick<FinanceInputs, "meteringMode" | "monthlyUnits">, est: EnergyEstimate | null, kwp: number | null, battery?: BatteryResult | null): FinanceStorage | null {
-  return storageFor(inputs, profileOf(est), kwp, batterySplit(battery));
+export function financeStorage(inputs: Pick<FinanceInputs, "meteringMode" | "monthlyUnits">, est: EnergyEstimate | null, kwp: number | null, battery?: BatteryResult | null, asApproved = false): FinanceStorage | null {
+  return storageFor(inputs, profileOf(est), kwp, batterySplit(battery), asApproved);
 }
 
 /** The estimate's typical-day profile (per kWp) for the savings' self-use split. */

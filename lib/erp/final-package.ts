@@ -12,6 +12,7 @@ import { compassPoint } from "@/lib/scene/sun";
 import type { Layout } from "@/lib/scene/layout";
 import type { Design } from "@/lib/design/types";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
+import { stringsNote, systemSize } from "@/lib/engineering/size";
 import type { EnergyAssumptions, EnergyEstimate } from "@/lib/energy/model";
 import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { pdfText } from "@/lib/report/engineering";
@@ -25,6 +26,8 @@ export interface Section { title: string; rows: Row[] }
 export interface PackageFacts {
   designId: string; projectCode: string; version: number; customer: string; address: string;
   capacityKw: number | null; panelCount: number | null;
+  /** When the strings do not hold every panel: "6 of 7 panels in strings · 3.69 kWp" (the units a year are for these). */
+  stringsNote?: string;
   /** Units a year: P50, expected in an average year (the design's figure for the kWp in strings). */
   annualKwh: number | null;
   /** Poor year, 1 in 10 (P90), units a year; performance ratio. Absent in older packages. */
@@ -67,6 +70,8 @@ export interface Electrical {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const r1 = (x: number) => Math.round(x * 10) / 10;
+/** kWp to the watt, as the system size is shown everywhere (3.69, 4.305). */
+const kwp2 = (x: number) => Math.round(x * 1000) / 1000;
 
 /** Loss rows of the package, by chain step (customer-readable; every step once, shade once). */
 const ERP_LABEL: Partial<Record<LossKey, string>> = {
@@ -137,7 +142,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
   if (r && d) {
     const inv = d.inverter;
     params.push(
-      { label: "DC capacity", value: `${r1(r.dcKwp)} kWp (${r.panelsUsed} × ${d.module.wp} Wp)` },
+      { label: "DC capacity", value: `${kwp2(r.dcKwp)} kWp (${r.panelsUsed} × ${d.module.wp} Wp)` },
       { label: "AC capacity", value: `${r1(r.acKw)} kW (${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${inv.acKw} kW, ${inv.phase === 3 ? "three phase" : "single phase"})` },
       { label: "DC/AC ratio", value: r.dcAcRatio.toFixed(2) },
       { label: "Inverter DC window", value: `MPPT ${inv.mpptMinV}–${inv.mpptMaxV} V, start ${inv.startV} V, max ${inv.maxDcV} V, ${inv.mpptCount} MPPT, ${inv.effPct} % efficiency` },
@@ -146,7 +151,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
     if (d.module.voc != null) params.push({ label: "Module", value: `Voc ${d.module.voc} V, Vmp ${d.module.vmp} V, Isc ${d.module.isc} A, Imp ${d.module.imp} A, ${d.module.tkPmax} %/°C` });
     for (const m of r.mppts.filter((x) => x.strings > 0)) {
       const n = inv.mpptCount || 1;
-      mppts.push({ label: `${d.inverterCount > 1 ? `Inverter ${Math.floor(m.index / n) + 1} · ` : ""}MPPT ${(m.index % n) + 1}`, value: `${m.strings} string${m.strings > 1 ? "s" : ""} × up to ${m.seriesMax} panels · ${r1(m.kwp)} kWp · Voc ${Math.round(m.vocCold)} V at the coldest morning · Vmp ${Math.round(m.vmpHot)}–${Math.round(m.vmpCold)} V · ${r1(m.impTotal)} A (Isc ${r1(m.iscTotal)} A)${m.fuseA ? ` · ${m.fuseA} A string fuses` : ""} · ${m.isolatorA} A isolator` });
+      mppts.push({ label: `${d.inverterCount > 1 ? `Inverter ${Math.floor(m.index / n) + 1} · ` : ""}MPPT ${(m.index % n) + 1}`, value: `${m.strings} string${m.strings > 1 ? "s" : ""} × up to ${m.seriesMax} panels · ${kwp2(m.kwp)} kWp · Voc ${Math.round(m.vocCold)} V at the coldest morning · Vmp ${Math.round(m.vmpHot)}–${Math.round(m.vmpCold)} V · ${r1(m.impTotal)} A (Isc ${r1(m.iscTotal)} A)${m.fuseA ? ` · ${m.fuseA} A string fuses` : ""} · ${m.isolatorA} A isolator` });
     }
     for (const c of r.cables) cables.push({ label: c.label, value: [c.spec || `${c.mm2} mm²`, c.lengthM > 0 ? `${c.lengthM} m` : null, c.designA > 0 ? `${r1(c.designA)} A design current, ${c.dropPct.toFixed(2)} % voltage drop at full sun` : null].filter(Boolean).join(", ") });
     const pr = r.protection;
@@ -173,7 +178,9 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
     if (a?.otherLossPct) losses.push({ label: "Other losses", pct: a.otherLossPct, note: "Cable energy loss, first-year degradation (LID), grid outages and inverter trips, downtime", inTotal: true });
     if (!r && a?.marginPct) losses.push({ label: "Allowance for a weak year (older estimate)", pct: a.marginPct, note: "Older estimates held this allowance; re-process the design for the P50 figure", inTotal: true });
   }
-  const keep = losses.filter((l) => l.inTotal).reduce((k, l) => k * (1 - l.pct / 100), 1);
+  // the total from the chain itself (= 1 − PR), not from the rows rounded to 0.1 %
+  const start = chain.find((s) => s.key === "globInc")?.value, end = chain.find((s) => s.key === "eGrid")?.value;
+  const keep = start && end ? end / start : losses.filter((l) => l.inTotal).reduce((k, l) => k * (1 - l.pct / 100), 1);
   let generation: Electrical["generation"] = null;
   const kwp = r?.dcKwp ?? o.kwp;
   let p90Pct: number | null = null;
@@ -227,9 +234,11 @@ export function packageFacts(o: {
   const layout = v.layout as unknown as Layout | null;
   const d = eng?.design;
   const studio = v.designJson as unknown as Design | null;
+  // the size the customer approved, as on every page (lib/engineering/size.ts); the units are for the kWp in the strings
+  const s = systemSize(p, v), note = stringsNote(s);
   return {
     designId: o.designId, projectCode: p.code, version: v.number, customer: addressCustomer(p), address: p.address,
-    capacityKw: eng?.result.dcKwp ?? p.systemSizeKw, panelCount: eng?.result.panelsUsed ?? p.panelCount ?? v.detectedPanelCount, annualKwh: o.annualKwh,
+    capacityKw: s.kwp ?? eng?.result.dcKwp ?? null, panelCount: s.panels ?? eng?.result.panelsUsed ?? null, ...(note ? { stringsNote: note } : {}), annualKwh: o.annualKwh,
     ...(o.annualP90Kwh != null ? { annualP90Kwh: o.annualP90Kwh } : {}),
     ...(o.performanceRatio != null ? { performanceRatio: o.performanceRatio } : {}),
     ...(o.migratedFrom ? { migratedFrom: o.migratedFrom } : {}),
@@ -314,7 +323,7 @@ export async function packagePdf(f: PackageFacts, survey: SurveySnapshot | null,
 
   heading("System designed");
   const top: [string, string | null][] = [
-    ["Capacity", f.capacityKw != null ? `${f.capacityKw} kWp` : null],
+    ["Capacity", f.capacityKw != null ? `${f.capacityKw} kWp${f.stringsNote ? ` (${f.stringsNote})` : ""}` : null],
     ["Panels", [f.panelCount != null ? `${f.panelCount} ×` : null, f.module].filter(Boolean).join(" ") || null],
     ["Inverter", f.inverter],
     ["Structure", f.structure],

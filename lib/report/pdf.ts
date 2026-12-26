@@ -613,7 +613,7 @@ export async function buildReportPdf(o: {
       ["Saving a month", rs(fr.monthlySaving), "first year, average"],
       ["Saving a year", rs(fr.firstYearSaving), `at Rs. ${fi.tariff}/unit today`],
       [`Saving in ${fr.years.length} years`, rsL(fr.totalSaving), `tariff rising ${fi.tariffEscalationPct}%/year`],
-      fr.offsetPct !== null ? ["Use covered by solar", `${fr.offsetPct}%`, `${n0(fr.firstYearUnits)} of ${n0((fi.monthlyUnits ?? 0) * 12)} units`] : ["Units a year", n0(fr.firstYearUnits), "from solar"],
+      fr.offsetPct !== null ? ["Use covered by solar", `${fr.offsetPct}%`, `${n0(fr.coveredUnits ?? fr.firstYearUnits)} of ${n0((fi.monthlyUnits ?? 0) * 12)} units`] : ["Units a year", n0(fr.firstYearUnits), "from solar"],
     ];
     const tw = (pageW - 3 * 10) / 4, ty0 = doc.y;
     tiles.forEach(([label, val, u], i) => {

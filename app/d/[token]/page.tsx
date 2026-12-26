@@ -126,7 +126,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
     : null;
   const survey = d?.pkg?.survey ?? null;
   const top = [
-    ["Capacity", facts?.capacityKw != null ? `${facts.capacityKw} kWp` : systemSize(p, v).kwp ? `${systemSize(p, v).kwp} kWp` : null],
+    ["Capacity", facts?.capacityKw != null ? `${facts.capacityKw} kWp${facts.stringsNote ? ` (${facts.stringsNote})` : ""}` : systemSize(p, v).kwp ? `${systemSize(p, v).kwp} kWp` : null],
     ["Panels", facts ? [facts.panelCount != null ? `${facts.panelCount} ×` : null, facts.module].filter(Boolean).join(" ") || null : null],
     ["Inverter", facts?.inverter ?? null],
     ["Structure", facts?.structure ?? null],

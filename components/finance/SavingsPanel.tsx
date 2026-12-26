@@ -10,7 +10,7 @@ export function SavingsPanel({ r, tariff, compact = false }: { r: FinanceResult;
     ["Saving a month", inr(r.monthlySaving), "first year, average"],
     ["Saving a year", inr(r.firstYearSaving), `at ₹${tariff}/unit today`],
     [`Saving in ${r.years.length} years`, inrShort(r.totalSaving), "with tariff rise"],
-    r.offsetPct !== null ? ["Use covered by solar", `${Math.min(999, r.offsetPct)}%`, `${r.firstYearUnits.toLocaleString("en-IN")} units a year`] : ["Units a year", r.firstYearUnits.toLocaleString("en-IN"), "from solar"],
+    r.offsetPct !== null ? ["Use covered by solar", `${Math.min(999, r.offsetPct)}%`, `${(r.coveredUnits ?? r.firstYearUnits).toLocaleString("en-IN")} units a year`] : ["Units a year", r.firstYearUnits.toLocaleString("en-IN"), "from solar"],
   ];
   return (
     <div className="space-y-4">

@@ -602,6 +602,7 @@ export async function designPushForm(surveyId: string, eventId: string) {
     d.approvedAt ? `Approved by the customer${f?.approval ? ` (${f.approval.name})` : ""} on ${d.approvedAt.slice(0, 10)}, on video with an OTP` : "Approved by the customer",
     `design version ${d.version}`,
     f?.panelCount ? `${f.panelCount} × ${f.module ?? "panels"}` : d.summary.panelCount ? `${d.summary.panelCount} panels` : null,
+    f?.stringsNote ?? null,
     f?.inverter ? `inverter ${f.inverter}` : null,
     ...(f?.structures.length ? f.structures : d.summary.structure ? [`${d.summary.structure} structure`] : []),
     d.summary.annualGenerationKwh ? `about ${d.summary.annualGenerationKwh.toLocaleString("en-IN")} kWh a year${d.summary.annualGenerationP90Kwh != null ? ` expected (P50), at least ${d.summary.annualGenerationP90Kwh.toLocaleString("en-IN")} in a poor year (P90)` : ""}` : null,

@@ -11,7 +11,7 @@ import type { ShadingSummary } from "@/lib/scene/shading";
 import { withCheckedShadeArea } from "@/lib/scene/shade-area-result";
 import { logEvent } from "@/lib/projects";
 import type { SnapshotMeta } from "./types";
-import { PIPELINE_VERSION, REPORT_REV } from "./version";
+import { PIPELINE_VERSION, REPORT_REV, SAVINGS_REV } from "./version";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
@@ -199,7 +199,7 @@ async function doRebuildReport(versionId: string, opts: { strict?: boolean }) {
     engineering: eng,
     panels: panelsBuf ? (() => { try { return (JSON.parse(panelsBuf.toString("utf8")) as PanelsFile).panels; } catch (e) { if (opts.strict) throw e; return null; } })() : null,
     final,
-    finance: projectFinance(v.project, final?.estimate ?? energy, final?.kwp, eng?.result.battery),
+    finance: projectFinance(v.project, final?.estimate ?? energy, final?.kwp, eng?.result.battery, await savingsAsApproved(v)),
   });
   if (opts.strict) {
     const now = await db.designVersion.findUnique({ where: { id: versionId }, select: { lockedAt: true, status: true } });
@@ -222,6 +222,15 @@ async function markReportRev(reportKey: string, kw: number | null) {
 function isNotFound(e: unknown) {
   const x = e as { code?: string; name?: string; Code?: string; $metadata?: { httpStatusCode?: number } } | null;
   return !!x && (x.code === "ENOENT" || x.name === "NoSuchKey" || x.Code === "NoSuchKey" || x.name === "NotFound" || x.$metadata?.httpStatusCode === 404);
+}
+/**
+ * Whether a version was approved with the savings of before SAVINGS_REV: the PDF locked with it tells (it is brought up
+ * to date just before the approval). Then every page keeps showing those savings. When the mark cannot be read: yes.
+ */
+export async function savingsAsApproved(v: { lockedAt: Date | null; reportKey: string | null }): Promise<boolean> {
+  if (!v.lockedAt) return false;
+  if (!v.reportKey) return true;
+  return (await storedReportRev(v.reportKey).catch(() => 0)) < SAVINGS_REV;
 }
 /** The layout revision a stored PDF was made with (0 = none kept: made before revisions). A failed read throws. */
 export async function storedReportRev(reportKey: string): Promise<number> {
