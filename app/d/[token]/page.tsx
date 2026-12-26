@@ -17,6 +17,7 @@ import { systemSize } from "@/lib/engineering/size";
 import { addressCustomer } from "@/lib/notify/address";
 import { siteGround } from "@/lib/site-photo";
 import { shadeAreaView } from "@/lib/shade-area-types";
+import { summaryWithArea } from "@/lib/processing/shade-area-store";
 import { formatIST } from "@/lib/time";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import type { Layout } from "@/lib/scene/layout";
@@ -109,6 +110,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
   const modelUrl = models?.modelUrl ?? null, modelGzUrl = models?.modelGzUrl ?? null;
   const ground = modelUrl ? await siteGround(p, v) : null;
   const shadeArea = modelUrl ? await shadeAreaView(p.id, v.id) : null;
+  const shadingSummary = await summaryWithArea<ShadingSummary>(p, v);
   const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName, viaPortal: true }) })));
   const facts = d?.pkg?.facts ?? null;
   // packages made with the P50/P90 model carry the poor-year figure; older ones stay as they were (conservative)
@@ -160,7 +162,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                 <DesignViewer
                   modelUrl={modelUrl} modelGzUrl={modelGzUrl} panelsUrl={panelsUrl}
                   lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
-                  summary={v.shadingSummary as unknown as ShadingSummary | null}
+                  summary={shadingSummary}
                   energy={customerEstimate(fin.estimate)} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice}
                   details={projectDetails(p, v)}
                   electrical={electricalView(p, v, addressCustomer(p), eng)}

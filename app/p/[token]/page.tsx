@@ -2,6 +2,7 @@ import { modelUrls } from "@/lib/processing/modelfiles";
 import { notFound } from "next/navigation";
 import { siteGround } from "@/lib/site-photo";
 import { shadeAreaView } from "@/lib/shade-area-types";
+import { summaryWithArea } from "@/lib/processing/shade-area-store";
 import type { Metadata } from "next";
 import { db } from "@/lib/db";
 import { isConfigured } from "@/lib/config";
@@ -104,7 +105,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             annotations: version.annotations as unknown as Measure[] | null,
             lat: project.latitude, lng: project.longitude, northOffsetDeg: project.northOffsetDeg,
             ground, shadeArea,
-            summary: version.shadingSummary as unknown as ShadingSummary | null,
+            summary: await summaryWithArea<ShadingSummary>(project, version),
             energy: customerEstimate(fin.estimate),
             kwp: fin.kwp,
             energySource: fin.source,
