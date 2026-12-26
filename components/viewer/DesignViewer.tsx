@@ -22,6 +22,7 @@ import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import type { SiteGround } from "@/lib/site-photo";
 import { useSitePhoto } from "./useSitePhoto";
 import { useRoofHeat } from "./useRoofHeat";
+import { LAND_LEFT_OUT } from "@/lib/scene/roofheat";
 import { useShadeArea } from "./useShadeArea";
 import { BelowView, ShadeAreaCard, ShadeAreaChip, ShadeAreaSection } from "./ShadeAreaCard";
 import { shownTypes, type RoofFix } from "@/lib/scene/shade-area-result";
@@ -505,7 +506,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               {heat.state === "busy" || heat.state === "off" ? "Working out the shade for the whole year…"
                 : heat.state === "none" ? "No roof could be found in this model."
                 : heat.state === "failed" ? "The heat map could not be made on this device."
-                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heatHeightText(heat.heat!, (m) => `${m.toFixed(1)} m`)} above it.`}
+                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heatHeightText(heat.heat!, (m) => `${m.toFixed(1)} m`)} above it.${heat.heat!.landLeftOut ? ` ${LAND_LEFT_OUT}` : ""}`}
             </div>
           </div>
         )}

@@ -670,3 +670,11 @@ test("a roof whose kind is not known is \"Roof\" alone and \"Other roof\" beside
   assert.deepEqual(labels("roof"), ["Roof"]);
   assert.deepEqual(labels("rcc", "tin", "roof"), ["RCC roof", "Tin shed", "Other roof"]);
 });
+
+test("the raised plot a house stands on is no terrace of it", async () => {
+  const on = (plot: number) => scene(box(-60, 60, -60, 60, -0.1, 0, "Land"), box(-15, 15, -15, 15, 0, plot, "Plot"), box(-6, 6, -5, 5, plot, plot + 6, "House"), array(0, 0, plot + 6));
+  near((await area(on(2.5))).totalM2, 120, 0.02, "the roof alone");
+  near((await area(on(1.6))).totalM2, 120, 0.02, "the roof alone");
+  // as high as a storey it can be a wide lower part with a roof of its own
+  assert.ok((await area(on(4))).totalM2 > 800);
+});

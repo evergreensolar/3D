@@ -23,7 +23,12 @@ export interface RoofHeat extends HeatMap {
   y: Float32Array; gx: Float32Array; gz: Float32Array;
   /** The panels' own surface: four corners (12 floats) and the loss of each piece. */
   panels: { quads: Float32Array; loss: Float32Array } | null;
+  /** A wide level all around the house may be its raised plot: it is not coloured, and the page says so. */
+  landLeftOut?: boolean;
 }
+
+/** One line for the page when a part is not coloured because the program cannot be sure. */
+export const LAND_LEFT_OUT = "The wide level around the house may be land: not coloured.";
 
 export const isRoofHeat = (h: HeatMap | null | undefined): h is RoofHeat => !!h && "gx" in h;
 
@@ -583,6 +588,29 @@ export async function buildRoofHeat(o: {
   // the landing of a stair, the top of a post: too small for a panel
   const level = (a: number, c: number) => Math.abs(g.y[a] - g.y[c]) < 0.25 + g.size * 1.2;
   for (const p of patches(g, (k) => !!on[k], level)) if (p.length * g.size ** 2 < 2) for (const k of p) on[k] = 0;
+  // a raised plot, or land and house drawn as one block, is as high above the lowest level as a roof. With panels on the
+  // house it is known by lying all around it, more than twice as large, and by its edge: lower than a storey above the
+  // ground, or the end of the model and very low for its width (see landOf). A terrace around a stair room is higher.
+  // The roof of a wide low part can look the same: then no colour is better than a wrong one
+  let landLeftOut = false;
+  if (solar.length) {
+    const under = new Set(underPanels(g).map((u) => u.k)), parts = patches(g, (k) => !!on[k], (a, b) => smooth(g, a, b)), of = new Int32Array(on.length).fill(-1);
+    parts.forEach((p, i) => { for (const k of p) of[k] = i; });
+    const carry = parts.map((p) => p.filter((k) => under.has(k)).length), house = carry.indexOf(Math.max(...carry));
+    parts.forEach((p, i) => {
+      if (i === house || carry[i] || p.length < 2 * parts[house].length || parts[house].length * g.size ** 2 < HOUSE || !(g.y[p[0]] < g.y[parts[house][0]] - RAISED)) return;
+      let into = 0, edge = 0;
+      for (const k of parts[house]) for (const q of beside(g, k)) if (q < 0 || of[q] !== house) { edge++; if (q >= 0 && of[q] === i) into++; }
+      if (into < edge * 0.6) return;
+      let ends = 0, outer = 0;
+      for (const k of p) for (const q of beside(g, k)) if (q < 0 || !on[q]) { outer++; if (q < 0 || !(g.y[q] === g.y[q])) ends++; }
+      const up = median(p.map((k) => g.y[k] - groundAt(xOf(k), zOf(k))));
+      const is = p.map((k) => k % nx), js = p.map((k) => Math.floor(k / nx)), span = (l: number[]) => (l.reduce((a, b) => Math.max(a, b)) - l.reduce((a, b) => Math.min(a, b)) + 1) * g.size;
+      if (!(up < 2.6) && !(ends > outer * 0.8 && median(p.map((k) => g.y[k])) - low < 0.06 * Math.min(span(is), span(js)))) return;
+      for (const k of p) on[k] = 0;
+      landLeftOut = true;
+    });
+  }
   if (!on.includes(1)) return null;
 
   // ---- how high each panel is above the roof (`mid`), and at most, over all of its table's legs around it (`most`)
@@ -669,7 +697,7 @@ export async function buildRoofHeat(o: {
     }
     panels = { quads: Float32Array.from(quads), loss: Float32Array.from(pl) };
   }
-  return { x0: g.x0, z0: g.z0, size: g.size, nx: g.nx, nz: g.nz, loss, cause: new Int16Array(loss.length).fill(-1), names: [], at, ...(least < highestAt ? { atRange: [least, highestAt] as [number, number] } : {}), y: g.y, gx: g.gx, gz: g.gz, panels };
+  return { x0: g.x0, z0: g.z0, size: g.size, nx: g.nx, nz: g.nz, loss, cause: new Int16Array(loss.length).fill(-1), names: [], at, ...(least < highestAt ? { atRange: [least, highestAt] as [number, number] } : {}), y: g.y, gx: g.gx, gz: g.gz, panels, ...(landLeftOut ? { landLeftOut } : {}) };
 }
 
 /** The map as a coloured skin just above the roof and the panels (never picked, never counted as shade). Dispose its geometry and materials. */

@@ -25,6 +25,7 @@ import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarg
 import { addLoop, BLOCK_COLORS, deleteShape, dimId, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
 import { heatAt, heatHeightText, HEAT_LEGEND, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
+import { isRoofHeat, LAND_LEFT_OUT } from "@/lib/scene/roofheat";
 import type { SurfaceHeight } from "@/lib/scene/shade-area-result";
 import { castKey, Kept, studioHeat, studioHeights } from "@/lib/design/studio-heat";
 import { interiorPoint } from "@/lib/design/sketch";
@@ -448,6 +449,7 @@ export function DesignStudio(p: {
   }, [heatId, heatWanted]);
   useEffect(() => () => { wanted.current = ""; }, []);
   const showHeat = heatWanted ? heat : null;
+  const landNote = heat && isRoofHeat(heat) && heat.landLeftOut ? ` ${LAND_LEFT_OUT}` : "";
   const noHeat = p.base && !placed ? (baseError ? "The uploaded model could not be loaded." : "Waiting for the uploaded model…") : placed ? "No roof was found in the uploaded model: draw the roof outline on the plan." : "Draw the roof (or pull up the building) first.";
   /** Each structure's panels in shade (more than 15% of the year's sun lost) and what shades them. */
   const shadeOf = (b: Block) => {
@@ -982,7 +984,7 @@ export function DesignStudio(p: {
               <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
               {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 whitespace-nowrap"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
             </div>
-            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof)`}</div>
+            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof).${landNote}`}</div>
           </div>
         )}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
@@ -1032,7 +1034,7 @@ export function DesignStudio(p: {
                     {([["#22c55e", "full sun"], ["#facc15", "5–15% lost"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    {heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `Share of the year's direct sun lost at panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.`}
+                    {heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `Share of the year's direct sun lost at panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.${landNote}`}
                   </p>
                   {selBlock && (() => { const s = shadeOf(selBlock); return s && s.total ? (
                     <p className={`mt-1 text-xs font-semibold ${s.bad.length ? "text-orange-700" : "text-green-700"}`}>

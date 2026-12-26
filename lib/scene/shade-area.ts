@@ -812,7 +812,11 @@ async function run(o: ShadeAreaOptions, heightsOnly = false): Promise<ShadeAreaR
           if (s) below.push(s);
         }
       }
-      for (const list of [ridge, beside, below]) if (list.length * size >= 1.5) await grownFrom(list, list === ridge ? p.cells.length * size * size : 0);
+      for (const list of [ridge, beside, below]) if (list.length * size >= 1.5) {
+        const from = pieces.length;
+        await grownFrom(list, list === ridge ? p.cells.length * size * size : 0);
+        if (list === below) for (const q of pieces.slice(from)) if (q.cells.length > 2 * p.cells.length && await isPlot(q)) q.cells = [];
+      }
       if (p.panels && Math.hypot(p.gx, p.gz) < LEVEL) await onTop(p);
     }
     // the roof drawn in the Design Studio, when all panels stand on another part of the building
@@ -823,6 +827,21 @@ async function run(o: ShadeAreaOptions, heightsOnly = false): Promise<ShadeAreaR
         if (s && partAt(s.x, s.y, s.z) === part && !mine(iOf(s.x, s.z), jOf(s.x, s.z), s.y) && (await tryExtra(s)).length) break;
       }
     }
+  }
+  /** The raised plot a house stands on, not a terrace: all around, the ground lies less than a storey below its edge. */
+  async function isPlot(p: Piece) {
+    const drops: number[] = [];
+    let open = 0;
+    for (const k of p.cells) for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const y = Y[k] + slopeStep(p, a, b);
+      if (cellAt(I[k] + a, J[k] + b, y, 0.15 + 0.5 * size) !== undefined) continue;
+      if ((wait = slice.due())) await wait;
+      const x = toX(I[k] + 2 * a, J[k] + 2 * b, size), z = toZ(I[k] + 2 * a, J[k] + 2 * b, size);
+      if (surfaceIn(x, z, y + 30, y + 0.5) !== null) continue; // up against the house
+      const h = surfaceIn(x, z, y + 0.5, y - 60);
+      if (h === null) open++; else drops.push(y - h);
+    }
+    return drops.length > open && median(drops) < 2.6;
   }
   /** Tries starting spots until each lies on a surface found or refused, or a few of those have failed. */
   async function grownFrom(list: Seed[], ridge: number) {
