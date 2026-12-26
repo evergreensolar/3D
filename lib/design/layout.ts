@@ -4,6 +4,7 @@ import type { ArraySpec, Block, Design, LibraryBlock, Obstacle, ParamBlock, Pt, 
 import { ROUND_KINDS, roofHeight, uid } from "./types";
 import { hitsSolid, inFace, interiorPoint, polygonsOverlap, solidOf, type Solid } from "./sketch";
 import { baseSurfaceAt } from "./base-surface";
+import { fmtLen } from "./units";
 
 const D2R = Math.PI / 180;
 
@@ -270,7 +271,7 @@ export function blockProblems(d: Design, b: Block, metas: Record<string, Templat
       const top = (o.onRoof ? standAt(d, [o.x, o.z]) : 0) + o.h;
       const under = stand + b.height; // the lowest edge of the panels
       if (under >= top + 0.1) continue;
-      out.push({ text: `Too low to go over the ${nm}`, alert: `⛔ The structure is too low to go over the ${nm}: its panels need to be at least ${(top + 0.1 - stand).toFixed(2)} m up (now ${b.height.toFixed(2)} m). Raise it, or go round the ${nm}.` });
+      out.push({ text: `Too low to go over the ${nm}`, alert: `⛔ The structure is too low to go over the ${nm}: its panels need to be at least ${fmtLen(top + 0.1 - stand, d.units)} up (now ${fmtLen(b.height, d.units)}). Raise it, or go round the ${nm}.` });
       break;
     }
     out.push({ text: `Runs into the ${nm}`, alert: `⛔ Touches the ${into(nm)}` });

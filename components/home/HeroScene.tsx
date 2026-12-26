@@ -144,7 +144,7 @@ export function HeroScene({ stages, total }: { stages: HeroStage[]; total: numbe
       {/* pipeline bar */}
       <div className="relative z-10 px-5 pb-5 sm:px-7">
         <div className="flex h-2.5 overflow-hidden rounded-full bg-white/70 ring-1 ring-black/5">
-          {stages.map((c) => c.count > 0 && <span key={c.key} className={`${LOOK[c.key]?.bar} transition-all`} style={{ width: `${(c.count / Math.max(1, total)) * 100}%` }} title={`${c.label}: ${c.count}`} />)}
+          {stages.map((c) => c.count > 0 && <span key={c.key} className={`${LOOK[c.key]?.bar} transition-all`} style={{ width: `${((c.count / Math.max(1, total)) * 100).toFixed(2)}%` }} title={`${c.label}: ${c.count}`} />)}
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2 md:hidden">
           {stages.map((c) => (

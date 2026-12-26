@@ -7,7 +7,7 @@ import { buildDesignScene } from "@/lib/design/build3d";
 import { detectPanels, wpFromName } from "@/lib/scene/panels";
 import { measureLayout } from "@/lib/scene/layout";
 import { ShadingEngine } from "@/lib/scene/shading";
-import { fmtLen, parseLen, fromFtIn } from "@/lib/design/units";
+import { fmtArea, fmtLen, parseLen, fromFtIn } from "@/lib/design/units";
 
 function sample() {
   const d = newDesign(22.6, 88.4, 615);
@@ -21,6 +21,12 @@ test("feet-inches input and display", () => {
   assert.ok(Math.abs(parseLen("40' 6\"", "ft")! - fromFtIn(40, 6)) < 1e-9);
   assert.ok(Math.abs(parseLen("40 6", "ft")! - fromFtIn(40, 6)) < 1e-9);
   assert.equal(parseLen("12.5m", "ft"), 12.5);
+  // every length the studio writes can be read back, half inches too (a tank 8′ 2½″ high)
+  assert.ok(Math.abs(parseLen("8′ 2½″", "ft")! - fromFtIn(8, 2.5)) < 1e-9);
+  assert.ok(Math.abs(parseLen("½″", "ft")! - fromFtIn(0, 0.5)) < 1e-9);
+  for (const u of ["ft", "m", "mm"] as const) for (let m = 0.05; m < 12; m += 0.037) assert.ok(Math.abs(parseLen(fmtLen(m, u), u)! - m) < 0.0065, `${m} ${u}`);
+  assert.equal(fmtArea(10, "ft"), "108 ft²");
+  assert.equal(fmtArea(10, "mm"), "10.0 m²");
   assert.equal(parseLen("12.5", "m"), 12.5);
 });
 
@@ -249,6 +255,11 @@ test("a raised structure may go over a water tank when no leg stands on it and t
   // too low: the panels would hit the tank
   b.height = 1.3;
   assert.ok(blockIssues(d, b, {}).includes("Too low to go over the water tank"));
+  // the height it needs is said in the design's own unit
+  const needs = (units: "ft" | "m" | "mm") => blockProblems({ ...d, units }, b, {})[0].alert;
+  assert.match(needs("mm"), /at least \d+ mm up \(now \d+ mm\)/);
+  assert.match(needs("ft"), /at least \d+′ [\d½]+″ up/);
+  assert.match(needs("m"), /at least \d+\.\d\d m up/);
   b.height = 2;
   // a leg on the tank: refused
   d.obstacles = [{ ...OBSTACLE_PRESETS.tank, id: "t", x: legs[0].p[0], z: legs[0].p[1] }];

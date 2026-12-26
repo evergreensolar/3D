@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
 import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, paramLegs, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
-import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
+import { bearingName, fmtArea, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
 import type { SkSel } from "./Scene3D";
 import type { EditTarget } from "@/lib/design/tools3";
@@ -1166,7 +1166,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           {selLine ? `Line · ${fmtLen(Math.hypot(selLine.b[0] - selLine.a[0], selLine.b[1] - selLine.a[1]), d.units)}`
             : skSel.t?.kind === "roof" ? "Roof"
             : skSel.t?.kind === "solid" ? `Block · ${fmtLen(Math.abs(sk.solids.find((x) => x.id === (skSel.t as { id: string }).id)?.h ?? 0), d.units)} high`
-            : `Face · ${d.units === "ft" ? `${Math.round(selFace!.area * 10.7639)} ft²` : `${selFace!.area.toFixed(1)} m²`}${selFace!.holes.length ? ` (${selFace!.holes.length} hole${selFace!.holes.length > 1 ? "s" : ""})` : ""}`}
+            : `Face · ${fmtArea(selFace!.area, d.units)}${selFace!.holes.length ? ` (${selFace!.holes.length} hole${selFace!.holes.length > 1 ? "s" : ""})` : ""}`}
           <span className="ml-2 text-slate-500">— now pick a tool: P push/pull · M move · Q rotate · F offset · Delete removes · click empty space to clear</span>
           {selFace && !selFace.holes.length && skSel.t?.kind === "face" && <button className="ml-3 font-semibold text-brand-700" onClick={() => { update((q) => { q.building.outline = selFace.outline.map((x) => [x[0], x[1]] as Pt); return q; }); setSkSel(null); }}>Use as roof outline</button>}
           {(selFace || skSel.t?.kind === "roof") && <button className="ml-3 font-semibold text-brand-700" onClick={() => setTool("pushpull")}>Push/Pull…</button>}

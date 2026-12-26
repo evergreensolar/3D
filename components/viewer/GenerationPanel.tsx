@@ -137,7 +137,7 @@ export function LossDiagram({ chain, kwp }: { chain: LossStep[]; kwp: number | n
         return (
           <div key={s.key} title={s.note ?? undefined}>
             <div className="flex items-baseline justify-between gap-2">
-              <span className={`min-w-0 truncate ${level ? "font-semibold text-ink" : "text-slate-600"}`}>{s.label}{!level && s.source !== "model" ? <span className="ml-1 text-[10px] text-slate-400">{SOURCE[s.source]}</span> : null}</span>
+              <span className={`min-w-0 ${level ? "font-semibold text-ink" : "text-slate-600"}`}>{s.label}{!level && s.source !== "model" ? <span className="ml-1 text-[10px] text-slate-400">{SOURCE[s.source]}</span> : null}</span>
               <span className={`shrink-0 tabular-nums ${level ? "font-semibold text-ink" : gain ? "text-money-600" : "text-alert-600"}`}>
                 {level ? `${fmt(s.value)} ${unit}${s.key === "eGrid" && kwp ? ` · ${fmt(s.value * kwp)} units` : ""}${s.key === "globInc" && s.pct ? ` (${s.pct > 0 ? "+" : "−"}${f1(Math.abs(s.pct))}%)` : ""}`
                   : `${gain ? "+" : "−"}${f1(Math.abs(s.pct))}%`}

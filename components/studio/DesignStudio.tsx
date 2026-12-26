@@ -18,7 +18,7 @@ import { fitModel, objectsFor } from "@/lib/design/objects3d";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { mapHalf, MAP_HALF_WIDE } from "@/lib/design/map-area";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
-import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
+import { bearingLong, bearingName, fmtArea, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SKETCH_TOOLBAR, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
 import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
@@ -1010,7 +1010,7 @@ export function DesignStudio(p: {
           <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
             <Stat label="Panels" value={placed?.panels ? `${stats.panels} + ${placed.panels}` : String(stats.panels)} />
             <Stat label="System" value={`${stats.kwp.toFixed(2)} kWp`} />
-            <Stat label="Roof" value={d.units === "ft" ? `${Math.round(area * 10.7639)} ft²` : `${area.toFixed(0)} m²`} />
+            <Stat label="Roof" value={fmtArea(area, d.units, 0)} />
             <Stat label="Warnings" value={String(warnings)} bad={warnings > 0} />
           </div>
         </div>
@@ -1048,11 +1048,11 @@ export function DesignStudio(p: {
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
               tool={tool} setTool={pickTool} isAdmin={p.isAdmin} modules={p.modules ?? []}
-              tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
+              tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} units={d.units} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
           {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={pickTool}
             selObject={selObject} objLib={objLib} reloadObjLib={loadObjLib}
-            tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
+            tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} units={d.units} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
         <div className="border-t border-slate-100 p-3">
@@ -1261,7 +1261,11 @@ function Len({ label, value, units, onChange, zero }: { label?: string; value: n
   const [text, setText] = useState(fmtLen(value, units));
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(fmtLen(value, units)); setBad(false); }, [value, units]);
-  const commit = () => { const m = parseLen(text, units); if (m != null && Number.isFinite(m) && (m > 0 || (zero && m === 0))) onChange(m); else setBad(true); };
+  const commit = () => {
+    if (text === fmtLen(value, units)) return setBad(false); // left as it was: the exact length stays, not the rounded text
+    const m = parseLen(text, units);
+    if (m != null && Number.isFinite(m) && (m > 0 || (zero && m === 0))) onChange(m); else setBad(true);
+  };
   return (
     <label className="block">
       {label && <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>}
@@ -1712,7 +1716,7 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!sel.ignore} onChange={(e) => setObstacle(sel.id, { ignore: e.target.checked })} />
             <span><b>Panels can go over it</b> (pillar, tank or skylight under a raised structure). It still casts shade.</span>
           </label>
-          {sel.kind === "skylight" && <button className="btn-secondary w-full text-xs" onClick={() => setObstacle(sel.id, { h: 0.1, clearance: 0.05 })}>Flush skylight (10 cm high, 5 cm clearance)</button>}
+          {sel.kind === "skylight" && <button className="btn-secondary w-full text-xs" onClick={() => setObstacle(sel.id, { h: 0.1, clearance: 0.05 })}>Flush skylight ({fmtLen(0.1, u)} high, {fmtLen(0.05, u)} clearance)</button>}
           {tools}
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={sel.onRoof} onChange={(e) => setObstacle(sel.id, { onRoof: e.target.checked })} />
@@ -1766,7 +1770,7 @@ function InverterTab({ d, update, kwp, inverters }: { d: Design; update: (fn: (x
 
 // ---------------------------------------------------------------- speed tools (Arka-style)
 
-function ItemTools({ it, metas, add, open, setOpen }: { it: Item; metas: Record<string, TemplateMeta>; add: (items: Item[]) => void; open: boolean; setOpen: (v: boolean) => void }) {
+function ItemTools({ it, units, metas, add, open, setOpen }: { it: Item; units: Units; metas: Record<string, TemplateMeta>; add: (items: Item[]) => void; open: boolean; setOpen: (v: boolean) => void }) {
   const [dir, setDir] = useState<Dir>("E");
   const [n, setN] = useState(3);
   const [spacing, setSpacing] = useState<number | null>(null);
@@ -1794,9 +1798,7 @@ function ItemTools({ it, metas, add, open, setOpen }: { it: Item; metas: Record<
               <option value="E">East →</option><option value="W">← West</option><option value="S">South ↓</option><option value="N">North ↑</option>
             </select>
           </label>
-          <label className="block"><span className="mb-1 block text-[11px] text-slate-600">Every (m)</span>
-            <input className="input px-2 py-1.5 text-sm" type="number" step={0.05} min={0.1} value={sp} onChange={(e) => setSpacing(Math.max(0.1, Number(e.target.value) || 0.1))} />
-          </label>
+          <Len label="Every" value={sp} units={units} onChange={(m) => setSpacing(Math.max(0.1, m))} />
           <button className="btn-primary h-9 px-3 text-xs" onClick={() => { add(repeated(it, n, dir, sp)); setOpen(false); }}>Add</button>
           <p className="col-span-4 text-[11px] text-slate-500">Centre to centre. Default = its own size plus a gap, so copies sit side by side.</p>
         </div>
@@ -2060,7 +2062,7 @@ function RoofParts({ d, update }: { d: Design; update: (fn: (x: Design) => Desig
           onDeg: (v) => { if (b.roof) setRoof(b.id, { ...b.roof, slopeDeg: v }); } })
       ))}
       {roofParts.map((f, i) => (
-        row(f.key, { name: `Roof part ${blocks.length + i + 1} (${polygonArea(f.outline).toFixed(1)} m²)`, value: "same", deg: null,
+        row(f.key, { name: `Roof part ${blocks.length + i + 1} (${fmtArea(polygonArea(f.outline), d.units)})`, value: "same", deg: null,
           onDir: (v) => {
             if (v === "same") return;
             // the part becomes a thin sheet on the roof that carries its own slope

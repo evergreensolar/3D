@@ -31,7 +31,7 @@ export function SavingsPanel({ r, tariff, compact = false }: { r: FinanceResult;
             {([["Today", r.billNow, "bg-slate-400"], ["With solar", Math.max(0, r.billAfter), "bg-money-500"]] as [string, number, string][]).map(([k, v, c]) => (
               <div key={k} className="flex items-center gap-2">
                 <span className="w-20 shrink-0 text-muted">{k}</span>
-                <span className="h-3 flex-1"><span className={`block h-full rounded-full ${c}`} style={{ width: `${Math.max(2, Math.min(100, (v / Math.max(1, r.billNow!)) * 100))}%` }} /></span>
+                <span className="h-3 flex-1"><span className={`block h-full rounded-full ${c}`} style={{ width: `${Math.max(2, Math.min(100, (v / Math.max(1, r.billNow!)) * 100)).toFixed(2)}%` }} /></span>
                 <span className="w-16 shrink-0 text-right font-semibold tabular-nums text-ink">{inr(v)}</span>
               </div>
             ))}
@@ -54,8 +54,8 @@ export function SavingsPanel({ r, tariff, compact = false }: { r: FinanceResult;
             {r.months.map((m) => (
               <div key={m.month} className="flex flex-1 flex-col items-center gap-1" title={`${MONTHS[m.month - 1]}: ${m.generation} units solar${m.use ? `, ${m.use} used` : ""} · save ${inr(m.saving)}`}>
                 <div className="flex h-24 w-full items-end justify-center gap-px">
-                  <span className="w-1/2 rounded-t bg-sun-500" style={{ height: `${(m.generation / maxM) * 100}%` }} />
-                  {m.use ? <span className="w-1/2 rounded-t bg-slate-300" style={{ height: `${(m.use / maxM) * 100}%` }} /> : null}
+                  <span className="w-1/2 rounded-t bg-sun-500" style={{ height: `${((m.generation / maxM) * 100).toFixed(2)}%` }} />
+                  {m.use ? <span className="w-1/2 rounded-t bg-slate-300" style={{ height: `${((m.use / maxM) * 100).toFixed(2)}%` }} /> : null}
                 </div>
                 <span className="text-[9px] text-muted">{MONTHS[m.month - 1].slice(0, 1)}</span>
               </div>

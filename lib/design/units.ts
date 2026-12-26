@@ -17,6 +17,9 @@ export function fmtLen(m: number, units: Units) {
   return `${ft}′ ${Math.floor(inch)}${half}″`;
 }
 
+/** An area: ft² in a design drawn in feet, else m². */
+export const fmtArea = (m2: number, units: Units, digits = 1) => (units === "ft" ? `${Math.round(m2 * 10.7639)} ft²` : `${m2.toFixed(digits)} m²`);
+
 export const ftIn = (m: number) => {
   const totalIn = Math.round((m / M_PER_FT) * 12 * 2) / 2;
   return { ft: Math.floor(totalIn / 12), inch: totalIn - Math.floor(totalIn / 12) * 12 };
@@ -29,7 +32,8 @@ export const fromFtIn = (ft: number, inch: number) => (ft + inch / 12) * M_PER_F
  * A unit typed with the number always wins, like SketchUp's measurements box.
  */
 export function parseLen(text: string, units: Units): number | null {
-  const s = text.trim().toLowerCase().replace(",", ".");
+  // "8′ 2½″", as fmtLen writes it
+  const s = text.trim().toLowerCase().replace(",", ".").replace(/(\d*)\s*½/, (_, n: string) => `${n || 0}.5`);
   if (!s) return null;
   const mm = s.match(/^(-?\d+(?:\.\d+)?)\s*mm$/);
   if (mm) return parseFloat(mm[1]) / 1000;

@@ -4,7 +4,13 @@
 import { useRef, useState } from "react";
 import type { ViewApi } from "./Scene3D";
 
-export function NavPad({ api, dragMode, setDragMode, measuring, setMeasuring, full, onFull }: {
+/**
+ * `tight`: a small 3D view (a phone 320 wide, or a short one): the arrows would lie under the box at the bottom, so
+ * they start folded away. `narrow`: beside the "Heat map" button there is room for signs only.
+ */
+export function NavPad({ api, dragMode, setDragMode, measuring, setMeasuring, full, onFull, tight, narrow }: {
+  tight?: boolean;
+  narrow?: boolean;
   full?: boolean;
   onFull?: () => void;
   api: ViewApi | null;
@@ -19,17 +25,18 @@ export function NavPad({ api, dragMode, setDragMode, measuring, setMeasuring, fu
     onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); stop(); fn(); timer.current = setInterval(fn, 110); },
     onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
   });
-  const [open, setOpen] = useState(true);
+  const [chosen, setOpen] = useState<boolean | null>(null); // null = not touched
+  const open = chosen ?? !tight;
   const B = "glass flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-sm sm:text-base font-semibold text-ink select-none transition-transform active:scale-95 hover:bg-white disabled:opacity-50";
   const disabled = !api;
   return (
     // z-30 keeps the pad above measurement labels drawn on the model
-    <div className="absolute right-2 top-16 z-30 flex flex-col items-end gap-1" style={{ touchAction: "none" }}>
+    <div className={`absolute right-2 top-16 flex flex-col items-end gap-1 ${tight ? "z-[31]" : "z-30"} ${full ? "max-sm:top-[124px]" : ""}`} style={{ touchAction: "none" }}>
       <div className="flex gap-1">
-        <button className={`${B} w-auto sm:w-auto whitespace-nowrap px-3 text-[11px]`} title={open ? "Hide controls" : "Show controls"} onClick={() => setOpen(!open)}>{open ? "✕" : "🎮"}</button>
-        <button className={`${B} w-auto sm:w-auto whitespace-nowrap px-3 text-[11px]`} disabled={disabled} title="What one-finger drag does"
+        <button className={`${B} w-auto sm:w-auto whitespace-nowrap px-3 text-[11px]`} aria-expanded={open} title={open ? "Hide controls" : "Show controls"} onClick={() => setOpen(!open)}>{open ? "✕" : "🎮"}</button>
+        <button className={`${B} w-auto sm:w-auto whitespace-nowrap px-3 text-[11px]`} disabled={disabled} title="What one-finger drag does" aria-label={dragMode === "rotate" ? "One finger rotates" : "One finger moves"}
           onClick={() => setDragMode(dragMode === "rotate" ? "move" : "rotate")}>
-          {dragMode === "rotate" ? "↻ Rotate" : "✥ Move"}
+          {dragMode === "rotate" ? "↻" : "✥"}{!narrow && (dragMode === "rotate" ? " Rotate" : " Move")}
         </button>
         <button className={`${B} ${measuring ? "!bg-alert-500 !text-white" : ""}`} title="Measure a distance or height" onClick={() => setMeasuring(!measuring)}>📏</button>
         {onFull && <button className={B} title={full ? "Exit full screen" : "Full screen"} onClick={onFull}>{full ? "⤡" : "⛶"}</button>}
