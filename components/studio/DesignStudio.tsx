@@ -16,6 +16,7 @@ import { deleteTargets, editKey, followMe, paintTarget, parseScale, scaleTarget,
 import { CATEGORY_LABEL, OBJECT_CATEGORIES, type LibraryObject, type ObjectCategory } from "@/lib/design/objects";
 import { fitModel, loadedObjects, objectsFor } from "@/lib/design/objects3d";
 import { buildDesignScene } from "@/lib/design/build3d";
+import { mapHalf, MAP_HALF_WIDE } from "@/lib/design/map-area";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
 import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SKETCH_TOOLBAR, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
@@ -177,6 +178,8 @@ export function DesignStudio(p: {
   const [snap, setSnap] = useState(true);
   const [satellite, setSatellite] = useState(1);
   const [imgOpen, setImgOpen] = useState(false);
+  const [wideMap, setWideMap] = useState(false); // to find the building when the GPS point is off
+  const half = wideMap ? MAP_HALF_WIDE : mapHalf(d, underlay);
   const tileUrl = imageryFor(d, p.tileUrl); // the photo chosen for this design, else the newest
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -566,6 +569,32 @@ export function DesignStudio(p: {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** The whole design as one .glb: what is drawn, the structures and objects, and the uploaded model as it is shown. */
+  async function designGlb(): Promise<Blob> {
+    const failed: string[] = [];
+    const lib = await libraryFor(d, metas, failed);
+    const objs = await objectsFor(d, failed);
+    if (failed.length) throw new Error(`The 3D model of ${failed.join(", ")} could not be loaded — reload the page and try again.`);
+    const scene = buildDesignScene(d, lib, objs);
+    // the uploaded model goes into the saved model as it is shown (north-up, removed parts left out)
+    if (placed && d.base) scene.add(placeBase(baseRaw!, d.base, p.base?.tags ?? null, d.array.wp).group);
+    if (!scene.children.length) throw new Error("There is nothing to export yet: draw the roof or place something first.");
+    return new Blob([(await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer], { type: "model/gltf-binary" });
+  }
+
+  const [exporting, setExporting] = useState(false);
+  async function exportGlb() {
+    if (p.base && !placed) { setError(baseError ? `The uploaded model could not be loaded: ${baseError}` : "The uploaded model is still loading — try again in a moment."); return; }
+    setError(null); setExporting(true);
+    try {
+      const url = URL.createObjectURL(await designGlb());
+      const a = document.createElement("a");
+      a.href = url; a.download = `${p.projectCode}-design.glb`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    setExporting(false);
+  }
+
   async function save() {
     if (!stats.panels && !placed?.panels) { setError("Place at least one structure with panels first."); return; }
     if (p.base && !placed) { setError(baseError ? `The uploaded model could not be loaded: ${baseError}` : "The uploaded model is still loading — try again in a moment."); return; }
@@ -573,16 +602,8 @@ export function DesignStudio(p: {
     setError(null);
     try {
       setSaving("Building the 3D model…");
-      const failed: string[] = [];
-      const lib = await libraryFor(d, metas, failed);
-      const objs = await objectsFor(d, failed);
-      if (failed.length) throw new Error(`The 3D model of ${failed.join(", ")} could not be loaded — reload the page and save again.`);
-      const scene = buildDesignScene(d, lib, objs);
-      // the uploaded model goes into the saved model as it is shown (north-up, removed parts left out)
-      if (placed && d.base) scene.add(placeBase(baseRaw!, d.base, p.base?.tags ?? null, d.array.wp).group);
-      const glb = (await new GLTFExporter().parseAsync(scene, { binary: true })) as ArrayBuffer;
+      const blob = await designGlb();
       setSaving("Uploading…");
-      const blob = new Blob([glb], { type: "model/gltf-binary" });
       const sent = await uploadFile(blob, (x) => setSaving(uploadText(x)), "studio-design.glb");
       const start = { id: sent.uploadId }, n = sent.chunks;
       setSaving("Saving the design…");
@@ -621,7 +642,7 @@ export function DesignStudio(p: {
     erase: "Eraser (E): click a line to delete it, inside a pulled block to remove the block, or on a panel of a structure to take it out (again to put it back).",
   };
   const hint = tool === "place:block:auto" ? "⚡ Auto layout: click on the roof (or on the block that is the building) to fill it with panels." : tool.startsWith("place:") ? "Click on the roof to place it (or drag from the list)." : toolHint[tool];
-  const plan = <PlanView d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} picks={picks} onPick={!lock2d && (tool === "paint" || tool === "scale" || tool === "followme") ? (t) => onPick(t) : undefined} />;
+  const plan = <PlanView half={half} d={d} metas={metas} tool={tool} setTool={setTool} sel={sel} setSel={setSel} update={update} tileUrl={tileUrl} snap={snap} satellite={satellite} onPlace={place} underlay={underlay} heat={showHeat} skSel={skSel} setSkSel={(s) => { setSkSel(s); if (s) setSel(null); }} locked={lock2d} picks={picks} onPick={!lock2d && (tool === "paint" || tool === "scale" || tool === "followme") ? (t) => onPick(t) : undefined} />;
   const show2d = view !== "3d", show3d = view !== "2d";
   // drawing in the 3D: when only the 3D is shown (or the plan is locked), Line / Rectangle … work right in the 3D
   const surveyAt: "2d" | "3d" | null = !surveyOn || !p.survey ? null : view === "split" ? surveySide : view;
@@ -788,7 +809,7 @@ export function DesignStudio(p: {
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyAt === "3d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="3d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("2d") : undefined} onLocation={() => setImgOpen(true)} />}
-            <Preview3D d={d} metas={metas} tileUrl={tileUrl} satellite={satellite} bad={badIds} compact={show2d}
+            <Preview3D d={d} metas={metas} tileUrl={tileUrl} satellite={satellite} half={half} bad={badIds} compact={show2d}
               pulling={!lock3d && tool === "pushpull"} raise={tool === "pushpull"} moving={!lock3d && tool === "move"} setPulling={lock3d ? undefined : (on) => setTool(on ? "pushpull" : "select")} pull={lock3d ? undefined : pull}
               selected={skSel?.t ?? null} arm={lock3d ? null : arm} heat={showHeat}
               onDropPlace={lock3d ? undefined : (t, at) => { placeWithTool(t, at, update, setSel, place); setTool("select"); }}
@@ -865,7 +886,9 @@ export function DesignStudio(p: {
           <button onClick={() => setHeatAll(!heatAll)} aria-pressed={heatAll}
             title={heatAll ? "Heat map on (every step, plan and 3D): green = full sun, yellow / orange / red = more of the year's sun lost to shade. Click to hide." : "Show the shade heat map of the roof (plan and 3D, on every step): see which side gets sun and where the parapet, tanks and trees shade it."}
             className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${heatAll ? "bg-orange-500 text-white" : "text-slate-700 hover:bg-slate-100"}`}>🌡 Heat map{heatAll && heatBusy ? " …" : ""}</button>
-          {imgOpen && <ImageryPicker d={d} project={{ lat: p.lat, lng: p.lng }} update={update} onClose={() => setImgOpen(false)} projectId={p.projectId} onMoved={() => router.refresh()} />}
+          {imgOpen && <ImageryPicker d={d} project={{ lat: p.lat, lng: p.lng }} update={update} onClose={() => setImgOpen(false)} projectId={p.projectId} onMoved={() => router.refresh()} wide={wideMap} setWide={setWideMap} />}
+          <button onClick={exportGlb} disabled={exporting} title="Export the 3D design as a .glb file: the building, obstructions, panels and structures (with the uploaded model). The satellite photo is not in it."
+            className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50">{exporting ? "Exporting…" : "⬇ Export GLB"}</button>
           <button onClick={() => setHelp(!help)} title="Keyboard shortcuts (?)" className={`rounded-lg px-2 py-1.5 text-xs font-semibold ${help ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>⌨</button>
           <span role="status" title={auto.state === "error" ? `Not saved: ${auto.msg}. Trying again…` : "Every change is saved automatically. Save design makes the version with the 3D model."}
             className={`flex items-center rounded-lg px-2 py-1.5 text-[11px] font-semibold ${auto.state === "error" ? "bg-red-50 text-red-700" : auto.state === "saved" ? "text-green-700" : "text-slate-500"}`}>

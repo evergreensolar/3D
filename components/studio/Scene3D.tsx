@@ -745,7 +745,7 @@ export async function libraryFor(d: Design, metas: Record<string, TemplateMeta>,
 
 const RED = new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#7f1d1d", emissiveIntensity: 0.4, roughness: 0.5 });
 
-export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [], wallPlane = null, dimTool = false, onDim, onDimDelete, onHideSide, putBack = null }: {
+export function Preview3D({ d: live, metas, tileUrl, satellite, half, bad, compact = false, base = null, onHide, pulling = false, raise = false, moving = false, setPulling, pull, onRemoveShaded, selected = null, onSelect, arm = null, heat = null, onPlace, onDropPlace, onHover, ghost = null, placeHint, measure = false, angle = false, onPick, highlight = [], wallPlane = null, dimTool = false, onDim, onDimDelete, onHideSide, putBack = null }: {
   /** Drawing upright on a wall: the plane the mouse may go up on. */
   wallPlane?: WallPlane | null;
   /** Everything picked (Ctrl + click for more): tinted orange so it is plain what the next tool works on. */
@@ -772,6 +772,8 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
   /** Something dragged from the list (its "place:…" tool) and let go over the 3D, at the spot it fell on. */
   onDropPlace?: (tool: string, p: Pt) => void;
   d: Design; metas: Record<string, TemplateMeta>; tileUrl: string; satellite: number;
+  /** The map shown: ±half metres around the site. */
+  half: number;
   /** Ids of structures with a problem (drawn red). */
   bad: Set<string>;
   /** Split view: smaller controls. */
@@ -1105,7 +1107,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         <directionalLight position={lightPos} intensity={sun.up ? 2.4 : 0.05} castShadow
           shadow-mapSize={[2048, 2048]} shadow-camera-left={-reach} shadow-camera-right={reach} shadow-camera-top={reach} shadow-camera-bottom={-reach} shadow-camera-near={0.5} shadow-camera-far={r * 10} shadow-bias={-0.0004} />
         <Suspense fallback={null}>
-          <SatelliteGround lat={d.site.lat} lng={d.site.lng} tileUrl={tileUrl} opacity={satellite} />
+          <SatelliteGround lat={d.site.lat} lng={d.site.lng} tileUrl={tileUrl} opacity={satellite} half={half} />
           <primitive object={scene} />
           {base && (
             <primitive object={base} onClick={(e: { stopPropagation: () => void; object: THREE.Object3D; delta: number; point: THREE.Vector3; face?: THREE.Face | null }) => {
@@ -1135,7 +1137,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, bad, compact = f
         {sketchLabels.map((x) => <LabelSprite key={x.id} text={x.text} at={[x.at[0], surfaceAt(d, x.at) + 0.4, x.at[1]]} />)}
         {pull && !measure && !angle && !dimTool && !onPick && <PullTool active={pulling} raise={raise} moving={moving} onPlace={onPlace} onHover={onHover} wallPlane={wallPlane} pickRef={pickRef} root={rootOf} units={d.units} h={pull} onInfo={setPullInfo} grabbedAt={grabbedAt} onSelect={onSelect} arm={arm} />}
         {onPick && !measure && !angle && <PickTool root={rootOf} onPick={onPick} />}
-        <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={1500} />
+        <OrbitControls makeDefault zoomToCursor mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }} target={[c.x, c.y * 0.4, c.z]} maxPolarAngle={Math.PI / 2 - 0.03} maxDistance={Math.min(1500, Math.max(half * 4, r * 6))} />
       </Canvas>
 
       {part && onHide && (

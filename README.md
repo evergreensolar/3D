@@ -190,6 +190,11 @@ When creating a project, choose **Design in the portal**.
     its date, cm per pixel and satellite, and the newest and sharpest are marked.
   - The choice is kept with the design and used on the team page and the customer link too. Free imagery is 30–60 cm
     per pixel, so check details against the site survey.
+- **Only a small piece of map in the studio:** plan and 3D show a square of about 160 m around the site, more only when
+  something is drawn near its edge (`lib/design/map-area.ts`). Zooming out stops at that square and loads no more map.
+  **🛰 Location & photo → Wider map** shows about 1.6 km, to find the building when the GPS point is off.
+- **⬇ Export GLB** (top bar): downloads the design as it is on the screen as one `.glb`, the same model Save makes
+  (building, obstructions, panels, structures and the uploaded model; not the satellite photo). Nothing is saved or sent.
 - **Satellite photo under the 3D view** (team page, customer link, approved link; uploaded and studio designs): the
   server saves one photo of the site (about 160 m across, more around a big plant) with the project's files and lays it
   under the model, turned to true north. It is made in the background when a version is processed, or the first time an

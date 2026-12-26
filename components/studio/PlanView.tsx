@@ -14,6 +14,7 @@ import { speciesOf } from "@/lib/design/trees";
 import { addPolyline, angleAt, arcPoints, guideId, onGuide, polygonLoop, protractorPoint, rotRectLoop, sideOf } from "@/lib/design/sketch";
 import { addLine, addLoop, copyCorners, faceKey, depthInside, dimId, dimLen, emptySketch, endpoints, eraseLine, faceAt, faces as sketchFaces, inFace, lineAt, lineTo, moveCorners, offsetPolygon, onSegment, pushPull, solidOf, rectLoop, rotateAbout, rp, circleLoop, connectedShape, type Face, type SketchLine } from "@/lib/design/sketch";
 import { pointInPolygon } from "@/lib/design/layout";
+import { drawnReach, minPlanScale } from "@/lib/design/map-area";
 import { maxImageryZoom } from "@/lib/design/imagery";
 
 const GUIDE = { ew: "#ef4444", ns: "#22c55e", edge: "#d946ef", align: "#38bdf8" } as const;
@@ -95,7 +96,9 @@ export function placeWithTool(tool: string, p: Pt, update: (f: (d: Design) => De
   else onPlace(which, p);
 }
 
-export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false, onPick, picks = [] }: {
+export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl, snap, satellite, onPlace, underlay = null, heat = null, skSel = null, setSkSel = () => {}, locked = false, onPick, picks = [], half = Infinity }: {
+  /** Only a square piece of map is shown, ±half metres around the site; the view can't be zoomed or moved past it. */
+  half?: number;
   /** Everything picked with the pointer (Ctrl + click for more): drawn orange. */
   picks?: EditTarget[];
   /** Paint bucket / Scale / Follow Me chosen: a click picks what it works on (the 3D view does the same). */
@@ -526,7 +529,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (o.length < 2 || !box.current) return;
     const xs = o.map((q) => q[0]), zs = o.map((q) => q[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...zs) - Math.min(...zs);
-    const scale = Math.min(120, Math.max(2, Math.min(box.current.clientWidth / (w * 1.8 || 1), box.current.clientHeight / (h * 1.8 || 1))));
+    const scale = Math.min(120, Math.max(1, Math.min(box.current.clientWidth / (w * 1.8 || 1), box.current.clientHeight / (h * 1.8 || 1))));
     setCam({ cx: (Math.max(...xs) + Math.min(...xs)) / 2, cz: (Math.max(...zs) + Math.min(...zs)) / 2, scale });
   }, [d.building.outline, underlay]);
   const fittedUnderlay = useRef(false); // zoom to the uploaded model once, not after every removed part
@@ -543,6 +546,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const r = box.current!.getBoundingClientRect();
     return [cam.cx + (clientX - r.left - size.w / 2) / cam.scale, cam.cz + (clientY - r.top - size.h / 2) / cam.scale];
   }, [cam, size]);
+  const far = Math.max(half, drawnReach(d, underlay)); // the middle of the view stays on the map piece (or on what is drawn)
+  const keep = (v: number) => Math.min(far, Math.max(-far, v));
   const toS = (p: Pt): Pt => [size.w / 2 + (p[0] - cam.cx) * cam.scale, size.h / 2 + (p[1] - cam.cz) * cam.scale];
 
   // satellite tiles (never deeper than the imagery that exists here; deeper zoom enlarges the last level)
@@ -552,9 +557,10 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
   const mpp = metersPerPixel(d.site.lat, zoom);
   const origin = mercator(d.site.lat, d.site.lng, zoom);
   const tiles: { key: string; url: string; left: number; top: number; px: number }[] = [];
+  const lim = half / mpp; // map pixels from the site to the edge of the piece shown
   if (satellite > 0) {
     const hw = size.w / 2 / cam.scale, hh = size.h / 2 / cam.scale;
-    const gx0 = origin.x + (cam.cx - hw) / mpp, gx1 = origin.x + (cam.cx + hw) / mpp, gy0 = origin.y + (cam.cz - hh) / mpp, gy1 = origin.y + (cam.cz + hh) / mpp;
+    const gx0 = origin.x + Math.max(-lim, (cam.cx - hw) / mpp), gx1 = origin.x + Math.min(lim, (cam.cx + hw) / mpp), gy0 = origin.y + Math.max(-lim, (cam.cz - hh) / mpp), gy1 = origin.y + Math.min(lim, (cam.cz + hh) / mpp);
     for (let tx = Math.floor(gx0 / 256); tx <= Math.floor(gx1 / 256); tx++) {
       for (let ty = Math.floor(gy0 / 256); ty <= Math.floor(gy1 / 256); ty++) {
         const [left, top] = toS([(tx * 256 - origin.x) * mpp, (ty * 256 - origin.y) * mpp]);
@@ -791,7 +797,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     if (g.kind === "pan") {
       const dx = e.clientX - g.sx, dy = e.clientY - g.sz;
       if (Math.abs(dx) + Math.abs(dy) > 3) g.moved = true;
-      setCam((c) => ({ ...c, cx: g.ox - dx / c.scale, cz: g.oz - dy / c.scale }));
+      setCam((c) => ({ ...c, cx: keep(g.ox - dx / c.scale), cz: keep(g.oz - dy / c.scale) }));
       return;
     }
     if (Math.hypot(p[0] - g.sx, p[1] - g.sz) * cam.scale > 3) g.moved = true;
@@ -840,8 +846,8 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
     const k = Math.exp(-(e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) * 0.0015);
     setCam((c) => {
       const mx = c.cx + sx / c.scale, mz = c.cz + sy / c.scale;
-      const scale = Math.min(120, Math.max(0.5, c.scale * k));
-      return { scale, cx: mx - (mx - c.cx) * (c.scale / scale), cz: mz - (mz - c.cz) * (c.scale / scale) };
+      const scale = Math.min(120, Math.max(Number.isFinite(half) ? minPlanScale(far, size.w, size.h) : 0.5, c.scale * k));
+      return { scale, cx: keep(mx - (mx - c.cx) * (c.scale / scale)), cz: keep(mz - (mz - c.cz) * (c.scale / scale)) };
     });
   }
 
@@ -873,10 +879,12 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       onContextMenu={(e) => { if (tool === "outline" && !locked) { e.preventDefault(); if (d.building.outline.length >= 3) finishOutline(); } }}
       onDoubleClick={() => { if (!locked && tool === "outline" && d.building.outline.length >= 3) finishOutline(); }}
       onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+      <div className="pointer-events-none absolute inset-0" style={Number.isFinite(half) ? { clipPath: `polygon(${[[-half, -half], [half, -half], [half, half], [-half, half]].map((q) => toS(q as Pt).map((v) => `${v}px`).join(" ")).join(",")})` } : undefined}>
       {tiles.map((t) => (
         // eslint-disable-next-line @next/next/no-img-element
         <img key={t.key} src={t.url} alt="" draggable={false} className="pointer-events-none absolute max-w-none" style={{ left: t.left, top: t.top, width: t.px + 0.5, height: t.px + 0.5, opacity: satellite }} />
       ))}
+      </div>
       <svg className="absolute inset-0 h-full w-full">
         <g transform={tf}>
           {underlay && <image href={underlay.url} x={underlay.x0} y={underlay.z0} width={underlay.x1 - underlay.x0} height={underlay.z1 - underlay.z0} preserveAspectRatio="none" pointerEvents="none" />}

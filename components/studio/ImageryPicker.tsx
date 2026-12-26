@@ -23,7 +23,9 @@ export function parseLatLng(text: string): { lat: number; lng: number } | null {
   return { lat, lng };
 }
 
-export function ImageryPicker({ d, project, update, onClose, projectId, onMoved }: {
+export function ImageryPicker({ d, project, update, onClose, projectId, onMoved, wide, setWide }: {
+  /** The map is a small piece around the site; `wide` shows about 1.6 km, to find the building. */
+  wide: boolean; setWide: (on: boolean) => void;
   d: Design;
   /** Set: the designer can correct the site's latitude / longitude (saved to the project and its design request). */
   projectId?: string;
@@ -111,6 +113,10 @@ export function ImageryPicker({ d, project, update, onClose, projectId, onMoved 
         )}
       </div>
 
+      <label className="mt-2 flex items-start gap-2 rounded-xl bg-slate-50 p-2">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={wide} onChange={(e) => setWide(e.target.checked)} />
+        <span><b>Wider map</b> <span className="text-slate-500">— only to find the building when the GPS point is off. Normally the map shows just the site and its neighbours.</span></span>
+      </label>
       <div className="mt-3 font-semibold">Satellite photo</div>
       <p className="text-[11px] text-slate-500">Free photos of this site taken on different days. Pick the sharpest or clearest one to draw on; it is kept with the design.</p>
       <div className="mt-1.5 max-h-64 space-y-1 overflow-y-auto">
