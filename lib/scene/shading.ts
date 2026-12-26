@@ -161,6 +161,22 @@ export class ShadingEngine {
     return null;
   }
 
+  /**
+   * "Does anything but the marked triangles block this ray?", for very many rays: the same tree, with the marked
+   * triangles shrunk to a point, so a ray need not pass through them one after the other.
+   */
+  without(skip: Uint8Array): (ray: THREE.Ray, near: number, far: number) => boolean {
+    const { bvh } = this;
+    if (!bvh) return () => false;
+    const pos = new Float32Array(this.triangles);
+    skip.forEach((s, k) => { if (s) for (let c = k * 9 + 3; c < k * 9 + 9; c++) pos[c] = pos[c - 3]; });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(this.geometry.index);
+    const rest = MeshBVH.deserialize(MeshBVH.serialize(bvh, { cloneBuffers: false }), g, { setIndex: false });
+    return (ray, near, far) => !!rest.raycastFirst(ray, THREE.DoubleSide, near, far);
+  }
+
   /** Area-weighted % of total panel area shaded. */
   areaShadedPct(fractions: Float32Array) {
     if (!this.totalArea) return 0;

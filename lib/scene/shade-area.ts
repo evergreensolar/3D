@@ -4,16 +4,19 @@
 //
 //  1. Find the roof. An uploaded SketchUp model does not say which surface is the roof, so it is the broad surface
 //     straight under the panels (past the panels themselves and thin members of their structure), grown cell by cell for
-//     as long as the surface goes on in the same plane and no wall stands between two cells. It ends by itself at the
-//     roof edge, a parapet, a stair room or a tank; it can't step down to the ground. A surface with nothing below it is
-//     the ground: then only the area close around the panels is measured.
+//     as long as the surface goes on in the same plane and no wall stands between two cells (a pipe or a low kerb is
+//     stepped over). It ends by itself at the roof edge, a parapet, a stair room or a tank. Roof or ground: a roof has
+//     walls, posts or a floor under it, or is drawn as a roof; when that can't be told, there is no figure. On the ground
+//     only the area close around the panels is measured. A table may reach past the edge of its roof, or over a tank or
+//     a deck: it stands on the surface its legs end on.
 //  2. Split it where the slope changes (an RCC terrace running into a sloped shed, the two sides of a ridge) and add the
 //     surfaces without panels that surely belong to the same building: sloping on from it, a shed standing on the
 //     terrace, the terrace going on under the shed, the roof drawn in the Design Studio. Anything less sure (a level
-//     roof beside it at another height, maybe the neighbour's) is left out.
+//     roof beside it at another height, maybe the neighbour's) is left out. A neighbour's roof touching this one at the same height cannot be told from an
+//     annex, unless it is named as the neighbour's.
 //  3. Tell what each one is (RCC roof, tin shed …): the drawing, names in the model, the shape (roof-names.ts,
 //     surfaceType in shade-area-result.ts).
-//  4. At the height where the panels stand, rays go to the sun through the fixed SIM_YEAR (heatmap.ts sunSamples, with
+//  4. At the height where the panels stand, rays go to the sun through the fixed SIM_YEAR (as in heatmap.ts, with far
 //     more days and hours than the studio's quick map, each month counting the same). Everything casts shade except the
 //     panels and the structure right under them: their shade on the roof below says nothing about the roof.
 //  5. The same for points on the panels' own surface, there with everything casting, also the other panel rows.
@@ -23,11 +26,11 @@
 import * as THREE from "three";
 import type { ShadingEngine } from "./shading";
 import type { Panel } from "./panels";
-import { sunSamples, type SunDay } from "./heatmap";
-import { SIM_YEAR } from "./sun";
+import { SIM_YEAR, sunState } from "./sun";
+import { istDate } from "@/lib/time";
 import { minAreaRect } from "./rect";
-import { SHADE_AREA_REV, SHADE_CLASSES, inShadeClass, surfaceType, type RoofKind, type ShadeArea, type ShadeAreaResult, type ShadeSurface } from "./shade-area-result";
-import { isNeighbour, isPlant, kindByNames, studioPart } from "./roof-names";
+import { FULL_SUN_LOSS, SHADE_AREA_REV, SHADE_CLASSES, inShadeClass, surfaceType, type RoofKind, type ShadeArea, type ShadeAreaResult, type ShadeSurface } from "./shade-area-result";
+import { isLand, isNeighbour, isPlant, isSolar, kindByNames, namesMerged, saysRoof, studioPart } from "./roof-names";
 import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
 
 export * from "./shade-area-result";
@@ -46,19 +49,15 @@ export interface ShadeAreaOptions {
 }
 
 /** Roof points / panel points that rays to the sun are sent from (the rest of the work is far smaller). */
-const MAX_POINTS = 1200, MAX_PANEL_POINTS = 700;
-/**
- * The year by seven days: the sun climbs from December to June and goes back the same way, so January also stands for
- * November, February for October … Every half hour of daylight, a quarter of an hour later on every other day. Within
- * 2–3 % of the roof area of a calculation every 10 minutes of all 12 months.
- */
-const YEAR: SunDay[] = [12, 1, 2, 3, 4, 5, 6].map((month, k) => ({
-  month, weight: month === 12 || month === 6 ? 1 : 2, hours: Array.from({ length: 28 }, (_, i) => 5 + (k % 2) / 4 + i / 2),
-}));
+const MAX_POINTS = 1200, MAX_PANEL_POINTS = 500;
 /** Ground-mounted panels: how far around them the ground is measured, m. */
 const GROUND_AROUND = 3;
-/** The grid's cells per step, and how many a roof may have. */
-const COARSE = 0.5, COARSE_CELLS = 24_000, FINE_CELLS = 7000;
+/** The grid's cells per step, and how many a roof may have. The first look takes 0.5 m cells, for a big surface 2 m. */
+const COARSE = 0.5, WIDE = 2, COARSE_CELLS = 24_000, FINE_CELLS = 7000;
+/** What this much below a roof's edge or deeper counts as the storey (or the ground) below it, m. */
+const STOREY = 1.5;
+/** A pipe, cable tray or kerb up to this high, and this wide, does not end a roof, m. */
+const KERB = 0.35, KERB_WIDE = 0.8;
 /** Rays are sent from at least this many points of every surface, so a small one next to a big one comes out right too. */
 const MIN_POINTS = 250;
 /** A surface without panels counts from this size (m²) and this width (m): not an awning, a gutter or a step. */
@@ -96,6 +95,72 @@ export async function computeShadeArea(o: ShadeAreaOptions): Promise<ShadeAreaRe
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The sun's year: the 21st and the 5th/6th of each month from December to June (it goes back the same way, so January
+ * also stands for November …), every quarter of an hour from sunrise to sunset.
+ */
+interface SunYear {
+  dirs: THREE.Vector3[];
+  /** Share of the year × direct sun on a level surface. */
+  w: number[];
+  total: number;
+  /** The first look: the 21sts, every half hour (a quarter later on every other day). */
+  coarse: number[];
+  /** The sun up to 12° high, every half hour, lowest first: nearly everything that shades a spot at all does so then. */
+  low: number[];
+  /** The positions a quarter of an hour, or half a month, before and after each. */
+  beside: number[][];
+}
+const DAYS: [month: number, day: number][] = [[12, 21], [1, 6], [1, 21], [2, 5], [2, 21], [3, 6], [3, 21], [4, 6], [4, 21], [5, 6], [5, 21], [6, 5], [6, 21]];
+
+async function sunYear(lat: number, lng: number, northOffsetDeg: number, slice: Slicer): Promise<SunYear> {
+  const out: SunYear = { dirs: [], w: [], total: 0, coarse: [], low: [], beside: [] };
+  const SLOTS = 60, at = new Map<number, number>();
+  for (const [d, [month, day]] of DAYS.entries()) {
+    const wait = slice.due();
+    if (wait) await wait;
+    for (let q = 0; q < SLOTS; q++) {
+      const s = sunState(istDate(SIM_YEAR, month, day, 4.5 + q / 4), lat, lng, northOffsetDeg);
+      if (!s.up || s.altitudeDeg < 0.2) continue;
+      const dir = new THREE.Vector3(...s.direction).normalize(), k = out.dirs.push(dir) - 1;
+      // direct sun on a level surface goes with the sine of the sun's height
+      const w = (d === 0 || d === DAYS.length - 1 ? 1 : 2) * dir.y;
+      out.w.push(w); out.total += w;
+      at.set(d * SLOTS + q, k);
+      if (d % 2 === 0 && q % 2 === (d / 2) % 2) out.coarse.push(k);
+      if (s.altitudeDeg < 12 && q % 2 === d % 2) out.low.push(k);
+    }
+  }
+  for (const [id, k] of at) out.beside[k] = [id - 1, id + 1, id - SLOTS, id + SLOTS].flatMap((n) => at.get(n) ?? []);
+  out.low.sort((a, b) => out.dirs[a].y - out.dirs[b].y);
+  return out;
+}
+
+/**
+ * Share of the year's direct sun a spot loses. The first look is good to a percent. Whether nothing at all is lost
+ * (100 %: less than half a percent) needs more: many positions while the sun is low, and every one around those in shade.
+ */
+function lossOf(sun: SunYear, hit: (k: number) => boolean, w: ArrayLike<number>, seen: Uint8Array): number {
+  let lost = 0, all = 0;
+  seen.fill(0);
+  const queue: number[] = [];
+  const look = (k: number) => {
+    seen[k] = 1;
+    if (!(w[k] > 0) || !hit(k)) return false;
+    seen[k] = 2;
+    for (const n of sun.beside[k]) queue.push(n);
+    return true;
+  };
+  for (const k of sun.coarse) { all += w[k]; if (look(k)) lost += w[k]; }
+  const loss = all ? lost / all : 1;
+  if (loss >= 0.02) return loss;
+  let full = 0, dark = 0;
+  for (let k = 0; k < sun.dirs.length; k++) { full += w[k]; if (seen[k] === 2) dark += w[k]; }
+  const over = () => dark >= FULL_SUN_LOSS * full;
+  for (const list of [sun.low, queue]) for (let q = 0; q < list.length && !over(); q++) if (!seen[list[q]] && look(list[q])) dark += w[list[q]];
+  return over() ? Math.max(loss, FULL_SUN_LOSS) : dark / full;
+}
 
 /** A panel as a flat rectangle with its own axes: `u` along, `w` across, `n` up out of the glass. */
 interface Rect { c: THREE.Vector3; u: THREE.Vector3; w: THREE.Vector3; n: THREE.Vector3; a: number; b: number; r: number }
@@ -154,11 +219,13 @@ class PanelIndex {
 }
 
 /** Panels that touch edge to edge share a table: they stand on one surface. */
-function tablesOf(rects: Rect[], index: PanelIndex): number[][] {
+async function tablesOf(rects: Rect[], index: PanelIndex, slice: Slicer): Promise<number[][]> {
   const parent = rects.map((_, i) => i);
   const find = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
   const p = new THREE.Vector3(), d = new THREE.Vector3();
-  rects.forEach((r, i) => {
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i], wait = slice.due();
+    if (wait) await wait;
     for (const [s, t] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       p.copy(r.c).addScaledVector(r.u, s * r.a).addScaledVector(r.w, t * r.b);
       index.some(p.x, p.z, (q, j) => {
@@ -169,7 +236,7 @@ function tablesOf(rects: Rect[], index: PanelIndex): number[][] {
         return false;
       });
     }
-  });
+  }
   const groups = new Map<number, number[]>();
   rects.forEach((_, i) => { const r = find(i); const g = groups.get(r); if (g) g.push(i); else groups.set(r, [i]); });
   return [...groups.values()];
@@ -185,13 +252,23 @@ interface Surface {
   full: boolean;
 }
 interface Seed { x: number; y: number; z: number; gx: number; gz: number }
+/** A start on a surface, `h` = how high the panel is above it. */
+interface Stand { seed: Seed; h: number }
+/** What a surface is: the panels' roof, the ground, or not to be told. */
+type Footing = "roof" | "ground" | "unsure";
+interface Look { f: Surface; is: Footing; area: number; plane?: Seed; stands: (Stand & { t: number })[]; panels: number }
 
+interface Slope { cells: number[]; gx: number; gz: number; bend?: Piece["bend"] }
 /** Part of a found surface with one slope: a surface of the result. */
 interface Piece {
   ground: boolean;
+  /** Without panels and standing on the terrace: only when something says that it is a shed. */
+  onTop?: boolean;
   /** Its cells in the list of all cells. */
   cells: number[];
   gx: number; gz: number;
+  /** An arched roof has no one slope: its mean slope, and how much larger the sheet is than its plan. */
+  bend?: { slope: number; stretch: number };
   panels: number;
   hs: number[];
 }
@@ -211,8 +288,8 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   const glass = new Map<Panel, number>(); // m² of one panel, by its outline (its triangles can hold both the glass and the frame under it)
   for (const p of panels) { const r = rectOf(p); if (r) { rects.push(r); glass.set(p, 4 * r.a * r.b); } if ((wait = slice.due())) await wait; }
   if (!rects.length || !count) return none;
-  const sun = sunSamples(o.lat, o.lng, { year: SIM_YEAR, northOffsetDeg: o.northOffsetDeg, days: YEAR });
-  if (!sun.length) return none;
+  const sun = await sunYear(o.lat, o.lng, o.northOffsetDeg, slice);
+  if (!sun.coarse.length) return none;
   const index = new PanelIndex(rects, GROUND_AROUND);
 
   // ---- which triangles are the panels themselves, and which the structure carrying them
@@ -250,15 +327,23 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   // trees give shade, but take no roof away: a surface is looked for through their leaves
   const past = skip.slice();
   for (const { mesh, from, to } of engine.parts) if (isPlant(mesh)) past.fill(3, from, to);
+  // named as the ground, or as the neighbour's: a roof never goes on over them
+  const LAND = 1, THEIRS = 2, named = new Uint8Array(count);
+  for (const { mesh, from, to } of engine.parts) if (isNeighbour(mesh)) named.fill(THEIRS, from, to); else if (isLand(mesh)) named.fill(LAND, from, to);
 
   // ---- the surface under each panel
   const ray = new THREE.Ray();
+  let hit = -1; // the triangle surfaceIn found last
   /** Height of the surface between two heights at a plan position; null = none. */
   const surfaceIn = (x: number, z: number, top: number, bottom: number): number | null => {
     ray.origin.set(x, top, z); ray.direction.copy(DOWN);
     const h = engine.castRay(ray, top - bottom, past);
+    hit = h ? h.tri : -1;
     return h ? top - h.distance : null;
   };
+  /** Whose surface it is by its name (LAND, THEIRS), 0 = nothing said. */
+  const anyNamed = named.some(Boolean);
+  const namedAt = (s: Seed) => (!anyNamed || surfaceIn(s.x, s.z, s.y + 0.1, s.y - 0.1) === null ? 0 : named[hit]);
   const S = 0.3;
   /** The first broad surface straight below a point: not a pipe, a rail or the edge of something. */
   const standsOn = (x: number, y: number, z: number): Seed | null => {
@@ -277,12 +362,12 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     }
     return null;
   };
-  const tables = tablesOf(rects, index);
-  /** Per table: the starting points, and how high the panel is above each. */
-  const found: { seed: Seed; h: number }[][] = [];
+  const tables = await tablesOf(rects, index, slice);
+  /** Per table: the starting points. */
+  const found: Stand[][] = [];
   const spots = [[0, 0], [0.6, 0.5], [-0.6, 0.5], [0.6, -0.5], [-0.6, -0.5]];
   for (const t of tables) {
-    const list: { seed: Seed; h: number }[] = [];
+    const list: Stand[] = [];
     // big tables: every few panels are enough
     const each = Math.max(1, Math.floor(t.length / 60));
     for (let i = 0; i < t.length; i += each) {
@@ -305,20 +390,24 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   const toX = (i: number, j: number, size: number) => (i * cT - j * sT) * size, toZ = (i: number, j: number, size: number) => (i * sT + j * cT) * size;
 
   /** Grows a surface from its starting points, within `only` and not onto cells it may `not` take. */
-  const grow = async (seeds: Seed[], size: number, max: number, g: { only?: (x: number, z: number) => boolean; not?: (i: number, j: number, y: number) => boolean; level?: number } = {}): Promise<Surface> => {
+  const grow = async (seeds: Seed[], size: number, max: number, g: { only?: (x: number, z: number) => boolean; not?: (i: number, j: number, y: number) => boolean; level?: number; plane?: Seed } = {}): Promise<Surface> => {
     const f: Surface = { size, at: new Map(), i: [], j: [], y: [], full: false };
     const GX: number[] = [], GZ: number[] = [];
-    const tol = 0.06 + 0.03 * size;
+    const tol = 0.06 + 0.03 * size, p = g.plane, over = Math.max(2, Math.floor(KERB_WIDE / size + 1e-6));
+    const home = new Set<number>();
     const height = (x: number, z: number, guess: number, off = tol) => {
       if (g.level !== undefined) return g.level;
       const h = surfaceIn(x, z, guess + 0.35, guess - 0.35);
-      return h !== null && Math.abs(h - guess) <= off ? h : null;
+      if (h === null || Math.abs(h - guess) > off || (named[hit] && !home.has(named[hit]))) return null;
+      return !p || Math.abs(h - p.y - p.gx * (x - p.x) - p.gz * (z - p.z)) <= 0.1 + 0.008 * Math.hypot(x - p.x, z - p.z) ? h : null;
     };
     const add = (i: number, j: number, y: number, gx: number, gz: number) => {
       f.at.set(key(i, j), f.i.length);
       f.i.push(i); f.j.push(j); f.y.push(y); GX.push(gx); GZ.push(gz);
     };
     for (const s of seeds) {
+      if ((wait = slice.due())) await wait;
+      if (anyNamed && g.level === undefined) home.add(namedAt(s));
       const i = Math.round((s.x * cT + s.z * sT) / size), j = Math.round((-s.x * sT + s.z * cT) / size);
       if (f.at.has(key(i, j))) continue;
       const x = toX(i, j, size), z = toZ(i, j, size);
@@ -346,27 +435,31 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
       const gx = (P * C - Q * B) / det, gz = (A * Q - B * P) / det;
       GX[q] = gx; GZ[q] = gz;
       for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-        const i = i0 + a, j = j0 + b;
-        if (f.at.has(key(i, j))) continue;
-        const x = toX(i, j, size), z = toZ(i, j, size);
-        if (g.only && !g.only(x, z)) continue;
-        const y = height(x, z, my + gx * (x - x0 - mx) + gz * (z - z0 - mz));
-        if (y === null || g.not?.(i, j, y) || walled(x0, f.y[q], z0, x, y, z) || (g.level === undefined && gap(x0, f.y[q], z0, x, y, z))) continue;
-        add(i, j, y, gx, gz);
+        // the next cell, or the first one beyond a pipe or a kerb
+        for (let m = 1; m <= over; m++) {
+          const i = i0 + m * a, j = j0 + m * b;
+          if (f.at.has(key(i, j))) break;
+          const x = toX(i, j, size), z = toZ(i, j, size);
+          if (g.only && !g.only(x, z)) break;
+          const y = height(x, z, my + gx * (x - x0 - mx) + gz * (z - z0 - mz));
+          if (y !== null && g.not?.(i, j, y)) break;
+          if (y !== null && !walled(x0, f.y[q], z0, x, y, z, m > 1 ? KERB : undefined) && (g.level !== undefined || !gap(x0, f.y[q], z0, x, y, z))) { add(i, j, y, gx, gz); break; }
+          if (g.level !== undefined || (m === 1 && surfaceIn(x, z, f.y[q] + 0.6, f.y[q] - 0.6) === null)) break; // the edge
+        }
       }
     }
     return f;
   };
-  /** Does a wall (parapet, stair room, tank) stand between two neighbouring spots? */
-  function walled(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
-    ray.origin.set(x0, y0 + 0.15, z0);
+  /** Does a wall (parapet, stair room, tank) stand between two neighbouring spots, higher than `above`? */
+  function walled(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, above = 0.15) {
+    ray.origin.set(x0, y0 + above, z0);
     ray.direction.set(x1 - x0, y1 - y0, z1 - z0);
     const d = ray.direction.length();
     if (d < 1e-6) return false;
     ray.direction.divideScalar(d);
     return !!engine.castRay(ray, d, past);
   }
-  /** With big cells: is there a gap between two neighbouring spots (two buildings side by side at one height)? */
+  /** With big cells, or beyond a kerb: is there a gap between two neighbouring spots (two buildings side by side at one height)? */
   function gap(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
     const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.25 - 1e-6);
     for (let k = 1; k < n; k++) {
@@ -386,44 +479,113 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     return false;
   };
 
-  const said = new Map<ShadingEngine["parts"][number], { studio: ReturnType<typeof studioPart>; name: RoofKind | "mixed" | null; other: boolean }>();
+  const said = new Map<ShadingEngine["parts"][number], { studio: ReturnType<typeof studioPart>; name: RoofKind | "mixed" | null; material: RoofKind | "mixed" | null; other: boolean }>();
+  // the viewer's small copy of a model: materials that look alike were put together under one of their names
+  const merged = !!engine.parts.length && namesMerged(engine.parts[0].mesh);
   let withPanels: Set<THREE.Object3D> | null = null;
   /** Upright faces of the model, listed when first needed. */
   let uprights: { t: number; m2: number }[] | null = null;
 
   // ---- a first coarse look: the separate surfaces, and which one each table stands on
-  const seen: { f: Surface; roof: boolean; area: number; stands: { seed: Seed; h: number; t: number }[]; panels: number }[] = [];
-  let placed = 0;
-  for (let t = 0; t < tables.length; t++) {
-    const list = found[t];
-    const votes = new Map<number, number[]>();
-    for (let q = 0; q < list.length; q++) {
-      let k = seen.findIndex((c) => holds(c.f, list[q].seed));
+  const seen: Look[] = [];
+  /** The surface at a spot; when it runs on to what is no roof (a ramp, a slope at the roof's edge), only its own plane. */
+  const lookAt = async (seed: Seed, flush: boolean): Promise<Omit<Look, "stands" | "panels">> => {
+    const wide = async (plane?: Seed) => { let f = await grow([seed], COARSE, COARSE_CELLS / 4, { plane }); if (f.full) f = await grow([seed], WIDE, COARSE_CELLS, { plane }); return f; };
+    const f = await wide(), is = f.i.length ? await footing(f, flush) : "unsure", area = f.i.length * f.size ** 2;
+    if (is === "roof" || !f.i.length || namedAt(seed) === LAND) return { f, is, area };
+    const s = [0, 0, 0, 0, 0, 0, 0, 0];
+    let n = 0;
+    for (let k = 0; k < f.i.length; k++) {
+      const x = toX(f.i[k], f.j[k], f.size) - seed.x, z = toZ(f.i[k], f.j[k], f.size) - seed.z, y = f.y[k] - seed.y;
+      if (Math.hypot(x, z) > Math.max(1.6, 1.5 * f.size)) continue;
+      n++; s[0] += x; s[1] += z; s[2] += y; s[3] += x * x; s[4] += x * z; s[5] += z * z; s[6] += x * y; s[7] += z * y;
+    }
+    const g = planeOf(n, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]) ?? [seed.gx, seed.gz], plane = { ...seed, gx: g[0], gz: g[1] };
+    const own = await wide(plane), less = own.i.length * own.size ** 2;
+    if (own.i.length && !own.full && less < 0.95 * area && (await footing(own, flush)) === "roof") return { f: own, is: "roof", area: less, plane };
+    return { f, is, area };
+  };
+  /** Per surface, the starting points on it. */
+  const sorted = async (list: Stand[]) => {
+    const votes = new Map<number, Stand[]>();
+    for (const s of list) {
+      let k = seen.findIndex((c) => holds(c.f, s.seed));
       if (k < 0) {
         if (seen.length >= 60) continue;
-        let f = await grow([list[q].seed], COARSE, COARSE_CELLS / 4);
-        if (!f.i.length) continue;
-        const roof = await isRaised(f);
-        if (f.full && roof) for (const s of [COARSE * 2, COARSE * 4, COARSE * 8]) { f = await grow([list[q].seed], s, COARSE_CELLS); if (!f.full) break; }
-        k = seen.push({ f, roof, area: f.i.length * f.size ** 2, stands: [], panels: 0 }) - 1;
+        const l = await lookAt(s.seed, s.h < FLUSH_MAX_M);
+        if (!l.f.i.length) continue;
+        k = seen.push({ ...l, stands: [], panels: 0 }) - 1;
       }
       const l = votes.get(k);
-      if (l) l.push(q); else votes.set(k, [q]);
+      if (l) l.push(s); else votes.set(k, [s]);
     }
-    // under a raised table there may also be a tank, a stair room or a walkway: it stands on the largest of them that is
-    // under a good part of it
-    let best = -1;
-    for (const [k, l] of votes) if (l.length >= list.length / 4 && (best < 0 || seen[k].area > seen[best].area)) best = k;
-    if (best < 0 || seen[best].area < 3) continue;
+    return votes;
+  };
+  const feet = await legs(tris, members, slice), tableAt = new Map<number, number>();
+  tables.forEach((t, k) => { for (const r of t) tableAt.set(r, k); });
+  const feetOf = tables.map(() => [] as [number, number, number][]);
+  for (const p of feet) {
+    if ((wait = slice.due())) await wait;
+    index.some(p[0], p[2], (r, i) => {
+      const near = Math.hypot(p[0] - r.c.x, p[2] - r.c.z) < r.r + 0.3 && p[1] < r.c.y;
+      if (near) feetOf[tableAt.get(i)!].push(p);
+      return near;
+    });
+  }
+  /** Height of a surface near a spot; null beside it. */
+  const heightOf = (f: Surface, x: number, z: number) => {
+    const i = Math.round((x * cT + z * sT) / f.size), j = Math.round((-x * sT + z * cT) / f.size);
+    for (const [a, b] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) { const k = f.at.get(key(i + a, j + b)); if (k !== undefined) return f.y[k]; }
+    return null;
+  };
+  /**
+   * The surface a table stands on, among those under a good part of it: where its legs end; else the higher one, unless
+   * the lower one lies all around it (then the higher one is a tank or a stair room). Never the ground when there is a roof.
+   */
+  const standOf = (votes: Map<number, Stand[]>, n: number, t: number): number => {
+    let l = [...votes].filter(([k, v]) => v.length >= n / 4 && seen[k].area >= 3);
+    if (l.some(([k]) => seen[k].is === "roof")) l = l.filter(([k]) => seen[k].is === "roof");
+    if (l.length < 2) return l.length ? l[0][0] : -1;
+    const lying = l.find(([, v]) => v.length >= n / 2 && median(v.map((s) => s.h)) < FLUSH_MAX_M);
+    if (lying) return lying[0];
+    const ends = l.map(([k]) => feetOf[t].filter(([x, y, z]) => { const h = heightOf(seen[k].f, x, z); return h !== null && Math.abs(h - y) < 0.25; }).length);
+    const most = Math.max(...ends);
+    if (most) l = l.filter((_, q) => ends[q] === most);
+    l.sort((a, b) => median(b[1].map((s) => s.seed.y)) - median(a[1].map((s) => s.seed.y)));
+    const top = seen[l[0][0]].f;
+    for (const [k] of l.slice(1)) if (seen[k].area > seen[l[0][0]].area) {
+      let on = 0, all = 0;
+      for (const [q, a, b] of outline(top)) { all++; if (heightOf(seen[k].f, toX(top.i[q] + 1.5 * a, top.j[q] + 1.5 * b, top.size), toZ(top.i[q] + 1.5 * a, top.j[q] + 1.5 * b, top.size)) !== null) on++; }
+      if (on > 0.4 * all) return k;
+    }
+    return l[0][0];
+  };
+  let placed = 0;
+  for (let t = 0; t < tables.length; t++) {
+    let list = found[t], votes = await sorted(list), best = standOf(votes, list.length, t);
+    // a tank or a deck under a raised table: its legs go on down beside or through it, to the roof it stands on itself
+    const plan = tables[t].reduce((m, r) => m + 4 * rects[r].a * rects[r].b, 0);
+    for (let k = 0; k < 3 && best >= 0 && seen[best].area < 1.5 * plan + 5; k++) {
+      const { f } = seen[best], y = median(votes.get(best)!.map((s) => s.seed.y)), on = feetOf[t].filter((p) => Math.abs(p[1] - y) < 0.4), below = feetOf[t].filter((p) => p[1] < y - 0.5);
+      if (below.length < 2 || below.length <= on.length) break;
+      const glass = median(list.map((s) => s.seed.y + s.h)), lower: Stand[] = [];
+      for (const p of below) { const seed = standsOn(p[0], p[1] + 0.3, p[2]); if (seed && seed.y < y - 0.5) lower.push({ seed, h: glass - seed.y }); }
+      if (!lower.length) break;
+      const next = await sorted(lower), to = standOf(next, lower.length, t);
+      if (to < 0 || to === best) break;
+      await passDeck(f, y);
+      list = lower; votes = next; best = to;
+    }
+    if (best < 0) continue;
     placed += tables[t].length;
     seen[best].panels += tables[t].length;
-    for (const q of votes.get(best)!) seen[best].stands.push({ ...list[q], t });
+    for (const s of votes.get(best)!) seen[best].stands.push({ ...s, t });
   }
   let chosen = seen.filter((c) => c.panels);
   const sure = rects.length * 0.7;
-  if (chosen.some((c) => c.roof && c.f.full) || placed < sure) chosen = [];
+  if (chosen.some((c) => c.is === "unsure" || (c.is === "roof" && c.f.full)) || placed < sure) chosen = [];
   // mostly roofs, and a few panels on the ground: the roofs
-  const roofs = chosen.filter((c) => c.roof);
+  const roofs = chosen.filter((c) => c.is === "roof");
   if (roofs.reduce((s, c) => s + c.panels, 0) >= sure) chosen = roofs;
   // nothing at all is drawn under the panels: ground-mounted in a studio design, whose ground is not part of the model
   let level: number | undefined;
@@ -439,11 +601,10 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
 
   // ---- the final grid: all cells of all surfaces in one list, and the pieces of one slope they fall into
   const near = (x: number, z: number) => index.near(x, z, GROUND_AROUND);
-  const rough = level === undefined ? chosen.reduce((s, c) => s + (c.roof ? c.area : Math.min(c.area, rects.length * 25)), 0) : rects.length * 25;
+  const rough = level === undefined ? chosen.reduce((s, c) => s + (c.is === "roof" ? c.area : Math.min(c.area, rects.length * 25)), 0) : rects.length * 25;
   const size = Math.min(3, Math.max(0.2, Math.sqrt(rough / FINE_CELLS)));
-  const median = (a: number[]) => [...a].sort((p, q) => p - q)[Math.floor((a.length - 1) / 2)];
   const I: number[] = [], J: number[] = [], Y: number[] = [], pieceOf: number[] = [];
-  const pieces: Piece[] = [];
+  const pieces: Piece[] = [], refused: Surface[] = [];
   const stack = new Map<number, number[]>(); // the cells at a grid place, one above the other
   const cellAt = (i: number, j: number, y: number, off = 0.15) => stack.get(key(i, j))?.find((k) => Math.abs(Y[k] - y) < off);
   const mine = (i: number, j: number, y: number) => cellAt(i, j, y) !== undefined;
@@ -453,9 +614,9 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     const own: number[] = [];
     for (let k = 0; k < f.i.length; k++) if (!mine(f.i[k], f.j[k], f.y[k])) own.push(k); // two starts of one roof
     if (!own.length) return [];
-    const parts = ground ? [{ cells: own, gx: 0, gz: 0 }] : await splitBySlope(own.map((k) => f.i[k]), own.map((k) => f.j[k]), own.map((k) => f.y[k]), size, toX, toZ, slice).then((l) => l.map((p) => ({ ...p, cells: p.cells.map((q) => own[q]) })));
+    const parts: Slope[] = ground ? [{ cells: own, gx: 0, gz: 0 }] : await splitBySlope(own.map((k) => f.i[k]), own.map((k) => f.j[k]), own.map((k) => f.y[k]), size, toX, toZ, slice).then((l) => l.map((p) => ({ ...p, cells: p.cells.map((q) => own[q]) })));
     return parts.map((p) => {
-      const n = pieces.push({ ground, gx: p.gx, gz: p.gz, cells: [], panels: 0, hs: [] }) - 1;
+      const n = pieces.push({ ground, gx: p.gx, gz: p.gz, bend: p.bend, cells: [], panels: 0, hs: [] }) - 1;
       for (const k of p.cells) {
         const id = I.push(f.i[k]) - 1, place = key(f.i[k], f.j[k]);
         J.push(f.j[k]); Y.push(f.y[k]); pieceOf.push(n); pieces[n].cells.push(id);
@@ -474,14 +635,15 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     pieces[n].hs = rects.map((r) => r.c.y - level!);
   } else {
     for (const c of chosen) {
-      const f = await grow(c.stands.map((s) => s.seed), size, FINE_CELLS * 8, { only: c.roof ? undefined : near });
+      const f = await grow(c.stands.map((s) => s.seed), size, FINE_CELLS * 8, { only: c.is === "roof" ? undefined : near, plane: c.plane });
       if (f.full) return none;
-      await take(f, !c.roof);
+      await take(f, c.is !== "roof");
     }
     // which piece each table stands on
     for (const c of chosen) {
       const votes = new Map<number, Map<number, number[]>>();
       for (const { seed: s, h, t } of c.stands) {
+        if ((wait = slice.due())) await wait;
         const i = iOf(s.x, s.z), j = jOf(s.x, s.z);
         let k: number | undefined;
         for (const [a, b] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) if ((k = cellAt(i + a, j + b, s.y, 0.1 + 0.5 * size)) !== undefined) break;
@@ -503,13 +665,16 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   const kept: { p: Piece; type: Pick<ShadeSurface, "type" | "by">; slopeDeg: number; waves: boolean; flush: boolean | null; at: number }[] = [];
   for (const p of pieces) {
     if (!p.cells.length) continue;
-    const slopeDeg = p.ground ? 0 : (Math.atan(Math.hypot(p.gx, p.gz)) * 180) / Math.PI;
+    const slopeDeg = p.ground ? 0 : (Math.atan(p.bend?.slope ?? Math.hypot(p.gx, p.gz)) * 180) / Math.PI;
     const at = p.panels ? Math.max(0.1, median(p.hs)) : NaN, flush = p.panels ? at < FLUSH_MAX_M : null;
     if (p.ground) { if (p.panels) kept.push({ p, type: { type: "ground", by: null }, slopeDeg, waves: false, flush, at }); continue; }
     const waves = await isCorrugated(p), said = await saidOf(p);
     const type = surfaceType({ slopeDeg, waves, flush }, said);
     // without panels on it: only a real roof whose type is sure
     if (!p.panels && (type.type === "roof" || said.other || !(await isRoofSized(p)))) continue;
+    if (!p.panels && (await runsOut(p))) continue;
+    // on the terrace a smooth sloping sheet can also be a canopy or panels that were there before
+    if (p.onTop && !waves && type.by === "shape" && !(p.cells.length * size * size >= 20 && (await isWalled(p)))) continue;
     kept.push({ p, type, slopeDeg, waves, flush, at });
   }
   for (const k of kept) if (Number.isNaN(k.at)) {
@@ -532,7 +697,10 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   if (!cellCount) return none;
 
   // ---- the year's sun on every cell, or on an evenly spread share of the cells of a big roof
-  const total = sun.reduce((s, x) => s + x.w, 0);
+  const marks = new Uint8Array(sun.dirs.length);
+  // (a very big model is not copied: that would hold up the page)
+  const blocked = count < 300_000 ? engine.without(skip) : (r: THREE.Ray, near: number, far: number) => !!engine.castRay(r, far, skip, near);
+  const inShade = (k: number) => { ray.direction.copy(sun.dirs[k]); return blocked(ray, 0.01, 2000); };
   const surfaces: ShadeSurface[] = [];
   for (let n = 0; n < kept.length; n++) {
     const { p, type, slopeDeg, waves, flush, at } = kept[n], list = free[n];
@@ -540,21 +708,16 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     const points = Math.max(MIN_POINTS, (MAX_POINTS * list.length) / cellCount);
     const every = Math.ceil(list.length / points), lean = evenLattice(every);
     // on a slope the area is that of the sheet, not of its plan
-    const m2 = size * size * Math.sqrt(1 + p.gx * p.gx + p.gz * p.gz);
+    const m2 = size * size * (p.bend?.stretch ?? Math.sqrt(1 + p.gx * p.gx + p.gz * p.gz));
     const sums = SHADE_CLASSES.map(() => 0);
     let looked = 0, open = 0;
     for (const k of list) {
       if ((((I[k] + lean * J[k]) % every) + every) % every !== 0) continue;
       if ((wait = slice.due())) await wait;
       looked++;
-      let lost = 0;
       const x = toX(I[k], J[k], size), y = Y[k] + at, z = toZ(I[k], J[k], size);
       ray.origin.set(x, y, z);
-      for (const s of sun) {
-        ray.direction.copy(s.dir);
-        if (engine.castRay(ray, 2000, skip, 0.01)) lost += s.w;
-      }
-      const loss = lost / total;
+      const loss = lossOf(sun, inShade, sun.w, marks);
       // in no class anyway: does it lie under a slab (inside a stair room, below a tank's platform)? Then it is no open roof
       if (loss > 0.25 && underSlab(x, y, z)) continue;
       open++;
@@ -576,12 +739,17 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
 
   // ---------------------------------------------------------------- surfaces without panels that belong to the same building
 
-  /** Grows a surface from one spot beside, on or below a piece; the numbers of its pieces when it is a roof on its own. */
-  async function tryExtra(s: Seed): Promise<number[]> {
-    if (pieces.length >= 60) return [];
+  /**
+   * Grows a surface from one spot beside or below a piece; the numbers of its pieces when it is a roof on its own, or
+   * the other side of a ridge (`ridge`: the m² of the first side).
+   */
+  async function tryExtra(s: Seed, ridge = 0): Promise<number[]> {
+    if (pieces.length >= 60 || namedAt(s)) return [];
     const f = await grow([s], size, FINE_CELLS * 4, { not: mine });
-    if (f.full || f.i.length * size * size < EXTRA_M2 || !(await isRaised(f))) return [];
-    return take(f, false);
+    const m2 = f.i.length * size * size;
+    if (!f.full && m2 >= EXTRA_M2 && (m2 < 3 * ridge || await footing(f, false, (x, y, z) => mine(iOf(x, z), jOf(x, z), y)) === "roof")) return take(f, false);
+    refused.push(f);
+    return [];
   }
   /** The part of the model a surface is on at a spot. */
   function partAt(x: number, y: number, z: number, off = 0.1) {
@@ -593,7 +761,7 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     for (let n = 0; n < pieces.length && n < 40; n++) {
       const p = pieces[n];
       if (p.ground || (!p.panels && p.cells.length * size * size < EXTRA_M2)) continue;
-      const beside: Seed[] = [], below: Seed[] = [];
+      const ridge: Seed[] = [], beside: Seed[] = [], below: Seed[] = [];
       for (const k of p.cells) {
         for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
           if (mine(I[k] + a, J[k] + b, Y[k] + slopeStep(p, a, b))) continue;
@@ -603,7 +771,10 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
           const x = x0 + dx * size, z = z0 + dz * size, y = Y[k] + slopeStep(p, a, b), h = surfaceIn(x, z, y + 0.15 + size * 0.6, y - 0.15 - size * 0.6);
           if (h !== null && !mine(I[k] + a, J[k] + b, h) && !walled(x0, Y[k], z0, x, h, z)) {
             const s = standsOn(x + dx * 0.45, h + 0.5, z + dz * 0.45);
-            if (s && Math.hypot(s.gx - p.gx, s.gz - p.gz) >= SPLIT && Math.abs(s.y - (s.gx * dx + s.gz * dz) * 0.45 - h) < 0.1) { beside.push(s); continue; }
+            if (s && Math.hypot(s.gx - p.gx, s.gz - p.gz) >= SPLIT && Math.abs(s.y - (s.gx * dx + s.gz * dz) * 0.45 - h) < 0.1) {
+              (p.gx * dx + p.gz * dz > SPLIT / 2 && s.gx * dx + s.gz * dz < -SPLIT / 2 ? ridge : beside).push(s);
+              continue;
+            }
           }
           // further down beside it, going on under it: the terrace the shed stands on
           const xo = x0 + dx * (size + 0.6), zo = z0 + dz * (size + 0.6);
@@ -617,7 +788,7 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
           if (s) below.push(s);
         }
       }
-      for (const list of [beside, below]) if (list.length * size >= 1.5) await grownFrom(list);
+      for (const list of [ridge, beside, below]) if (list.length * size >= 1.5) await grownFrom(list, list === ridge ? p.cells.length * size * size : 0);
       if (p.panels && Math.hypot(p.gx, p.gz) < LEVEL) await onTop(p);
     }
     // the roof drawn in the Design Studio, when all panels stand on another part of the building
@@ -629,13 +800,13 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
       }
     }
   }
-  /** Tries starting spots until each lies on a surface found, or a few have failed. */
-  async function grownFrom(list: Seed[]) {
+  /** Tries starting spots until each lies on a surface found or refused, or a few of those have failed. */
+  async function grownFrom(list: Seed[], ridge: number) {
     let failed = 0;
     for (let q = 0; q < list.length && failed < 4; q += Math.max(1, Math.floor(list.length / 24))) {
       const s = list[q];
-      if (cellAt(iOf(s.x, s.z), jOf(s.x, s.z), s.y, 0.1 + size) !== undefined) continue;
-      if (!(await tryExtra(s)).length) failed++;
+      if (cellAt(iOf(s.x, s.z), jOf(s.x, s.z), s.y, 0.1 + size) !== undefined || namedAt(s) || refused.some((f) => holds(f, s))) continue;
+      if (!(await tryExtra(s, ridge)).length) failed++;
     }
   }
   /** A shed standing on a terrace: a sloped or corrugated sheet above it, with the terrace's slab going on below. */
@@ -651,12 +822,14 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
       if (h === null || failed >= 6 || cellAt(i, j, h, 0.1 + size) !== undefined || !slab(x, z)) continue;
       const s = standsOn(x, h + 0.05, z);
       if (!s || s.y < y + 1 || Math.hypot(s.gx, s.gz) < Math.tan((4 * Math.PI) / 180)) continue;
+      if (namedAt(s)) { failed++; continue; }
       const f = await grow([s], size, FINE_CELLS * 4, { not: mine });
       if (f.full || f.i.length * size * size < EXTRA_M2) { failed++; continue; }
       const each = Math.max(1, Math.floor(f.i.length / 40));
       let on = 0, n = 0;
       for (let k = 0; k < f.i.length; k += each, n++) if (slab(toX(f.i[k], f.j[k], size), toZ(f.i[k], f.j[k], size))) on++;
-      if (on >= 0.8 * n) await take(f, false); else failed++;
+      if (on < 0.8 * n) { failed++; continue; }
+      for (const q of await take(f, false)) pieces[q].onTop = true;
     }
   }
   function slopeStep(p: Piece, a: number, b: number) { return p.gx * toX(a, b, size) + p.gz * toZ(a, b, size); }
@@ -668,6 +841,42 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     for (const k of p.cells) for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) { const q = cellAt(I[k] + a, J[k] + b, Y[k] + slopeStep(p, a, b), 0.15); if (q === undefined || pieces[pieceOf[q]] !== p) edge++; }
     // a strip of width w has its area over half its outline (the turned grid's outline is up to 1.3 times longer)
     return (p.cells.length * size) / (edge / 1.26 / 2) >= EXTRA_WIDE;
+  }
+
+  /** A ramp or a bank: it runs on to the ground somewhere. (The other side of a ridge may reach the ground too.) */
+  async function runsOut(p: Piece) {
+    const ends: Seed[] = [];
+    for (const k of p.cells) for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const y = Y[k] + slopeStep(p, a, b), dx = toX(a, b, 1), dz = toZ(a, b, 1), up = p.gx * dx + p.gz * dz;
+      const q = cellAt(I[k] + a, J[k] + b, y, 0.15 + 0.5 * size);
+      if (q !== undefined) {
+        const o = pieces[pieceOf[q]];
+        if (o !== p && up > SPLIT / 2 && o.gx * dx + o.gz * dz < -SPLIT / 2) return false;
+        continue;
+      }
+      if ((wait = slice.due())) await wait;
+      const d = size + 0.3, x = toX(I[k], J[k], size) + dx * d, z = toZ(I[k], J[k], size) + dz * d, h = surfaceIn(x, z, y + KERB, y - KERB);
+      if (h === null || mine(iOf(x, z), jOf(x, z), h) || walled(toX(I[k], J[k], size), Y[k], toZ(I[k], J[k], size), x, h, z)) continue;
+      const s = standsOn(x, h + 0.1, z);
+      if (s && Math.abs(s.y - h) < 0.1) ends.push(s);
+    }
+    if (ends.length * size < 0.8) return false;
+    for (const t of [0.25, 0.5, 0.75]) if ((await lookAt(ends[Math.floor(t * ends.length)], false)).is === "ground") return true;
+    return false;
+  }
+  /** Are there walls below its edge all around, or nearly? */
+  async function isWalled(p: Piece) {
+    let n = 0, on = 0;
+    for (const k of p.cells) for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      if (cellAt(I[k] + a, J[k] + b, Y[k] + slopeStep(p, a, b)) !== undefined) continue;
+      if ((wait = slice.due())) await wait;
+      const dx = toX(a, b, 1), dz = toZ(a, b, 1);
+      n++;
+      // from outside inwards, below the eaves
+      ray.origin.set(toX(I[k], J[k], size) + dx * (size + 0.3), Y[k] - 1, toZ(I[k], J[k], size) + dz * (size + 0.3)); ray.direction.set(-dx, 0, -dz);
+      if (engine.castRay(ray, size + 1.2, past)) on++;
+    }
+    return on > 0.6 * n;
   }
 
   // ---------------------------------------------------------------- what a piece is
@@ -703,8 +912,8 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   }
 
   /** What the drawing and the names say about a piece, looked up at spots all over it. */
-  async function saidOf(p: Piece): Promise<{ design: "rcc" | "tin" | null; name: RoofKind | "mixed" | null; other: boolean }> {
-    const votes = new Map<string, number>();
+  async function saidOf(p: Piece): Promise<{ design: "rcc" | "tin" | null; name: RoofKind | "mixed" | null; doubt: (RoofKind | "mixed")[]; other: boolean }> {
+    const votes = new Map<string, number>(), doubt = new Set<string>();
     let n = 0, other = 0, drawn = 0, sloped = 0;
     const each = Math.max(1, Math.floor(p.cells.length / 60));
     for (let q = 0; q < p.cells.length; q += each) {
@@ -716,18 +925,20 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
       if (s.other) other++;
       if (s.studio) { drawn++; if (s.studio.sloped) sloped++; }
       if (s.name) votes.set(s.name, (votes.get(s.name) ?? 0) + 1);
+      else if (s.material) doubt.add(s.material);
     }
     const [first, second] = [...votes].sort((a, b) => b[1] - a[1]);
     const name = !first || first[1] < 0.6 * n ? (second ? "mixed" : null) : second && second[1] > 0.2 * n ? "mixed" : first[0];
-    const steep = Math.hypot(p.gx, p.gz) >= SPLIT;
+    const steep = Math.hypot(p.gx, p.gz) >= SPLIT || !!p.bend;
     // the drawing's words, when what is drawn is what is there
     const design = n && drawn > 0.7 * n && (sloped > drawn / 2 || !steep) ? (sloped > drawn / 2 ? "tin" : "rcc") : null;
-    return { design, name: name as RoofKind | "mixed" | null, other: other > n / 2 };
+    return { design, name: name as RoofKind | "mixed" | null, doubt: [...doubt] as (RoofKind | "mixed")[], other: other > n / 2 };
   }
   function saidBy(part: ShadingEngine["parts"][number]) {
     let s = said.get(part);
     if (!s) {
-      s = { studio: studioPart(part.mesh), name: kindByNames(part.mesh, holdsPanels), other: isNeighbour(part.mesh) };
+      const name = kindByNames(part.mesh, holdsPanels, !merged);
+      s = { studio: studioPart(part.mesh), name, material: name || !merged ? null : kindByNames(part.mesh, holdsPanels), other: isNeighbour(part.mesh) || isSolar(part.mesh) };
       said.set(part, s);
     }
     return s;
@@ -761,17 +972,87 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     return on >= 4; // near the slab's corner half of them miss it
   }
 
-  /** Is there a storey under a surface (a roof), or nothing (the ground)? */
-  async function isRaised(f: Surface): Promise<boolean> {
-    const step = Math.max(1, Math.floor(f.i.length / 40));
-    let hits = 0, n = 0;
+  /** The cells at a surface's edge, each with the direction it ends in. */
+  function outline(f: Surface): [k: number, a: number, b: number][] {
+    const out: [number, number, number][] = [];
+    for (let k = 0; k < f.i.length; k++) for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) if (!f.at.has(key(f.i[k] + a, f.j[k] + b))) out.push([k, a, b]);
+    return out;
+  }
+
+  /**
+   * Is a surface a roof or the ground? A roof ends in a drop with a wall below its edge, or stands on posts, walls or
+   * over a floor; the ground just ends, or goes on. With nothing at all drawn below it, it is a roof when it is called
+   * one, has a parapet around it, or panels lie on its slope. `known`: where it runs on into a roof found already.
+   */
+  async function footing(f: Surface, flush: boolean, known?: (x: number, y: number, z: number) => boolean): Promise<Footing> {
+    const m2 = f.i.length * f.size ** 2, step = Math.max(1, Math.floor(f.i.length / 40));
+    let n = 0, land = 0, called = 0, under = 0, slab = 0;
     for (let k = 0; k < f.i.length; k += step, n++) {
-      ray.origin.set(toX(f.i[k], f.j[k], f.size), f.y[k] - 1.8, toZ(f.i[k], f.j[k], f.size)); ray.direction.copy(DOWN);
-      if (engine.castRay(ray, 80)) hits++;
+      if ((wait = slice.due())) await wait;
+      const x = toX(f.i[k], f.j[k], f.size), z = toZ(f.i[k], f.j[k], f.size);
+      if (surfaceIn(x, z, f.y[k] + 0.1, f.y[k] - 0.1) !== null) { if (named[hit] === LAND) land++; else if (saysRoof(partOf(engine, hit).mesh, holdsPanels)) called++; }
+      if (surfaceIn(x, z, f.y[k] - 0.05, f.y[k] - 0.6) !== null) slab++;
+      if (surfaceIn(x, z, f.y[k] - STOREY, f.y[k] - 80) !== null) under++;
     }
-    if (hits >= n / 2) return true;
-    if (f.i.length * f.size ** 2 < 3) return false; // too small to be the roof in any case
-    // a building drawn without floors: its walls go down from the surface's edge
+    if (land >= 0.6 * n || m2 > 60_000) return "ground";
+    // what is beyond its edge
+    const all = outline(f), every = Math.max(1, Math.floor(all.length / 90));
+    let edges = 0, on = 0, open = 0, below = 0, walls = 0, deep = 0, rim = 0;
+    const along = new THREE.Vector3();
+    /** Distance to the first upright thing from a spot, by steps to the side (a, b). */
+    const ahead = (x: number, y: number, z: number, side: number, far: number) => { ray.origin.set(x, y, z); ray.direction.copy(along).multiplyScalar(side); return engine.castRay(ray, far, past)?.distance ?? null; };
+    for (let q = 0; q < all.length; q += every) {
+      if ((wait = slice.due())) await wait;
+      const [k, a, b] = all[q], x0 = toX(f.i[k], f.j[k], f.size), z0 = toZ(f.i[k], f.j[k], f.size), y = f.y[k];
+      along.set(toX(a, b, 1), 0, toZ(a, b, 1));
+      edges++;
+      let d = ahead(x0, y + 0.15, z0, 1, f.size + 0.6), low = false;
+      if (d !== null) {
+        if (ahead(x0, y + 1.35, z0, 1, f.size + 1) !== null) continue; // a house, a stair room
+        low = true; d += 0.4; // a parapet: what is beyond it
+      } else {
+        for (d = f.size / 2; d < f.size + 0.6; d += 0.25) if (surfaceIn(x0 + along.x * d, z0 + along.z * d, y + KERB, y - KERB) === null) break;
+        d = d < f.size + 0.6 ? d + 0.3 : f.size;
+      }
+      const x = x0 + along.x * d, z = z0 + along.z * d, h = surfaceIn(x, z, y + KERB, y - 80);
+      if (h !== null && h > y - STOREY) {
+        if (known?.(x, h, z)) edges--;
+        else if (h > y - KERB) on++;
+        continue;
+      }
+      open++;
+      if (low) rim++;
+      if (h !== null) below++;
+      const down = h === null && ahead(x, y - 2.7, z, -1, d + 1.5) !== null;
+      if (down) deep++;
+      if (down || ahead(x, y - 1, z, -1, d + 1.5) !== null) walls++;
+    }
+    // it goes on nearly all around: land, or one part of a folded roof with rooms below it
+    if (on > 0.6 * edges && under < n / 2) return m2 <= 1500 && (await props(f, Math.max(4, 0.1 * m2))) ? "roof" : "ground";
+    // (a plot drawn as a thick block has walls all around it too, but not as high as a house)
+    if (open >= 0.15 * edges && walls >= 0.4 * open && (below > 0.3 * open || m2 <= 400 || deep >= 0.4 * open)) return "roof";
+    if (open >= 0.15 * edges && walls >= 0.4 * open) return "ground";
+    if (m2 < 3) return "ground"; // too small to be the roof in any case
+    const floor = under >= n / 2, small = m2 <= 1500;
+    // rooms or an open hall below it; panels lie on a roof, but stand on the ground
+    if (floor && (small || flush)) return "roof";
+    if ((floor || small || flush) && (await props(f, Math.max(4, 0.01 * m2)))) return "roof";
+    if (floor) return "ground"; // a photo of the site lying over its terrain
+    if (called >= 0.6 * n && m2 <= 5000) return "roof";
+    if (flush && (small || slopeOf(f) >= SPLIT)) return "roof";
+    if (rim >= (slab >= 0.8 * n ? 0.25 : 0.5) * edges && m2 <= 400) return "roof";
+    // a thin slab on its own: a roof without its house, or a pad on the ground
+    return slab >= 0.8 * n && small && below <= 0.3 * open && open > 0.6 * edges ? "unsure" : "ground";
+  }
+  /** The slope of a surface as a whole. */
+  function slopeOf(f: Surface) {
+    const s = [0, 0, 0, 0, 0, 0, 0, 0], x0 = toX(f.i[0], f.j[0], f.size), z0 = toZ(f.i[0], f.j[0], f.size);
+    for (let k = 0; k < f.i.length; k++) { const x = toX(f.i[k], f.j[k], f.size) - x0, z = toZ(f.i[k], f.j[k], f.size) - z0, y = f.y[k] - f.y[0]; s[0] += x; s[1] += z; s[2] += y; s[3] += x * x; s[4] += x * z; s[5] += z * z; s[6] += x * y; s[7] += z * y; }
+    const g = planeOf(f.i.length, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
+    return g ? Math.hypot(g[0], g[1]) : 0;
+  }
+  /** Do walls and posts of at least so many m² go down from a surface? Those that also rise a storey above it don't count: a house with a cellar, standing on the ground. */
+  async function props(f: Surface, m2: number): Promise<boolean> {
     if (!uprights) {
       uprights = [];
       for (let k = 0; k < count; k++) {
@@ -782,27 +1063,55 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
         const ny = (tris[t + 5] - tris[t + 2]) * (tris[t + 6] - tris[t]) - (tris[t + 3] - tris[t]) * (tris[t + 8] - tris[t + 2]);
         const nz = (tris[t + 3] - tris[t]) * (tris[t + 7] - tris[t + 1]) - (tris[t + 4] - tris[t + 1]) * (tris[t + 6] - tris[t]);
         const twice = Math.hypot(nx, ny, nz);
-        if (twice > 0.2 && Math.abs(ny) < 0.2 * twice) uprights.push({ t, m2: twice / 2 });
+        if (twice > 0.02 && Math.abs(ny) < 0.2 * twice) uprights.push({ t, m2: twice / 2 });
       }
     }
-    let walls = 0;
+    let sum = 0;
     const r = Math.ceil(1 / f.size);
-    for (const { t, m2 } of uprights) {
+    for (const { t, m2: size } of uprights) {
       const w = slice.due();
       if (w) await w;
-      const low = Math.min(tris[t + 1], tris[t + 4], tris[t + 7]);
       const x = (tris[t] + tris[t + 3] + tris[t + 6]) / 3, z = (tris[t + 2] + tris[t + 5] + tris[t + 8]) / 3;
       const i = Math.round((x * cT + z * sT) / f.size), j = Math.round((-x * sT + z * cT) / f.size);
       let q: number | undefined;
       for (let a = -r; a <= r && q === undefined; a++) for (let b = -r; b <= r && q === undefined; b++) q = f.at.get(key(i + a, j + b));
-      if (q === undefined || low > f.y[q] - 1.8 || Math.max(tris[t + 1], tris[t + 4], tris[t + 7]) < f.y[q] - 1) continue;
-      walls += m2;
-      if (walls > 4) return true;
+      const top = Math.max(tris[t + 1], tris[t + 4], tris[t + 7]);
+      if (q === undefined || Math.min(tris[t + 1], tris[t + 4], tris[t + 7]) > f.y[q] - STOREY || top < f.y[q] - 3 || top > f.y[q] + 2.6) continue;
+      sum += size;
+      if (sum > m2) return true;
     }
     return false;
   }
+  /** A deck (walkway, grating) between the panels and their roof is part of the structure: it takes no roof away and gives no shade that counts. A tank or a room does. */
+  async function passDeck(f: Surface, y: number) {
+    let thin = 0, n = 0;
+    const step = Math.max(1, Math.floor(f.i.length / 20));
+    for (let k = 0; k < f.i.length; k += step, n++) if (surfaceIn(toX(f.i[k], f.j[k], f.size), toZ(f.i[k], f.j[k], f.size), f.y[k] - 0.003, f.y[k] - 0.3) !== null) thin++;
+    if (thin < 0.6 * n) return;
+    for (let k = 0; k < count; k++) {
+      if (k % 1024 === 0 && (wait = slice.due())) await wait;
+      let part = !skip[k];
+      for (let c = k * 9; c < k * 9 + 9 && part; c += 3) part = tris[c + 1] < y + 0.1 && tris[c + 1] > y - 0.35;
+      const t = k * 9;
+      if (part && heightOf(f, (tris[t] + tris[t + 3] + tris[t + 6]) / 3, (tris[t + 2] + tris[t + 5] + tris[t + 8]) / 3) !== null) skip[k] = past[k] = 2;
+    }
+  }
 }
 
+/** The posts among the structure's members: where each ends below, one spot for each 30 cm. */
+async function legs(t: ArrayLike<number>, members: number[], slice: Slicer): Promise<[x: number, y: number, z: number][]> {
+  const at = new Map<number, { x: number; y: number; z: number; top: number }>();
+  for (let m = 0; m < members.length * 3; m++) {
+    const c = members[Math.floor(m / 3)] * 9 + (m % 3) * 3, wait = m % 1024 ? null : slice.due();
+    if (wait) await wait;
+    const id = key(Math.round(t[c] / 0.3), Math.round(t[c + 2] / 0.3)), p = at.get(id);
+    if (!p) at.set(id, { x: t[c], y: t[c + 1], z: t[c + 2], top: t[c + 1] });
+    else { if (t[c + 1] < p.y) { p.x = t[c]; p.y = t[c + 1]; p.z = t[c + 2]; } p.top = Math.max(p.top, t[c + 1]); }
+  }
+  return [...at.values()].filter((p) => p.top - p.y > 0.25).map((p) => [p.x, p.y, p.z]);
+}
+
+const median = (a: number[]) => [...a].sort((p, q) => p - q)[Math.floor((a.length - 1) / 2)];
 const r1 = (x: number) => Math.round(x * 10) / 10 + 0; // (+ 0: no minus zero)
 
 /** Smallest height of a triangle: how narrow it is. */
@@ -834,7 +1143,12 @@ async function thinMembers(engine: ShadingEngine, narrow: number[], slice: Slice
   }
   const pieceOf = new Map<number, number>();
   const pieces = new Map<number, number[]>();
-  narrow.forEach((tri, k) => { const p = find(k); pieceOf.set(tri, p); const l = pieces.get(p); if (l) l.push(tri); else pieces.set(p, [tri]); });
+  for (let k = 0; k < narrow.length; k++) {
+    if (k % 256 === 0) { const w = slice.due(); if (w) await w; }
+    const p = find(k), l = pieces.get(p);
+    pieceOf.set(narrow[k], p);
+    if (l) l.push(narrow[k]); else pieces.set(p, [narrow[k]]);
+  }
   const out: number[] = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), ray = new THREE.Ray();
   for (const [id, list] of pieces) {
@@ -883,7 +1197,7 @@ function planeOf(n: number, mx: number, mz: number, my: number, xx: number, xz: 
  * what is within 0.7 m around it (corrugation evened out); the slopes most cells have are the surfaces, and every cell
  * goes to the nearest of them. Slopes less than 3° apart, and all that count as level, are one.
  */
-async function splitBySlope(I: number[], J: number[], Y: number[], size: number, toX: (i: number, j: number, s: number) => number, toZ: (i: number, j: number, s: number) => number, slice: Slicer): Promise<{ cells: number[]; gx: number; gz: number }[]> {
+async function splitBySlope(I: number[], J: number[], Y: number[], size: number, toX: (i: number, j: number, s: number) => number, toZ: (i: number, j: number, s: number) => number, slice: Slicer): Promise<Slope[]> {
   const n = I.length, all = I.map((_, k) => k);
   let wait: Promise<void> | null;
   const fit = (cells: number[]): [number, number] => {
@@ -948,6 +1262,13 @@ async function splitBySlope(I: number[], J: number[], Y: number[], size: number,
     }
   }
   if (found.length < 2) return one();
+  // an arched sheet: hardly two places have the same slope, so it is one surface
+  let off = 0, slope = 0, stretch = 0, m = 0;
+  for (let k = 0; k < n; k++) if (!Number.isNaN(GX[k])) {
+    m++; slope += Math.hypot(GX[k], GZ[k]); stretch += Math.sqrt(1 + GX[k] * GX[k] + GZ[k] * GZ[k]);
+    if (found.every((f) => Math.hypot(GX[k] - f.gx, GZ[k] - f.gz) > 0.05)) off++;
+  }
+  if (found.length > 3 && off > 0.25 * m) return [{ cells: all, gx: 0, gz: 0, bend: { slope: slope / m, stretch: stretch / m } }];
   const label = new Int32Array(n);
   for (let k = 0; k < n; k++) {
     let far = Infinity;
@@ -1013,13 +1334,13 @@ function evenLattice(every: number) {
 }
 
 /** The panels' own glass: at points spread over every panel, what the year's direct sun on it loses to anything. */
-async function panelSurface(engine: ShadingEngine, sun: { dir: THREE.Vector3; w: number }[], slice: Slicer, areaOf: (p: Panel) => number): Promise<ShadeArea["panels"]> {
+async function panelSurface(engine: ShadingEngine, sun: SunYear, slice: Slicer, areaOf: (p: Panel) => number): Promise<ShadeArea["panels"]> {
   const { panels } = engine;
   const per = Math.max(1, Math.min(16, Math.floor(MAX_PANEL_POINTS / panels.length)));
   const each = Math.ceil(panels.length / MAX_PANEL_POINTS);
   const sums = SHADE_CLASSES.map(() => 0);
   let looked = 0;
-  const ray = new THREE.Ray();
+  const ray = new THREE.Ray(), w = new Float64Array(sun.dirs.length), marks = new Uint8Array(sun.dirs.length);
   for (let q = 0; q < panels.length; q += each) {
     const p = panels[q], n = p.samples.length / 3;
     for (let k = 0; k < per; k++) {
@@ -1027,20 +1348,20 @@ async function panelSurface(engine: ShadingEngine, sun: { dir: THREE.Vector3; w:
       if (wait) await wait;
       const s = Math.floor(((k + 0.5) * n) / per) * 3;
       const nx = p.sampleNormals[s], ny = p.sampleNormals[s + 1], nz = p.sampleNormals[s + 2];
-      let lost = 0, total = 0;
-      for (const { dir: d, w } of sun) {
+      let any = false;
+      sun.dirs.forEach((d, i) => {
         const on = nx * d.x + ny * d.y + nz * d.z;
         // the panel's own back is no shade: that sun is not on its surface at any site
-        if (on <= 0.01 || w <= 0) continue;
-        const share = on * (w / d.y); // each month counts the same, as on the roof
-        total += share;
+        w[i] = on <= 0.01 ? 0 : on * (sun.w[i] / d.y); // each month counts the same, as on the roof
+        if (w[i]) any = true;
+      });
+      const loss = any ? lossOf(sun, (i) => {
         ray.origin.set(p.samples[s] + nx * 0.02, p.samples[s + 1] + ny * 0.02, p.samples[s + 2] + nz * 0.02);
-        ray.direction.copy(d);
-        if (engine.blocked(ray)) lost += share;
-      }
+        ray.direction.copy(sun.dirs[i]);
+        return engine.blocked(ray);
+      }, w, marks) : 1;
       const m2 = areaOf(p) / per;
       looked += m2;
-      const loss = total ? lost / total : 1;
       SHADE_CLASSES.forEach((pct, i) => { if (inShadeClass(loss, pct)) sums[i] += m2; });
     }
   }

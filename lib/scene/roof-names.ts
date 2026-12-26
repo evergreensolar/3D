@@ -5,10 +5,10 @@ import type { RoofKind } from "./shade-area-result";
 
 /** Looked for in this order; the words found are taken out, so "cement sheet" is not also read as cement. */
 const WORDS: [Exclude<RoofKind, "roof" | "ground">, RegExp][] = [
-  ["asbestos", /\b(asbestos|ac sheets?|fib(er|re) cement|cement sheets?)\b/g],
+  ["asbestos", /\b(asbestos( cement)?|ac sheets?|fib(er|re) cement|cement sheets?|corrugated cement)( corrugated| sheets?)?\b/g],
   ["tiled", /\b(roof(ing)? tiles?|tiled roof|tile roof|clay tiles?|mangalore|roof(ing)? shingles?)\b/g],
-  ["tin", /\b(tin|sheds?|metal sheets?|sheet metal|gi sheets?|ppgi|ppgl|galvalume|colou?r coated|trapez\w*|corrugat\w*|standing seam|metal seam\w*|metal roof\w*|roof\w* metal|profiled? sheets?|roof(ing)? sheets?|sheet roof|sandwich panel|puf panel)\b/g],
-  ["rcc", /\b(rcc|r c c|concrete|cement|terrace|slab|screed)\b/g],
+  ["tin", /\b(tin|sheds?|metal sheets?|metal deck\w*|deck(ing)? sheets?|sheet metal|(gi|galvani[sz]ed( iron)?|alumini?um|zinc) sheets?|ppgi|ppgl|galvalume|colou?r coated|trapez\w*|corrugat\w*|standing seam|metal seam\w*|metal roof\w*|roof\w* metal|profiled? sheets?|roof(ing)? sheets?|sheet roof|sandwich panel|puf panel)\b/g],
+  ["rcc", /\b(rcc|r c c|pcc|concrete|cement|terrace|slab|screed)\b/g],
 ];
 
 /** "TinShed_Roof#2" → "tin shed roof 2" */
@@ -26,6 +26,13 @@ export function kindInName(...names: string[]): RoofKind | "mixed" | null {
 }
 
 const namesOf = (o: { name?: string; userData?: Record<string, unknown> }) => [o.name ?? "", typeof o.userData?.name === "string" ? o.userData.name : ""];
+/** The model as the viewer gets it, made small: materials that look alike are one there, under one of their names. */
+export const markMerged = (gltf: { scene: THREE.Object3D; parser: { json: { extensionsUsed?: string[] } } }) => {
+  if (gltf.parser.json.extensionsUsed?.includes("EXT_meshopt_compression")) gltf.scene.userData.evgMergedNames = true;
+  return gltf.scene;
+};
+export const namesMerged = (m: THREE.Object3D) => { for (let o: THREE.Object3D | null = m; o; o = o.parent) if (o.userData.evgMergedNames) return true; return false; };
+
 const materialsOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]).flatMap(namesOf);
 
 /** A tree or a plant, by its names. */
@@ -37,12 +44,31 @@ export const isNeighbour = (m: THREE.Mesh) => {
   return materialsOf(m).some((n) => /neighbou?r|adjacent|adjoining/i.test(n));
 };
 
+/** Named as the ground the site stands on: SketchUp's satellite photo and terrain, a lawn, a road … */
+export const isLand = (m: THREE.Mesh) => {
+  const own = [...namesOf(m), ...materialsOf(m)].map(plain);
+  return own.some((n) => /^(ground|land|road|grass)( (plane|level|surface|mesh))?( \d+)*$/.test(n))
+    || [...own, ...(m.parent ? namesOf(m.parent).map(plain) : [])].some((n) => /\b(terrain|satellite (image|photo|map)|location snapshot|google earth|map tiles?|lawn|asphalt)\b/.test(n));
+};
+
+/** Called solar panels, though not among the design's own: an array that was there before is no roof. */
+export const isSolar = (m: THREE.Mesh) => [...namesOf(m), ...materialsOf(m), ...(m.parent ? namesOf(m.parent) : [])].some((n) => /\b(solar|pv|photovoltaic|monocrystalline|polycrystalline)\b/.test(plain(n)));
+
+/** Called a roof outright (not just concrete or metal, which the ground can be made of too). */
+export const saysRoof = (m: THREE.Mesh, whole: (o: THREE.Object3D) => boolean) => {
+  const is = (n: string) => /\b(roof\w*|rcc|slab|terrace|tin|sheds?|corrugated|gi sheets?|trapez\w*)\b/.test(plain(n));
+  if ([...namesOf(m), ...materialsOf(m)].some(is)) return true;
+  for (let o = m.parent; o && !whole(o); o = o.parent) if (namesOf(o).some(is)) return true;
+  return false;
+};
+
 /**
  * A mesh's kind of roof by names: its own and its material's, else those of the groups it is in. `whole` says which
  * groups are the whole site (they hold the panels too): the name of the model or the project says nothing about a roof.
+ * `materials`: whether its materials' names are to be believed (namesMerged).
  */
-export function kindByNames(m: THREE.Mesh, whole: (o: THREE.Object3D) => boolean): RoofKind | "mixed" | null {
-  const own = kindInName(...namesOf(m), ...materialsOf(m));
+export function kindByNames(m: THREE.Mesh, whole: (o: THREE.Object3D) => boolean, materials = true): RoofKind | "mixed" | null {
+  const own = kindInName(...namesOf(m), ...(materials ? materialsOf(m) : []));
   if (own) return own;
   for (let o = m.parent; o && !whole(o); o = o.parent) { const k = kindInName(...namesOf(o)); if (k) return k; }
   return null;

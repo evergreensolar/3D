@@ -4,7 +4,7 @@ import type { ElectricalView } from "@/lib/engineering/store";
 import { ElectricalPanel } from "@/components/engineering/ElectricalPanel";
 import { SavingsPanel } from "@/components/finance/SavingsPanel";
 import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFile";
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
@@ -299,19 +299,30 @@ export function DesignViewer(p0: DesignViewerProps) {
   const survey = p.shadeArea?.survey ?? null;
   const areaTypes = useMemo(() => (area.state === "ready" ? shownTypes(area.area.surfaces, { fixes, survey }) : []), [area, fixes, survey]);
   const [areaOpen, setAreaOpen] = useState(true);
-  const closeArea = useCallback(() => setAreaOpen(false), []);
+  const [areaKeys, setAreaKeys] = useState(false); // opened or closed with the keyboard: the focus goes along
+  const turnArea = useCallback((open: boolean, byKeys = false) => { setAreaOpen(open); setAreaKeys(byKeys); }, []);
+  const closeArea = useCallback((byKeys: boolean) => turnArea(false, byKeys), [turnArea]);
   const areaReady = area.state !== "none" && panelCount !== null && !error;
-  const areaHeld = full || measuring || commentPicking || !!p.hold || !!p.overlay;
+  const areaHeld = full || measuring || commentPicking || !!p.hold || !!p.overlay || tab === "summary"; // the "Shading" tab has the same figures at its top
   const areaShown = areaReady && areaOpen && !areaHeld;
   // something else was started while the card was open: it has done its part, the small button brings it back
   const wasShown = useRef(false);
   useEffect(() => {
-    if (areaHeld && wasShown.current) setAreaOpen(false);
+    if (areaHeld && wasShown.current && tab !== "summary") turnArea(false);
     wasShown.current = areaShown;
-  }, [areaHeld, areaShown]);
-  // on a phone it lies over the page below the 3D; on a computer it stands below the controls, which scroll in the rest of
+  }, [areaHeld, areaShown, tab, turnArea]);
+  // on a phone it lies over the lower part of the controls, which can be scrolled out from under it; on a computer it stands below the controls, which scroll in the rest of
   // their column: neither the panels nor a control is ever behind it
   const [room, setRoom] = useState<"sheet" | "column" | null>(null);
+  const controlsRef = useRef<HTMLDivElement>(null), tabBodyRef = useRef<HTMLDivElement>(null);
+  const [covered, setCovered] = useState(0);
+  // room to scroll behind the sheet; only where the tab scrolls anyway (the page keeps its height) and is taller than the sheet
+  useLayoutEffect(() => {
+    const e = tabBodyRef.current;
+    if (!e) return;
+    e.style.paddingBottom = e.style.scrollPaddingBottom = "";
+    if (covered && e.clientHeight > covered && e.scrollHeight > e.clientHeight + 1) e.style.paddingBottom = e.style.scrollPaddingBottom = `${covered + 16}px`;
+  }, [covered, tab]);
   useEffect(() => {
     const wide = window.matchMedia("(min-width: 1024px)"); // where the controls stand beside the 3D (lg)
     const look = () => setRoom(wide.matches ? "column" : "sheet");
@@ -420,7 +431,7 @@ export function DesignViewer(p0: DesignViewerProps) {
           </div>
         </div>
 
-        {areaReady && !areaShown && !areaHeld && <ShadeAreaChip onOpen={() => setAreaOpen(true)} className="absolute left-3 top-[68px] z-30" />}
+        {areaReady && !areaShown && !areaHeld && <ShadeAreaChip focus={areaKeys} onOpen={(byKeys) => turnArea(true, byKeys)} className="absolute left-3 top-[68px] z-30" />}
 
         {/* compass HUD */}
         <div className="glass pointer-events-none absolute right-3 top-3 h-12 w-12 rounded-full" title="North">
@@ -482,11 +493,11 @@ export function DesignViewer(p0: DesignViewerProps) {
         </div>
       )}
       {/* controls */}
-      <div className={`flex max-h-[54vh] flex-col border-t border-slate-100 bg-white ${p.boxed ? "min-h-0" : ""} lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0`}>
+      <div ref={controlsRef} className={`flex max-h-[54vh] flex-col border-t border-slate-100 bg-white ${p.boxed ? "min-h-0" : ""} lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0`}>
         {areaShown && room === "sheet" && (
-          <BelowView view={viewRef}>
-            <ShadeAreaCard s={area} types={areaTypes} onClose={closeArea}
-              className="reveal rounded-t-3xl bg-white px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(20,30,60,0.14)] ring-1 ring-black/5" />
+          <BelowView view={viewRef} controls={controlsRef} onHeight={setCovered}>
+            <ShadeAreaCard s={area} types={areaTypes} brief focus={areaKeys} onClose={closeArea}
+              className={`reveal min-h-0 overflow-y-auto ${p.boxed ? "rounded-3xl" : "rounded-t-3xl"} bg-white px-4 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-0.5 shadow-[0_-8px_24px_rgba(20,30,60,0.14)] ring-1 ring-black/5`} />
           </BelowView>
         )}
         <div className="shrink-0">{p.topBar}</div>
@@ -497,10 +508,10 @@ export function DesignViewer(p0: DesignViewerProps) {
           </a>
         )}
         {/* tabs wrap onto a second row instead of running off the side */}
-        <Segmented kind="tabs" tone="brand" wrap stretch size="custom" ariaLabel="Design sections" value={tab} onChange={setTab}
+        <Segmented kind="tabs" tone="brand" wrap stretch size="custom" ariaLabel="Design sections" value={tab} onChange={(t) => { setTab(t); if (room === "sheet" && t !== "summary" && areaShown) turnArea(false); }}
           className="mx-3 mt-2 shrink-0" trackClassName="gap-0.5 rounded-2xl bg-slate-100 p-1" itemClassName="rounded-full px-2.5 py-2 text-xs"
           options={([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => ({ value: t, label }))} />
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div ref={tabBodyRef} className="min-h-0 flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {tab === "sun" && (
             <div className="space-y-4">
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
@@ -629,7 +640,7 @@ export function DesignViewer(p0: DesignViewerProps) {
           )}
         </div>
         {areaShown && room === "column" && (
-          <ShadeAreaCard s={area} types={areaTypes} onClose={closeArea}
+          <ShadeAreaCard s={area} types={areaTypes} focus={areaKeys} onClose={closeArea}
             className="reveal max-h-[60%] shrink-0 overflow-y-auto border-t border-slate-100 bg-white px-4 pb-3 pt-2 shadow-[0_-8px_24px_rgba(20,30,60,0.08)]" />
         )}
       </div>

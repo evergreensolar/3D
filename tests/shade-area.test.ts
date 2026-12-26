@@ -4,10 +4,9 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { computeShadeArea, SHADE_CLASSES, type ShadeArea, type ShadeClassArea, type ShadeSurface } from "@/lib/scene/shade-area";
 import { areaByType, ft2Of, m2Text, readShadeArea, shownTypes, storedShadeArea, surfaceType, surveyKind, withCheckedShadeArea } from "@/lib/scene/shade-area-result";
-import { kindInName } from "@/lib/scene/roof-names";
+import { kindInName, markMerged } from "@/lib/scene/roof-names";
 import { ShadingEngine } from "@/lib/scene/shading";
 import { detectPanels, deserializePanels, serializePanels } from "@/lib/scene/panels";
-import { sunSamples } from "@/lib/scene/heatmap";
 import { SIM_YEAR, sunState } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
 import { buildDesignScene } from "@/lib/design/build3d";
@@ -283,7 +282,7 @@ test("a terrace running into a sloped shed at the same height: split at the join
 
 test("a shed on posts on the terrace: both counted, the terrace without what the shed covers", async () => {
   const posts = [[-4, -5], [4, -5], [-4, 0], [4, 0]].map(([x, z]) => box(x - 0.05, x + 0.05, z - 0.05, z + 0.05, 3, 5.4, "Post"));
-  const shed = plane(-4.2, 4.2, -5.2, 0.2, 5.5 + 2.7 * tan(10), 5.5 - 2.7 * tan(10));
+  const shed = plane(-4.2, 4.2, -5.2, 0.2, 5.5 + 2.7 * tan(10), 5.5 - 2.7 * tan(10), "Tin shed");
   const parts = () => [box(-6, 6, -7, 7, 0, 3), ...posts.map((p) => p.clone()), shed.clone()];
   const covered = 8.4 * 5.4;
   for (const [name, on] of [["shed", [flushOn(0, -2.5, 5.5, 10, 6)]], ["terrace", [array(0, 4, 3)]], ["both", [flushOn(0, -2.5, 5.5, 10, 6), array(0, 4, 3)]]] as [string, THREE.Object3D[]][]) {
@@ -331,7 +330,7 @@ test("names against the shape: just \"Roof\"", async () => {
 
 test("names: which words tell the roof, and the name of the whole model does not", async () => {
   for (const [name, kind] of [["Tin_Shed", "tin"], ["TinShedRoof#2", "tin"], ["Metal_Corrugated_Shiny", "tin"], ["GI sheet", "tin"], ["Roofing_Metal_Standing_Seam_Blue", "tin"], ["Concrete_Scored_Jointless", "rcc"], ["RCC-slab", "rcc"], ["Roof terrace", "rcc"],
-    ["AC sheet", "asbestos"], ["Cement sheet", "asbestos"], ["Roofing_Tile_Spanish", "tiled"], ["Tin shed on concrete", "mixed"], ["GI_Structure", null], ["Color_M05", null], ["Tinted glass", null], ["Rooftop", null], ["Tiles_Ceramic_White", null], ["Group#12", null]] as const) assert.equal(kindInName(name), kind, name);
+    ["Metal deck", "tin"], ["Galvanised iron sheet", "tin"], ["Aluminium sheet", "tin"], ["PCC", "rcc"], ["Asbestos cement corrugated", "asbestos"], ["AC sheet", "asbestos"], ["Cement sheet", "asbestos"], ["Roofing_Tile_Spanish", "tiled"], ["Tin shed on concrete", "mixed"], ["GI_Structure", null], ["Color_M05", null], ["Tinted glass", null], ["Rooftop", null], ["Tiles_Ceramic_White", null], ["Group#12", null]] as const) assert.equal(kindInName(name), kind, name);
   const g = scene(box(-5, 5, -6, 6, 0, 6), array(0, 0, 6));
   g.name = "Tin shed Howrah 10kW";
   assert.deepEqual((await area(scene(g))).surfaces.map((s) => [s.type, s.by]), [["rcc", "shape"]]);
@@ -516,10 +515,158 @@ test("figures as shown: whole m² and no finer ft²", () => {
   assert.equal(m2Text(1234.4), "1,234");
 });
 
-test("the studio's shade map keeps its own sun positions; the area's are the same every year", () => {
-  const map = sunSamples(LAT, LNG);
-  assert.equal(map.length, sunSamples(LAT, LNG, { year: new Date().getFullYear(), northOffsetDeg: 0 }).length);
-  const s = sunState(istDate(new Date().getFullYear(), 1, 21, 7), LAT, LNG);
-  assert.ok(s.altitudeDeg < 3 || Math.abs(map[0].w - Math.sin((s.altitudeDeg * Math.PI) / 180)) < 1e-9);
-  assert.ok(map.length > 70 && map.length <= 77);
+// ---------------------------------------------------------------- models that were once measured wrongly
+
+const flatGround = (size: number, y = 0, name = "Map_Tile") => { const g = new THREE.Mesh(new THREE.PlaneGeometry(size, size, 12, 12), M); g.rotation.x = -Math.PI / 2; g.position.y = y; g.name = name; return g; };
+/** Panels only, without the structure below them. */
+const bare = (a: THREE.Group) => { a.children.filter((c) => !/^Solar/.test(c.name)).forEach((c) => a.remove(c)); return a; };
+const said = (r: Added) => JSON.stringify(r.surfaces.map((s) => [s.type, s.panels, s.totalM2, s.atM]));
+
+test("panels reaching past the roof's edge: the roof they stand on, never what lies below", async () => {
+  const house = () => box(-5, 5, -6, 6, 0, 9);
+  for (const over of [0.6, 0.9, 1.2]) {
+    const r = await area(scene(house(), flatGround(100), array(0, 6 + over - 1.12, 9, 6, 2)));
+    assert.deepEqual(r.surfaces.map((s) => [s.type, s.panels]), [["rcc", 6]], `${over} m: ${said(r)}`);
+    near(r.totalM2, 120, 0.015, `${over} m`);
+    assert.ok(Math.abs(r.atM - 2) < 0.2, `measured at the panels' height (${r.atM} m)`);
+  }
+  near((await area(scene(house(), flatGround(100), bare(array(0, 5.78, 9, 6, 2))))).totalM2, 120, 0.015, "without its legs");
+  near((await area(scene(house(), box(-15, 15, 6, 30, 0, 5), array(0, 5.78, 9, 6, 2)))).totalM2, 120, 0.015, "over the neighbour's bigger, lower roof");
+  near((await area(scene(house(), box(-5, 5, 5.8, 6, 9, 10), flatGround(100), array(0, 6, 9, 8, 2.2)))).totalM2, 118, 0.015, "over the parapet");
+  // panels lying on a shed, past its eaves above the terrace
+  const r = await area(scene(box(-6, 6, -7, 7, 0, 3), plane(-4, 4, -5, 0, 5.5 + 2.5 * tan(10), 5.5 - 2.5 * tan(10)), flushOn(0, -0.5, 5.5 - 2 * tan(10), 10, 6)));
+  assert.deepEqual(r.surfaces.filter((s) => s.panels).map((s) => [s.type, s.panels]), [["tin", 6]], said(r));
+});
+
+test("panels on the ground stay on the ground: terrain below the map, a cellar, a well, a thick plot, a slope", async () => {
+  const pv = (up = 1) => array(0, 0, 0, 8, up);
+  const slope = plane(-60, 60, -60, 60, 60 * tan(6), -60 * tan(6));
+  const well = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 3.3, 24), M);
+  well.position.set(12, -0.85, 0);
+  for (const [name, parts] of [
+    ["a map plane over its terrain", [flatGround(300), flatGround(300, -3, "Relief")]],
+    ["a small one", [flatGround(60), flatGround(60, -3, "Relief")]],
+    ["a house with a cellar", [flatGround(100), box(-20, -12, -4, 4, -2.5, 6)]],
+    ["a well", [flatGround(60), well]],
+    ["a plot 2.5 m thick", [box(-15, 15, -15, 15, -2.5, 0)]],
+    ["a plot above a retaining wall", [plane(-40, 40, -40, 5, 0, 0), box(-40, 40, 5, 5.3, -3, 0), plane(-40, 40, 5.3, 40, -3, -3)]],
+    ["a sloping site, a house sunk into it", [slope, box(-20, -12, -4, 4, -3, 6)]],
+  ] as [string, THREE.Object3D[]][]) {
+    const r = await area(scene(...parts, pv(1.2)));
+    assert.deepEqual(r.surfaces.map((s) => s.type), ["ground"], `${name}: ${said(r)}`);
+    near(r.totalM2, 117, 0.03, name);
+  }
+});
+
+test("a roof drawn without its house is a roof when it is called one, has a parapet or a slope; else no figure", async () => {
+  const slab = (name: string) => box(-5, 5, -6, 6, 0, 0.15, name);
+  near((await area(scene(slab("RCC_Slab"), array(0, 0, 0.15)))).totalM2, 120, 0.015, "by its name");
+  const edged = await area(scene(slab("Box"), box(-5, 5, -6, -5.8, 0.15, 1), box(-5, 5, 5.8, 6, 0.15, 1), array(0, 0, 0.15)));
+  assert.deepEqual(types(edged).rcc > 114 && Object.keys(types(edged)), ["rcc"], said(edged));
+  const tin = await area(scene(plane(-8, 8, -5, 5, 5 * tan(12), -5 * tan(12)), flushOn(0, 0, 0, 12)));
+  assert.deepEqual(Object.keys(types(tin)), ["tin"]);
+  near(tin.totalM2, 160 / cos(12), 0.015, "a sloped sheet with panels on it");
+  assert.equal((await measure(scene(slab("Box"), array(0, 0, 0.15))))?.kind, "none", "a roof or a pad on the ground: not to be told");
+  // low, but with the ground drawn around it
+  near((await area(scene(box(-5, 5, -6, 6, 0, 1.7), flatGround(60), array(0, 0, 1.7)))).totalM2, 120, 0.015, "a low house");
+  // a hall on columns
+  const posts = [-29, -10, 10, 29].flatMap((x) => [-39, -13, 13, 39].map((z) => box(x - 0.15, x + 0.15, z - 0.15, z + 0.15, 0, 7)));
+  near((await area(scene(plane(-30, 30, -40, 40, 10, 7), flatGround(300), ...posts, flushOn(0, 0, 8.5, (Math.atan(3 / 80) * 180) / Math.PI, 10)))).totalM2, 4803, 0.015, "a hall on columns");
+});
+
+test("a pipe, a cable tray or a low beam from edge to edge does not cut the roof in two; a parapet does", async () => {
+  const roof = (...o: THREE.Object3D[]) => area(scene(box(-5, 5, -6, 6, 0, 6), ...o, array(0, 3.5, 6, 4, 1)));
+  near((await roof(box(-5, 5, -0.12, 0.12, 6, 6.2, "Beam"))).totalM2, 117.6, 0.015, "upstand beam");
+  near((await roof(box(-5, 5, -0.1, 0.1, 6, 6.1, "Tray"))).totalM2, 118, 0.015, "cable tray");
+  near((await roof(box(-5, 5, -0.08, 0.08, 6, 6.16, "Pipe"))).totalM2, 118.4, 0.015, "pipe");
+  near((await roof(box(-5, 5, -0.05, 0.05, 6.15, 6.25, "Pipe"))).totalM2, 120, 0.015, "pipe on supports");
+  near((await roof(box(-5, 5, -0.1, 0.1, 6, 7)))?.totalM2, 59, 0.02, "a 1 m wall");
+});
+
+test("a neighbour's roof at the same height is left out when it is called so; terrain level with the roof is no roof", async () => {
+  const own = () => [box(-5, 5, -6, 6, 0, 6), array(0, 0, 6)];
+  near((await area(scene(...own(), box(5, 15, -6, 6, 0, 6, "Neighbour house")))).totalM2, 120, 0.015, "wall to wall");
+  near((await area(scene(...own(), plane(-60, 60, -60, -6, 6, 6, "Terrain"), plane(-60, 60, -6, 60, 6, -20, "Terrain")))).totalM2, 120, 0.015, "a hillside");
+});
+
+test("a ramp from the ground to the roof is no shed", async () => {
+  const ramp = (x: number, w: number, y: number) => soup([5, y, -w, x, 0, w, x, 0, -w, 5, y, -w, 5, y, w, x, 0, w], "Ramp");
+  for (const [name, y, x, w, g] of [["11°", 6, 35, 2, 300], ["8°", 3, 26, 3, 300], ["8°, a small site", 3, 26, 3, 50]] as [string, number, number, number, number][]) {
+    const r = await area(scene(box(-5, 5, -6, 6, 0, y), array(0, 0, y), flatGround(g), ramp(x, w, y)));
+    assert.deepEqual(r.surfaces.map((s) => s.type), ["rcc"], `${name}: ${said(r)}`);
+    near(r.totalM2, 120, 0.02, name);
+  }
+});
+
+test("solar panels that were there before, a canopy or a stair cover on the terrace are no tin shed; a walled room is", async () => {
+  const terrace = () => box(-6, 6, -7, 7, 0, 6);
+  const run = async (...o: THREE.Object3D[]) => { const root = scene(terrace(), ...o), pv = array(0, -4, 6, 5, 0.8); root.add(pv); root.updateMatrixWorld(true); return computeShadeArea({ engine: new ShadingEngine(root, detectPanels(pv)), lat: LAT, lng: LNG, northOffsetDeg: 0, sliceMs: 1e9 }) as Promise<Added>; };
+  const old = [0, 1, 2].map((k) => array(0, 1 + k * 2.243, 6, 7, 2.6 - k * 0.396, 10)); // three rows, one table
+  const posts = [[-4.9, 2.1], [-1.1, 2.1], [-4.9, 5.9], [-1.1, 5.9]].map(([x, z]) => box(x - 0.05, x + 0.05, z - 0.05, z + 0.05, 6, 8.4));
+  for (const [name, parts] of [
+    ["an old array", old], ["a canopy", [plane(-5, -1, 2, 6, 9, 8.4, "Canopy"), ...posts]], ["a stair cover", [plane(-5, -2, 2, 6, 9.4, 7.2, "Stair cover"), box(-5, -2, 2, 6, 6, 7.1)]],
+  ] as [string, THREE.Object3D[]][]) assert.deepEqual((await run(...parts)).surfaces.map((s) => s.type), ["rcc"], name);
+  const room = [box(-5, -4.8, 0, 6, 6, 8.4), box(-0.2, 0, 0, 6, 6, 8.4), box(-5, 0, 0, 0.2, 6, 8.4), box(-5, 0, 5.8, 6, 6, 8.4), plane(-5.1, 0.1, -0.1, 6.1, 9.1, 8.45)];
+  assert.deepEqual((await run(...room)).surfaces.map((s) => s.type).sort(), ["rcc", "tin"], "a room with a sloped roof");
+});
+
+test("a deck or a tank between the panels and the roof is not the roof", async () => {
+  const legs = [[-2.2, -0.7], [2.2, -0.7], [-2.2, 0.7], [2.2, 0.7]].map(([x, z]) => box(x - 0.04, x + 0.04, z - 0.04, z + 0.04, 6, 8.4, "Leg"));
+  const tank = await area(scene(box(-5, 5, -6, 6, 0, 6), bare(array(0, 0, 6, 4, 2.6)), ...legs, box(-1.8, 1.8, -1.3, 1.3, 6, 7.5, "Tank")));
+  assert.deepEqual(tank.surfaces.map((s) => [s.type, s.panels]), [["rcc", 4]], said(tank));
+  near(tank.totalM2, 120 - 3.6 * 2.6, 0.015, "roof less the tank");
+  assert.ok(Math.abs(tank.atM - 2.6) < 0.1);
+  const deck = await area(scene(box(-5, 5, -6, 6, 0, 6), array(0, 0, 6, 8, 2.5), box(-4.6, 4.6, -1.6, 1.6, 7.8, 7.85, "Grating")));
+  near(deck.totalM2, 120, 0.015, "the deck belongs to the structure");
+  assert.ok(at(deck, 100) === deck.totalM2 && Math.abs(deck.atM - 2.5) < 0.1, said(deck));
+});
+
+test("100 %: never more than there is, beside a higher building", async () => {
+  // the sun every 5 minutes on two days of each month, from sunrise on; the building is one box
+  const suns: { d: THREE.Vector3; w: number }[] = [];
+  for (let m = 1; m <= 12; m++) for (const day of [6, 21]) for (let h = 4.5; h <= 19; h += 1 / 12) { const s = sunState(istDate(SIM_YEAR, m, day, h), LAT, LNG); if (s.up) suns.push({ d: new THREE.Vector3(...s.direction), w: s.direction[1] }); }
+  const all = suns.reduce((t, s) => t + s.w, 0), ray = new THREE.Ray(), v = new THREE.Vector3();
+  for (const [far, tall] of [[6, 14], [8, 14], [10, 14], [15, 14]]) {
+    const r = await area(scene(box(-5, 5, -6, 6, 0, 9), box(-11 - far, -5 - far, -6, 6, 0, tall), array(0, 0, 9)));
+    const house = new THREE.Box3(new THREE.Vector3(-11 - far, 0, -6), new THREE.Vector3(-5 - far, tall, 6));
+    let full = 0, n = 0;
+    for (let x = -4.75; x < 5; x += 0.5) for (let z = -5.75; z < 6; z += 0.5) {
+      n++;
+      ray.origin.set(x, 9 + r.atM, z);
+      let lost = 0;
+      for (const s of suns) { ray.direction.copy(s.d); if (ray.intersectBox(house, v)) lost += s.w; }
+      if (lost / all < 0.005) full++;
+    }
+    const want = (120 * full) / n;
+    assert.ok(Math.abs(at(r, 100) - want) <= 3, `${far} m away: ${at(r, 100)} m², worked out finely ${want.toFixed(1)} m²`);
+  }
+});
+
+test("an arched tin roof is one surface, as large as the sheet", async () => {
+  const pos: number[] = [], P = (t: number, x: number) => [x, 8 + 10 * (Math.cos(t) - 1), 10 * Math.sin(t)];
+  for (let i = 0; i < 24; i++) { const a = (i / 24 - 0.5) * 0.4 * Math.PI, b = ((i + 1) / 24 - 0.5) * 0.4 * Math.PI; pos.push(...P(a, -8), ...P(b, -8), ...P(b, 8), ...P(a, -8), ...P(b, 8), ...P(a, 8)); }
+  const r = await area(scene(soup(pos, "Arch"), box(-8, 8, -5.8, 5.8, 0, 5), flushOn(-3, 0, 8.02, 0, 3), flushOn(3, 0, 8.02, 0, 3)));
+  assert.deepEqual(r.surfaces.map((s) => [s.type, s.panels]), [["tin", 6]], said(r));
+  near(r.totalM2, 10 * 0.4 * Math.PI * 16, 0.02, "sheet");
+});
+
+test("the viewer's small model: a material's name there may be another one's, so it names no roof on its own", async () => {
+  const roofs = () => scene(boxOf(TIN, -5, 5, -6, 6, 0, 6), array(0, 0, 6, 4, 0.1, 0));
+  const small = (g: THREE.Object3D) => { markMerged({ scene: g, parser: { json: { extensionsUsed: ["EXT_meshopt_compression"] } } }); return g; };
+  assert.equal((await area(roofs())).surfaces[0].type, "tin");
+  assert.equal((await area(small(roofs()))).surfaces[0].type, "roof", "panels lying flat, only the material says tin");
+  const sloped = (m: THREE.MeshStandardMaterial) => scene(plane(-8, 8, -5, 5, 7, 5, "Sheet", m), box(-8, 8, -5, 5, 0, 4), flushOn(0, 0, 6, (Math.atan(0.2) * 180) / Math.PI));
+  assert.deepEqual((await area(small(sloped(TIN)))).surfaces.map((s) => [s.type, s.by]), [["tin", "shape"]], "the shape says the same");
+  assert.equal((await area(small(sloped(RCC)))).surfaces[0].type, "roof", "the shape says otherwise");
+  assert.equal((await area(small(sloped(M)))).surfaces[0].type, "tin");
+  const named = roofs();
+  named.children[0].name = "Tin shed";
+  assert.equal((await area(small(named))).surfaces[0].type, "tin", "an object keeps its own name");
+});
+
+test("a roof whose kind is not known is \"Roof\" alone and \"Other roof\" beside a known one", () => {
+  const sf = (m2: number): ShadeSurface => ({ type: "rcc", by: "shape", panels: 6, at: [1, 9, 2], slopeDeg: 0, waves: false, flush: false, totalM2: m2, atM: 2, classes: SHADE_CLASSES.map((pct) => ({ pct, m2: m2 / 2 })) });
+  const labels = (...types: ("rcc" | "tin" | "roof")[]) => areaByType({ rev: 1, kind: "area", surfaces: types.map((_, i) => sf(90 - i)), panels: null }, types.map((type) => ({ type }))).roofs.map((g) => g.label);
+  assert.deepEqual(labels("roof"), ["Roof"]);
+  assert.deepEqual(labels("rcc", "tin", "roof"), ["RCC roof", "Tin shed", "Other roof"]);
 });

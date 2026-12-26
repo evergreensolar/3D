@@ -21,25 +21,16 @@ export interface HeatMap {
   at: number;
 }
 
-/** A day of the sun's year: the 21st of a month, its share, and the hours (IST) to look at. */
-export interface SunDay { month: number; weight: number; hours: number[] }
-
-const MAP_DAYS: SunDay[] = [1, 3, 5, 7, 9, 11, 12].map((month) => ({ month, weight: 1, hours: Array.from({ length: 11 }, (_, i) => 7 + i) }));
-
-/**
- * Sun positions sampled: the 21st of every other month, every hour from 7:00 to 17:00 (IST). The shade-free area
- * (shade-area.ts) asks for its own days and a fixed year (the same positions whenever it is worked out), and for the
- * directions in a model whose own north is turned (`northOffsetDeg`; the studio always draws with north up).
- */
-export function sunSamples(lat: number, lng: number, o: { year?: number; northOffsetDeg?: number; days?: SunDay[] } = {}) {
+/** Sun positions sampled: the 21st of every other month, every hour from 7:00 to 17:00 (IST). */
+export function sunSamples(lat: number, lng: number) {
   const out: { dir: THREE.Vector3; w: number }[] = [];
-  const y = o.year ?? new Date().getFullYear();
-  for (const { month, weight, hours } of o.days ?? MAP_DAYS) {
-    for (const h of hours) {
-      const s = sunState(istDate(y, month, 21, h), lat, lng, o.northOffsetDeg ?? 0);
+  const y = new Date().getFullYear();
+  for (const month of [1, 3, 5, 7, 9, 11, 12]) {
+    for (let h = 7; h <= 17; h++) {
+      const s = sunState(istDate(y, month, 21, h), lat, lng);
       if (!s.up || s.altitudeDeg < 3) continue;
       // direct sun on a level surface goes with the sine of the sun's height
-      out.push({ dir: new THREE.Vector3(...s.direction).normalize(), w: weight * Math.sin((s.altitudeDeg * Math.PI) / 180) });
+      out.push({ dir: new THREE.Vector3(...s.direction).normalize(), w: Math.sin((s.altitudeDeg * Math.PI) / 180) });
     }
   }
   return out;

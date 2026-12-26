@@ -18,11 +18,11 @@ export function useShadeArea(o: { summary: { shadeArea?: unknown } | null; engin
     if (!needed || !engine) return;
     let off = false;
     const say = (is: ShadeAreaState) => { if (!off) setMade({ engine, is }); };
-    // the 3D is drawn first; then 10 ms at a time, so sliders and the camera stay smooth
+    // the 3D is drawn first; then 16 ms at a time, so sliders and the camera stay smooth
     const timer = setTimeout(async () => {
       try {
         const { computeShadeArea } = await import("@/lib/scene/shade-area");
-        const r = await computeShadeArea({ engine, lat, lng, northOffsetDeg, sliceMs: 10, cancelled: () => off, onFound: () => say({ state: "working" }) });
+        const r = await computeShadeArea({ engine, lat, lng, northOffsetDeg, sliceMs: 16, cancelled: () => off, onFound: () => say({ state: "working" }) });
         say(r?.kind === "area" ? { state: "ready", area: r } : NONE);
       } catch (e) {
         console.error("[shade area]", e);

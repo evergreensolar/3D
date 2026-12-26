@@ -61,6 +61,7 @@
   .evg-tab[aria-current] { color: var(--app-green); }
   .evg-tab .evg-badge { top: -7px; right: -12px; }
   body:has(.evg-tabs) :is(.evg-toasts, .evg-activity-badge, .above-tabs) { margin-bottom: var(--app-tabs, 60px); }
+  body:has(.evg-tabs) { --shade-sheet-bottom: calc(60px + env(safe-area-inset-bottom)); } /* the shade-free area's sheet sticks above the bar */
   body:has([role="dialog"][aria-modal="true"]) .evg-tabs { visibility: hidden; }
   body:has([role="dialog"][aria-modal="true"]) .evg-bar { z-index: 30; }
   html:has(dialog.evg-sheet[open]) { overflow: hidden; }

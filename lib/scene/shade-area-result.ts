@@ -133,8 +133,12 @@ export function shapeSays(s: Shape): "rcc" | "tin" | null {
   return s.flush ? "tin" : null;
 }
 
-/** The type of a surface from what the drawing, the names and the shape say; "roof" when they disagree or say nothing. */
-export function surfaceType(s: Shape, said: { design?: "rcc" | "tin" | null; name?: RoofKind | "mixed" | null }): Pick<ShadeSurface, "type" | "by"> {
+/**
+ * The type of a surface from what the drawing, the names and the shape say; "roof" when they disagree or say nothing.
+ * `doubt`: names that may belong to another part of the model (roof-names.ts namesMerged): they can speak against the
+ * shape, but not name a roof on their own.
+ */
+export function surfaceType(s: Shape, said: { design?: "rcc" | "tin" | null; name?: RoofKind | "mixed" | null; doubt?: (RoofKind | "mixed")[] }): Pick<ShadeSurface, "type" | "by"> {
   if (said.design) return { type: said.design, by: "design" };
   const shape = shapeSays(s), name = said.name;
   if (name === "mixed") return { type: "roof", by: null };
@@ -143,7 +147,7 @@ export function surfaceType(s: Shape, said: { design?: "rcc" | "tin" | null; nam
     const fits = !shape || (name === "rcc") === (shape === "rcc");
     return fits ? { type: name, by: "name" } : { type: "roof", by: null };
   }
-  return shape ? { type: shape, by: "shape" } : { type: "roof", by: null };
+  return shape && (said.doubt ?? []).every((k) => k === shape) ? { type: shape, by: "shape" } : { type: "roof", by: null };
 }
 
 /** A type set by the team for the surface at a point (lib/shade-area-types.ts). */
@@ -204,6 +208,7 @@ export function areaByType(r: ShadeArea, types: { type: RoofKind }[]): { roofs: 
     s.classes.forEach((c, k) => { g!.classes[k].m2 += c.m2; });
   });
   roofs.sort((a, b) => b.totalM2 - a.totalM2);
+  for (const g of roofs) if (g.type === "roof" && roofs.length > 1) g.label = "Other roof"; // beside a named kind
   // rounded first, then added: the total is the sum of the figures shown above it
   for (const g of roofs) { g.totalM2 = roundM2(g.totalM2); g.classes.forEach((c) => { c.m2 = roundM2(c.m2); }); }
   const sum = (f: (g: RoofArea) => number) => roundM2(roofs.reduce((t, g) => t + f(g), 0));

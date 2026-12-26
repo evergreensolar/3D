@@ -7,6 +7,7 @@ import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { unzipSync } from "fflate";
 import { fetchFile } from "@/lib/net/fetchFile";
+import { markMerged } from "./roof-names";
 
 export type ModelFormat = "GLB" | "DAE" | "ZIP";
 
@@ -24,7 +25,7 @@ export async function loadModel(url: string, format: ModelFormat, onProgress?: (
   const download = () => fetchFile(url, { onProgress: (p) => { if (p.total) onProgress?.(p.loaded / p.total, p.loaded, p.total); } });
   if (format === "GLB") {
     const gltf = await gltfLoader().parseAsync(await download(), "");
-    return gltf.scene;
+    return markMerged(gltf);
   }
   if (format === "DAE") {
     return new ColladaLoader().parse(new TextDecoder().decode(await download()), THREE.LoaderUtils.extractUrlBase(url.split("#")[0])).scene;
