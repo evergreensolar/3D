@@ -37,14 +37,18 @@ export class ShadingEngine {
   private bvh: MeshBVH | null = null;
   private geometry = new THREE.BufferGeometry();
   readonly totalArea: number;
+  /** Which mesh the triangles belong to (from ≤ number < to), in the order of the model. */
+  readonly parts: { mesh: THREE.Mesh; from: number; to: number }[] = [];
 
   constructor(root: THREE.Object3D, readonly panels: Panel[]) {
     const tris: number[] = [];
     root.updateMatrixWorld(true);
-    root.traverse((o) => {
+    root.traverseVisible((o) => { // not what stands in a hidden group either
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh || isHelper(mesh) || !mesh.visible || isSeeThrough(mesh.material)) return;
+      const from = tris.length / 9;
       pushMeshTriangles(mesh, tris);
+      if (tris.length / 9 > from) this.parts.push({ mesh, from, to: tris.length / 9 });
     });
     if (tris.length) {
       this.geometry.setAttribute("position", new THREE.Float32BufferAttribute(tris, 3));
@@ -135,6 +139,11 @@ export class ShadingEngine {
     return null;
   }
 
+  /** World-space triangles of everything that casts shade, 9 floats each (numbered as `castRay` reports them). */
+  get triangles(): ArrayLike<number> {
+    return this.geometry.getAttribute("position")?.array ?? [];
+  }
+
   /** Area-weighted % of total panel area shaded. */
   areaShadedPct(fractions: Float32Array) {
     if (!this.totalArea) return 0;
@@ -166,6 +175,23 @@ export class ShadingEngine {
       samplesPerPanel: SAMPLES_PER_PANEL,
       method: `Ray-traced direct-beam shading on the ${MONTH_DAY}st of each month, 9:00 AM–4:00 PM IST every 30 min, ${SAMPLES_PER_PANEL} points per panel.`,
     };
+  }
+
+  /**
+   * Visits the shade casters in boxes the caller lets through (`box`: may this box hold something that matters?).
+   * `tri` gets the nine corner coordinates' array, the three corner numbers and the triangle's number in the model
+   * (as `parts` counts them).
+   */
+  walk(box: (b: THREE.Box3) => boolean, tri: (pos: ArrayLike<number>, a: number, b: number, c: number, n: number) => void) {
+    if (!this.bvh) return;
+    const pos = this.geometry.getAttribute("position").array, idx = this.geometry.index!.array;
+    this.bvh.shapecast({
+      intersectsBounds: (b) => box(b),
+      intersectsRange: (offset, count) => {
+        for (let i = offset; i < offset + count; i++) tri(pos, idx[i * 3] * 3, idx[i * 3 + 1] * 3, idx[i * 3 + 2] * 3, Math.floor(idx[i * 3] / 3));
+        return false;
+      },
+    });
   }
 
   /** Releases GPU-side resources only; the BVH stays usable (safe under React StrictMode re-mounts). */

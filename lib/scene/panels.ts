@@ -68,13 +68,18 @@ export function pushMeshTriangles(mesh: THREE.Mesh, out: number[], start = 0, co
   if (!pos) return;
   const idx = g.index;
   mesh.updateWorldMatrix(true, false);
-  const m = mesh.matrixWorld;
   const v = new THREE.Vector3();
   const total = idx ? idx.count : pos.count;
   const end = Math.min(total, start + count);
-  for (let i = start; i < end - ((end - start) % 3); i++) {
-    v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m);
-    out.push(v.x, v.y, v.z);
+  // one mesh drawn many times (EXT_mesh_gpu_instancing): every copy counts
+  const inst = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null;
+  const m = new THREE.Matrix4();
+  for (let c = 0; c < (inst ? inst.count : 1); c++) {
+    if (inst) { inst.getMatrixAt(c, m); m.premultiply(mesh.matrixWorld); } else m.copy(mesh.matrixWorld);
+    for (let i = start; i < end - ((end - start) % 3); i++) {
+      v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m);
+      out.push(v.x, v.y, v.z);
+    }
   }
 }
 
@@ -470,6 +475,8 @@ const r4 = (a: ArrayLike<number>) => Array.from(a, (x) => Math.round(x * 1e4) / 
 
 export interface PanelsFile {
   version: 1;
+  /** Moments per half hour that `shade` holds (lib/energy/shadeloss.ts SHADE_MOMENTS). */
+  shadeMoments?: number;
   panels: {
     name: string; wp?: number; path?: string; area: number; normal: number[]; center: number[]; tris: number[]; triNormals: number[]; samples: number[]; sampleNormals: number[];
     /** Outer size with the frame, mm (long, short). */
@@ -485,6 +492,8 @@ export interface PanelsFile {
      * three digits 0–4 = how much of that section's current is lost to direct shade (4 = all of it).
      */
     bypass?: string;
+    /** The same, finer: area and sections at `shadeMoments` moments of every half hour (shadeloss.ts YearShade.encode). */
+    shade?: string;
   }[];
 }
 

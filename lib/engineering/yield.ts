@@ -54,6 +54,17 @@ export interface FinalEstimate {
   yield: AdjustedYield | null;
 }
 
+/**
+ * What the electrical design changes in the live output of the 3D view (module, cables, inverter). The strings' shade is
+ * worked out for the moment shown (shadeloss.ts momentFactor), so it is left out here: figures without shade. Older
+ * estimates without the string effect: as before, the expected years against each other.
+ */
+export function liveFactorOf(f: FinalEstimate | null): number {
+  if (!f || f.source !== "design" || !f.estimate || !f.base) return 1;
+  const k = f.estimate.series ? "noShade" : "clean";
+  return f.base.annual[k] > 0 ? f.estimate.annual[k] / f.base.annual[k] : 1;
+}
+
 const r1 = (x: number) => Math.round(x * 10) / 10;
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
@@ -117,7 +128,9 @@ export function finalEstimate(
     const yr = m.globInc !== undefined ? m.globInc / days : m.yr;
     const ya = dm.eArray / days, yf = dm.eGrid / days;
     return {
-      ...m, clean: dm.eGrid, dirty: r1(m.dirty * k), noShade: r1(m.noShade * k), eArray: dm.eArray,
+      ...m, clean: dm.eGrid, dirty: r1(m.dirty * k),
+      // without shade there is no string effect either: only the design's other steps apply
+      noShade: r1((m.noShade * k) / (dm.shade > 0 ? dm.shade : 1)), eArray: dm.eArray,
       ya: r2(ya), yf: r2(yf), ...(yr !== undefined ? { lc: r2(yr - ya), ls: r2(ya - yf), pr: yr > 0 ? r3(yf / yr) : 0 } : {}),
     };
   });
@@ -127,6 +140,7 @@ export function finalEstimate(
   const globInc = months.reduce((s, m) => s + (m.globInc ?? 0), 0);
   const eArray = months.reduce((s, m) => s + (m.eArray ?? 0), 0);
   const yr = globInc / 365, ya = eArray / 365, yf = annual.clean / 365;
+  const ss = eng.result.stringShade;
   const est: EnergyEstimate = {
     ...base,
     months, annual,
@@ -135,8 +149,9 @@ export function finalEstimate(
     profileClearDc: undefined, profileCloudyDc: undefined,
     performanceRatio: d.pr ?? (globInc > 0 ? r3(annual.clean / globInc) : base.performanceRatio),
     lossChain: d.chain,
+    ...(ss?.k ? { series: { k: ss.k, mppts: ss.mppts ?? base.series?.mppts ?? [], stringing: "design" as const, from: base.series?.from ?? "codes" }, ...(base.shade ? { shade: { ...base.shade, ...(ss.panelLevel ? { panelLevel: ss.panelLevel } : {}) } } : {}) } : {}),
     normalized: globInc > 0 ? { yr: r2(yr), ya: r2(ya), yf: r2(yf), lc: r2(yr - ya), ls: r2(ya - yf), pr: r3(yf / yr) } : base.normalized,
-    method: `${base.method} With the electrical design: ${eng.design.module.make} ${eng.design.module.wp} Wp modules, ${eng.design.inverterCount > 1 ? `${eng.design.inverterCount} × ` : ""}${eng.design.inverter.make} ${eng.design.inverter.model}, strings, cables and mounting as designed.`,
+    method: `${ss?.k ? base.method.replace("a usual stringing, until the electrical design is saved", "strings as designed") : base.method} With the electrical design: ${eng.design.module.make} ${eng.design.module.wp} Wp modules, ${eng.design.inverterCount > 1 ? `${eng.design.inverterCount} × ` : ""}${eng.design.inverter.make} ${eng.design.inverter.model}, strings, cables and mounting as designed.`,
   };
   return out(finish(est, true), "design", y);
 }

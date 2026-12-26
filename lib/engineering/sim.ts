@@ -9,6 +9,7 @@ import {
   ambientAt, cellTemp as pvsystCellTemp, chainFactor, chainFromValues, CLOUDY_K, dayMixture, inverterStep, ohmicAfter, UC_TIERS,
   type LossKey, type LossStep,
 } from "@/lib/energy/losschain";
+import { factorAt, type DayFactors } from "@/lib/energy/shadeloss";
 import { diodePoint, moduleEtaPct, type DcLevel, type DcRun } from "./module-model";
 import type { InverterSpec, ModuleSpec, MpptInput } from "./types";
 
@@ -196,7 +197,10 @@ export interface DesignYieldModel {
   baseDc: number[][][];
   /** Design-only factors (%): bifacial rear gain, string effect of shade, module quality (negative = gain), mismatch between strings / orientations, voltage window. */
   bifacialPct: number;
+  /** Designs saved before `shadeK`, on estimates without the string effect: one yearly figure. */
   shadeElecPct: number;
+  /** Effect of the shade on this design's own strings, half hour by half hour; takes the place of the estimate's usual stringing. */
+  shadeK?: DayFactors;
   qualityPct: number;
   mismatchStringsPct: number;
   voltagePct: number;
@@ -243,7 +247,7 @@ export interface DesignYield {
   /** Performance ratio: E_Grid ÷ (GlobInc before shading × 1 kWp); null without the estimate's chain. */
   pr: number | null;
   /** Month by month, kWh per kWp. */
-  months: { month: number; days: number; eArray: number; eGrid: number }[];
+  months: { month: number; days: number; eArray: number; eGrid: number; /** This design's string effect of shade ÷ the estimate's. */ shade: number }[];
   /** Average-day / clear-day AC power (before unavailability) and average-day DC power, kW per kWp, [month][half hour]. */
   profile: number[][];
   profileClear: number[][];
@@ -282,11 +286,20 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
   const a = estimateAssumptions(e);
   const unav = 1 - (a.unavailabilityPct ?? 0) / 100;
   const units = inv.kwp.filter((k) => k > 0).map((k) => ({ share: k / kwpTot, acNom: inv.acKw / k, kwp: k }));
-  const S = (1 + m.bifacialPct / 100) * (1 - m.shadeElecPct / 100) * (1 - m.qualityPct / 100) * (1 - m.mismatchStringsPct / 100);
+  // The string effect of shade: this design's factor in place of the one the estimate holds (none in older estimates).
+  // The single yearly figure is used only when neither has the half-hourly factors.
+  const has = !!(m.shadeK || e.series), elecPct = has ? 0 : m.shadeElecPct;
+  const ke = (t: number, mo: number, i: number) => {
+    if (!m.shadeK) return 1;
+    const sky = t === 1 ? "clear" : "cloudy", b = factorAt(e.series?.k, sky, mo, i);
+    return b > 0 ? factorAt(m.shadeK, sky, mo, i) / b : 1;
+  };
+  const S = (1 + m.bifacialPct / 100) * (1 - elecPct / 100) * (1 - m.qualityPct / 100) * (1 - m.mismatchStringsPct / 100);
   const v = 1 - m.voltagePct / 100;
   const cum = new Array(RATIO_STEPS.length + 1).fill(0); // Σ base DC × cumulative ratio after each step
+  let sumK0 = 0, sumK1 = 0; // DC before and after this design's string effect
   let Ein = 0, Eout = 0, Epac = 0, Ethr = 0, Eac = 0, Enight = 0, outClear = 0, pacClear = 0;
-  const monthE: { ein: number; eac: number; night: number; days: number }[] = [];
+  const monthE: { ein: number; eac: number; night: number; days: number; shade: number }[] = [];
   const profile: number[][] = [], profileClear: number[][] = [], profileDc: number[][] = [];
   for (let mo = 0; mo < 12; mo++) {
     const em = e.months[mo];
@@ -297,7 +310,7 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
     else if (!cloudy?.length) cloudy = clear.map((x, i) => { const c = m.baseDc[1][mo]?.[i] ?? 0; return c > 0 ? (x * (m.baseDc[2][mo]?.[i] ?? 0)) / c : x * CLOUDY_K; });
     const eC = clear.reduce((s, x) => s + x * STEP_H, 0), eK = cloudy.reduce((s, x) => s + x * STEP_H, 0);
     const mix = dayMixture(target, eC, eK);
-    let ein = 0, eac = 0, on = 0;
+    let ein = 0, eac = 0, on = 0, k0 = 0, k1 = 0;
     const acAt = [[], []] as number[][], dcAt = [[], []] as number[][];
     ([[1, clear, mix.wClear], [2, cloudy, mix.wCloudy]] as const).forEach(([t, arr, w], ti) => {
       const W = w * days * STEP_H;
@@ -306,7 +319,9 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
         let c = 1;
         cum[0] += b * W;
         RATIO_STEPS.forEach((s, k) => { c *= m.ratio[s][t]?.[mo]?.[i] ?? 1; cum[k + 1] += b * W * c; });
-        const p = b * c * S;
+        const q = ke(t, mo, i);
+        k0 += b * c * W; k1 += b * c * q * W;
+        const p = b * c * q * S;
         let ac = 0, any = false;
         for (const u of units) {
           if (!(p > 0)) break;
@@ -327,7 +342,8 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
     });
     const night = inv.nightLossW > 0 ? ((inv.nightLossW / 1000) * units.length * Math.max(0, 24 - on * STEP_H) * days) / kwpTot : 0;
     Enight += night;
-    monthE.push({ ein, eac, night, days });
+    monthE.push({ ein, eac, night, days, shade: k0 > 0 ? k1 / k0 : 1 });
+    sumK0 += k0; sumK1 += k1;
     profile.push(acAt[0].map((x, i) => mix.wClear * x + mix.wCloudy * (acAt[1][i] ?? 0)));
     profileClear.push(acAt[0]);
     profileDc.push(dcAt[0].map((x, i) => mix.wClear * x + mix.wCloudy * (dcAt[1][i] ?? 0)));
@@ -335,6 +351,7 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
   if (!(Ein > 0)) return null;
   const F = RATIO_STEPS.map((_, k) => (cum[k] > 0 ? cum[k + 1] / cum[k] : 1));
   const f = (s: RatioStep) => F[RATIO_STEPS.indexOf(s)];
+  const F2 = sumK0 > 0 ? sumK1 / sumK0 : 1;
   const bc = e.lossChain ?? [];
   const row = (k: LossKey) => bc.find((x) => x.key === k);
   const fb = (k: LossKey) => { const x = row(k); return x ? chainFactor(x) : 1; };
@@ -353,7 +370,7 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
     x = values.irrLevel = x * fb("irrLevel") * f("irrLevel");
     x = values.temperature = x * fb("temperature") * f("temperature");
     x = values.spectral = x * fb("spectral");
-    x = values.shadeElec = x * (1 - m.shadeElecPct / 100);
+    x = values.shadeElec = x * fb("shadeElec") * F2 * (1 - elecPct / 100);
     x = values.quality = x * (1 - m.qualityPct / 100);
     x = values.lid = x * fb("lid") * f("lid");
     x = values.mismatch = x * fb("mismatch");
@@ -362,7 +379,7 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
   } else {
     // no stored chain: the array energy is the estimate's, with this design's ratios
     const eArr = e.months.reduce((s, mm) => s + (mm.eArray ?? (mm.clean / (unav || 1)) * DC_PER_AC_REV4), 0);
-    x = eArr * (cum[0] > 0 ? cum[RATIO_STEPS.length] / cum[0] : 1) * S;
+    x = eArr * (cum[0] > 0 ? cum[RATIO_STEPS.length] / cum[0] : 1) * F2 * S;
   }
   values.eArray = x;
   const norm = x / Ein;
@@ -386,7 +403,7 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
   return {
     chain, p50, eArray: x,
     pr: globInc && globInc > 0 ? Math.round((p50 / globInc) * 1000) / 1000 : null,
-    months: monthE.map((mm, i) => ({ month: i + 1, days: mm.days, eArray: r1(mm.ein * norm), eGrid: r1((mm.eac * v - mm.night) * norm * unav) })),
+    months: monthE.map((mm, i) => ({ month: i + 1, days: mm.days, eArray: r1(mm.ein * norm), eGrid: r1((mm.eac * v - mm.night) * norm * unav), shade: mm.shade })),
     profile: profile.map((rw) => rw.map((p) => r3(p * norm))),
     profileClear: profileClear.map((rw) => rw.map((p) => r3(p * norm))),
     profileDc: profileDc.map((rw) => rw.map((p) => r3(p * norm))),

@@ -11,6 +11,8 @@ import { bearingVector, sunState, SIM_YEAR } from "@/lib/scene/sun";
 import { estimateEnergy, PROFILE_HOURS } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
 import { panelSkyShade } from "@/lib/scene/shading";
+import { traceYear } from "@/lib/scene/yearshade";
+import { typicalSeries } from "@/lib/engineering/typical";
 import { measureLayout, panelHeights } from "@/lib/scene/layout";
 import { serializePanels, wpFromName } from "@/lib/scene/panels";
 import { istDate } from "@/lib/time";
@@ -116,6 +118,13 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
     await note("Measuring each panel's view of the sky (shade on sky light)");
     const skyShade = panelSkyShade(stage.engine);
     await note("Estimating generation for every month");
+    await note("Following the shade over every cell of the panels");
+    const traced = await traceYear(stage.engine, { lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }, breathe);
+    const geoms = stage.panels.map((x, i) => ({
+      center: x.center.toArray(), tris: x.tris, normal: x.normal.toArray(), heightM: heights[i], wp: x.wp, skyShade: skyShade[x.index] ?? 0,
+    }));
+    // panels in a string share one current: a usual stringing until the electrical design is saved
+    const elec = typicalSeries({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, panels: geoms, shade: traced.shade, from: "traced", defaultWp: p.defaultWp, casters: traced.casters });
     // shade on each panel's bypass sections at every step, for the string-wise shading loss
     const bypass = stage.panels.map(() => new Array<string>(12 * PROFILE_HOURS.length).fill("000"));
     const energy = estimateEnergy({
@@ -128,11 +137,15 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
         const r = stage.engine.panelShadingDetail(sunState(istDate(SIM_YEAR, month, 21, hour), p.lat, p.lng, p.northOffsetDeg).direction);
         const k = (month - 1) * PROFILE_HOURS.length + PROFILE_HOURS.indexOf(hour);
         r.codes.forEach((c, i) => { bypass[i][k] = c; });
-        return r.fractions;
+        return stage.panels.map((_, i) => traced.shade.area(i, month - 1, PROFILE_HOURS.indexOf(hour)));
       },
+      series: elec.series, shade: elec.shade,
     });
     const panelsFile = serializePanels(stage.panels);
-    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); x.heightM = heights[i]; x.skyShade = Math.round((skyShade[stage.panels[i].index] ?? 0) * 1e4) / 1e4; });
+    panelsFile.panels.forEach((x, i) => { x.bypass = bypass[i].join(""); x.heightM = heights[i]; x.skyShade = Math.round((skyShade[stage.panels[i].index] ?? 0) * 1e4) / 1e4; x.shade = traced.shade.encode(i); });
+    panelsFile.shadeMoments = traced.shade.moments;
+    const lost = energy.annual.noShade > 0 ? Math.round((1 - energy.annual.clean / energy.annual.noShade) * 1000) / 10 : 0;
+    await note(`Shade costs ${lost}% of the units a year (usual stringing: ${elec.series.mppts.flat().map((x) => x.length).join(" + ") || "none"} panels in series)`);
     const skyAvg = skyShade.length ? skyShade.reduce((a, b) => a + b, 0) / skyShade.length : 0;
     await note(`About ${Math.round(energy.annual.clean)} kWh per kWp per year (P50, average year; poor year P90 ${Math.round(energy.annual.p90 ?? 0)}), PR ${energy.performanceRatio}, sky light shaded ${Math.round(skyAvg * 1000) / 10}%`);
     return { glb, snapshots, summary, energy, layout, totalWp, panelsFile, panelCount: stage.panels.length, bbox: { min: stage.bbox.min.toArray(), max: stage.bbox.max.toArray() }, log };

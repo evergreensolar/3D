@@ -2,6 +2,7 @@
 // tiers, BOM), how the customer approved it (time, record hash, approval video), and the site survey's written
 // details. Made once at approval (job erp_final) into deliverables.pkg and a "final design package" PDF; shown on
 // the public approved-design page (/d/<publicToken>) that PVERP opens without a sign-in.
+import { shadeView } from "@/lib/energy/shade-view";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import type { Approval, DesignVersion, Project } from "@prisma/client";
@@ -56,6 +57,8 @@ export interface Electrical {
     cleaned: number; notCleaned: number; perKwp: number;
     /** Poor year, 1 in 10 (P90), kWh a year, and the performance ratio. Absent in older packages. */
     p90?: number; performanceRatio?: number | null;
+    /** Units lost to shade, % of what the system would make without it: year and worst month, strings counted as wired. Absent in older packages. */
+    shade?: { yearPct: number; worstMonth: string; worstPct: number };
     months: { month: string; cleaned: number; notCleaned: number; dustPct: number }[];
   } | null;
   /** Why the figures are an estimate and not a promise. */
@@ -174,6 +177,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
   let generation: Electrical["generation"] = null;
   const kwp = r?.dcKwp ?? o.kwp;
   let p90Pct: number | null = null;
+  const sv = shadeView(e);
   if (e && kwp) {
     const cleaned = o.adjusted ?? e.annual.clean * kwp;
     const k = e.annual.clean > 0 ? cleaned / (e.annual.clean * kwp) : 1;
@@ -182,6 +186,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
     generation = {
       cleaned: Math.round(cleaned), notCleaned: Math.round(e.annual.dirty * kwp * k), perKwp: Math.round(cleaned / kwp),
       p90: Math.round(cleaned * k90), performanceRatio: Number.isFinite(e.performanceRatio) ? Math.round(e.performanceRatio * 1000) / 1000 : null,
+      ...(sv?.electrical ? { shade: { yearPct: sv.yearPct, worstMonth: MONTHS[sv.worst.month - 1], worstPct: sv.worst.pct } } : {}),
       months: e.months.map((m, i) => ({ month: MONTHS[i], cleaned: Math.round(m.clean * kwp * k), notCleaned: Math.round(m.dirty * kwp * k), dustPct: e.assumptions.soilingDirtyPct[i] ?? 0 })),
     };
   }
@@ -348,6 +353,7 @@ export async function packagePdf(f: PackageFacts, survey: SurveySnapshot | null,
       heading("Generation estimate (P50, average year)");
       row("Cleaned every 1–2 weeks", `about ${g.cleaned.toLocaleString("en-IN")} kWh a year (${g.perKwp.toLocaleString("en-IN")} kWh per kWp), expected in an average year (P50)`);
       if (g.p90 != null) row("Poor year, 1 in 10 (P90)", `at least about ${g.p90.toLocaleString("en-IN")} kWh a year`);
+      if (g.shade) row("Lost to shade", `${g.shade.yearPct} % of the units a year, ${g.shade.worstPct} % in ${g.shade.worstMonth} (counted above)`);
       if (g.performanceRatio != null) row("Performance ratio", `${g.performanceRatio.toFixed(3)} (units at the meter ÷ sunlight on the panels × kWp)`);
       row("Never cleaned", `about ${g.notCleaned.toLocaleString("en-IN")} kWh a year (${Math.round((1 - g.notCleaned / Math.max(1, g.cleaned)) * 100)} % less)`);
       const cx = [40, 130, 250, 370];

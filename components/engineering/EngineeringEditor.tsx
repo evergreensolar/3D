@@ -16,12 +16,14 @@ import { buildConnection } from "@/lib/engineering/connection";
 import { SearchSelect } from "@/components/ui/SearchSelect";
 import { StringLegend, StringPlanView, StringShadeTable } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
-import { stringShading } from "@/lib/engineering/stringshade";
+import { panelShade, stringShading } from "@/lib/engineering/stringshade";
 import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMounts, type BifacialResult, type GroupMount, type RearSurface } from "@/lib/engineering/bifacial";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { LossDiagram } from "@/components/viewer/GenerationPanel";
 import { Icon } from "@/components/ui/Icon";
 import { Num } from "./NumInput";
+import { SHADE_LIMITS } from "@/lib/energy/shade-view";
+import { MONTHS } from "@/lib/time";
 
 export interface Row<T> { id: string; make: string; model: string; spec: T }
 
@@ -44,7 +46,9 @@ export function EngineeringEditor(p: {
   /** Monthly units from the project's savings inputs (battery simulation when the design and survey have none). */
   financeUnits?: number | null;
   initial: EngineeringDesign; saved: boolean; title: { code: string; customer: string; date: string };
-  shapes?: { center: number[]; tris: number[]; normal: number[]; bypass?: string }[]; of?: string[];
+  shapes?: { center: number[]; tris: number[]; normal: number[]; bypass?: string; shade?: string; skyShade?: number }[]; of?: string[];
+  /** Moments per half hour in the panels' shade (panels.json shadeMoments). */
+  shadeMoments?: number;
   /** Design temperatures from the site location. */
   climate?: { minC: number; maxAmbC: number; from: string };
   /** Grid operator name for the connection diagram. */
@@ -68,7 +72,10 @@ export function EngineeringEditor(p: {
   const ctx = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
-  const ss = useMemo(() => (plan && p.shapes ? stringShading(plan, p.shapes, ctx) : null), [plan, p.shapes, ctx]);
+  // the panels' shade is read once; the older codes take their area from the estimate, as when the design is saved
+  const area = p.energy?.series?.area;
+  const shade = useMemo(() => (p.shapes?.length ? panelShade(p.shapes, p.shadeMoments, area ? (m) => area[m] : undefined)?.shade ?? null : null), [p.shapes, p.shadeMoments, area]);
+  const ss = useMemo(() => (plan && p.shapes && shade ? stringShading(plan, p.shapes, ctx, shade) : null), [plan, p.shapes, ctx, shade]);
   const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply, monthlyUnits: p.financeUnits ?? null }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply, p.financeUnits]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   // the design's expected units (P50): the estimate's loss chain with this module, mounting, strings, cables and inverter
@@ -600,9 +607,14 @@ export function EngineeringEditor(p: {
       )}
       {ss && (
         <section className="card min-w-0 p-5">
-          <CardHead icon="sun" tone="sun" title="Shading by string" subtitle="Panels in a string are in series: one shaded panel holds back the whole string, or its bypass diodes switch it out. So the loss is counted string by string, not panel by panel." chip={ss.extraPct >= 1 ? <Chip tone="sun">+{ss.extraPct.toFixed(1)} % from strings</Chip> : <Chip tone="money">Strings not held back</Chip>} />
+          <CardHead icon="sun" tone="sun" title="Shading by string" subtitle="Panels in a string are in series: one shaded panel holds back the whole string, or its bypass diodes switch it out. So the loss is counted string by string, not panel by panel." chip={<Chip tone={ss.stringLossPct > SHADE_LIMITS.high ? "alert" : ss.stringLossPct >= SHADE_LIMITS.good ? "sun" : "money"}>{ss.stringLossPct.toFixed(1)} % lost ({ss.panelLossPct.toFixed(1)} % panel by panel)</Chip>} />
+          {ss.months && ss.stringLossPct >= SHADE_LIMITS.good ? (
+            <p className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600">
+              Shade costs these strings {ss.stringLossPct.toFixed(1)} % a year, up to <b>{Math.max(...ss.months).toFixed(1)} % in {MONTHS[ss.months.indexOf(Math.max(...ss.months))]}</b>.{ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5 ? ` With a micro-inverter or optimiser on every panel it would be about ${ss.panelLevel.yearPct.toFixed(1)} %.` : ""}
+            </p>
+          ) : null}
           <div className="mt-4"><StringShadeTable ss={ss} plan={plan} /></div>
-          <p className="mt-3 text-[11px] text-muted">Year average with long-term weather, from the 3D model&apos;s shade on each panel&apos;s three bypass-diode sections every half hour. &quot;Extra&quot; is what series wiring adds to the panel-by-panel loss; the expected generation includes it. To cut it, put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.</p>
+          <p className="mt-3 text-[11px] text-muted">Year average on clear and cloudy days with long-term weather, from the 3D model&apos;s shade on each panel&apos;s three bypass-diode sections, half hour by half hour. &quot;Extra&quot; is what series wiring adds to the panel-by-panel loss; the expected generation includes it. The inverter is taken to work at the best point; under partial shade a real one can stay at a lower one for a while. Figures are in light on the panels; the project page shows them in units at the meter, which can differ by a few tenths. To cut it, put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.</p>
         </section>
       )}
       <section className="card min-w-0 p-5">

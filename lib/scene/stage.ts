@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { detectPanels, type Panel, type PanelTag } from "./panels";
 import { ShadingEngine, isSeeThrough } from "./shading";
+import { SectionShader } from "./sections";
 import { GROUND_COLOR } from "./ground";
 import { sunState, bearingVector, type SunState } from "./sun";
 
@@ -24,6 +25,8 @@ export interface SunResult {
   fractions: Float32Array;
   shadedPanels: number;
   areaShadedPct: number;
+  /** Shade by bypass strip of every panel at this moment ([f, q1, q2, q3], sections.ts), for the live output; worked out when asked. */
+  sections?: () => number[][];
 }
 
 export const SHADE_COLORS = { partial: new THREE.Color("#f59e0b"), full: new THREE.Color("#dc2626") };
@@ -219,6 +222,8 @@ export class DesignStage {
     }
   }
 
+  private shader: SectionShader | null = null;
+
   setTime(date: Date): SunResult {
     const sun = sunState(date, this.opts.lat, this.opts.lng, this.opts.northOffsetDeg);
     const [dx, dy, dz] = sun.direction;
@@ -234,6 +239,10 @@ export class DesignStage {
       fractions,
       shadedPanels: fractions.reduce((n, f) => n + (f >= SHADED_THRESHOLD ? 1 : 0), 0),
       areaShadedPct: this.engine.areaShadedPct(fractions),
+      sections: () => {
+        this.shader ??= new SectionShader(this.engine);
+        return this.panels.map((_, i) => { const s = this.shader!.shade(i, sun.direction); return [s.f, ...s.q]; });
+      },
     };
     this.last = result;
     this.applyOverlays();

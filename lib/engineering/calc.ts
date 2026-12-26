@@ -536,7 +536,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const yieldModel: DesignYieldModel = {
     ratio: stepRatios(runDesign, runBase),
     baseDc: runBase.at.map((days) => days.map((steps) => steps.map((x) => Math.round(x.dc * 1e4) / 1e4))),
-    bifacialPct: bif.gainPct ?? 0, shadeElecPct: ss?.extraPct ?? 0, qualityPct: ml.qualityPct, mismatchStringsPct: totMis, voltagePct: totVolt,
+    bifacialPct: bif.gainPct ?? 0, shadeElecPct: ss?.extraPct ?? 0, ...(ss?.k ? { shadeK: ss.k } : {}), qualityPct: ml.qualityPct, mismatchStringsPct: totMis, voltagePct: totVolt,
     inverter: {
       curve: ic.curve, from: ic.from, euroPct: ic.euroPct, acKw: inv.acKw, kwp: inverters.map((x) => x.kwp),
       thresholdW: inv.thresholdW ?? 0, nightLossW: inv.nightLossW ?? 0, acOhmicNomPct: acNomDrop(acMm2),
@@ -688,7 +688,7 @@ const LOSS_LABEL: Partial<Record<LossKey, string>> = {
   irrLevel: "Low light (efficiency in weak sun)",
   temperature: "Panel temperature",
   spectral: "Spectral correction",
-  shadeElec: "Shading — string effect (panels in series)",
+  shadeElec: "Shade: electrical loss in the string",
   quality: "Module quality (power tolerance)",
   lid: "Light-induced degradation (LID, first months)",
   mismatch: "Module mismatch",

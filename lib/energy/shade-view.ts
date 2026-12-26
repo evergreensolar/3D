@@ -1,0 +1,107 @@
+// The one way every page, the PDF and PVERP put shade into figures: power lost (units at the meter with the shade ÷
+// without it), not the share of the panel area in shade, which says little about power. Isomorphic, no three.js.
+import { MONTHS, formatHour } from "@/lib/time";
+import type { EnergyEstimate } from "./model";
+import type { ShadeCaster } from "./shadeloss";
+
+export type ShadeLevel = "good" | "watch" | "high";
+/** Under 3 % a year is good, 3–8 % needs a look, above that is high. */
+export const SHADE_LIMITS = { good: 3, high: 8 } as const;
+export const SHADE_LEVEL_LABEL: Record<ShadeLevel, string> = { good: "Low loss", watch: "Some loss", high: "High loss" };
+
+export interface ShadeView {
+  /** Units lost to shade, % of what the system would make without it: the year, each month, the worst month. */
+  yearPct: number;
+  months: number[];
+  worst: { month: number; pct: number };
+  /** Units a year lost, per kWp. */
+  lostPerKwp: number;
+  /** False: an older estimate that holds only the light lost, not what shaded panels cost their string; no mark then. */
+  electrical: boolean;
+  level: ShadeLevel | null;
+  /** The loss in its two steps of the chain (%): light blocked, and the strings held back. */
+  lightPct: number | null;
+  stringPct: number | null;
+  /** Hours a day with sun, and with shade on at least one panel: the worst month and the average over the year. */
+  hours: { sunWorst: number; shadeWorst: number; worstMonth: number; sunYear: number; shadeYear: number } | null;
+  /** Panels shade touches for 6 minutes a day or more in their worst month, of how many. */
+  touched: { n: number; of: number } | null;
+  /** What would be lost with electronics on every panel (micro-inverters / optimisers), % a year; null when it changes little. */
+  panelLevelPct: number | null;
+}
+
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+export function shadeView(e: EnergyEstimate | null | undefined): ShadeView | null {
+  if (!e || !(e.annual?.noShade > 0) || !(e.annual.clean > 0) || e.months?.length !== 12) return null;
+  const pct = (got: number, free: number) => (free > 0 ? Math.max(0, (1 - got / free) * 100) : 0);
+  const months = e.months.map((m) => r1(pct(m.clean, m.noShade)));
+  const w = months.indexOf(Math.max(...months));
+  const year = pct(e.annual.clean, e.annual.noShade);
+  const electrical = !!e.series;
+  const step = (k: string) => { const s = e.lossChain?.find((x) => x.key === k); return s ? r1(s.pct) : null; };
+  const f = e.shade;
+  let hours: ShadeView["hours"] = null;
+  if (f) {
+    const h = f.shadeHours.indexOf(Math.max(...f.shadeHours));
+    const avg = (a: number[]) => r1(a.reduce((s, x, i) => s + x * DAYS[i], 0) / 365);
+    hours = { sunWorst: f.sunHours[h], shadeWorst: f.shadeHours[h], worstMonth: h + 1, sunYear: avg(f.sunHours), shadeYear: avg(f.shadeHours) };
+  }
+  // the share the string model leaves with electronics on every panel, of the loss shown here
+  const pl = f?.panelLevel, left = electrical && pl && pl.stringPct > 0 ? r1(year * Math.min(1, pl.yearPct / pl.stringPct)) : null;
+  return {
+    yearPct: r1(year), months, worst: { month: w + 1, pct: months[w] }, lostPerKwp: e.annual.noShade - e.annual.clean, electrical,
+    level: !electrical ? null : year < SHADE_LIMITS.good ? "good" : year <= SHADE_LIMITS.high ? "watch" : "high",
+    lightPct: step("nearShade"), stringPct: electrical ? step("shadeElec") : null,
+    hours, touched: f ? { n: f.panels.length, of: f.of } : null, panelLevelPct: left,
+  };
+}
+
+const DIRS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+const list = (a: string[]) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
+
+/** Where a shade caster stands, in words: "something about 7 m to the south, up to 19 m above the panels". */
+export function casterText(c: ShadeCaster): string {
+  if (c.kind === "panels") return `other panels of the array (${c.pct}% of the shade)`;
+  const dir = DIRS[Math.round(c.bearing / 45) % 8];
+  const what = c.name ? `"${c.name}"` : "something";
+  const where = c.kind === "near" && c.distM < 1.5 ? "right at the panels" : `about ${Math.max(1, Math.round(c.distM))} m to the ${dir} of the panels' middle`;
+  return `${what} ${where}${c.aboveM >= 0.5 ? `, up to ${c.aboveM < 10 ? r1(c.aboveM) : Math.round(c.aboveM)} m above them` : ""} (${c.pct}% of the shade)`;
+}
+
+/** For the team only: what the figures say about this design's shade and what would help. Empty when there is little to do. */
+export function shadeHints(e: EnergyEstimate | null | undefined, v = shadeView(e)): string[] {
+  if (!e || !v || !v.electrical || v.level === "good") return [];
+  const out: string[] = [], f = e.shade;
+  const bad = v.months.map((p, i) => ({ p, i })).filter((x) => x.p >= Math.max(v.yearPct * 1.3, v.worst.pct * 0.6)).map((x) => x.i);
+  if (f && bad.length) {
+    const win = f.window[v.worst.month - 1];
+    out.push(`When: mostly in ${list(bad.map((i) => MONTHS[i]))} (up to ${v.worst.pct}% in ${MONTHS[v.worst.month - 1]})${win ? `; in ${MONTHS[v.worst.month - 1]} shade falls between ${formatHour(win[0])} and ${formatHour(win[1])}` : ""}.`);
+  }
+  if (f && f.panels.length) {
+    const top = [...f.panels].sort((a, b) => b.lossPct - a.lossPct);
+    const most = top.filter((x) => x.lossPct >= Math.max(1, top[0].lossPct * 0.6)).slice(0, 6);
+    out.push(`Which panels: ${f.panels.length} of ${f.of} get shade${most.length && most.length < f.of ? `; most on no. ${list(most.map((x) => String(x.i + 1)))} of the 3D model` : ""}.`);
+  }
+  if (f?.casters?.length) out.push(`What casts it: ${list(f.casters.slice(0, 3).map(casterText))}.`);
+  if (v.stringPct !== null && v.lightPct !== null && v.stringPct > v.lightPct) out.push(`The shadow blocks only ${v.lightPct}% of the light; the rest is lost because panels in a string share one current.`);
+  if (v.panelLevelPct !== null && v.yearPct - v.panelLevelPct >= 0.5) out.push(`With a micro-inverter or optimiser on every panel about ${v.panelLevelPct}% would be lost instead of ${v.yearPct}%.`);
+  const free = f ? f.of - f.panels.length : 0;
+  out.push(`Moving the panels out of the shade helps most${free > 0 && f && f.panels.length ? "; else put the shaded panels on a string / MPPT of their own" : ""}: check another place on the roof in the Design Studio.`);
+  return out;
+}
+
+/** One plain sentence for the customer. */
+export function shadeSentence(v: ShadeView): string {
+  if (!v.electrical) return `Shade takes about ${v.yearPct}% of the light over the year.`;
+  if (v.yearPct < 0.1 && v.worst.pct < 0.1) return "Shade costs this system practically nothing.";
+  const worst = v.worst.pct >= Math.max(1, v.yearPct * 1.2) ? `, most in ${MONTHS[v.worst.month - 1]} (${v.worst.pct}%)` : "";
+  return `Shade costs about ${v.yearPct}% of the units a year${worst}. The units shown already count this.`;
+}
+
+/** The estimate for pages the customer opens: without the names of objects in the 3D model. */
+export function customerEstimate<T extends EnergyEstimate>(e: T | null): T | null {
+  if (!e?.shade?.casters?.some((c) => c.name)) return e;
+  return { ...e, shade: { ...e.shade, casters: e.shade.casters.map(({ name: _name, ...c }) => c) } };
+}

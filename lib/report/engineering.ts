@@ -371,7 +371,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   if (r.stringShade) {
     const ss = r.stringShade;
     h2("Shading by string", tA);
-    para(c, "Panels in a string are in series, so they carry the same current: one shaded panel holds back the whole string, or its bypass diodes switch it out. The loss is counted string by string (year average, from the 3D model's shade on each panel's three bypass-diode sections every half hour).", tA, { size: 8.6, color: C.INK });
+    para(c, "Panels in a string are in series, so they carry the same current: one shaded panel holds back the whole string, or its bypass diodes switch it out. The loss is counted string by string (year average on clear and cloudy days, from the 3D model's shade on each panel's three bypass-diode sections, half hour by half hour), in light on the panels, with the inverter at the best working point; under partial shade a real one can stay at a lower one for a while.", tA, { size: 8.6, color: C.INK });
     doc.moveDown(0.4);
     table([{ h: "String", w: 110 }, { h: "Panels", w: 45, align: "right" }, { h: "Shaded panels", w: 150 }, { h: "Panel by panel %", w: 75, align: "right" }, { h: "String (series) %", w: 75, align: "right" }, { h: "Extra %", w: 50, align: "right" }], [
       ...ss.rows.map((x) => [
@@ -381,6 +381,13 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       ]),
       ["All strings", "", "", f1(ss.panelLossPct), f1(ss.stringLossPct), `+${f1(ss.extraPct)}`],
     ], { title: tA, bold: (i) => i === ss.rows.length, tint: (i) => (i < ss.rows.length && ss.rows[i].stringLossPct - ss.rows[i].panelLossPct >= 1 ? "#fef3c7" : null) });
+    if (ss.months?.length === 12 && ss.stringLossPct >= 0.1) {
+      table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
+        ["As wired %", ...ss.months.map((x) => x.toFixed(1))],
+        ...(ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5 ? [["Each panel *", ...ss.panelLevel.months.map((x) => x.toFixed(1))]] : []),
+      ], { title: tA });
+      if (ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5) para(c, `* With a micro-inverter or optimiser on every panel: about ${f1(ss.panelLevel.yearPct)} % a year instead of ${f1(ss.stringLossPct)} %.`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
+    }
   }
 
   h2("Panel temperature & heat loss", tA);

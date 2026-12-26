@@ -9,6 +9,7 @@ import { logEvent } from "@/lib/projects";
 import { rebuildReport, syncSystemSize } from "@/lib/processing/server";
 import { versionGroups, versionStringShade } from "@/lib/engineering/store";
 import { panelSizeMatch } from "@/lib/engineering/calc";
+import { healShadeLoss } from "@/lib/processing/shade-heal";
 import { env } from "@/lib/env";
 
 export const runtime = "nodejs";
@@ -24,7 +25,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (!(await canAccessVersion(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const p = engineeringSchema.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Invalid design" }, { status: 400 });
-  const v = await db.designVersion.findUnique({ where: { id }, select: { id: true, projectId: true, number: true, lockedAt: true, status: true, panelsKey: true, engineering: true, project: { select: { northOffsetDeg: true, latitude: true, longitude: true } } } });
+  // an estimate from before shade counted for whole strings gets that first (never on an approved version)
+  await healShadeLoss(id).catch((e) => console.error("[shade]", e));
+  const v = await db.designVersion.findUnique({ where: { id }, select: { energyEstimate: true, id: true, projectId: true, number: true, lockedAt: true, status: true, panelsKey: true, engineering: true, project: { select: { northOffsetDeg: true, latitude: true, longitude: true } } } });
   if (!v) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const found = await versionGroups(v.project, v).catch((e) => { if (isStorageUnavailable(e)) return null; throw e; });
   if (!found) return NextResponse.json({ error: STORAGE_DOWN }, { status: 503 });

@@ -7,9 +7,10 @@ import { MONTHS, formatHour } from "@/lib/time";
 
 const BAR = "#3b5bdb";
 
-export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSummary; month?: number; onMonth?: (m: number) => void }) {
+/** Twelve bars, one per month (a single series in %), with a tooltip; tapping a month picks it. */
+export function MonthBars({ values, month, onMonth, label, tip }: { values: number[]; month?: number; onMonth?: (m: number) => void; label: string; tip: (month0: number) => React.ReactNode }) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(10, Math.ceil(Math.max(...summary.months.map((m) => m.shadedPct)) / 5) * 5);
+  const max = Math.max(10, Math.ceil(Math.max(...values) / 5) * 5);
   const W = 360, H = 170, L = 30, B = 20, T = 14;
   const plotW = W - L - 4, plotH = H - B - T;
   const slot = plotW / 12, bw = Math.min(18, slot * 0.6);
@@ -17,16 +18,8 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
   const shown = hover ?? (month ? month - 1 : null);
 
   return (
-    <div>
-      <div className="flex items-baseline justify-between">
-        <h3 className="text-sm font-semibold text-slate-900">Panel area in shade, by month</h3>
-        <span className="text-xs text-slate-500">9 AM – 4 PM</span>
-      </div>
-      <p className="mt-0.5 text-xs text-slate-500">
-        Year average <b className="text-slate-900">{summary.annualPct}%</b>. Lower is better.
-      </p>
       <div className="relative mt-2">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto select-none" role="img" aria-label="Bar chart of percentage of panel area shaded for each month">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto select-none" role="img" aria-label={label}>
           {ticks.map((t) => {
             const y = T + plotH - (plotH * t) / max;
             return (
@@ -36,8 +29,8 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
               </g>
             );
           })}
-          {summary.months.map((m, i) => {
-            const h = Math.max(0, (plotH * m.shadedPct) / max);
+          {values.map((v, i) => {
+            const h = Math.max(0, (plotH * v) / max);
             const x = L + i * slot + (slot - bw) / 2;
             const y = T + plotH - h;
             const r = Math.min(4, h / 2, bw / 2);
@@ -70,10 +63,24 @@ export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSumm
             className="pointer-events-none absolute -top-1 rounded-lg bg-slate-900 px-2 py-1 text-xs text-white shadow"
             style={{ left: `${Math.min(80, Math.max(20, ((L + shown * slot + slot / 2) / W) * 100))}%`, transform: "translateX(-50%)", whiteSpace: "nowrap" }}
           >
-            {MONTHS[shown]}: <b>{summary.months[shown].shadedPct}%</b> shaded
+            {tip(shown)}
           </div>
         )}
       </div>
+  );
+}
+
+export function ShadingChart({ summary, month, onMonth }: { summary: ShadingSummary; month?: number; onMonth?: (m: number) => void }) {
+  return (
+    <div>
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-sm font-semibold text-slate-900">Panel area in shade, by month</h3>
+        <span className="text-xs text-slate-500">9 AM – 4 PM</span>
+      </div>
+      <p className="mt-0.5 text-xs text-slate-500">
+        Year average <b className="text-slate-900">{summary.annualPct}%</b> of the panel surface. This is not the loss of units: a thin shadow covers little area but can hold back a whole string.
+      </p>
+      <MonthBars values={summary.months.map((m) => m.shadedPct)} month={month} onMonth={onMonth} label="Bar chart of percentage of panel area shaded for each month" tip={(i) => <>{MONTHS[i]}: <b>{summary.months[i].shadedPct}%</b> of the area</>} />
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer text-slate-600">Show table by time of day</summary>
         <div className="mt-2 overflow-x-auto">

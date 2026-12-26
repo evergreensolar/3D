@@ -19,6 +19,7 @@ import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
 import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
 import { env } from "@/lib/env";
+import { healShadeLoss } from "./shade-heal";
 import { designSize } from "@/lib/engineering/size";
 
 /** A version left "processing" this long (closed browser, crashed worker) can be claimed again. */
@@ -120,7 +121,7 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
 
   // the saved electrical design's string-wise shading follows the newly processed model
   const saved = version.engineering as unknown as EngineeringDesign | null;
-  const engineering = saved?.module && saved.inverter ? { ...saved, stringShade: designStringShade(project, r.panelsFile.panels, saved) } : null;
+  const engineering = saved?.module && saved.inverter ? { ...saved, stringShade: designStringShade(project, r.panelsFile, saved) } : null;
 
   const appUrl = env.appUrl;
   const processedAt = new Date();
@@ -336,9 +337,11 @@ export async function freshReport(
     // the stored size follows the saved electrical design first (lib/engineering/size.ts); a PDF made with another
     // size (or by an older layout) is rebuilt
     const sized = await syncSystemSize(v.projectId).catch((e) => { console.error("[report] system size check", e); return null; });
+    // and an older version's figures get the electrical effect of shade before its PDF is made again
+    const healed = await healShadeLoss(versionId).catch((e) => { console.error("[report] shade check", e); return false; });
     const stamp = await storedReportStamp(v.reportKey);
     const sizeOk = !sized?.changed && (!sized || stamp.kw === undefined || stamp.kw === sized.systemSizeKw);
-    if (stamp.rev >= REPORT_REV && sizeOk) return "fresh";
+    if (stamp.rev >= REPORT_REV && sizeOk && !healed) return "fresh";
     const now = Date.now();
     let entry = autoJobs.get(versionId);
     if (entry && now - entry.at > 5 * 60_000) { autoJobs.delete(versionId); entry = undefined; } // a stuck job is not waited on forever

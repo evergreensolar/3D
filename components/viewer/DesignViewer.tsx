@@ -12,6 +12,7 @@ import type { ShadingSummary } from "@/lib/scene/shading";
 import { DATE_PRESETS, MONTH_DAY, SIM_YEAR, compassPoint, dayLight } from "@/lib/scene/sun";
 import { MONTHS, formatHour, istDate } from "@/lib/time";
 import { ShadingChart } from "./ShadingChart";
+import { ShadeLoss } from "./ShadeLoss";
 import { GenerationPanel } from "./GenerationPanel";
 import { NavPad } from "./NavPad";
 import { CommentsPanel } from "./CommentsPanel";
@@ -21,6 +22,7 @@ import type { SiteGround } from "@/lib/site-photo";
 import { useSitePhoto } from "./useSitePhoto";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
+import { momentFactor } from "@/lib/energy/shadeloss";
 import { deserializePanels, type Panel, type PanelsFile } from "@/lib/scene/panels";
 import { Segmented } from "@/components/ui/Segmented";
 
@@ -285,10 +287,28 @@ export function DesignViewer(p0: DesignViewerProps) {
   // the processing model's instantaneous output, scaled by what the electrical design changes (module, strings, inverter)
   const liveK = p.liveFactor && Number.isFinite(p.liveFactor) && p.liveFactor > 0 ? p.liveFactor : 1;
   const thermal = panelThermal && panelThermal.uc.length === normals.length ? panelThermal : null;
+  // panels in a string share one current: the strings' power at this moment (a big roof follows a moment later)
+  const [elec, setElec] = useState<{ f: number[]; clear: number; average: number } | null>(null);
+  const slow = useRef(false);
+  const series = p.energy?.series;
+  useEffect(() => {
+    if (!sun?.sections || !series?.mppts.length || !thermal || !sun.sun.up || !sun.fractions.length) { setElec(null); return; }
+    const run = () => {
+      const t = performance.now(), shade = sun.sections!();
+      const o = { lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, panels: normals.map((n, i) => ({ normal: n, skyShade: thermal.sky[i] })), shade, mppts: series.mppts };
+      setElec({ f: shade.map((s) => s[0]), clear: momentFactor({ ...o, sky: "clear" }), average: momentFactor({ ...o, sky: "average" }) });
+      slow.current = performance.now() - t > 25;
+    };
+    if (!slow.current) { run(); return; }
+    const t = setTimeout(run, 150);
+    return () => clearTimeout(t);
+    // `date` and `month` belong to `sun`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sun, series, thermal, normals]);
   const out = (sky: "clear" | "average", cleaned = true) =>
     sun && p.kwp && normals.length
       ? instantOutputKw({
-        lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, normals, weights, fractions: sun.fractions, kwp: p.kwp, sky, cleaned,
+        lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, normals, weights, fractions: elec?.f.length === normals.length ? elec.f : sun.fractions, kwp: p.kwp, sky, cleaned, seriesK: elec?.[sky] ?? 1,
         // the same panel cooling, sky-view loss and assumptions as the stored estimate (panels.json is in the same order)
         ...(thermal ? { uc: thermal.uc, skyShade: thermal.sky } : {}),
         assumptions: p.energy?.assumptions,
@@ -524,7 +544,7 @@ export function DesignViewer(p0: DesignViewerProps) {
           )}
 
           {tab === "summary" && (
-            p.summary ? <ShadingChart summary={p.summary} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} />
+            p.summary ? <><ShadeLoss energy={p.energy} kwp={p.kwp} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} team={p.comments?.team} /><ShadingChart summary={p.summary} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} /></>
               : <p className="text-sm text-slate-500">The yearly summary is not available yet.</p>
           )}
 

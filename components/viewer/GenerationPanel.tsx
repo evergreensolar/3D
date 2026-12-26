@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { cleanSoilingPct, type EnergyEstimate, type LossStep } from "@/lib/energy/model";
 import { p90Factor, sigmaPct } from "@/lib/energy/losschain";
+import { shadeView } from "@/lib/energy/shade-view";
 import { MONTHS, formatHour } from "@/lib/time";
 
 const CLEAN = "#2563eb";
@@ -32,6 +33,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
   const yrP90 = (energy.annual.p90 ?? energy.annual.clean * p90Factor(terms)) * k;
   const sigma = energy.pxx?.sigmaPct ?? sigmaPct(terms);
   const pr = energy.normalized?.pr ?? energy.performanceRatio;
+  const shade = shadeView(energy);
   const m = energy.months[month - 1];
   const dirtyRange = a.soilingDirtyPct?.length ? `${Math.min(...a.soilingDirtyPct)}–${Math.max(...a.soilingDirtyPct)}` : null;
   const cleanMonthly = a.soilingCleanMonthlyPct?.length ? `${Math.min(...a.soilingCleanMonthlyPct)}–${Math.max(...a.soilingCleanMonthlyPct)}% by month, about ${a.soilingCleanPct}% a year` : `${a.soilingCleanPct}%`;
@@ -47,7 +49,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
         <Stat label="Expected year (P50)" value={fmt(yrClean)} unit={unit} strong note={`Average year, cleaned regularly${source === "design" ? " · with the electrical design" : ""}`} />
         <Stat label="Poor year (P90)" value={fmt(yrP90)} unit={unit} note={`1 year in 10 is below this (−${f1(((yrClean - yrP90) / Math.max(1e-9, yrClean)) * 100)}%)`} />
         <Stat label="Never cleaned" value={fmt(yrDirty)} unit={unit} note={`${fmt(yrClean - yrDirty)} less (−${(((yrClean - yrDirty) / Math.max(1e-9, yrClean)) * 100).toFixed(0)}%)`} />
-        <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={yrFree > 0 ? `${(((yrFree - yrClean) / yrFree) * 100).toFixed(1)}% of possible` : undefined} />
+        <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={shade ? `${shade.yearPct}% of possible · worst in ${MONTHS[shade.worst.month - 1]} (${shade.worst.pct}%)` : undefined} />
         <Stat label="Average per day" value={(yrClean / 365).toFixed(1)} unit={unit} note="Expected year (P50)" />
         <Stat label="Performance ratio (PR)" value={pr ? pr.toFixed(2) : "–"} unit="" note="Units at the meter ÷ sunlight on the panels" />
       </div>
@@ -99,7 +101,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
           <li>Expected year (P50): the units of an average year — half of all years make more, half less. Poor year (P90): only 1 year in 10 makes less (year-to-year weather and model uncertainty together ±{f1(sigma)}%).</li>
           <li>Cleaned: panels washed every 1–2 weeks (dust loss {cleanMonthly}).</li>
           {dirtyRange && <li>Not cleaned: dust loss {dirtyRange}% by month (rain washes panels in the monsoon).</li>}
-          <li>Shade: from the 3D model, sun by sun through the year (direct light) and the share of the sky each panel can see (diffuse light).</li>
+          <li>Shade: from the 3D model, sun by sun through the year (direct light) and the share of the sky each panel can see (diffuse light){pctOf("nearShade") ? `: ${pctOf("nearShade")}%` : ""}{energy.series ? `; and what shaded panels cost their whole string, because panels in series share one current: ${pctOf("shadeElec") ?? "0.0"}% (${source === "design" ? "strings as designed" : "a usual stringing until the electrical design is saved"}; three bypass diodes per panel, inverter at its best working point)` : ""}.</li>
           <li>Reflection at the glass (IAM, anti-reflective glass){pctOf("iam") ? `: ${pctOf("iam")}%` : ""}; weak morning and evening light{pctOf("irrLevel") ? `: ${pctOf("irrLevel")}%` : ""}.</li>
           <li>Panel heat ({a.tempCoeffPctPerC}%/°C; cooling by mounting: {a.ucFlush ?? 20} W/m²K flush, {a.ucLow ?? 25} low rack, {a.ucRaised ?? 29} raised){pctOf("temperature") ? `: ${pctOf("temperature")}%` : ""}.</li>
           <li>First-year settling of the panels (LID) {pctOf("lid") ?? a.lidPct ?? 2}%, module mismatch {pctOf("mismatch") ?? a.mismatchPct ?? 2}%, DC cables {pctOf("dcOhmic") ?? "≈ " + f1((a.dcOhmicStcPct ?? 1.5) / 2)}%.</li>

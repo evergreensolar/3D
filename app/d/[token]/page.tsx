@@ -11,7 +11,8 @@ import { Logo } from "@/components/Logo";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { projectDetails } from "@/lib/details";
 import { electricalView, projectEngineering } from "@/lib/engineering/store";
-import { finalEstimate } from "@/lib/engineering/yield";
+import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
+import { customerEstimate } from "@/lib/energy/shade-view";
 import { systemSize } from "@/lib/engineering/size";
 import { addressCustomer } from "@/lib/notify/address";
 import { siteGround } from "@/lib/site-photo";
@@ -114,7 +115,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
   // the 3D view's Generation tab: the same final estimate as the team page and the customer link
   const eng = await projectEngineering(p, v);
   const fin = finalEstimate(p, v, { engineering: eng });
-  const liveFactor = fin.source === "design" && fin.estimate && fin.base && fin.base.annual.clean > 0 ? fin.estimate.annual.clean / fin.base.annual.clean : 1;
+  const liveFactor = liveFactorOf(fin);
   // a package approved before the P50/P90 model keeps its own (conservative) yearly figure in the header; the
   // Generation tab shows today's model, so say which one was approved
   const approvedKwh = d?.summary.annualGenerationKwh ?? null;
@@ -158,7 +159,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   modelUrl={modelUrl} modelGzUrl={modelGzUrl} panelsUrl={panelsUrl}
                   lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
                   summary={v.shadingSummary as unknown as ShadingSummary | null}
-                  energy={fin.estimate} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice}
+                  energy={customerEstimate(fin.estimate)} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice}
                   details={projectDetails(p, v)}
                   electrical={electricalView(p, v, addressCustomer(p), eng)}
                   annotations={v.annotations as unknown as Measure[] | null}
