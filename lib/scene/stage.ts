@@ -25,7 +25,7 @@ export interface SunResult {
   fractions: Float32Array;
   shadedPanels: number;
   areaShadedPct: number;
-  /** Shade by bypass strip of every panel at this moment ([f, q1, q2, q3], sections.ts), for the live output; worked out when asked. */
+  /** Shade by bypass strip of every panel at this moment ([f, q1, q2, q3, u], sections.ts), for the live output; worked out when asked. */
   sections?: () => number[][];
 }
 
@@ -241,7 +241,7 @@ export class DesignStage {
       areaShadedPct: this.engine.areaShadedPct(fractions),
       sections: () => {
         this.shader ??= new SectionShader(this.engine);
-        return this.panels.map((_, i) => { const s = this.shader!.shade(i, sun.direction); return [s.f, ...s.q]; });
+        return this.panels.map((_, i) => { const s = this.shader!.shade(i, sun.direction); return [s.f, ...s.q, s.u]; });
       },
     };
     this.last = result;

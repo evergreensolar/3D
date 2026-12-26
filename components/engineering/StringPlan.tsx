@@ -62,7 +62,7 @@ export function StringShadeTable({ ss, plan }: { ss: StringShade; plan?: StringP
     <div className="overflow-x-auto">
       <table className="w-full min-w-[560px] text-left text-xs">
         <thead className="text-[11px] uppercase tracking-wide text-muted">
-          <tr><th className="py-1.5 pr-2">String</th><th className="pr-2">Panels</th><th className="pr-2">Shaded panels</th><th className="pr-2 text-right">Panel by panel</th><th className="pr-2 text-right">String (in series)</th><th className="text-right">Extra</th></tr>
+          <tr><th className="py-1.5 pr-2">String</th><th className="pr-2">Panels</th><th className="pr-2">Losing over 1 %</th><th className="pr-2 text-right">Panel by panel</th><th className="pr-2 text-right">String (in series)</th><th className="text-right">Extra</th></tr>
         </thead>
         <tbody>
           {ss.rows.map((r) => {

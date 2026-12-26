@@ -62,7 +62,7 @@ const picture = (hue: string) => sharp(Buffer.from(
   `<rect x="6" y="6" width="308" height="188" fill="none" stroke="#fff" stroke-width="4"/><circle cx="160" cy="100" r="40" fill="#fff"/></svg>`,
 )).jpeg({ quality: 70 }).toBuffer();
 
-async function build(kind: "ongrid" | "hybrid", o: { address?: string; images?: boolean } = {}) {
+async function build(kind: "ongrid" | "hybrid", o: { address?: string; images?: boolean; checks?: number } = {}) {
   const { buildReportPdf } = await import("@/lib/report/pdf");
   const inv = kind === "ongrid" ? defaultInverters().find((i) => i.model === "MIN 5000TL-X")!
     : defaultHybridInverters().find((i) => i.acKw === 5 && i.topology === "hybrid")!;
@@ -73,6 +73,11 @@ async function build(kind: "ongrid" | "hybrid", o: { address?: string; images?: 
   };
   const d = suggestDesign(orientationGroups(south, 0).groups, mod, inv, 1, undefined, opts as never);
   const r = evaluate(d, { ...KOL, energy: E, panelsAvailable: N });
+  if (o.checks) { // shaded strings, and as many checks as asked
+    const months = Array(12).fill(8), row = (no: number) => ({ no, inverter: 1, mppt: no, panels: 5, shadedPanels: 4, worst: { pos: 2, lossPct: 6 }, panelLossPct: 3, stringLossPct: 8 });
+    r.stringShade = { rows: [row(1), row(2)], panelLossPct: 3, stringLossPct: 8, extraPct: 5.2, panelPct: Array(N).fill(3), months, panelLevel: { yearPct: 6, stringPct: 8, months: Array(12).fill(6) } };
+    r.checks = Array.from({ length: o.checks }, (_, i) => ({ ...r.checks[i % r.checks.length] }));
+  }
   const project = {
     code: "EGS-TEST-0001", customerName: "Test Customer", customerSalutation: "MR", customerMobile: "9800000001", address: o.address ?? LONG_ADDRESS,
     latitude: KOL.lat, longitude: KOL.lng, northOffsetDeg: 0, systemSizeKw: 5.5, shareToken: "x", panelMake: "Waaree", panelModel: "WS-550", panelWattage: 550,
@@ -137,4 +142,15 @@ test("a summary too long for page 1 continues under a header; the QR code stays 
   assert.ok(p2.includes("Solar share of your use") && p2.includes("Live 3D design with sun & shadows"), "the rest of the table and the link follow");
   assert.ok(!hy.pages[2].join("\n").includes("Project summary"), "one continuation page");
   hy.pages.forEach((lines, i) => assert.ok(bodyLines(lines) >= 4, `page ${i + 1} is nearly blank: ${JSON.stringify(lines)}`));
+});
+
+test("the design checks never leave a page with only the last few of them", async () => {
+  let moved = 0;
+  for (let checks = 3; checks <= 24; checks++) {
+    const { pages } = await build("ongrid", { images: false, checks });
+    const last = pages.findIndex((x) => x.join("\n").includes("Loss diagram over the whole year")) - 1;
+    assert.ok(bodyLines(pages[last]) >= 8, `${checks} checks: ${JSON.stringify(pages[last])}`);
+    if (pages[last].findIndex((l) => l === "Design checks") >= 0 && !pages[last].some((l) => l.startsWith("Panel temperature & heat"))) moved++;
+  }
+  assert.ok(moved > 0, "the case of a few checks running over came up");
 });

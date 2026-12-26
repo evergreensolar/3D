@@ -8,9 +8,16 @@ import { SectionShader } from "@/lib/scene/sections";
 import { sunState, SIM_YEAR } from "@/lib/scene/sun";
 import { istDate } from "@/lib/time";
 import { instantOutputKw, readEstimate, type EnergyEstimate } from "@/lib/energy/model";
-import { momentFactor, seriesTotal, seriesYear, withSeries, YearShade } from "@/lib/energy/shadeloss";
-import { customerEstimate, shadeHints, shadeSentence, shadeView } from "@/lib/energy/shade-view";
-import { correctedShade, needsReprocessing } from "@/lib/processing/shade-heal";
+import { momentFactor, mpptPower, seriesTotal, seriesYear, withSeries, YearShade } from "@/lib/energy/shadeloss";
+import { customerEstimate, lightOnlyNote, shadeHints, shadeSentence, shadeView } from "@/lib/energy/shade-view";
+import { correctedShade, healShadeLosses, needsReprocessing } from "@/lib/processing/shade-heal";
+import { customerVersion } from "@/lib/projects";
+import { db } from "@/lib/db";
+import { storage } from "@/lib/storage";
+import { momentsFor, traceYear } from "@/lib/scene/yearshade";
+import { isFullCell } from "@/lib/engineering/module-model";
+import { evaluate } from "@/lib/engineering/calc";
+import { designYield } from "@/lib/engineering/sim";
 import { PIPELINE_VERSION } from "@/lib/processing/version";
 import { designStringShade } from "@/lib/engineering/store";
 import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
@@ -177,4 +184,119 @@ test("shadows of copies (instanced meshes) count, hidden objects do not", () => 
   assert.ok(area() > 0.5, `copies cast shade: ${area()}`);
   holder.visible = false;
   assert.equal(area(), 0, "an object in a hidden group casts none");
+});
+
+test("strings in parallel on one MPPT: the current at a common voltage is the curve's own, also across a bypass step", () => {
+  // the same strip curve, solved by halving at every voltage
+  const VT = 0.043, RS = 0.045, VB = 0.03, I0 = 1 / (Math.exp(1 / VT) - 1);
+  const strip = (c: number, i: number) => (i >= c ? -VB : Math.max(-VB, VT * Math.log(1 + (c - i) / I0) - i * RS));
+  type S = [number, number][];
+  const at = (s: S, v: number) => { let lo = 0, hi = 1.2; for (let k = 0; k < 40; k++) { const i = (lo + hi) / 2; if (s.reduce((a, [c, n]) => a + n * strip(c, i), 0) >= v) lo = i; else hi = i; } return lo; };
+  const exact = (ss: S[]) => { const n = Math.max(...ss.map((s) => s.reduce((a, x) => a + x[1], 0))); let best = 0; for (let v = 0.3; v < n + 1; v += 0.02) best = Math.max(best, v * ss.reduce((a, s) => a + at(s, v), 0)); return best; };
+  const cases: S[][] = [
+    [[[1, 20], [0.4, 10]], [[1, 30]]], // one strip of every panel of a string of 10 at 0.4 sun: 7 % too high before
+    [[[1, 5], [0.3, 10]], [[1, 15]]], [[[1, 29], [0.2, 1]], [[1, 30]], [[1, 30]]], [[[1, 12], [0.7, 6], [0.25, 12]], [[1, 20], [0.5, 10]]], [[[1, 15]], [[1, 12]]],
+  ];
+  for (const c of cases) near(mpptPower(c) / exact(c), 1, 0.006, JSON.stringify(c));
+});
+
+/** Ten panels in a row behind a parapet: it shades the whole lower edge at once in winter. */
+function parapet() {
+  const root = new THREE.Group(), glass = Object.assign(new THREE.MeshStandardMaterial(), { name: "solar cell" });
+  const add = (w: number, h: number, d: number, x: number, y: number, z: number, name: string, m = new THREE.MeshStandardMaterial()) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.name = name; root.add(o); return o; };
+  add(16, 9, 9, 0, 4.5, 0, "house");
+  for (let i = 0; i < 10; i++) add(1.134, 0.035, 2.278, (i - 4.5) * 1.16, 9.5, 1, `Solar Panel ${i + 1}`, glass).rotation.x = (15 * Math.PI) / 180;
+  add(16, 1.2, 0.2, 0, 9.6, 3.2, "parapet");
+  root.updateMatrixWorld(true);
+  return root;
+}
+const walled = processed(parapet());
+
+test("big roofs: never one day a month alone; two moments keep every month of a parapet's shade", async () => {
+  for (const n of [1, 60, 61, 200, 201, 3000]) assert.ok(momentsFor(n) >= 2, `${n} panels`);
+  const r = await walled, mppts = r.elec.series.mppts;
+  assert.equal(r.panels.length, 10);
+  const run = async (moments: number) => seriesYear({ ...SITE, panels: r.file.panels, shade: (await traceYear(r.engine, { ...SITE, moments })).shade, mppts }).months.map((m) => (1 - m.string / m.free) * 100);
+  const [one, two, eight] = [await run(1), await run(2), await run(8)];
+  const worst = (a: number[]) => Math.max(...a.map((x, i) => Math.abs(x - eight[i])));
+  assert.ok(worst(two) < 4 && worst(two) < worst(one), `two ${worst(two)}, one ${worst(one)}`);
+});
+
+test("a module of full cells loses more to a shadow on its lower edge; a design with one is counted so", async () => {
+  for (const [m, full] of [[{ cells: "144 half-cut" }, false], [{ cells: "72" }, true], [{ cells: "60 cells (6 × 10)" }, true], [{ cells: "" }, false], [{ cells: "132 half-cut (210R)" }, false], [{ cells: "72", cellLayout: "Twin half cells" }, false], [{ cells: "72", cellLayout: "Full cells" }, true], [{ cells: "156" }, false]] as const)
+    assert.equal(isFullCell(m), full, JSON.stringify(m));
+  for (const m of defaultModules()) assert.equal(isFullCell(m), false, m.model);
+  const r = await walled, { groups } = orientationGroups(r.panels.map((p) => p.normal.toArray() as [number, number, number]), 0, r.heights);
+  const mod = defaultModules().find((m) => m.wp === 550)!, inv = rankInverters(defaultInverters().map((spec) => ({ spec })), 5.5, 1)[0], d = suggestDesign(groups, mod, inv.spec, inv.count);
+  const half = designStringShade(site, r.file, d, r.energy)!, full = designStringShade(site, r.file, { ...d, module: { ...d.module, cells: "72" } }, r.energy)!;
+  assert.equal(half.fullCell, undefined);
+  assert.equal(full.fullCell, true);
+  assert.ok(full.stringLossPct > half.stringLossPct * 1.2, `${full.stringLossPct} vs ${half.stringLossPct}`);
+  assert.equal(full.panelLossPct, half.panelLossPct, "the light is the same");
+  const f = finalEstimate(site as never, { engineering: { ...d, stringShade: full }, energyEstimate: r.energy, shadingSummary: null, detectedPanelCount: 10 } as never);
+  assert.equal(f.estimate!.series!.fullCell, true, "for the output at this time");
+});
+
+test("leaving the dark panels out of the strings never gives more than a month without shade", async () => {
+  const r = await clear, d = designFor(r, false);
+  // an extreme: half the panels dark all year in the estimate, and none of them wired
+  const clean = 0.55, e: EnergyEstimate = { ...r.energy, months: r.energy.months.map((m) => ({ ...m, clean: m.clean * clean, eArray: m.eArray! * clean })), profileClearDc: r.energy.profileClearDc!.map((a) => a.map((x) => x * clean)), profileCloudyDc: r.energy.profileCloudyDc!.map((a) => a.map((x) => x * clean)) };
+  const k = { clear: Array(12).fill(Array(r.energy.profile[0].length).fill(2.2)), cloudy: Array(12).fill(null) };
+  const res = evaluate(d, { ...SITE, energy: e, panelsAvailable: 6, stringShade: { rows: [], panelLossPct: 0, stringLossPct: 0, extraPct: 0, panelPct: [], k } });
+  const y = designYield(e, res.yieldModel!)!;
+  y.months.forEach((m, i) => assert.ok(m.shade * clean <= 1.001, `month ${i + 1}: ${m.shade}`));
+});
+
+test("words: no shade is said in one sentence; an approved older design says where its string loss is", async () => {
+  const free = shadeView((await clear).energy)!, r = await tower;
+  assert.equal(free.none, true);
+  assert.equal(shadeView(r.energy)!.none, false);
+  assert.equal(shadeView(r.energy)!.rough, false);
+  assert.equal(shadeView(correctedShade(site, { energyEstimate: r.old, engineering: null }, r.oldFile)!.energy)!.rough, true, "from one day a month: said so");
+  const d = designFor(r, false), old = { rows: [], panelLossPct: 2.6, stringLossPct: 7.6, extraPct: 5 };
+  const f = finalEstimate(site as never, { engineering: { ...d, stringShade: old }, energyEstimate: r.old, shadingSummary: null, detectedPanelCount: 6 } as never).estimate!;
+  assert.equal(shadeView(f)!.stringsInUnits, true);
+  assert.match(lightOnlyNote(shadeView(f)!), /counted in the units/);
+  assert.equal(shadeView(readEstimate(r.old))!.stringsInUnits, false);
+});
+
+test("after an update the version the customer sees is corrected too, not only the newest", async () => {
+  const r = await tower, d = designFor(r, false), tag = `sl${Date.now().toString(36)}`;
+  const u = await db.user.create({ data: { name: "Shade Tester", email: `${tag}@test.local`, role: "DESIGNER", passwordHash: "x" }, select: { id: true } });
+  const p = await db.project.create({ data: { code: `P-${tag}`, customerName: "Test Customer", customerMobile: "+919800000001", address: "1 Sample Road", latitude: SITE.lat, longitude: SITE.lng, northOffsetDeg: 0, shareToken: tag, createdById: u.id } });
+  const key = `tests/${tag}/panels.json`;
+  await storage().put(key, Buffer.from(JSON.stringify(r.oldFile)), { contentType: "application/json" });
+  const mk = (number: number, o: object) => db.designVersion.create({ data: { projectId: p.id, number, status: "READY", pipelineVersion: 8, processedAt: new Date(), panelsKey: key, originalKey: key, originalFormat: "GLB", originalFilename: "t.glb", originalBytes: 1, uploadedById: u.id, detectedPanelCount: 6, energyEstimate: r.old as never, ...o } });
+  try {
+    const locked = await mk(1, { engineering: d as never, lockedAt: new Date() }), seen = await mk(2, { engineering: d as never }), newest = await mk(3, {});
+    assert.equal((await customerVersion(p.id))!.id, seen.id);
+    await healShadeLosses();
+    const at = async (id: string) => (await db.designVersion.findUnique({ where: { id }, select: { energyEstimate: true } }))!.energyEstimate as unknown as EnergyEstimate;
+    assert.ok((await at(seen.id)).series, "the customer's version");
+    assert.ok((await at(newest.id)).series, "the newest");
+    assert.equal((await at(locked.id)).series, undefined, "an approved one stays as approved");
+  } finally {
+    await db.projectEvent.deleteMany({ where: { projectId: p.id } });
+    await db.designVersion.deleteMany({ where: { projectId: p.id } });
+    await db.project.delete({ where: { id: p.id } });
+    await db.user.delete({ where: { id: u.id } });
+    await storage().delete(key).catch(() => {});
+  }
+});
+
+test("the electrical page of an approved version shows the string loss it was approved with", async () => {
+  const React = await import("react");
+  (globalThis as { React?: unknown }).React = React; // the components are compiled with the classic JSX runtime here
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime");
+  const { EngineeringEditor } = await import("@/components/engineering/EngineeringEditor");
+  const r = await tower, d = designFor(r, false), n = r.panels.length;
+  const found = orientationGroups(r.panels.map((p) => p.normal.toArray() as [number, number, number]), 0, r.heights);
+  const approved = { rows: [{ no: 1, inverter: 1, mppt: 1, panels: n, shadedPanels: 4, worst: { pos: 6, lossPct: 5 }, panelLossPct: 1.1, stringLossPct: 3.3, }], panelLossPct: 1.1, stringLossPct: 3.3, extraPct: 2.2, panelPct: [] };
+  const html = (locked: boolean) => renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { push() {}, refresh() {} } as never }, React.createElement(EngineeringEditor, {
+    versionId: "v", projectId: "p", versionNumber: 1, locked, canEdit: true, ...SITE, energy: r.old, shadingPct: 1, panelsAvailable: n,
+    modules: [], inverters: [], groups: found.groups, of: found.of, shapes: r.oldFile.panels, initial: { ...d, stringShade: approved }, saved: true, title: { code: "T", customer: "Test", date: "today" },
+  } as never)));
+  assert.match(html(true), /3\.3 % lost/);
+  assert.doesNotMatch(html(false), /3\.3 % lost/, "an open design is worked out again");
 });

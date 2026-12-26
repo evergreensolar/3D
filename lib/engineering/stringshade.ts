@@ -8,7 +8,9 @@
 // the light lost and the electrical loss of this design each count once.
 import { lostPct, panelLevelOf, seriesTotal, seriesYear, YearShade, type DayFactors, type PanelLevel, type ShadePanel } from "@/lib/energy/shadeloss";
 import type { StringPlan } from "./stringplan";
+import { isFullCell } from "./module-model";
 import { mpptsOf } from "./typical";
+import type { ModuleSpec } from "./types";
 
 export interface StringShadeRow {
   no: number; inverter: number; mppt: number; panels: number;
@@ -35,6 +37,8 @@ export interface StringShade {
   k?: DayFactors;
   /** Panels (panels.json order) of each string of each MPPT, as wired. */
   mppts?: number[][][];
+  /** Worked out for a module of full cells (no parallel halves). */
+  fullCell?: boolean;
   /** Loss of all strings as wired by month, %. */
   months?: number[];
   /** What would be left with electronics on every panel (micro-inverters / optimisers), %: year and months. */
@@ -53,12 +57,14 @@ export function panelShade(panels: { bypass?: string; shade?: string }[], moment
  * @param plan    string plan of the design (panel → string, in panels.json order)
  * @param panels  panels.json entries (normal, sky view and shade)
  * @param shade   shade already read from the panels (panelShade)
+ * @param module  the design's module: full cells lose more to a shadow than half-cut ones
  */
-export function stringShading(plan: StringPlan, panels: (ShadePanel & { normal: number[]; bypass?: string; shade?: string })[], ctx: { lat: number; lng: number; northOffsetDeg: number; moments?: number }, shade?: YearShade | null): StringShade | null {
+export function stringShading(plan: StringPlan, panels: (ShadePanel & { normal: number[]; bypass?: string; shade?: string })[], ctx: { lat: number; lng: number; northOffsetDeg: number; moments?: number }, shade?: YearShade | null, module?: Pick<ModuleSpec, "cells" | "cellLayout"> | null): StringShade | null {
   const y = shade ?? panelShade(panels, ctx.moments)?.shade;
   if (!y || y.panels !== panels.length) return null;
   const { mppts, of } = mpptsOf(plan);
-  const r = seriesYear({ ...ctx, panels, shade: y, mppts });
+  const fullCell = !!module && isFullCell(module);
+  const r = seriesYear({ ...ctx, panels, shade: y, mppts, fullCell });
   const panelPct = r.panels.map((x) => lostPct(x.area, x.free));
   const at = new Map(of.flatMap((nos, m) => nos.map((no, s) => [no, r.strings[m][s]] as const)));
   const rows: StringShadeRow[] = plan.strings.map((s) => {
@@ -77,6 +83,6 @@ export function stringShading(plan: StringPlan, panels: (ShadePanel & { normal: 
   const T = seriesTotal(r);
   return {
     rows, panelLossPct: lostPct(T.area, T.free), stringLossPct: lostPct(T.string, T.free), extraPct: lostPct(T.string, T.area), panelPct,
-    k: r.k, mppts, months: r.months.map((m) => lostPct(m.string, m.free)), panelLevel: panelLevelOf(r),
+    k: r.k, mppts, ...(fullCell ? { fullCell } : {}), months: r.months.map((m) => lostPct(m.string, m.free)), panelLevel: panelLevelOf(r),
   };
 }

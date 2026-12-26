@@ -10,7 +10,7 @@ import { typicalSeries } from "@/lib/engineering/typical";
 import { designStringShade, fileShade } from "@/lib/engineering/store";
 import type { EngineeringDesign } from "@/lib/engineering/types";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { logEvent } from "@/lib/projects";
+import { customerVersion, logEvent } from "@/lib/projects";
 import { PIPELINE_VERSION } from "./version";
 
 /** Shade loss (%) from which an older version is worth processing again for the finer shade. */
@@ -72,7 +72,10 @@ export async function healShadeLoss(versionId: string): Promise<boolean> {
   return true;
 }
 
-/** Once after start: the newest processed version of every project, one at a time (the PDFs follow when next opened). */
+/**
+ * Once after start, one at a time (the PDFs follow when next opened): the newest processed version of every project, and
+ * the one its customer sees when that is another (lib/projects.ts customerVersion: the newest with an electrical design).
+ */
 export async function healShadeLosses(): Promise<{ checked: number; corrected: number }> {
   let checked = 0, corrected = 0, cursor: string | undefined;
   for (;;) {
@@ -81,7 +84,7 @@ export async function healShadeLosses(): Promise<{ checked: number; corrected: n
       select: { id: true, versions: { where: { status: "READY" }, orderBy: { number: "desc" }, take: 1, select: { id: true, lockedAt: true } } },
       orderBy: { id: "asc" }, take: 50, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
-    for (const { versions: [v] } of batch) {
+    for (const { id, versions: [newest] } of batch) for (const v of [newest, await customerVersion(id)].filter((x, i, a) => x && (!i || x.id !== a[0]?.id))) {
       if (!v || v.lockedAt) continue;
       checked++;
       if (await healShadeLoss(v.id).catch((e) => { console.error("[shade] could not correct", v.id, e); return false; })) corrected++;

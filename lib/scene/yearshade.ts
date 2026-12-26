@@ -6,8 +6,11 @@ import { shadeMoment, YearShade, type ShadeCaster } from "@/lib/energy/shadeloss
 import type { ShadingEngine } from "./shading";
 import { SectionShader } from "./sections";
 
-/** Moments per half hour: four hold the year's loss within 0.1 point; fewer on big roofs, where single panels weigh less. */
-export const momentsFor = (panels: number) => (panels <= 60 ? 4 : panels <= 200 ? 2 : 1);
+/**
+ * Moments per half hour: four hold the year's loss within 0.1 point; two on big roofs, where single panels weigh less.
+ * Never one: a parapet shades a whole row at once, and one day a month then misses half of a month like February.
+ */
+export const momentsFor = (panels: number) => (panels <= 60 ? 4 : 2);
 
 export async function traceYear(engine: ShadingEngine, o: { lat: number; lng: number; northOffsetDeg: number; moments?: number }, breathe?: () => Promise<unknown>): Promise<{ shade: YearShade; casters: ShadeCaster[] }> {
   const n = engine.panels.length, moments = o.moments ?? momentsFor(n);
@@ -20,7 +23,7 @@ export async function traceYear(engine: ShadingEngine, o: { lat: number; lng: nu
     for (let i = 0; i < n; i++) {
       const p = engine.panels[i].normal, cos = p.x * irr.sun[0] + p.y * irr.sun[1] + p.z * irr.sun[2];
       const s = shader.shade(i, irr.sun, { hits, w: Math.max(0, cos) * irr.dni });
-      if (s.f > 0) shade.set(i, month - 1, h, k, s.f, s.q);
+      if (s.f > 0) shade.set(i, month - 1, h, k, s.f, s.q, s.u);
     }
     if (breathe && Date.now() - last > 60) { await breathe(); last = Date.now(); }
   }

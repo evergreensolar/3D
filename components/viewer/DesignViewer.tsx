@@ -295,7 +295,7 @@ export function DesignViewer(p0: DesignViewerProps) {
     if (!sun?.sections || !series?.mppts.length || !thermal || !sun.sun.up || !sun.fractions.length) { setElec(null); return; }
     const run = () => {
       const t = performance.now(), shade = sun.sections!();
-      const o = { lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, panels: normals.map((n, i) => ({ normal: n, skyShade: thermal.sky[i] })), shade, mppts: series.mppts };
+      const o = { lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, date, month, panels: normals.map((n, i) => ({ normal: n, skyShade: thermal.sky[i] })), shade, mppts: series.mppts, fullCell: series.fullCell };
       setElec({ f: shade.map((s) => s[0]), clear: momentFactor({ ...o, sky: "clear" }), average: momentFactor({ ...o, sky: "average" }) });
       slow.current = performance.now() - t > 25;
     };
@@ -437,7 +437,7 @@ export function DesignViewer(p0: DesignViewerProps) {
             {sunnyKw !== null && (
               <span className="basis-full text-slate-700">
                 Output at this time: <b className="num text-ink">sunny day ≈ {sunnyKw.toFixed(1)} kW</b> clean · {sunnyDustyKw!.toFixed(1)} kW dusty
-                <span className="text-slate-500"> · average weather ≈ {avgKw!.toFixed(1)} kW</span>
+                <span className="text-slate-500"> · average weather ≈ {avgKw!.toFixed(1)} kW{avgKw! > sunnyKw + 0.05 ? " (shaded panels get more light from a bright cloudy sky)" : ""}</span>
               </span>
             )}
             {highlight && sun.shadedPanels > 0 && (

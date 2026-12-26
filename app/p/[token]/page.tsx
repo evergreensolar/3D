@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { isConfigured } from "@/lib/config";
 import { hasCustomerSession } from "@/lib/auth/session";
 import { customerVersion } from "@/lib/projects";
+import { healShadeLoss } from "@/lib/processing/shade-heal";
 import { storage } from "@/lib/storage";
 import { maskMobile } from "@/lib/validation";
 import { addressCustomer } from "@/lib/notify/address";
@@ -40,7 +41,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
     return <OtpGate token={token} maskedMobile={maskMobile(project.customerMobile)} />;
   }
 
-  const version = await customerVersion(project.id);
+  let version = await customerVersion(project.id);
+  // figures from before shade counted for whole strings: corrected first (an approved version is not touched)
+  if (version && await healShadeLoss(version.id).catch((e) => { console.error("[shade]", e); return false; })) version = await customerVersion(project.id);
   if (!version?.modelKey) {
     return (
       <main className="flex min-h-full items-center justify-center p-6 text-center">

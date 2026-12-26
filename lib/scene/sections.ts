@@ -8,7 +8,8 @@
 //
 // Out come, for one moment: `f`, the share of the glass that gets no direct sun, and `q` for each strip, the share of the
 // beam its current loses. Cells in series carry the current of the weakest one, so a half loses what its most shaded cell
-// loses; a strip is the mean of its two halves.
+// loses; a strip is the mean of its two halves. `u` is how much more the strips lose in a module of full cells, where the
+// strip is one row of cells in series and its darkest half counts alone.
 import * as THREE from "three";
 import { minAreaRect } from "./rect";
 import type { Panel } from "./panels";
@@ -32,8 +33,10 @@ export interface SectionShade {
   f: number;
   /** Share of the direct sun each bypass strip's current loses, 0..1. */
   q: [number, number, number];
+  /** Extra loss of the strips without parallel halves (full-cell module), share of q, 0..1: (darker halves ÷ means) − 1. */
+  u: number;
 }
-export const CLEAR: SectionShade = Object.freeze({ f: 0, q: [0, 0, 0] as [number, number, number] });
+export const CLEAR: SectionShade = Object.freeze({ f: 0, q: [0, 0, 0] as [number, number, number], u: 0 });
 
 interface Frame { c: THREE.Vector3; n: THREE.Vector3; a: THREE.Vector3; b: THREE.Vector3; L: number; S: number }
 
@@ -173,7 +176,9 @@ export class SectionShader {
       if (s > half[g]) half[g] = s;
     }
     const cell = PER_X * PER_Y * DISC.length;
-    return { f: sum / (N * DISC.length), q: [0, 1, 2].map((s) => (half[s * 2] + half[s * 2 + 1]) / (2 * cell)) as [number, number, number] };
+    let mean = 0, dark = 0;
+    for (let s = 0; s < 6; s += 2) { mean += (half[s] + half[s + 1]) / 2; dark += Math.max(half[s], half[s + 1]); }
+    return { f: sum / (N * DISC.length), u: Math.min(1, dark / mean - 1), q: [0, 1, 2].map((s) => (half[s * 2] + half[s * 2 + 1]) / (2 * cell)) as [number, number, number] };
   }
 }
 const _d = new THREE.Vector3();

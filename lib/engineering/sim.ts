@@ -311,6 +311,15 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
     const eC = clear.reduce((s, x) => s + x * STEP_H, 0), eK = cloudy.reduce((s, x) => s + x * STEP_H, 0);
     const mix = dayMixture(target, eC, eK);
     let ein = 0, eac = 0, on = 0, k0 = 0, k1 = 0;
+    // panels in no string count in the estimate's near shading but not in the design's strings: when the most shaded ones
+    // are left out this can only bring back what shade took, never more than the month without shade
+    let cap = 1;
+    if (m.shadeK && em && em.clean > 0) {
+      let a0 = 0, a1 = 0;
+      ([[1, clear, mix.wClear], [2, cloudy, mix.wCloudy]] as const).forEach(([t, arr, w]) => arr.forEach((b, i) => { a0 += (b || 0) * w; a1 += (b || 0) * w * ke(t, mo, i); }));
+      const most = Math.max(1, em.noShade / em.clean);
+      if (a0 > 0 && a1 / a0 > most) cap = (most * a0) / a1;
+    }
     const acAt = [[], []] as number[][], dcAt = [[], []] as number[][];
     ([[1, clear, mix.wClear], [2, cloudy, mix.wCloudy]] as const).forEach(([t, arr, w], ti) => {
       const W = w * days * STEP_H;
@@ -319,7 +328,7 @@ export function designYield(e: EnergyEstimate, m: DesignYieldModel): DesignYield
         let c = 1;
         cum[0] += b * W;
         RATIO_STEPS.forEach((s, k) => { c *= m.ratio[s][t]?.[mo]?.[i] ?? 1; cum[k + 1] += b * W * c; });
-        const q = ke(t, mo, i);
+        const q = ke(t, mo, i) * cap;
         k0 += b * c * W; k1 += b * c * q * W;
         const p = b * c * q * S;
         let ac = 0, any = false;

@@ -373,7 +373,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     h2("Shading by string", tA);
     para(c, "Panels in a string are in series, so they carry the same current: one shaded panel holds back the whole string, or its bypass diodes switch it out. The loss is counted string by string (year average on clear and cloudy days, from the 3D model's shade on each panel's three bypass-diode sections, half hour by half hour), in light on the panels, with the inverter at the best working point; under partial shade a real one can stay at a lower one for a while.", tA, { size: 8.6, color: C.INK });
     doc.moveDown(0.4);
-    table([{ h: "String", w: 110 }, { h: "Panels", w: 45, align: "right" }, { h: "Shaded panels", w: 150 }, { h: "Panel by panel %", w: 75, align: "right" }, { h: "String (series) %", w: 75, align: "right" }, { h: "Extra %", w: 50, align: "right" }], [
+    table([{ h: "String", w: 110 }, { h: "Panels", w: 45, align: "right" }, { h: "Panels losing over 1 %", w: 150 }, { h: "Panel by panel %", w: 75, align: "right" }, { h: "String (series) %", w: 75, align: "right" }, { h: "Extra %", w: 50, align: "right" }], [
       ...ss.rows.map((x) => [
         `String ${x.no} · ${nInv > 1 ? `Inv ${x.inverter} · ` : ""}MPPT ${x.mppt}`, String(x.panels),
         x.shadedPanels ? `${x.shadedPanels}${x.worst ? ` (worst no. ${x.worst.pos}: ${x.worst.lossPct} %)` : ""}` : "none",
@@ -387,6 +387,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
         ...(ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5 ? [["Each panel *", ...ss.panelLevel.months.map((x) => x.toFixed(1))]] : []),
       ], { title: tA });
       if (ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5) para(c, `* With a micro-inverter or optimiser on every panel: about ${f1(ss.panelLevel.yearPct)} % a year instead of ${f1(ss.stringLossPct)} %.`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
+      doc.moveDown(0.5);
     }
   }
 
@@ -402,9 +403,13 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     ], { title: tA, bold: (i) => i === 2 });
   }
 
+  const checkH = (ch: EngineeringResult["checks"][number]) => doc.font("Helvetica").fontSize(8.2).heightOfString(T(ch.detail), { width: W() - 18 }) + 13;
+  // when only the last few checks would run over, the whole list goes on the next page instead of leaving that one nearly empty
+  const all = r.checks.reduce((s, ch) => s + checkH(ch) + 4, 20), over = all - (doc.page.height - 50 - doc.y);
+  if (over > 0 && over < 150 && all < doc.page.height - 170) { doc.addPage(); c.header(tA); }
   h2("Design checks", tA);
   for (const ch of r.checks) {
-    const h = doc.font("Helvetica").fontSize(8.2).heightOfString(T(ch.detail), { width: W() - 18 }) + 13;
+    const h = checkH(ch);
     if (doc.y + h > doc.page.height - 50) { doc.addPage(); c.header(tA); }
     const y = doc.y;
     doc.circle(45, y + 5, 3.2).fill(LEVEL[ch.level]);

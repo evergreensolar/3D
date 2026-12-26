@@ -134,6 +134,17 @@ export function moduleEtaPct(m: Pick<ModuleSpec, "wp" | "lengthMm" | "widthMm">)
   return Number.isFinite(eta) && eta >= 8 && eta <= 27 ? eta : null;
 }
 
+/**
+ * Is the module known to have full (uncut) cells, whose bypass strips have no parallel half? From the PAN file's cell
+ * layout, else from the cell text ("72 cells"). Unknown counts as half-cut: nearly every module of today is.
+ */
+export function isFullCell(m: Pick<ModuleSpec, "cells" | "cellLayout">): boolean {
+  if (m.cellLayout) return /full/i.test(m.cellLayout);
+  if (/half|twin|cut|third|quarter|shingl/i.test(m.cells ?? "")) return false;
+  const n = Number((m.cells ?? "").match(/\d+/g)?.reduce((a, b) => (Number(b) > Number(a) ? b : a), "0"));
+  return n >= 36 && n <= 100;
+}
+
 /** n-type cells (TOPCon, HJT, IBC) have no boron-oxygen LID. */
 export const isNType = (m: Pick<ModuleSpec, "tech">) => /topcon|hjt|hetero|n[- ]?type|\bibc\b/i.test(m.tech ?? "");
 

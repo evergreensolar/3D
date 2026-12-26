@@ -2,7 +2,7 @@
 // What shade costs in units: the headline of the Shading tab. Year and worst month, month by month, hours with shade,
 // panels touched. The hints for the team are on the project page ("Sun on the panels").
 import type { EnergyEstimate } from "@/lib/energy/model";
-import { SHADE_LEVEL_LABEL, shadeSentence, shadeView, type ShadeLevel } from "@/lib/energy/shade-view";
+import { lightOnlyNote, ROUGH_NOTE, SHADE_LEVEL_LABEL, shadeSentence, shadeView, type ShadeLevel } from "@/lib/energy/shade-view";
 import { MONTHS } from "@/lib/time";
 import { MonthBars } from "./ShadingChart";
 
@@ -20,6 +20,8 @@ export function ShadeLoss({ energy, kwp, month, onMonth, team }: { energy: Energ
         <h3 className="text-sm font-semibold text-slate-900">{v.electrical ? "Units lost to shade" : "Light lost to shade"}</h3>
         {v.level && <span className={`chip px-2.5 py-0.5 text-[11px] ${LEVEL_CHIP[v.level]}`}>{SHADE_LEVEL_LABEL[v.level]}</span>}
       </div>
+      {v.none && <p className="mt-2 text-xs text-slate-600">{shadeSentence(v)}</p>}
+      {!v.none && <>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <Fact label="In a year" value={`${v.yearPct}%`} note={kwp && v.electrical ? `about ${n0(v.lostPerKwp * kwp)} units` : undefined} strong />
         <Fact label={`Worst month: ${MONTHS[v.worst.month - 1]}`} value={`${v.worst.pct}%`} note={`of that month's ${v.electrical ? "units" : "light"}`} />
@@ -31,9 +33,10 @@ export function ShadeLoss({ energy, kwp, month, onMonth, team }: { energy: Energ
       {v.electrical ? (
         <p className="text-[11px] text-slate-500">
           Panels in a string share one current, so a thin shadow on one panel can hold back the whole string{v.lightPct !== null && v.stringPct !== null ? ` (light blocked ${v.lightPct}%, strings held back ${v.stringPct}%)` : ""}.
-          {energy?.series?.stringing === "typical" ? " Worked out for a usual stringing until the electrical design is saved." : ""}
+          {energy?.series?.stringing === "typical" ? " Worked out for a usual stringing until the electrical design is saved." : ""}{v.rough ? ` ${ROUGH_NOTE}` : ""}
         </p>
-      ) : <p className="text-[11px] text-slate-500">Only the light lost is shown for this older version; panels in a string lose more units than that.</p>}
+      ) : <p className="text-[11px] text-slate-500">{lightOnlyNote(v)}</p>}
+      </>}
     </div>
   );
 }

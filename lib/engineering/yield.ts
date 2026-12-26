@@ -149,7 +149,7 @@ export function finalEstimate(
     profileClearDc: undefined, profileCloudyDc: undefined,
     performanceRatio: d.pr ?? (globInc > 0 ? r3(annual.clean / globInc) : base.performanceRatio),
     lossChain: d.chain,
-    ...(ss?.k ? { series: { k: ss.k, mppts: ss.mppts ?? base.series?.mppts ?? [], stringing: "design" as const, from: base.series?.from ?? "codes" }, ...(base.shade ? { shade: { ...base.shade, ...(ss.panelLevel ? { panelLevel: ss.panelLevel } : {}) } } : {}) } : {}),
+    ...(ss?.k ? { series: { k: ss.k, mppts: ss.mppts ?? base.series?.mppts ?? [], stringing: "design" as const, ...(ss.fullCell ? { fullCell: true } : {}), from: base.series?.from ?? "codes" }, ...(base.shade ? { shade: { ...base.shade, ...(ss.panelLevel ? { panelLevel: ss.panelLevel } : {}) } } : {}) } : {}),
     normalized: globInc > 0 ? { yr: r2(yr), ya: r2(ya), yf: r2(yf), lc: r2(yr - ya), ls: r2(ya - yf), pr: r3(yf / yr) } : base.normalized,
     method: `${ss?.k ? base.method.replace("a usual stringing, until the electrical design is saved", "strings as designed") : base.method} With the electrical design: ${eng.design.module.make} ${eng.design.module.wp} Wp modules, ${eng.design.inverterCount > 1 ? `${eng.design.inverterCount} × ` : ""}${eng.design.inverter.make} ${eng.design.inverter.model}, strings, cables and mounting as designed.`,
   };

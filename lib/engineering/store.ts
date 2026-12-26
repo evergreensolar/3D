@@ -180,13 +180,13 @@ export function fileShade(p: ShadeSite, f: ShadeFile, estimate?: EnergyEstimate 
 }
 
 /** String-wise shading of a design on a version's panels (null without panels or per-section shade data). */
-export function designStringShade(p: ShadeSite, f: ShadeFile | null | undefined, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">, estimate?: EnergyEstimate | null): StringShade | null {
+export function designStringShade(p: ShadeSite, f: ShadeFile | null | undefined, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups"> & { module?: EngineeringDesign["module"] }, estimate?: EnergyEstimate | null): StringShade | null {
   if (!f?.panels?.length) return null;
-  return stringShading(planFromPanels(f.panels, d, p.northOffsetDeg), f.panels, { lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg }, fileShade(p, f, estimate)?.shade);
+  return stringShading(planFromPanels(f.panels, d, p.northOffsetDeg), f.panels, { lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg }, fileShade(p, f, estimate)?.shade, d.module);
 }
 
 /** Reads the version's panels.json and works out the design's string-wise shading. */
-export async function versionStringShade(p: ShadeSite, v: Pick<DesignVersion, "panelsKey"> & { energyEstimate?: unknown }, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups">): Promise<StringShade | null> {
+export async function versionStringShade(p: ShadeSite, v: Pick<DesignVersion, "panelsKey"> & { energyEstimate?: unknown }, d: Pick<EngineeringDesign, "mppts" | "inverter" | "groups"> & { module?: EngineeringDesign["module"] }): Promise<StringShade | null> {
   if (!v.panelsKey) return null;
   const buf = await storage().get(v.panelsKey).catch(nullIfMissing);
   if (!buf) return null;
@@ -296,7 +296,7 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       elec !== null
         ? { label: "Electrical losses", value: `${elec.toFixed(1)} % (string mismatch, DC & AC cables, inverter, clipping, voltage window)` }
         : { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
-      ...(fin?.electrical ? [{ label: "Lost to shade", value: `${fin.yearPct.toFixed(1)} % of the units a year, ${fin.worst.pct.toFixed(1)} % in ${MONTHS[fin.worst.month - 1]} (light blocked ${(fin.lightPct ?? 0).toFixed(1)} %, strings held back ${(fin.stringPct ?? 0).toFixed(1)} %)` }]
+      ...(fin?.electrical ? [{ label: "Lost to shade", value: fin.none ? "Practically nothing" : `${fin.yearPct.toFixed(1)} % of the units a year, ${fin.worst.pct.toFixed(1)} % in ${MONTHS[fin.worst.month - 1]} (light blocked ${(fin.lightPct ?? 0).toFixed(1)} %, strings held back ${(fin.stringPct ?? 0).toFixed(1)} %)` }]
         : r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
       ...(mountingSummary(d) ? [{ label: "Mounting", value: mountingSummary(d)! }] : []),
       ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below${r.bifacial.parts?.some((x) => x.flush) ? "; raised panels only" : ""})` }] : []),

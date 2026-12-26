@@ -18,6 +18,12 @@ export interface ShadeView {
   lostPerKwp: number;
   /** False: an older estimate that holds only the light lost, not what shaded panels cost their string; no mark then. */
   electrical: boolean;
+  /** An older estimate without the string effect in this percentage, whose units do hold a string loss (its saved electrical design's). */
+  stringsInUnits: boolean;
+  /** Shade costs practically nothing: under 0.1 % in every month. */
+  none: boolean;
+  /** Worked out from the older, coarser shade data (one day a month): good for the year, single months can be several points off. */
+  rough: boolean;
   level: ShadeLevel | null;
   /** The loss in its two steps of the chain (%): light blocked, and the strings held back. */
   lightPct: number | null;
@@ -52,6 +58,7 @@ export function shadeView(e: EnergyEstimate | null | undefined): ShadeView | nul
   const pl = f?.panelLevel, left = electrical && pl && pl.stringPct > 0 ? r1(year * Math.min(1, pl.yearPct / pl.stringPct)) : null;
   return {
     yearPct: r1(year), months, worst: { month: w + 1, pct: months[w] }, lostPerKwp: e.annual.noShade - e.annual.clean, electrical,
+    stringsInUnits: !electrical && (step("shadeElec") ?? 0) > 0, none: year < 0.1 && months[w] < 0.1, rough: e.series?.from === "codes" && year >= 0.5,
     level: !electrical ? null : year < SHADE_LIMITS.good ? "good" : year <= SHADE_LIMITS.high ? "watch" : "high",
     lightPct: step("nearShade"), stringPct: electrical ? step("shadeElec") : null,
     hours, touched: f ? { n: f.panels.length, of: f.of } : null, panelLevelPct: left,
@@ -69,6 +76,13 @@ export function casterText(c: ShadeCaster): string {
   const where = c.kind === "near" && c.distM < 1.5 ? "right at the panels" : `about ${Math.max(1, Math.round(c.distM))} m to the ${dir} of the panels' middle`;
   return `${what} ${where}${c.aboveM >= 0.5 ? `, up to ${c.aboveM < 10 ? r1(c.aboveM) : Math.round(c.aboveM)} m above them` : ""} (${c.pct}% of the shade)`;
 }
+
+/** What the figure of an older version leaves out (team only). */
+export const lightOnlyNote = (v: ShadeView) => (v.stringsInUnits
+  ? "This percentage is only the light lost to shade. What shaded panels cost their string is counted in the units of this version, but not in this percentage."
+  : "Only the light lost is shown for this older version; panels in a string lose more units than that.");
+/** With `rough` figures, for everybody. */
+export const ROUGH_NOTE = "Single months are approximate here: they come from one day of each month.";
 
 /** For the team only: what the figures say about this design's shade and what would help. Empty when there is little to do. */
 export function shadeHints(e: EnergyEstimate | null | undefined, v = shadeView(e)): string[] {
@@ -94,8 +108,8 @@ export function shadeHints(e: EnergyEstimate | null | undefined, v = shadeView(e
 
 /** One plain sentence for the customer. */
 export function shadeSentence(v: ShadeView): string {
-  if (!v.electrical) return `Shade takes about ${v.yearPct}% of the light over the year.`;
-  if (v.yearPct < 0.1 && v.worst.pct < 0.1) return "Shade costs this system practically nothing.";
+  if (!v.electrical && !v.none) return `Shade takes about ${v.yearPct}% of the light over the year.`;
+  if (v.none) return "Shade costs this system practically nothing.";
   const worst = v.worst.pct >= Math.max(1, v.yearPct * 1.2) ? `, most in ${MONTHS[v.worst.month - 1]} (${v.worst.pct}%)` : "";
   return `Shade costs about ${v.yearPct}% of the units a year${worst}. The units shown already count this.`;
 }

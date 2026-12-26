@@ -19,7 +19,7 @@ import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { CopyLink, SendToCustomer, Reprocess } from "./ProjectActions";
 import { BrowserProcessor } from "./BrowserProcessor";
 import { healShadeLoss, needsReprocessing } from "@/lib/processing/shade-heal";
-import { SHADE_LEVEL_LABEL, shadeHints, shadeView } from "@/lib/energy/shade-view";
+import { lightOnlyNote, ROUGH_NOTE, SHADE_LEVEL_LABEL, shadeHints, shadeView } from "@/lib/energy/shade-view";
 import { enqueue } from "@/lib/jobs";
 import { UploadVersion } from "./UploadVersion";
 import { MeetingsCard } from "./MeetingsCard";
@@ -172,7 +172,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         right={<StatStrip stats={[
           { label: "System", value: size.kwp ?? 0, decimals: size.kwp != null && Math.abs(size.kwp * 100 - Math.round(size.kwp * 100)) > 1e-6 ? 3 : 2, unit: "kWp", context: sizeNote ?? (size.panels ? `${size.panels} panels${size.source === "design" && size.wp ? ` × ${size.wp} Wp` : ""}` : "size pending") },
           { label: "Units a year (P50)", value: unitsYear, unit: "kWh", context: unitsYear ? `≈ ${Math.round(unitsYear / 12).toLocaleString("en-IN")} a month · poor year (P90) ${(fin?.p90Kwh ?? 0).toLocaleString("en-IN")}` : "after processing" },
-          { label: "Lost to shade", value: shade?.yearPct ?? 0, decimals: 1, unit: "%", context: !shade ? "after processing" : !shade.electrical ? "light only, without the string effect" : `of the units a year · ${MONTHS[shade.worst.month - 1]} ${shade.worst.pct}%` },
+          { label: "Lost to shade", value: shade?.yearPct ?? 0, decimals: 1, unit: "%", context: !shade ? "after processing" : shade.none ? "practically nothing in any month" : !shade.electrical ? (shade.stringsInUnits ? "light only; the string loss is in the units" : "light only, without the string effect") : `of the units a year · ${MONTHS[shade.worst.month - 1]} ${shade.worst.pct}%` },
         ]} />}
       />
       <div {...rv(4)} className="reveal mt-5 flex flex-wrap items-center gap-2">
@@ -246,11 +246,12 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               <div className="mt-4 flex items-center gap-4">
                 {shade ? <Liquid value={100 - shade.yearPct} tone="sun" size={112} label="kept" /> : null}
                 <div className="min-w-0 text-xs text-muted">
-                  {shade ? (
+                  {shade?.none ? <p>Shade costs this design practically nothing in any month.</p> : shade ? (
                     <p><b className="text-ink">{shade.yearPct}%</b> of the {shade.electrical ? "units" : "light"} a year lost to shade{kwp && shade.electrical ? <> (about <b className="text-ink">{Math.round(shade.lostPerKwp * kwp).toLocaleString("en-IN")} kWh</b>)</> : null}; worst month <b className="text-ink">{MONTHS[shade.worst.month - 1]}</b> with <b className="text-ink">{shade.worst.pct}%</b>.</p>
                   ) : null}
-                  {shade && !shade.electrical ? <p className="mt-2">Only the light lost is shown for this older version; panels in a string lose more units than that.</p> : null}
-                  {shade?.hours && shade.touched ? <p className="mt-2">Shade on some panel <b className="text-ink">{shade.hours.shadeWorst} h a day</b> in {MONTHS[shade.hours.worstMonth - 1]}, {shade.hours.shadeYear} h over the year; {shade.touched.n} of {shade.touched.of} panels get it.</p> : null}
+                  {shade && !shade.none && !shade.electrical ? <p className="mt-2">{lightOnlyNote(shade)}</p> : null}
+                  {shade?.rough ? <p className="mt-2">{ROUGH_NOTE} Processing the design again gives the exact ones.</p> : null}
+                  {shade?.hours && shade.touched && shade.hours.shadeWorst > 0 ? <p className="mt-2">Shade on some panel <b className="text-ink">{shade.hours.shadeWorst} h a day</b> in {MONTHS[shade.hours.worstMonth - 1]}, {shade.hours.shadeYear} h over the year; {shade.touched.n} of {shade.touched.of} panels get it.</p> : null}
                   {est && kwp ? <p className="mt-2"><b className="text-ink">{Math.round(est.months[monthNow].clean * kwp).toLocaleString("en-IN")} kWh</b> expected in {MONTHS[monthNow]} (average year) with regular cleaning; <b className="text-ink">{Math.round(est.months[monthNow].dirty * kwp).toLocaleString("en-IN")}</b> if never cleaned.</p> : null}
                   {est?.migratedFrom ? <p className="mt-2 text-amber-700">Figures converted from the older model; re-process the design for final figures.</p> : null}
                 </div>

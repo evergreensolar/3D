@@ -19,6 +19,7 @@ import type { EngineeringDesign } from "@/lib/engineering/types";
 import { projectFinance } from "@/lib/finance/view";
 import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
 import { env } from "@/lib/env";
+import { customerVersion } from "@/lib/projects";
 import { healShadeLoss } from "./shade-heal";
 import { designSize } from "@/lib/engineering/size";
 
@@ -319,8 +320,10 @@ const WAIT_MS = 20_000;
 
 /**
  * Before a stored PDF is opened, downloaded or sent: if an older report layout made it, or another system size than
- * the project's (corrected first by syncSystemSize), rebuild it from the saved version. Only the project's newest processed version is rebuilt (an older one would pick up the project's newer
- * size and savings inputs), and never a customer-approved (locked) one: those keep their PDF. Never throws; a request
+ * the project's (corrected first by syncSystemSize), rebuild it from the saved version. Only the project's newest
+ * processed version is rebuilt (an older one would pick up the project's newer size and savings inputs), and the one the
+ * customer sees when that is an older one with its own electrical design (its size is the design's, and its page shows
+ * the same savings inputs); never a customer-approved (locked) one: those keep their PDF. Never throws; a request
  * waits at most WAIT_MS for the rebuild and is otherwise served the stored PDF while the rebuild finishes.
  */
 export async function freshReport(
@@ -333,10 +336,14 @@ export async function freshReport(
     if (!v?.reportKey || v.status !== "READY") return "none";
     if (v.lockedAt) return "locked";
     const newest = await db.designVersion.findFirst({ where: { projectId: v.projectId, status: "READY" }, orderBy: { number: "desc" }, select: { id: true } });
-    if (newest?.id !== versionId) return "older";
+    const isNewest = newest?.id === versionId;
+    if (!isNewest) {
+      const seen = await customerVersion(v.projectId);
+      if (seen?.id !== versionId || !seen.engineering) return "older";
+    }
     // the stored size follows the saved electrical design first (lib/engineering/size.ts); a PDF made with another
     // size (or by an older layout) is rebuilt
-    const sized = await syncSystemSize(v.projectId).catch((e) => { console.error("[report] system size check", e); return null; });
+    const sized = !isNewest ? null : await syncSystemSize(v.projectId).catch((e) => { console.error("[report] system size check", e); return null; });
     // and an older version's figures get the electrical effect of shade before its PDF is made again
     const healed = await healShadeLoss(versionId).catch((e) => { console.error("[report] shade check", e); return false; });
     const stamp = await storedReportStamp(v.reportKey);

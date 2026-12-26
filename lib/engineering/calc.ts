@@ -521,7 +521,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     for (const row of ss.rows) {
       const extra = row.stringLossPct - row.panelLossPct;
       const tag = `String ${row.no} (${nInv > 1 ? `inverter ${row.inverter}, ` : ""}MPPT ${row.mppt})`;
-      const who = row.worst ? `${row.shadedPanels || 1} of ${row.panels} panels get shade (panel ${row.worst.pos} of the string loses ${row.worst.lossPct} % of its own sun)` : "";
+      const who = row.worst ? `${row.shadedPanels ? `${row.shadedPanels} of ${row.panels} panels lose more than 1 % of their own sun to shade: panel` : "Panel"} ${row.worst.pos} of the string loses ${row.shadedPanels ? "most" : "a little"}, ${row.worst.lossPct} %` : "";
       if (row.stringLossPct >= 3 && extra >= 1) add("warn", `${tag}: shade costs the whole string ${row.stringLossPct} %`, `${who}. Panel by panel that is only ${row.panelLossPct} %, but in series the string loses ${row.stringLossPct} % a year. Put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.`);
       else if (row.stringLossPct >= 1) add("ok", `${tag}: shading ${row.stringLossPct} %`, `${who}. In series the string loses ${row.stringLossPct} % a year (${row.panelLossPct} % panel by panel).`);
     }

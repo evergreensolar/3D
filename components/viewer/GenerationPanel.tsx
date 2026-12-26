@@ -49,7 +49,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
         <Stat label="Expected year (P50)" value={fmt(yrClean)} unit={unit} strong note={`Average year, cleaned regularly${source === "design" ? " · with the electrical design" : ""}`} />
         <Stat label="Poor year (P90)" value={fmt(yrP90)} unit={unit} note={`1 year in 10 is below this (−${f1(((yrClean - yrP90) / Math.max(1e-9, yrClean)) * 100)}%)`} />
         <Stat label="Never cleaned" value={fmt(yrDirty)} unit={unit} note={`${fmt(yrClean - yrDirty)} less (−${(((yrClean - yrDirty) / Math.max(1e-9, yrClean)) * 100).toFixed(0)}%)`} />
-        <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={shade ? `${shade.yearPct}% of possible · worst in ${MONTHS[shade.worst.month - 1]} (${shade.worst.pct}%)` : undefined} />
+        <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={shade?.none ? "practically nothing in any month" : shade ? `${shade.yearPct}% of possible · worst in ${MONTHS[shade.worst.month - 1]} (${shade.worst.pct}%)` : undefined} />
         <Stat label="Average per day" value={(yrClean / 365).toFixed(1)} unit={unit} note="Expected year (P50)" />
         <Stat label="Performance ratio (PR)" value={pr ? pr.toFixed(2) : "–"} unit="" note="Units at the meter ÷ sunlight on the panels" />
       </div>

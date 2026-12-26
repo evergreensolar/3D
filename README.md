@@ -404,9 +404,10 @@ near-shading step takes away the light a shadow blocks. Panels in a string carry
 lattice tower, a railing) can cost several times that. How the second part is worked out:
 - *Geometry* (`lib/scene/sections.ts`, `yearshade.ts`): everything between the panel and the sun is projected along the
   sun onto the panel and drawn on its 6 × 24 half-cells (6 points each), softened by the size of the sun's disc; for
-  every half hour of a mean day of each month, at 4 moments in it (2 above 60 panels, 1 above 200). Kept in panels.json
+  every half hour of a mean day of each month, at 4 moments in it spread over the month (2 above 60 panels; never 1, which misses half a month of a parapet's shade). Kept in panels.json
   (`shade`, `shadeMoments`); the older `bypass` codes are still written and still read.
-- *Panel*: half-cut module, 3 bypass diodes, 2 parallel halves. The most shaded cell of a section sets the direct light
+- *Panel*: half-cut module, 3 bypass diodes, 2 parallel halves (a design whose module is known to have full cells, from
+  its PAN file or cell text: one half, the darker one counts). The most shaded cell of a section sets the direct light
   the section can use; sky light is reduced by the panel's view of the sky.
 - *String and MPPT*: the I-V curve of every section (one-diode shape, bypass diode at 3 % of the section's voltage), added in series for a
   string, strings in parallel on one MPPT at one voltage; the inverter takes the best point of the whole curve.
@@ -422,8 +423,10 @@ lattice tower, a railing) can cost several times that. How the second part is wo
   panels touched and units lost ÷ units without shade, under 3 % good, 3–8 % watch, above
   high, with hints for the team (months, panels, what casts it, panel-level electronics). Prices do not use it.
 - *Older versions* (pipeline 8): `lib/processing/shade-heal.ts` puts the effect on the stored figures from the stored
-  bypass codes when the team opens them, and once in the background after start; those losing 1 % or more are also
-  processed again when opened. Approved (locked) versions and their PDFs keep their figures; their page then says that
+  bypass codes when the team or the customer opens them, before an approval, and once in the background after start (the newest
+  version and the one the customer sees); those losing 1 % or more are also
+  processed again when opened. The old codes hold one day of each month: the year is good to about 1 point, single months can be up to 10
+  points off under a parapet, and the pages say "approximate". Approved (locked) versions and their PDFs keep their figures; their page then says that
   only the light lost is shown.
 
 **P50 / P90.** The headline is the **P50** (E_Grid, expected in an average year, regular cleaning). The **P90** (a poor

@@ -9,6 +9,8 @@
 //  • Every panel has three bypass-diode strips. A strip's current follows its light: sky and ground light of the panel
 //    plus the beam that reaches its most shaded cell (cells in series; the two halves of a half-cut panel in parallel,
 //    lib/scene/sections.ts). Sky light is taken as equal over a string: small differences there are not a mismatch.
+//    Modules are taken as half-cut; a design whose module is known to have full cells (one half, not two in parallel)
+//    uses the darker half of each strip.
 //  • Every strip has a typical crystalline I-V curve (one diode, Imp/Isc 0.945, fill factor about 0.79, warm cells); a
 //    strip that cannot carry the string's current is passed by its bypass diode (0.5 V lost). So a slightly dimmed cell
 //    costs little and a dark one costs its strip or holds back the string, whichever loses less.
@@ -43,18 +45,18 @@ export const SHADE_MOMENTS: Record<number, [number, number][]> = {
 
 /** Shade of every panel at every moment of the year: the share of glass without direct sun and the current each bypass strip loses. */
 export class YearShade {
-  /** [panel][month][half hour][moment] × (f, q1, q2, q3) */
+  /** [panel][month][half hour][moment] × (f, q1, q2, q3, u); u = how much more the strips lose without two parallel halves (sections.ts) */
   readonly data: Float32Array;
   constructor(readonly panels: number, readonly moments: number) {
-    this.data = new Float32Array(panels * 12 * NH * moments * 4);
+    this.data = new Float32Array(panels * 12 * NH * moments * 5);
   }
-  /** Where a panel's four numbers are. */
+  /** Where a panel's five numbers are. */
   at(panel: number, month0: number, h: number, k: number) {
-    return (((panel * 12 + month0) * NH + h) * this.moments + k) * 4;
+    return (((panel * 12 + month0) * NH + h) * this.moments + k) * 5;
   }
-  set(panel: number, month0: number, h: number, k: number, f: number, q: ArrayLike<number>) {
+  set(panel: number, month0: number, h: number, k: number, f: number, q: ArrayLike<number>, u = 0) {
     const o = this.at(panel, month0, h, k);
-    this.data[o] = f; this.data[o + 1] = q[0]; this.data[o + 2] = q[1]; this.data[o + 3] = q[2];
+    this.data[o] = f; this.data[o + 1] = q[0]; this.data[o + 2] = q[1]; this.data[o + 3] = q[2]; this.data[o + 4] = u;
   }
   /** Average share of the glass without direct sun over a half hour's moments. */
   area(panel: number, month0: number, h: number) {
@@ -64,31 +66,31 @@ export class YearShade {
   }
 
   /**
-   * One panel's year as text for panels.json: runs of moments with shade, "start:values", joined by ",". Five characters
-   * a moment: the area in 1/1295 (two base-36 digits) and each strip in 1/35.
+   * One panel's year as text for panels.json: runs of moments with shade, "start:values", joined by ",". Six characters
+   * a moment: the area in 1/1295 (two base-36 digits), each strip and `u` in 1/35.
    */
   encode(panel: number): string {
-    const n = 12 * NH * this.moments, base = panel * n * 4, out: string[] = [];
+    const n = 12 * NH * this.moments, base = panel * n * 5, out: string[] = [];
     let run = "", start = 0;
     for (let i = 0; i <= n; i++) {
-      const o = base + i * 4;
+      const o = base + i * 5;
       const f = i < n ? Math.round(this.data[o] * 1295) : 0;
       const q = i < n ? [1, 2, 3].map((k) => Math.round(this.data[o + k] * 35)) : [0, 0, 0];
       if (f || q[0] || q[1] || q[2]) {
         if (!run) start = i;
-        run += f.toString(36).padStart(2, "0") + q.map((x) => x.toString(36)).join("");
+        run += f.toString(36).padStart(2, "0") + q.map((x) => x.toString(36)).join("") + Math.round(this.data[o + 4] * 35).toString(36);
       } else if (run) { out.push(`${start.toString(36)}:${run}`); run = ""; }
     }
     return out.join(",");
   }
   private decode(panel: number, text: string) {
-    const n = 12 * NH * this.moments, base = panel * n * 4;
+    const n = 12 * NH * this.moments, base = panel * n * 5;
     if (text) for (const part of text.split(",")) {
       const [s, v] = part.split(":");
-      let o = base + parseInt(s, 36) * 4;
-      for (let i = 0; v && i + 5 <= v.length && o < base + n * 4; i += 5, o += 4) {
+      let o = base + parseInt(s, 36) * 5;
+      for (let i = 0; v && i + 6 <= v.length && o < base + n * 5; i += 6, o += 5) {
         this.data[o] = parseInt(v.slice(i, i + 2), 36) / 1295;
-        for (let k = 0; k < 3; k++) this.data[o + 1 + k] = parseInt(v[i + 2 + k], 36) / 35;
+        for (let k = 0; k < 4; k++) this.data[o + 1 + k] = parseInt(v[i + 2 + k], 36) / 35;
       }
     }
   }
@@ -131,8 +133,8 @@ const VT = 0.043, RS = 0.045, VB = 0.03;
 const I0 = 1 / (Math.exp(1 / VT) - 1);
 /** Voltage of a strip lit with `c` (1 = full sun) carrying current `i`. */
 const stripV = (c: number, i: number) => (i >= c ? -VB : Math.max(-VB, VT * Math.log(1 + (c - i) / I0) - i * RS));
-/** Currents tried below each light level, as shares of it. */
-const TRY = [0.88, 0.905, 0.925, 0.94, 0.955, 0.97];
+/** Currents tried below each light level, as shares of it: up to just before the strips of that level are switched out. */
+const TRY = [0.88, 0.905, 0.925, 0.94, 0.955, 0.97, 0.98, 0.99, 0.996];
 
 /** Power of one evenly lit strip at its best point. */
 function evenP(c: number) {
@@ -166,18 +168,31 @@ function stringCurve(levels: [number, number][]): { i: number; v: number }[] {
   return out;
 }
 
+/** The whole curve of one string from no current up, close enough to read the current at any voltage by a straight line. */
+function fullCurve(levels: [number, number][]): { i: number; v: number }[] {
+  const at: number[] = [0];
+  let below = 0;
+  for (const [c] of levels.filter((l) => l[0] > 1e-4).sort((a, b) => a[0] - b[0])) {
+    // flat stretch above the step of the level below, then the bend and the step itself (its last 0.4 % is a cliff)
+    if (c * TRY[0] > below) for (const t of [0.4, 0.7, 0.88]) at.push(below + (c * TRY[0] - below) * t);
+    for (const t of TRY) if (c * t > below) at.push(c * t);
+    at.push(c);
+    below = c;
+  }
+  return at.map((i) => ({ i, v: levels.reduce((v, [c, n]) => v + n * stripV(c, i), 0) }));
+}
+
 /** Best power of strings in parallel on one MPPT (one common voltage), each given by its strips' light levels. */
 export function mpptPower(strings: [number, number][][]): number {
-  const curves = strings.map(stringCurve);
-  if (curves.length === 1) return curves[0].reduce((b, p) => Math.max(b, p.i * p.v), 0);
-  // current of a string at a voltage (its curve falls with the current; the highest current that still gives v)
+  if (strings.length === 1) return stringCurve(strings[0]).reduce((b, p) => Math.max(b, p.i * p.v), 0);
+  const curves = strings.map(fullCurve);
+  // current of a string at a voltage: its voltage falls as the current rises; above its open-circuit voltage it gives none
   const at = (c: { i: number; v: number }[], v: number) => {
-    let best = 0;
-    for (let k = 0; k < c.length; k++) {
-      if (c[k].v >= v) best = Math.max(best, c[k].i);
-      else if (k > 0 && c[k - 1].v > v) best = Math.max(best, c[k - 1].i + ((c[k].i - c[k - 1].i) * (c[k - 1].v - v)) / (c[k - 1].v - c[k].v));
-    }
-    return best;
+    if (v >= c[0].v) return 0;
+    let lo = 0, hi = c.length - 1;
+    if (v <= c[hi].v) return c[hi].i;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m].v >= v) lo = m; else hi = m; }
+    return c[lo].i + ((c[hi].i - c[lo].i) * (c[lo].v - v)) / (c[lo].v - c[hi].v);
   };
   let best = 0;
   for (const c of curves) for (const p of c) if (p.v > 0) best = Math.max(best, p.v * curves.reduce((s, x) => s + (x === c ? p.i : at(x, p.v)), 0));
@@ -237,12 +252,14 @@ function iamDiffuse(n: ArrayLike<number>) {
 
 /**
  * One moment: the power of the strings against the light that is left, `k` ≤ 1, from each panel's light and shade.
- * `light` per panel (panelLight), `sh(i)` its shade [f, q1, q2, q3]. Returned are energies in light units: what the panels
+ * `light` per panel (panelLight), `sh(i)` its shade [f, q1, q2, q3, u]; `fullCell`: modules without parallel halves. Returned are energies in light units: what the panels
  * would get without shade (`free`), after near shading (`area`), what the strings make of it (`string`) and what each
  * panel would make of it with its own electronics (`panel`).
  */
 export function momentPower(mppts: number[][][], light: { beam: number; dif: number; dif0: number }[], sh: (i: number) => ArrayLike<number> | null,
-  add: (mppt: number, string: number, e: { free: number; area: number; string: number; panel: number }) => void) {
+  add: (mppt: number, string: number, e: { free: number; area: number; string: number; panel: number }) => void, fullCell = false) {
+  /** Share of the beam strip k's current loses. */
+  const lost = (s: ArrayLike<number>, k: number) => (fullCell ? Math.min(1, s[k] * (1 + (s[4] ?? 0))) : s[k]);
   mppts.forEach((strings, mi) => {
     const rows = strings.map((idx) => {
       let free = 0, area = 0, dif = 0, shaded = false;
@@ -268,7 +285,7 @@ export function momentPower(mppts: number[][][], light: { beam: number; dif: num
         const mean = r.dif + l.beam * (1 - (s ? s[0] : 0));
         evenShade += 3 * even(mean); evenOpen += 3 * even(r.dif + l.beam);
         const mine: number[] = [];
-        for (let k = 1; k <= 3; k++) { const c = r.dif + l.beam * (1 - (s ? s[k] : 0)); mine.push(c); caps0.push(r.dif + l.beam); }
+        for (let k = 1; k <= 3; k++) { const c = r.dif + l.beam * (1 - (s ? lost(s, k) : 0)); mine.push(c); caps0.push(r.dif + l.beam); }
         caps.push(...mine);
         const alone = s && (s[1] > 0 || s[2] > 0 || s[3] > 0) ? Math.min(1, mpptPower([levelsOf(mine)]) / Math.max(1e-9, 3 * even(mean))) : 1;
         own[si] += (l.dif + l.beam * (1 - (s ? s[0] : 0))) * alone;
@@ -306,14 +323,14 @@ export interface SeriesYear {
  * The strings' year. `mppts`: for each MPPT its strings, each a list of panel numbers. Panels in no string count only in
  * the near shading the factor is measured against (the estimate is an average over all panels).
  */
-export function seriesYear(o: { lat: number; lng: number; northOffsetDeg: number; panels: ShadePanel[]; shade: YearShade; mppts: number[][][] }): SeriesYear {
+export function seriesYear(o: { lat: number; lng: number; northOffsetDeg: number; panels: ShadePanel[]; shade: YearShade; mppts: number[][][]; fullCell?: boolean }): SeriesYear {
   const { panels, shade } = o;
   const ias = panels.map((p) => iamDiffuse(p.normal));
   const zero = (): SeriesMonth => ({ free: 0, area: 0, string: 0, panel: 0 });
   const strings = o.mppts.map((m) => m.map(zero)), months: SeriesMonth[] = [];
   const k: SeriesYear["k"] = { clear: [], cloudy: [] };
   const wired = o.mppts.flat(2);
-  const buf = panels.map(() => new Float32Array(4));
+  const buf = panels.map(() => new Float32Array(5));
   const own = panels.map(() => ({ free: 0, area: 0 }));
   for (let m = 0; m < 12; m++) {
     const sky = monthSky(o.lat, o.lng, o.northOffsetDeg, m + 1);
@@ -327,7 +344,7 @@ export function seriesYear(o: { lat: number; lng: number; northOffsetDeg: number
         for (let s = 0; s < shade.moments; s++) {
           panels.forEach((_, i) => {
             const q = shade.at(i, m, h, s);
-            for (let j = 0; j < 4; j++) buf[i][j] = shade.data[q + j];
+            for (let j = 0; j < 5; j++) buf[i][j] = shade.data[q + j];
             const l0 = light[i].beam + light[i].dif0, l1 = light[i].dif + light[i].beam * (1 - buf[i][0]), W = (w * DAYS[m] * STEP_H) / shade.moments;
             allFree += l0; allArea += l1; own[i].free += l0 * W; own[i].area += l1 * W;
           });
@@ -335,7 +352,7 @@ export function seriesYear(o: { lat: number; lng: number; northOffsetDeg: number
             const W = (w * DAYS[m] * STEP_H) / shade.moments;
             sFree += e.free; sGot += e.string;
             for (const t of [mo, strings[mi][si]]) { t.free += e.free * W; t.area += e.area * W; t.string += e.string * W; t.panel += e.panel * W; }
-          });
+          }, o.fullCell);
         }
         const x = sFree > 0 && allArea > 0 ? sGot / sFree / (allArea / allFree) : 1;
         row.push(Math.round(x * 1e4) / 1e4);
@@ -348,10 +365,10 @@ export function seriesYear(o: { lat: number; lng: number; northOffsetDeg: number
 }
 
 /**
- * The electrical factor of one moment (the live view's "output at this time"): `shade[i]` = [f, q1, q2, q3] of each
+ * The electrical factor of one moment (the live view's "output at this time"): `shade[i]` = [f, q1, q2, q3, u] of each
  * panel, "average" = the clear and cloudy days of the month mixed by their sunshine.
  */
-export function momentFactor(o: { lat: number; lng: number; northOffsetDeg: number; date: Date; month: number; sky: "clear" | "average"; panels: ShadePanel[]; shade: ArrayLike<number>[]; mppts: number[][][] }): number {
+export function momentFactor(o: { lat: number; lng: number; northOffsetDeg: number; date: Date; month: number; sky: "clear" | "average"; panels: ShadePanel[]; shade: ArrayLike<number>[]; mppts: number[][][]; fullCell?: boolean }): number {
   if (!o.panels.length || o.shade.length !== o.panels.length || !o.mppts.flat(2).every((i) => i < o.panels.length)) return 1;
   if (!o.shade.some((s) => s[1] > 0 || s[2] > 0 || s[3] > 0)) return 1;
   const now = clearSkyAt(o.lat, o.lng, o.northOffsetDeg, o.date, o.month);
@@ -367,7 +384,7 @@ export function momentFactor(o: { lat: number; lng: number; northOffsetDeg: numb
   for (const { irr, w } of skies) {
     const light = o.panels.map((p) => panelLight(p.normal, irr, p.skyShade ?? 0, iamDiffuse(p.normal)));
     light.forEach((l, i) => { free += (l.beam + l.dif0) * w; area += (l.dif + l.beam * (1 - o.shade[i][0])) * w; });
-    momentPower(o.mppts, light, (i) => o.shade[i], (_m, _s, e) => { sFree += e.free * w; sGot += e.string * w; });
+    momentPower(o.mppts, light, (i) => o.shade[i], (_m, _s, e) => { sFree += e.free * w; sGot += e.string * w; }, o.fullCell);
   }
   return sFree > 0 && area > 0 ? sGot / sFree / (area / free) : 1;
 }
@@ -381,6 +398,8 @@ export interface SeriesInfo {
   mppts: number[][][];
   /** "typical": a usual stringing assumed before the electrical design; "design": the saved design's strings. */
   stringing: "typical" | "design";
+  /** The design's module has full cells (no parallel halves). */
+  fullCell?: boolean;
   /** "traced": several moments per half hour, every cell; "codes": from the older, coarser shade codes. */
   from: "traced" | "codes";
   /** "codes" only: area of each month's shade ÷ what the codes say (from the stored estimate's light loss). */
