@@ -14,6 +14,7 @@ import { panelSkyShade } from "@/lib/scene/shading";
 import { traceYear } from "@/lib/scene/yearshade";
 import { typicalSeries } from "@/lib/engineering/typical";
 import { measureLayout, panelHeights } from "@/lib/scene/layout";
+import { computeShadeArea } from "@/lib/scene/shade-area";
 import { serializePanels, wpFromName } from "@/lib/scene/panels";
 import { istDate } from "@/lib/time";
 import type { ProcessingInput, ProcessingOutput } from "./types";
@@ -117,6 +118,15 @@ export async function runProcessing(p: ProcessingInput, say: (m: string) => void
     const heights = panelHeights(stage.panels, stage.engine);
     await note("Measuring each panel's view of the sky (shade on sky light)");
     const skyShade = panelSkyShade(stage.engine);
+    await note("Measuring the shade-free roof area");
+    // shown when the design is opened; without it the viewer works it out itself, so it never stops the processing
+    try {
+      const area = await computeShadeArea({ engine: stage.engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, sliceMs: 40 });
+      if (area) summary.shadeArea = area;
+      await note(area?.kind === "area" ? `Shade-free roof area: ${area.surfaces.map((s) => `${s.type} ${s.totalM2} m² (100 %: ${s.classes[0].m2}, 75 %: ${s.classes[5].m2})`).join(", ")}` : "Shade-free roof area: no surface found under the panels");
+    } catch (e) {
+      await note(`Shade-free roof area skipped: ${(e as Error).message}`);
+    }
     await note("Estimating generation for every month");
     await note("Following the shade over every cell of the panels");
     const traced = await traceYear(stage.engine, { lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }, breathe);

@@ -16,6 +16,7 @@ import { customerEstimate } from "@/lib/energy/shade-view";
 import { systemSize } from "@/lib/engineering/size";
 import { addressCustomer } from "@/lib/notify/address";
 import { siteGround } from "@/lib/site-photo";
+import { shadeAreaView } from "@/lib/shade-area-types";
 import { formatIST } from "@/lib/time";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import type { Layout } from "@/lib/scene/layout";
@@ -107,6 +108,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
   ]);
   const modelUrl = models?.modelUrl ?? null, modelGzUrl = models?.modelGzUrl ?? null;
   const ground = modelUrl ? await siteGround(p, v) : null;
+  const shadeArea = modelUrl ? await shadeAreaView(p.id, v.id) : null;
   const files = await Promise.all((d?.files ?? []).filter((f) => f.kind !== "ENGINEERING_JSON").map(async (f) => ({ ...f, url: await st.getUrl(f.key, { expiresInSec: hours, downloadName: f.fileName, viaPortal: true }) })));
   const facts = d?.pkg?.facts ?? null;
   // packages made with the P50/P90 model carry the poor-year figure; older ones stay as they were (conservative)
@@ -165,6 +167,8 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   annotations={v.annotations as unknown as Measure[] | null}
                   heightMarks={(v.layout as unknown as Layout | null)?.heightMarks ?? null}
                   ground={ground}
+                  shadeArea={shadeArea}
+                  boxed
                   comments={null}
                 />
               ) : <p className="grid h-full place-items-center text-sm text-muted">The 3D model is not available.</p>}

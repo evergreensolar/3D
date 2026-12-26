@@ -11,6 +11,7 @@ import { DesignStage, type SunResult } from "@/lib/scene/stage";
 import type { Panel } from "@/lib/scene/panels";
 import type { ShadingEngine } from "@/lib/scene/shading";
 import { disposeHeat, roofHeatMesh, type RoofHeat } from "@/lib/scene/roofheat";
+import { markMerged } from "@/lib/scene/roof-names";
 import { layPhoto } from "@/lib/scene/sitePhoto";
 import type { SiteGround } from "@/lib/site-photo";
 import { SatelliteGround } from "@/components/scene/SatelliteGround";
@@ -85,7 +86,7 @@ function StageNode({ url, lite, opts, panels, date, highlight, onSun, onReady, o
   const stage = useMemo(() => {
     const big = !lite && gl.capabilities.maxTextureSize >= 8192 && !/Mobi|Android/i.test(navigator.userAgent);
     // Clone: the stage re-parents and mutates the model, and React may build this twice in development.
-    return new DesignStage(gltf.scene.clone(true), { ...opts, panels, shadowMapSize: lite ? 1024 : big ? 4096 : 2048 });
+    return new DesignStage(markMerged(gltf).clone(true), { ...opts, panels, shadowMapSize: lite ? 1024 : big ? 4096 : 2048 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gltf]);
   useEffect(() => () => stage.dispose(), [stage]);

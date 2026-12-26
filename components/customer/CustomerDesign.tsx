@@ -82,6 +82,7 @@ export function CustomerDesign({ viewer, token, versionId, versionNumber, consen
       <DesignViewer
         {...viewer}
         topBar={topBar}
+        hold={panel !== "none" || call}
         overlay={call && meeting ? <JitsiCall domain={video.domain} room={meeting.room} joinUrl={meeting.joinUrl} displayName={customerName} onClose={closeCall} /> : null}
       />
       {panel === "approve" && !approvedAt && (

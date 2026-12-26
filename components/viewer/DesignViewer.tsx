@@ -4,7 +4,7 @@ import type { ElectricalView } from "@/lib/engineering/store";
 import { ElectricalPanel } from "@/components/engineering/ElectricalPanel";
 import { SavingsPanel } from "@/components/finance/SavingsPanel";
 import type { FinanceInputs, FinanceResult } from "@/lib/finance/model";
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFile";
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
@@ -22,6 +22,9 @@ import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import type { SiteGround } from "@/lib/site-photo";
 import { useSitePhoto } from "./useSitePhoto";
 import { useRoofHeat } from "./useRoofHeat";
+import { useShadeArea } from "./useShadeArea";
+import { BelowView, ShadeAreaCard, ShadeAreaChip, ShadeAreaSection } from "./ShadeAreaCard";
+import { shownTypes, type RoofFix } from "@/lib/scene/shade-area-result";
 import { instantOutputKw, type EnergyEstimate } from "@/lib/energy/model";
 import { ucFor } from "@/lib/energy/losschain";
 import { momentFactor } from "@/lib/energy/shadeloss";
@@ -75,6 +78,14 @@ export interface DesignViewerProps {
   ground?: SiteGround | null;
   /** Team: report how long the 3D took to open on this computer (admin Logs → 3D loading). */
   loadLogVersionId?: string | null;
+  /** What the team and the survey say about the kind of roof (lib/shade-area-types.ts), for the shade-free area. */
+  shadeArea?: { fixes: RoofFix[]; survey: string | null } | null;
+  /** Team: where a corrected kind of roof is saved; null = no control. */
+  roofTypesUrl?: string | null;
+  /** Something else has the customer's attention (approval, booking a meeting, the call): the shade-free area stays away. */
+  hold?: boolean;
+  /** The viewer is in a box of fixed height that cuts off what is taller: on a phone the tabs then scroll to their end inside it. */
+  boxed?: boolean;
 }
 
 type Tab = "sun" | "energy" | "savings" | "comments" | "summary" | "details" | "electrical";
@@ -287,6 +298,45 @@ export function DesignViewer(p0: DesignViewerProps) {
   const [engine, setEngine] = useState<ShadingEngine | null>(null);
   const [heatOn, setHeatOn] = useState(false);
   const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software });
+  // ---- shade-free area: opens by itself once the 3D is there, and stays out of the way of everything else
+  const area = useShadeArea({ summary: p.summary, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg });
+  const [fixes, setFixes] = useState<RoofFix[]>(p.shadeArea?.fixes ?? []);
+  const fixesKey = JSON.stringify(p.shadeArea?.fixes ?? []);
+  useEffect(() => setFixes(JSON.parse(fixesKey) as RoofFix[]), [fixesKey]);
+  const survey = p.shadeArea?.survey ?? null;
+  const areaTypes = useMemo(() => (area.state === "ready" ? shownTypes(area.area.surfaces, { fixes, survey }) : []), [area, fixes, survey]);
+  const [areaOpen, setAreaOpen] = useState(true);
+  const [areaKeys, setAreaKeys] = useState(false); // opened or closed with the keyboard: the focus goes along
+  const turnArea = useCallback((open: boolean, byKeys = false) => { setAreaOpen(open); setAreaKeys(byKeys); }, []);
+  const closeArea = useCallback((byKeys: boolean) => turnArea(false, byKeys), [turnArea]);
+  const areaReady = area.state !== "none" && panelCount !== null && !error;
+  const areaHeld = full || measuring || commentPicking || !!p.hold || !!p.overlay || tab === "summary"; // the "Shading" tab has the same figures at its top
+  const areaShown = areaReady && areaOpen && !areaHeld;
+  // something else was started while the card was open: it has done its part, the small button brings it back
+  const wasShown = useRef(false);
+  useEffect(() => {
+    if (areaHeld && wasShown.current && tab !== "summary") turnArea(false);
+    wasShown.current = areaShown;
+  }, [areaHeld, areaShown, tab, turnArea]);
+  // on a phone it lies over the lower part of the controls, which can be scrolled out from under it; on a computer it stands below the controls, which scroll in the rest of
+  // their column: neither the panels nor a control is ever behind it
+  const [room, setRoom] = useState<"sheet" | "column" | null>(null);
+  const controlsRef = useRef<HTMLDivElement>(null), tabBodyRef = useRef<HTMLDivElement>(null);
+  const [covered, setCovered] = useState(0);
+  // room to scroll behind the sheet; only where the tab scrolls anyway (the page keeps its height) and is taller than the sheet
+  useLayoutEffect(() => {
+    const e = tabBodyRef.current;
+    if (!e) return;
+    e.style.paddingBottom = e.style.scrollPaddingBottom = "";
+    if (covered && e.clientHeight > covered && e.scrollHeight > e.clientHeight + 1) e.style.paddingBottom = e.style.scrollPaddingBottom = `${covered + 16}px`;
+  }, [covered, tab]);
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)"); // where the controls stand beside the 3D (lg)
+    const look = () => setRoom(wide.matches ? "column" : "sheet");
+    look();
+    wide.addEventListener("change", look);
+    return () => wide.removeEventListener("change", look);
+  }, []);
 
   const light = useMemo(() => dayLight(SIM_YEAR, month, day, p.lat, p.lng), [month, day, p.lat, p.lng]);
   const date = useMemo(() => istDate(SIM_YEAR, month, day, hour), [month, day, hour]);
@@ -407,6 +457,8 @@ export function DesignViewer(p0: DesignViewerProps) {
           </div>
         </div>
 
+        {areaReady && !areaShown && !areaHeld && <ShadeAreaChip focus={areaKeys} onOpen={(byKeys) => turnArea(true, byKeys)} className="absolute left-3 top-[110px] z-30" />}
+
         {/* compass HUD */}
         <div className="glass pointer-events-none absolute right-3 top-3 h-12 w-12 rounded-full" title="North">
           <div ref={compassRef} className="h-full w-full transition-transform duration-75">
@@ -488,7 +540,13 @@ export function DesignViewer(p0: DesignViewerProps) {
         </div>
       )}
       {/* controls */}
-      <div className="flex max-h-[54vh] flex-col border-t border-slate-100 bg-white lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
+      <div ref={controlsRef} className={`flex max-h-[54vh] flex-col border-t border-slate-100 bg-white ${p.boxed ? "min-h-0" : ""} lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0`}>
+        {areaShown && room === "sheet" && (
+          <BelowView view={viewRef} controls={controlsRef} onHeight={setCovered}>
+            <ShadeAreaCard s={area} types={areaTypes} brief focus={areaKeys} onClose={closeArea}
+              className={`reveal min-h-0 overflow-y-auto ${p.boxed ? "rounded-3xl" : "rounded-t-3xl"} bg-white px-4 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-0.5 shadow-[0_-8px_24px_rgba(20,30,60,0.14)] ring-1 ring-black/5`} />
+          </BelowView>
+        )}
         <div className="shrink-0">{p.topBar}</div>
         {p.reportUrl && (
           <a className="mx-3 mt-2 flex shrink-0 items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-semibold text-brand-600 ring-1 ring-brand-600/20 hover:bg-brand-50" href={p.reportUrl}>
@@ -497,10 +555,10 @@ export function DesignViewer(p0: DesignViewerProps) {
           </a>
         )}
         {/* tabs wrap onto a second row instead of running off the side */}
-        <Segmented kind="tabs" tone="brand" wrap stretch size="custom" ariaLabel="Design sections" value={tab} onChange={setTab}
+        <Segmented kind="tabs" tone="brand" wrap stretch size="custom" ariaLabel="Design sections" value={tab} onChange={(t) => { setTab(t); if (room === "sheet" && t !== "summary" && areaShown) turnArea(false); }}
           className="mx-3 mt-2 shrink-0" trackClassName="gap-0.5 rounded-2xl bg-slate-100 p-1" itemClassName="rounded-full px-2.5 py-2 text-xs"
           options={([["sun", "Sun"], ["energy", "Generation"], ...(p.savings ? [["savings", "Savings"]] : []), ...(cfg ? [["comments", `Comments${openComments ? ` (${openComments})` : ""}`]] : []), ["summary", "Shading"], ...(p.electrical ? [["electrical", "Electrical"]] : []), ["details", "Details"]] as [Tab, string][]).map(([t, label]) => ({ value: t, label }))} />
-        <div className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div ref={tabBodyRef} className="min-h-0 flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {tab === "sun" && (
             <div className="space-y-4">
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
@@ -573,6 +631,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               onSelect={(id) => setActiveComment(id)} />
           )}
 
+          {tab === "summary" && <ShadeAreaSection s={area} survey={survey} fixes={fixes} onFixes={setFixes} url={p.roofTypesUrl ?? null} />}
           {tab === "summary" && (
             p.summary ? <><ShadeLoss energy={p.energy} kwp={p.kwp} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} team={p.comments?.team} /><ShadingChart summary={p.summary} month={month} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); setTab("sun"); }} /></>
               : <p className="text-sm text-slate-500">The yearly summary is not available yet.</p>
@@ -627,6 +686,10 @@ export function DesignViewer(p0: DesignViewerProps) {
             </div>
           )}
         </div>
+        {areaShown && room === "column" && (
+          <ShadeAreaCard s={area} types={areaTypes} focus={areaKeys} onClose={closeArea}
+            className="reveal max-h-[60%] shrink-0 overflow-y-auto border-t border-slate-100 bg-white px-4 pb-3 pt-2 shadow-[0_-8px_24px_rgba(20,30,60,0.08)]" />
+        )}
       </div>
     </div>
   );

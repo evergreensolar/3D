@@ -75,6 +75,7 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "panels.tagged": ["Panels tagged on the model", "panel", "sun"],
     "finance.saved": ["Tariff & consumption saved (bill savings)", "sun", "money"],
     "engineering.saved": ["Electrical design saved (inverter, strings, SLD)", "bolt", "energy"],
+    "roof.types": ["Kind of roof set (RCC / tin shed)", "layers", "neutral"],
     "size.corrected": ["System size matched to the electrical design's module", "bolt", "neutral"],
     "shade.corrected": ["Units corrected: shade now counts for whole strings, not only for the shaded panels", "sun", "neutral"],
     "report.sent": ["Design sent to the customer", "arrow", "energy"],

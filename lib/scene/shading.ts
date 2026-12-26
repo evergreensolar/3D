@@ -6,6 +6,7 @@ import { MeshBVH } from "three-mesh-bvh";
 import { isHelper, pushMeshTriangles, SAMPLES_PER_PANEL, type Panel } from "./panels";
 import { sunState, SUMMARY_HOURS, MONTH_DAY, SIM_YEAR } from "./sun";
 import { istDate } from "@/lib/time";
+import type { ShadeAreaResult } from "./shade-area-result";
 
 export interface ShadingSummary {
   year: number;
@@ -22,6 +23,8 @@ export interface ShadingSummary {
   panelAreaM2: number;
   samplesPerPanel: number;
   method: string;
+  /** Roof (and panel) area by how much of the year's direct sun it gets; missing on designs processed before it existed. */
+  shadeArea?: ShadeAreaResult;
 }
 
 /** Occluders closer than this along the sun ray are thin panel parts (frame lip, clamp), not shade. */
