@@ -434,7 +434,7 @@ export function price(cat: Catalog, sel: Selection, opt: PriceOptions = {}): Pri
       }
       if (slot.key === "building") {
         a.amount += floorDirect;
-        a.parts.push({ side: "selected", type: "FIXED", qty: 1, unit: "unit", rate: floorDirect, amount: roundRupee(floorDirect), label: { en: `Building height G+${floors}: lifting, labour and all accessories`, bn: `বাড়ির উচ্চতা G+${floors}: তোলা, মজুরি ও সব অ্যাক্সেসরিজ` } });
+        a.parts.push({ side: "selected", type: "FIXED", floor: true, qty: 1, unit: "unit", rate: floorDirect, amount: roundRupee(floorDirect), label: { en: `Building height G+${floors}: lifting, labour and all accessories`, bn: `বাড়ির উচ্চতা G+${floors}: তোলা, মজুরি ও সব অ্যাক্সেসরিজ` } });
       }
     }
     // Structures with engineered designs are priced per design band, not per panel.

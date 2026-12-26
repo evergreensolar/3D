@@ -320,6 +320,8 @@ export interface CalcPart {
   rate: number;
   amount: number;
   label?: Text2;
+  /** The typed-in amount for the building's height (settings.floorExtra): counts as the floors' price. */
+  floor?: true;
 }
 
 export interface PriceLine {

@@ -98,11 +98,17 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const [confirmTick, setConfirmTick] = useState(false);
   // A discount this user asked for that needs an admin's approval: sent with the save, never in the price.
   const [asked, setAsked] = useState<{ amount: number; reason: string } | null | undefined>(undefined);
-  const discountOut = asked !== undefined ? asked : discount;
+  // Only a discount changed on this page is sent with a save; otherwise the server keeps the one it has (an admin may
+  // have approved one since this page was opened).
+  const [discountEdited, setDiscountEdited] = useState(false);
+  const discountOut = discountEdited ? { discount: asked !== undefined ? asked : discount } : {};
   const onDiscount = (v: { amount: number; reason: string } | null) => {
+    setDiscountEdited(true);
     if (p.discountNeedsApproval && v && (!discount || v.amount > discount.amount)) { setAsked(v); return; }
     setAsked(undefined); setDiscount(v);
   };
+  // the page was refreshed (an admin approved a discount on it): the price follows
+  useEffect(() => { if (!discountEdited) setDiscount(p.initial.result.discount); }, [p.initial]); // eslint-disable-line react-hooks/exhaustive-deps
   const [shared, setShared] = useState<{ link: string; whatsappUrl: string; qr?: string; sent?: string } | null>(null);
   const [qOpen, setQOpen] = useState<string | null>(null);
   const [priceMove, setPriceMove] = useState<number | null>(null);
@@ -197,11 +203,13 @@ function ConfiguratorMain(p: ConfiguratorProps) {
       try {
         const r = await postJson<ServerPriced>(p.api.price, { selection, discount });
         if (live) { setServer(r); setError(null); }
+        // the discount is the server's: one approved while a customer's page was open shows from here on
+        if (live && mode === "customer") setDiscount(r.result.discount);
       } catch (e) { if (live) setError((e as Error).message); }
       finally { if (live) setChecking(false); }
     }, 450);
     return () => { live = false; clearTimeout(id); setChecking(false); };
-  }, [selection, discount, p.api.price, readOnly]);
+  }, [selection, discount, p.api.price, readOnly, mode]);
 
   const change = useCallback((s: Selection) => { if (!readOnly) { setSelection(s); setSaving("idle"); } }, [readOnly]);
 
@@ -288,13 +296,18 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     setToast(tx(lang, rec.kwReason));
     setStep("config");
   };
+  /** The server's answer to a save: its price and its discount; a request now waits for an admin there. */
+  const afterSave = (priced: ServerPriced) => {
+    setServer(priced);
+    setDiscount(priced.result.discount); setDiscountEdited(false); setAsked(undefined);
+    if (asked !== undefined || p.discountPending) router.refresh();
+  };
   const save = async () => {
     setSaving("saving");
     try {
-      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...(mode === "sales" ? { discount: discountOut } : {}) });
-      setServer(r.priced);
+      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...(mode === "sales" ? discountOut : {}) });
+      afterSave(r.priced);
       setSaving("saved");
-      if (asked !== undefined) router.refresh();
     } catch (e) { setSaving("error"); setError((e as Error).message); }
   };
   // Staff never confirm for the customer: they save their changes and send the customer the link; the customer
@@ -303,8 +316,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
     if (!p.api.share) return;
     setSaving("saving"); setError(null);
     try {
-      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, discount: discountOut });
-      setServer(r.priced);
+      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...discountOut });
+      afterSave(r.priced);
       const sh = await postJson<{ link: string; whatsappUrl: string; qr?: string }>(p.api.share, send ? { send: [send] } : {});
       setShared({ ...sh, sent: send });
       setSaving("saved");
@@ -313,7 +326,8 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   const finalize = async () => {
     setSaving("saving");
     try {
-      await postJson(p.api.save, { selection, ...(mode === "sales" ? { discount: discountOut } : {}) });
+      const r = await postJson<{ versionNo: number; priced: ServerPriced }>(p.api.save, { selection, ...(mode === "sales" ? discountOut : {}) });
+      afterSave(r.priced);
       await postJson(p.api.finalize, {});
       setStep("done");
       if (mode === "sales") router.refresh();
@@ -438,7 +452,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   // price; inside a kit its locked items (panels, inverter, ACDB/DCDB …) cannot be changed. Prices here are the
   // browser's preview from the same engine; the server re-prices every save.
   const kits = cat.packages.filter((x) => x.type === "FIXED_KIT").sort((a, b) => a.basePrice - b.basePrice);
-  const kitTotal = (key: string | null) => pricer.run({ ...selection, packageKey: key, panelCount: key ? null : selection.panelCount })?.tax[cat.settings.taxDisplay === "EXCLUSIVE" ? "exclusive" : "inclusive"] ?? null;
+  const kitTotal = (key: string | null) => pricer.run({ ...selection, packageKey: key, panelCount: key ? null : selection.panelCount }, { discount: shown.discount })?.tax[cat.settings.taxDisplay === "EXCLUSIVE" ? "exclusive" : "inclusive"] ?? null;
   const curKit = selection.packageKey && kits.some((k) => k.key === selection.packageKey) ? selection.packageKey : null;
   const kitPicker = kits.length > 0 && (!readOnly || curKit) && (
     <div className="px-4 pb-2" role="radiogroup" aria-label={t(lang, "kit.title")}>
@@ -578,7 +592,7 @@ function ConfiguratorMain(p: ConfiguratorProps) {
   );
 
   const popup = offerPop && (
-    <OfferPopup key={`${offerPop.keys.join()}|${offerPop.celebrate}`} cat={cat} offers={offers.filter((o) => offerPop.keys.includes(o.key))} selection={selection} result={shown} discount={discount}
+    <OfferPopup key={`${offerPop.keys.join()}|${offerPop.celebrate}`} cat={cat} offers={offers.filter((o) => offerPop.keys.includes(o.key))} selection={selection} result={shown} discount={shown.discount}
       lang={lang} bd={bd} canChange={!readOnly} celebrate={offerPop.celebrate} onApply={(s) => { setOfferPop(null); change(s); }} onClose={closeOffers} />
   );
 

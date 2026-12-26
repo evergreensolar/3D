@@ -2,7 +2,7 @@
 // Detail sheet for one component: what's included, the options with their price difference and status,
 // "How is this price calculated?", warranty / badges, and slot-specific controls (panel count, floors, inverter mode).
 import { useMemo, useState } from "react";
-import { inr, inrSigned, findOption, toBengaliDigits, isHybridInverter, BATTERY_SLOT, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
+import { inr, inrSigned, findOption, designsFor, toBengaliDigits, isHybridInverter, BATTERY_SLOT, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
 import { mft, t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
 import { usePricer } from "./pricer";
@@ -56,12 +56,12 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
     for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
       const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null, ...keepSize() } : {}) };
-      const r = pricer.run(s);
+      const r = pricer.run(s, { discount: result.discount });
       if (r === undefined) out[o.key] = NaN;
       else if (r) out[o.key] = r.total - result.total; // null: option not priceable
     }
     return out;
-  }, [visible, selection, result.total, result.kwTier, result.panelCountAuto, pricer, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, selection, result.total, result.discount, result.kwTier, result.panelCountAuto, pricer, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
@@ -269,7 +269,8 @@ function StructureBox({ result, selection, data, lang, bd, locked, onChange }: {
   result: PriceResult; selection: Selection; data: ClientCatalog; lang: Lang; bd: boolean; locked: boolean; onChange: (s: Selection) => void;
 }) {
   const st = result.structure!;
-  const designs = (data.catalog.structureDesigns ?? []).filter((d) => d.optionKey === st.optionKey).sort((a, b) => a.minPanels - b.minPanels || (a.sort ?? 0) - (b.sort ?? 0));
+  // only the designs this quote can be priced with: a kit's own ones belong to that kit alone
+  const designs = designsFor(data.catalog, st.optionKey, result.packageType === "FIXED_KIT" ? result.packageKey : null).filter((d) => !d.unavailable);
   const cur = designs.find((d) => d.key === st.designKey);
   const choices = designs.filter((d) => result.panelCount >= d.minPanels && result.panelCount <= d.maxPanels);
   const fmt = (n: number) => inr(n, { bengaliDigits: bd });
@@ -366,11 +367,11 @@ function InverterBrands({ data, selection, result, lang, bd, onChange }: { data:
     }
     return [...m.entries()].map(([f, rep]) => {
       const s: Selection = { ...selection, inverterMode: "AUTO", choices: { ...selection.choices, inverter: rep.key } };
-      const r = pricer.run(s);
+      const r = pricer.run(s, { discount: result.discount });
       // undefined: the price is on its way (the brand is shown with "…" for a moment)
       return { family: f, rep, pending: r === undefined, picked: r ? findOption(cat, "inverter", r.choices.inverter) : undefined, delta: r ? r.total - result.total : 0 };
     }).filter((x) => x.pending || (x.picked && String(x.picked.spec.family) === x.family));
-  }, [cat, selection, result.total, st, pricer]);
+  }, [cat, selection, result.total, result.discount, st, pricer]);
   const brandName = (k?: string | null) => data.brands.find((b) => b.key === k)?.name;
   return (
     <section>

@@ -56,6 +56,7 @@ Tests:
 ```bash
 npm test                                                   # all unit tests; DB tests skip without DATABASE_URL
 DATABASE_URL=mysql://… npx tsx --test tests/cq-service.test.ts   # OTP limits/lockout, tampering, finalize, links, discounts
+DATABASE_URL=mysql://… npx tsx --test tests/cq-discount.test.ts  # price differences with a discount, approvals kept
 BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: sales → share → OTP → upgrade → confirm
 ```
 
@@ -79,9 +80,15 @@ BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: s
 total = package.basePrice                       (largest configurable kW tier ≤ the system's DC kWp)
       + Σ slot lines                            (cost of selected option − cost of the package's baseline option)
       + (panelCount − baselinePanelCount) × extraPanelRate
-      − discount                                (staff only, within the role limit, reason required)
+      − discount                                (staff only, within the role limit, reason required; one an admin
+                                                approved stays when anyone saves other changes; the page
+                                                sends a discount only when it was changed there)
 rounded to whole rupees; GST shown inclusive or exclusive (settings.engine.taxDisplay / pricesIncludeGst)
 ```
+
+The "+₹ / −₹" on an option, the kit cards and the suggested upgrades compare totals with the same discount on both
+sides. Saves and approvals of one quote run one after the other; if it changed while sales were approving it, they are
+asked to look again.
 
 Each option has price **terms** (`FIXED`, `PER_PANEL`, `PER_KW`, `PER_FLOOR`, `PER_METRE`,
 `DELTA_VS_BASELINE_SKU`). A line costs the selected option at the *actual* quantity minus the baseline option
@@ -294,7 +301,7 @@ They see only the Quotes pages and their own quotations (no surveys, calendar, o
 | Part | A % is of | A ₹ is |
 |---|---|---|
 | Main package (default, or per package) — profit and installation | the package price | flat |
-| Each floor above the included ones (G+2, G+3 …; the last row repeats) | that floor's extra price | for that floor |
+| Each floor above the included ones (G+2, G+3 …; the last row repeats) | that floor's extra price (worked out per floor, or the amount typed in for that height) | for that floor |
 | Each answer (panel brand, inverter, structure, walkway, earthing …) | that answer's extra over the package (negative when cheaper) | flat ±, only when it is not the package's own answer |
 | Extra panels | their price | per extra panel |
 
@@ -506,7 +513,8 @@ in Settings → `engine.savings`.
 
 **The PDF** (`server/pdf.ts`) is the whole quotation three times: first all pages in **English**, then all in
 **Bengali**, then all in **Hindi** (each section starts on a new page with the company logo and a language chip;
-fixed texts in `server/pdf-text.ts`). Each section has:
+fixed texts in `server/pdf-text.ts`). An open quotation is printed at today's prices, as the page shows it
+(`versionForPrint`); an approved one from what was stored with it, whatever the settings say later. Each section has:
 the system at a glance; three big figures (units a month, ₹ saved a month, money back in N years); what is included;
 the price; *You pay → Government gives back → Your real cost*; how the subsidy is worked out; *Your savings, in
 simple words* (numbered points, one per idea); a money-back chart (bars: savings added up each year; dashed line:

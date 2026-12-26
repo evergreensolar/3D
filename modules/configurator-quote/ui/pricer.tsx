@@ -69,7 +69,7 @@ export function PricerProvider({ cat, previewUrl, children }: { cat: Catalog; pr
       version,
       run: (s, opt) => {
         const d = !!opt?.discount;
-        const key = JSON.stringify([s, d]);
+        const key = JSON.stringify([s, opt?.discount?.amount ?? 0]);
         if (cache.current.has(key)) return cache.current.get(key) ?? null;
         if (!inFlight.current.has(key) && !queue.current.has(key)) {
           queue.current.set(key, { s, d });
