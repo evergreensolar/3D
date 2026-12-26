@@ -1,7 +1,7 @@
 // Bill savings of the system: bill before/after, savings a month/year/over the life, share of use covered,
 // month-by-month bars and the CO2 avoided. Shared by the team page, the 3D viewer tab and the customer link.
 import type { FinanceResult } from "@/lib/finance/model";
-import { inr, inrShort } from "@/lib/finance/model";
+import { inr, inrShort, LOST_TO, lostUnits } from "@/lib/finance/model";
 import { MONTHS } from "@/lib/time";
 
 export function SavingsPanel({ r, tariff, compact = false }: { r: FinanceResult; tariff: number; compact?: boolean }) {
@@ -10,7 +10,7 @@ export function SavingsPanel({ r, tariff, compact = false }: { r: FinanceResult;
     ["Saving a month", inr(r.monthlySaving), "first year, average"],
     ["Saving a year", inr(r.firstYearSaving), `at ₹${tariff}/unit today`],
     [`Saving in ${r.years.length} years`, inrShort(r.totalSaving), "with tariff rise"],
-    r.offsetPct !== null ? ["Use covered by solar", `${Math.min(999, r.offsetPct)}%`, `${r.firstYearUnits.toLocaleString("en-IN")} units a year`] : ["Units a year", r.firstYearUnits.toLocaleString("en-IN"), "from solar"],
+    r.offsetPct !== null ? ["Use covered by solar", `${Math.min(999, r.offsetPct)}%`, `${(r.coveredUnits ?? r.firstYearUnits).toLocaleString("en-IN")} units a year`] : ["Units a year", r.firstYearUnits.toLocaleString("en-IN"), "from solar"],
   ];
   return (
     <div className="space-y-4">
@@ -23,6 +23,7 @@ export function SavingsPanel({ r, tariff, compact = false }: { r: FinanceResult;
           </div>
         ))}
       </div>
+      {lostUnits(r) > 0 && <p className="text-[11px] text-muted">Of {r.firstYearUnits.toLocaleString("en-IN")} units made a year, about {lostUnits(r).toLocaleString("en-IN")} are lost {LOST_TO}; the savings leave them out.</p>}
 
       {r.billNow !== null && r.billAfter !== null && (
         <div className="rounded-2xl bg-canvas p-3 ring-1 ring-black/5">

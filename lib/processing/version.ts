@@ -16,4 +16,7 @@ export const PIPELINE_VERSION = 9;
 // 3 = one system size: with a saved electrical design, its module Wp × the panels (lib/engineering/size.ts); panels
 //     left out of the strings are a note under the size. The .rev file also keeps the size the PDF was made with.
 // 4 = shade as power lost (with its electrical effect on the strings), hours with shade, worst month.
-export const REPORT_REV = 4;
+// 5 = savings of designs with a battery count only the units used on site or sent to the grid, with the use of each month.
+export const REPORT_REV = 5;
+/** The first REPORT_REV with those savings: a version approved with an older PDF keeps the savings it was approved with. */
+export const SAVINGS_REV = 5;

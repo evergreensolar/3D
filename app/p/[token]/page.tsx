@@ -113,7 +113,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             details: projectDetails(project, version),
             electrical: electricalView(project, version, addressCustomer(project), eng),
             heightMarks: (version.layout as unknown as Layout | null)?.heightMarks ?? null,
-            savings: projectFinance(project, fin.estimate, fin.kwp, eng?.result.battery),
+            savings: projectFinance(project, fin.estimate, fin.kwp, eng?.result.battery, await import("@/lib/processing/server").then((m) => m.savingsAsApproved(version))),
             reportUrl: version.reportKey ? `/api/p/${token}/report` : undefined,
             comments: { endpoint: `/api/p/${token}/comments`, team: false, locked: !!version.lockedAt },
           }}

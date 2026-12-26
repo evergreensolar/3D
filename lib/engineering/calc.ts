@@ -126,12 +126,99 @@ export function stringLimits(m: ModuleSpec, inv: InverterSpec, site = WB_SITE) {
 
 const split = (n: number, parts: number) => Array.from({ length: parts }, (_, i) => Math.floor(n / parts) + (i < n % parts ? 1 : 0));
 
+/** MPPTs for each direction, from the number of strings each needs: one at least, spare ones to the fullest. */
+function mpptShare(need: number[], slots: number) {
+  const share = need.map(() => 1);
+  let free = slots - need.length;
+  while (free > 0) {
+    // give a spare MPPT to the group with the most strings per MPPT (if it has more than one string)
+    let best = -1, bestLoad = 1;
+    need.forEach((n, i) => { const load = n / share[i]; if (load > bestLoad && share[i] < n) { best = i; bestLoad = load; } });
+    if (best < 0) break;
+    share[best]++; free--;
+  }
+  return share;
+}
+
 /**
- * Suggests strings for every MPPT of `inverterCount` identical inverters. One orientation per MPPT when
- * there are enough MPPTs; otherwise equal-length strings of each orientation in parallel; as a last resort
- * one series string across orientations (flagged by the checks).
+ * Suggests strings for every MPPT of `inverterCount` identical inverters. Several inverters get about the same PV
+ * power each; then, inside an inverter, one orientation per MPPT when there are enough MPPTs, otherwise equal-length
+ * strings of each orientation in parallel, and as a last resort one series string across orientations (flagged by the checks).
  */
 export function autoStrings(groups: OrientationGroup[], m: ModuleSpec, inv: InverterSpec, inverterCount = 1, site = WB_SITE): MpptInput[] {
+  const nInv = Math.max(1, inverterCount), one = fillStrings(groups, m, inv, nInv, site);
+  return nInv > 1 ? shareInverters(one, groups, stringLimits(m, inv, site), inv.mpptCount, nInv) : one;
+}
+
+/**
+ * The best of the plain plan and plans that deal the strings out over the inverters, with fewer or more strings:
+ * first no overfull or mixed MPPT, no too short string and no empty inverter, then the fullest inverter as low as it
+ * goes and the others about the same, equal strings in parallel, and few strings.
+ */
+function shareInverters(plain: MpptInput[], groups: OrientationGroup[], L: ReturnType<typeof stringLimits>, perInv: number, nInv: number): MpptInput[] {
+  const gs = groups.filter((g) => g.count > 0).sort((a, b) => b.count - a.count);
+  const total = gs.reduce((a, g) => a + g.count, 0);
+  if (!total) return plain;
+  const score = (plan: MpptInput[]) => {
+    let over = 0, mixed = 0, short = 0, unequal = 0, strings = 0;
+    const load = Array<number>(nInv).fill(0);
+    plan.forEach((mp, i) => {
+      const n = mp.strings.map(seriesOf);
+      load[Math.floor(i / perInv)] += n.reduce((a, b) => a + b, 0);
+      strings += n.length;
+      over += Math.max(0, n.length - L.maxParallel);
+      short += n.filter((x) => x < L.nMin).length;
+      if (new Set(mp.strings.flatMap((x) => x.segments.map((q) => q.group))).size > 1) mixed++;
+      if (new Set(n).size > 1) unequal++;
+    });
+    const most = Math.max(...load), avg = total / nInv, off = load.reduce((a, x) => a + Math.abs(x - avg), 0) / total;
+    const steps = (x: number) => Math.max(0, Math.ceil((x - 0.05) / 0.05 - 1e-9)); // within 5 % is even
+    return [over, mixed, short, load.filter((x) => !x).length, steps(most / avg - 1), steps(off), unequal, strings, most];
+  };
+  const less = (a: number[], b: number[]) => { const i = a.findIndex((x, k) => x !== b[k]); return i >= 0 && a[i] < b[i]; };
+  let best = plain, bestScore = score(plain);
+  // from as few strings as the voltage allows, one more each time for the direction with the longest strings
+  const parts = gs.map((g) => Math.max(1, Math.ceil(g.count / L.nHi)));
+  const room = perInv * nInv * L.maxParallel;
+  for (;;) {
+    const all = gs.flatMap((g, i) => split(g.count, parts[i]).map((n) => ({ g: g.id, n })));
+    // longest first, or one direction after the other
+    for (const list of [[...all].sort((a, b) => b.n - a.n), all]) {
+      const on = Array.from({ length: nInv }, () => new Map<string, number[]>());
+      const load = Array<number>(nInv).fill(0);
+      for (const { g, n } of list) {
+        const fits = (i: number) => {
+          let need = on[i].has(g) ? 0 : 1;
+          on[i].forEach((x, id) => { need += Math.ceil((x.length + (id === g ? 1 : 0)) / L.maxParallel); });
+          return need <= perInv;
+        };
+        const free = load.map((_, i) => i).filter(fits), from = free.length ? free : load.map((_, i) => i);
+        const i = from.reduce((a, b) => (load[b] < load[a] || (load[b] === load[a] && on[b].has(g) && !on[a].has(g)) ? b : a));
+        on[i].set(g, [...(on[i].get(g) ?? []), n]);
+        load[i] += n;
+      }
+      const plan = on.flatMap((x) => {
+        const mppts: MpptInput[] = Array.from({ length: perInv }, () => ({ strings: [] }));
+        const mine = [...x].map(([g, ns]) => ({ g, ns: [...ns].sort((a, b) => b - a) }));
+        const share = mpptShare(mine.map((q) => q.ns.length), perInv);
+        let slot = 0;
+        mine.forEach(({ g, ns }, k) => {
+          let t = 0;
+          for (const c of split(ns.length, share[k])) { for (const n of ns.slice(t, t + c)) mppts[slot % perInv].strings.push({ segments: [{ group: g, count: n }] }); t += c; slot++; }
+        });
+        return mppts;
+      });
+      const sc = score(plan);
+      if (less(sc, bestScore)) { best = plan; bestScore = sc; }
+    }
+    const k = gs.reduce((a, g, i) => (Math.floor(g.count / (parts[i] + 1)) >= L.nMin && (a < 0 || g.count / parts[i] > gs[a].count / parts[a]) ? i : a), -1);
+    if (k < 0 || all.length >= room) return best;
+    parts[k]++;
+  }
+}
+
+/** Strings over all MPPTs in turn, without looking at which inverter they belong to. */
+function fillStrings(groups: OrientationGroup[], m: ModuleSpec, inv: InverterSpec, inverterCount: number, site: typeof WB_SITE): MpptInput[] {
   const L = stringLimits(m, inv, site);
   const slots = inv.mpptCount * Math.max(1, inverterCount);
   const mppts: MpptInput[] = Array.from({ length: slots }, () => ({ strings: [] }));
@@ -147,15 +234,7 @@ export function autoStrings(groups: OrientationGroup[], m: ModuleSpec, inv: Inve
   if (gs.length <= slots) {
     // MPPTs per group, proportional to the number of strings each group needs
     const need = gs.map((g) => stringsFor(g.count));
-    const share = gs.map(() => 1);
-    let free = slots - gs.length;
-    while (free > 0) {
-      // give a spare MPPT to the group with the most strings per MPPT (if it has more than one string)
-      let best = -1, bestLoad = 1;
-      gs.forEach((_, i) => { const load = need[i] / share[i]; if (load > bestLoad && share[i] < need[i]) { best = i; bestLoad = load; } });
-      if (best < 0) break;
-      share[best]++; free--;
-    }
+    const share = mpptShare(need, slots);
     let slot = 0;
     gs.forEach((g, i) => {
       const strings = split(g.count, Math.max(need[i], share[i]));
@@ -450,6 +529,9 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${allFlush ? " (flush on the roof)" : flush ? " (panels flush on the roof / shed)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${th.annualLossPct.toFixed(1)} % with this module (${m.tkPmax} %/°C, PVsyst thermal model, Uc ${ucText(th.uc, counts)} W/m²K).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`);
   const acKw = inv.acKw * nInv;
   const ratio = acKw ? dcKwp / acKw : 0;
+  const perInvMax = inv.maxDcKw ? inv.maxDcKw / inv.acKw : 1.4;
+  const tooMuch = ratio > perInvMax ? [] : inverters.filter((x) => x.ratio > perInvMax + 1e-9);
+  if (nInv > 1 && tooMuch.length) add("fail", "Too much PV on one inverter", `${tooMuch.map((x) => `Inverter ${x.no} has ${x.kwp.toFixed(2)} kWp`).join(", ")}: above the ${(perInvMax * inv.acKw).toFixed(1)} kWp one inverter allows. Move strings to the other inverters.`);
   if (ratio > (inv.maxDcKw ? (inv.maxDcKw * nInv) / acKw : 1.4)) add("fail", "Too much PV for the inverter", `${dcKwp.toFixed(2)} kWp on ${acKw} kW (DC/AC ${ratio.toFixed(2)}) is above the inverter's allowed PV power.`);
   else if (ratio > 1.3) add("warn", "High DC/AC ratio", `DC/AC ${ratio.toFixed(2)}: more clipping at noon on clear days.`);
   else if (ratio < 0.8) add("warn", "Inverter larger than needed", `DC/AC ${ratio.toFixed(2)}: a smaller inverter would cost less and run more efficiently.`);

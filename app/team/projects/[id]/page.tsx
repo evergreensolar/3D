@@ -164,7 +164,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     : p.status === "SENT_TO_CUSTOMER" ? "The design is with the customer."
     : busy ? "The 3D view and report are being prepared." : ready ? (readyEng ? "The design is ready to send to the customer." : "Processed. Do the electrical design, then send it to the customer.") : "Start by designing the system or uploading a model.";
   const genMonths = monthlyKwh(est, kwp);
-  const savings = projectFinance(p, est, kwp, readyEng?.result.battery);
+  const asApproved = ready ? await import("@/lib/processing/server").then((m) => m.savingsAsApproved(ready)) : false;
+  const savings = projectFinance(p, est, kwp, readyEng?.result.battery, asApproved);
   const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
 
   return (
@@ -274,7 +275,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             </section>
           )}
           {genMonths && kwp ? <SavingsCard projectId={p.id} saved={financeInputs(p)} kwp={kwp} monthlyKwh={genMonths} canEdit
-            profile={profileOf(est)} battery={batterySplit(readyEng?.result.battery)} canEditPrice={canEditPrices(await getSettings(), user.role)} /> : null}
+            profile={profileOf(est)} battery={batterySplit(readyEng?.result.battery)} asApproved={asApproved} canEditPrice={canEditPrices(await getSettings(), user.role)} /> : null}
           <section className="card p-5">
             <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
             <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with a code sent on WhatsApp to {p.customerMobile}.</p>

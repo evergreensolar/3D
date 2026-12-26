@@ -29,7 +29,7 @@ import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
 import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { estimateAssumptions } from "@/lib/engineering/sim";
 import { ROUGH_NOTE, SHADE_LIMITS, shadeSentence, shadeView } from "@/lib/energy/shade-view";
-import { DEFAULT_BACKUP_VALUE_PER_KWH, type FinanceInputs, type FinanceResult } from "@/lib/finance/model";
+import { DEFAULT_BACKUP_VALUE_PER_KWH, LOST_TO, lostUnits, type FinanceInputs, type FinanceResult } from "@/lib/finance/model";
 
 export interface ReportImage {
   label: string;
@@ -590,8 +590,10 @@ export async function buildReportPdf(o: {
         ? "This system is not connected to the grid: solar and the battery supply the home. Heavy loads on cloudy days may need to be cut."
         : BAT.exportAllowed === false
           ? "This system does not send units to the grid: the battery stores the daytime surplus for the evening, so it raises the bill saving as well as giving power during cuts."
+          : a.unusedKwh >= 1
+            ? `Units above the export limit of ${o.engineering!.design.exportLimitKw} kW cannot go to the grid: about ${n0(a.unusedKwh)} units a year are lost once the battery is full. The battery stores part of the surplus, so it raises the bill saving as well as giving power during cuts.`
           : "With yearly net metering, units sent to the grid already count in full on the bill, so the battery adds little bill saving: its value is power during cuts.",
-      `Figures are for typical days of each month${offGrid ? "" : ` with the power cuts given (${BAT.backup.cuts})`}; real cuts and cloudy spells vary. The battery's losses do not reduce the solar generation shown on the other pages.`,
+      `Figures are for typical days of each month${offGrid ? "" : ` with the power cuts given (${BAT.backup.cuts})`}; real cuts and cloudy spells vary. The ${estimateAssumptions(FE).unavailabilityPct}% allowed for downtime and repairs is not taken off here; the generation and savings pages count it. The battery's losses do not reduce the solar generation shown on the other pages.`,
     ];
     doc.font("Helvetica").fontSize(9).fill(INK);
     lines.forEach((t) => {
@@ -613,7 +615,7 @@ export async function buildReportPdf(o: {
       ["Saving a month", rs(fr.monthlySaving), "first year, average"],
       ["Saving a year", rs(fr.firstYearSaving), `at Rs. ${fi.tariff}/unit today`],
       [`Saving in ${fr.years.length} years`, rsL(fr.totalSaving), `tariff rising ${fi.tariffEscalationPct}%/year`],
-      fr.offsetPct !== null ? ["Use covered by solar", `${fr.offsetPct}%`, `${n0(fr.firstYearUnits)} of ${n0((fi.monthlyUnits ?? 0) * 12)} units`] : ["Units a year", n0(fr.firstYearUnits), "from solar"],
+      fr.offsetPct !== null ? ["Use covered by solar", `${fr.offsetPct}%`, `${n0(fr.coveredUnits ?? fr.firstYearUnits)} of ${n0((fi.monthlyUnits ?? 0) * 12)} units`] : ["Units a year", n0(fr.firstYearUnits), "from solar"],
     ];
     const tw = (pageW - 3 * 10) / 4, ty0 = doc.y;
     tiles.forEach(([label, val, u], i) => {
@@ -685,6 +687,7 @@ export async function buildReportPdf(o: {
         : fr.meteringMode === "GROSS"
           ? `gross metering: every solar unit sold at Rs. ${fi.exportRate}/unit${fi.monthlyUnits ? `, use of ${n0(fi.monthlyUnits)} units a month bought at the tariff` : ""}; `
           : `net billing: units used at home save the tariff, units sent to the grid earn Rs. ${fi.exportRate}/unit, settled each month${fr.split ? ` (first year: ${n0(fr.split.selfUsedUnits)} used at home, ${n0(fr.split.exportedUnits)} sent to the grid, ${fr.split.from === "battery" ? "from the battery simulation" : fr.split.from === "profile" ? "from the solar day against a home's use" : "each month on its own"})` : ""}; `}panel output falls ${fi.degradationPct}% a year. Fixed/demand charges and taxes on the bill are not included.`,
+      ...(lostUnits(fr) > 0 ? [`The savings count the ${n0(fr.coveredUnits!)} units used at home or sent to the grid in year 1. The other ${n0(lostUnits(fr))} units are lost ${LOST_TO}.`] : []),
       ...(fr.battery && fr.settlement === "OFF_GRID" ? [`Battery: off-grid, every unit it supplies is already in the saving above (no separate backup value). Replace the battery around year ${fr.battery.replaceYear}${fr.battery.replacementCost ? ` (about ${rsL(fr.battery.replacementCost)} each time); over ${fr.years.length} years, saving - replacements = about ${rsL(fr.battery.netBenefitTotal)}` : ""}.`] : []),
       ...(fr.battery && fr.settlement !== "OFF_GRID" ? [`Battery: it carries about ${n0(fr.battery.backupUnits)} units a year in power cuts, worth about ${rs(fr.battery.backupValueYear)} a year at Rs. ${fi.backupValuePerKwh ?? DEFAULT_BACKUP_VALUE_PER_KWH}/unit (the cost of a diesel set or inverter battery for the same power); this is not in the bill saving above. Replace the battery around year ${fr.battery.replaceYear}${fr.battery.replacementCost ? ` (about ${rsL(fr.battery.replacementCost)} each time); over ${fr.years.length} years, bill saving + backup value - replacements = about ${rsL(fr.battery.netBenefitTotal)}` : ""}.`] : []),
       `Generation is the expected figure of an average year (P50) with regular cleaning: ${n0(fr.firstYearUnits)} units in year 1. In a poor year, 1 in 10 (P90), it can be about ${Math.round((1 - (F.annualKwh && F.p90Kwh ? F.p90Kwh / F.annualKwh : p90Factor(estimateAssumptions(FE).uncertainty))) * 100)}% lower; actual savings vary with weather, use and tariff changes.`,

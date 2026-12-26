@@ -64,7 +64,9 @@ export function designSize(p: ProjectSize, v: VersionSize): { kwp: number; panel
 export function systemSize(p: ProjectSize, v?: VersionSize | null): SystemSize {
   const ds = v ? designSize(p, v) : null;
   const approved = !!v?.lockedAt;
-  if (ds && !approved) return { kwp: ds.kwp, panels: ds.panels, wp: ds.wp, source: "design", inStrings: ds.inStrings, approved };
+  // a newer version with another number of panels has set the project's size since: the stored one is not this version's
+  const notOurs = !!ds && approved && v?.detectedPanelCount != null && p.panelCount != null && p.panelCount !== v.detectedPanelCount;
+  if (ds && (!approved || notOurs)) return { kwp: ds.kwp, panels: ds.panels, wp: ds.wp, source: "design", inStrings: ds.inStrings, approved };
   return {
     kwp: p.systemSizeKw ?? null,
     panels: p.panelCount ?? v?.detectedPanelCount ?? null,

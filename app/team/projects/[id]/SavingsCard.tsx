@@ -7,12 +7,14 @@ import { computeFinance, DEFAULT_FINANCE, DEFAULT_BACKUP_VALUE_PER_KWH, inr, MET
 import { SavingsPanel } from "@/components/finance/SavingsPanel";
 import { CardHead, Chip } from "@/components/ui/kit";
 
-export function SavingsCard({ projectId, saved, kwp, monthlyKwh, canEdit, profile = null, battery = null, canEditPrice = false }: {
+export function SavingsCard({ projectId, saved, kwp, monthlyKwh, canEdit, profile = null, battery = null, asApproved = false, canEditPrice = false }: {
   projectId: string; saved: FinanceInputs | null; kwp: number; monthlyKwh: number[]; canEdit: boolean;
   /** The design's typical-day PV profile (per kWp), for the self-use split off net metering. */
   profile?: { perKwp: number[][]; hours: number[]; days?: number[] } | null;
   /** The design's battery simulation (hybrid / off-grid with a battery). */
   battery?: FinanceStorage | null;
+  /** The version was approved with the earlier savings figures: keep them. */
+  asApproved?: boolean;
   /** Price editors (admin) may enter the battery replacement cost. */
   canEditPrice?: boolean;
 }) {
@@ -21,7 +23,7 @@ export function SavingsCard({ projectId, saved, kwp, monthlyKwh, canEdit, profil
   const [open, setOpen] = useState(!saved && canEdit);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const storage = useMemo(() => storageFor(f, profile, kwp, battery), [f, profile, kwp, battery]);
+  const storage = useMemo(() => storageFor(f, profile, kwp, battery, asApproved), [f, profile, kwp, battery, asApproved]);
   const r = useMemo(() => computeFinance(f, kwp, monthlyKwh, storage), [f, kwp, monthlyKwh, storage]);
   const mode: MeteringMode = f.meteringMode ?? "NET";
   const set = (k: keyof FinanceInputs, v: string) => setF((x) => ({ ...x, [k]: v === "" ? (k === "monthlyUnits" || k === "batteryReplaceCost" ? null : k === "backupValuePerKwh" ? undefined : 0) : Number(v) }));
@@ -97,7 +99,7 @@ export function SavingsCard({ projectId, saved, kwp, monthlyKwh, canEdit, profil
           {r.settlement === "OFF_GRID" ? <p className="mt-1">Off-grid: every unit the battery supplies is already in the saving; no separate backup value.</p> : <p className="mt-1">Backup value about {inr(r.battery.backupValueYear)} a year ({r.battery.backupUnits.toLocaleString("en-IN")} units carried in power cuts × ₹{f.backupValuePerKwh ?? DEFAULT_BACKUP_VALUE_PER_KWH}), shown apart from the bill saving.</p>}
           <p className="mt-1">Replace the battery around year {r.battery.replaceYear}{r.battery.replacementCost ? ` (${inr(r.battery.replacementCost)} each time, ${r.battery.replacementYears.length}× in ${r.years.length} years)` : canEditPrice ? " — enter its cost to count it" : " — cost set by an admin"}.
             {" "}Bill saving + backup value{r.battery.replacementTotal ? " − replacements" : ""} over {r.years.length} years: <b>{inr(r.battery.netBenefitTotal)}</b>.</p>
-          {mode === "NET" && !r.settlement && <p className="mt-1">On yearly net metering the battery adds almost no bill saving: exported units already count in full. Its value is backup in power cuts.</p>}
+          {mode === "NET" && !r.settlement && !battery?.exportLimited && <p className="mt-1">On yearly net metering the battery adds almost no bill saving: exported units already count in full. Its value is backup in power cuts.</p>}
         </div>
       )}
       {canEdit && (
