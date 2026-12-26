@@ -28,6 +28,8 @@ export interface PackageFacts {
   capacityKw: number | null; panelCount: number | null;
   /** When the strings do not hold every panel: "6 of 7 panels in strings · 3.69 kWp" (the units a year are for these). */
   stringsNote?: string;
+  /** The kWp in the strings, given only with that note: units a year ÷ this = the specific yield. */
+  capacityInStringsKw?: number;
   /** Units a year: P50, expected in an average year (the design's figure for the kWp in strings). */
   annualKwh: number | null;
   /** Poor year, 1 in 10 (P90), units a year; performance ratio. Absent in older packages. */
@@ -238,7 +240,7 @@ export function packageFacts(o: {
   const s = systemSize(p, v), note = stringsNote(s);
   return {
     designId: o.designId, projectCode: p.code, version: v.number, customer: addressCustomer(p), address: p.address,
-    capacityKw: s.kwp ?? eng?.result.dcKwp ?? null, panelCount: s.panels ?? eng?.result.panelsUsed ?? null, ...(note ? { stringsNote: note } : {}), annualKwh: o.annualKwh,
+    capacityKw: s.kwp ?? eng?.result.dcKwp ?? null, panelCount: s.panels ?? eng?.result.panelsUsed ?? null, ...(note ? { stringsNote: note } : {}), ...(note && s.inStrings ? { capacityInStringsKw: kwp2(s.inStrings.kwp) } : {}), annualKwh: o.annualKwh,
     ...(o.annualP90Kwh != null ? { annualP90Kwh: o.annualP90Kwh } : {}),
     ...(o.performanceRatio != null ? { performanceRatio: o.performanceRatio } : {}),
     ...(o.migratedFrom ? { migratedFrom: o.migratedFrom } : {}),

@@ -550,7 +550,8 @@ AC inverter loss, unused (export limit / PCU), curtailed in cuts, unserved criti
 of calendar life (halved for every 10 °C above its reference) and rated cycles ÷ full cycles a year.
 
 **Savings** (`lib/finance/model.ts`): the battery's own simulation gives the month-by-month self-use split. On a grid
-with export the chosen metering applies (yearly net metering, net billing, gross). An off-grid design, a solar PCU or a
+with export the chosen metering applies (yearly net metering, net billing, gross) to the units used at home or sent to
+the grid: what an export limit, a power cut or the battery itself loses is not counted. An off-grid design, a solar PCU or a
 0 kW export limit is settled month by month with nothing exported or credited, whatever the metering (off-grid:
 nothing bought either; each solar unit used is valued at the tariff). The backup value (critical-load units carried in
 cuts × ₹ a unit, default 25) is shown apart from the bill saving; the battery replacement (cost set by an admin) is

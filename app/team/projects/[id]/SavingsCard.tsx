@@ -99,7 +99,7 @@ export function SavingsCard({ projectId, saved, kwp, monthlyKwh, canEdit, profil
           {r.settlement === "OFF_GRID" ? <p className="mt-1">Off-grid: every unit the battery supplies is already in the saving; no separate backup value.</p> : <p className="mt-1">Backup value about {inr(r.battery.backupValueYear)} a year ({r.battery.backupUnits.toLocaleString("en-IN")} units carried in power cuts × ₹{f.backupValuePerKwh ?? DEFAULT_BACKUP_VALUE_PER_KWH}), shown apart from the bill saving.</p>}
           <p className="mt-1">Replace the battery around year {r.battery.replaceYear}{r.battery.replacementCost ? ` (${inr(r.battery.replacementCost)} each time, ${r.battery.replacementYears.length}× in ${r.years.length} years)` : canEditPrice ? " — enter its cost to count it" : " — cost set by an admin"}.
             {" "}Bill saving + backup value{r.battery.replacementTotal ? " − replacements" : ""} over {r.years.length} years: <b>{inr(r.battery.netBenefitTotal)}</b>.</p>
-          {mode === "NET" && !r.settlement && <p className="mt-1">On yearly net metering the battery adds almost no bill saving: exported units already count in full. Its value is backup in power cuts.</p>}
+          {mode === "NET" && !r.settlement && !battery?.exportLimited && <p className="mt-1">On yearly net metering the battery adds almost no bill saving: exported units already count in full. Its value is backup in power cuts.</p>}
         </div>
       )}
       {canEdit && (

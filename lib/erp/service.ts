@@ -437,6 +437,8 @@ export interface Deliverables {
   version: number; approvedAt: string | null; recordHash: string | null;
   summary: {
     capacityKwp: number | null; panelCount: number | null;
+    /** Only when the strings do not hold every panel: the kWp in them, which the units and the specific yield are for. */
+    capacityInStringsKwp?: number;
     /** Units a year, P50 (expected in an average year): the design's figure for the kWp in strings. */
     annualGenerationKwh: number | null; structure: string | null;
     /** Poor year, 1 in 10 (P90), units a year; performance ratio; specific yield kWh/kWp a year. Absent in older deliverables. */
@@ -538,7 +540,7 @@ export async function buildFinal(surveyId: string) {
   const d: Deliverables = {
     version: v.number, approvedAt: approval ? iso(approval.approvedAt) : null, recordHash: approval ? `sha256:${approval.recordHash}` : null,
     summary: {
-      capacityKwp: facts.capacityKw ?? p.systemSizeKw, panelCount: facts.panelCount, annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null,
+      capacityKwp: facts.capacityKw ?? p.systemSizeKw, panelCount: facts.panelCount, ...(facts.capacityInStringsKw != null ? { capacityInStringsKwp: facts.capacityInStringsKw } : {}), annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null,
       annualGenerationP90Kwh: p90, performanceRatio, specificYield,
     },
     files, pkg: { facts, survey, link }, problems,
@@ -618,7 +620,7 @@ export async function designPushForm(surveyId: string, eventId: string) {
     designLink: page ?? `${env.appUrl}/view/${encodeURIComponent(s.code)}`,
     ...(page ? { proposalPdfUrl: `${page.replace("/d/", "/api/d/")}/package`, approvalVideoUrl: `${page}#approval` } : {}),
     summary: {
-      capacityKw: kw, panelCount: f?.panelCount ?? d.summary.panelCount, module: f?.module ?? null, inverter: f?.inverter ?? null,
+      capacityKw: kw, panelCount: f?.panelCount ?? d.summary.panelCount, ...(d.summary.capacityInStringsKwp != null ? { capacityInStringsKw: d.summary.capacityInStringsKwp } : {}), module: f?.module ?? null, inverter: f?.inverter ?? null,
       structure: d.summary.structure, structureTables: f?.structures ?? [], annualGenerationKwh: d.summary.annualGenerationKwh,
       ...(d.summary.annualGenerationP90Kwh != null ? { annualGenerationP90Kwh: d.summary.annualGenerationP90Kwh } : {}),
       ...(d.summary.performanceRatio != null ? { performanceRatio: d.summary.performanceRatio } : {}),

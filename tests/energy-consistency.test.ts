@@ -10,7 +10,7 @@ import { designStringShade, financeUnitsOf } from "@/lib/engineering/store";
 import { evaluateSaved, finalEstimate } from "@/lib/engineering/yield";
 import { stringsNote, systemSize } from "@/lib/engineering/size";
 import { profileOf, projectFinance } from "@/lib/finance/view";
-import { batterySplit, computeFinance, DEFAULT_FINANCE, storageFor } from "@/lib/finance/model";
+import { batterySplit, computeFinance, DEFAULT_FINANCE, lostUnits, storageFor } from "@/lib/finance/model";
 import { electricalOf, packageFacts, packagePdf } from "@/lib/erp/final-package";
 import { reportRevKey, savingsAsApproved } from "@/lib/processing/server";
 import { REPORT_REV, SAVINGS_REV } from "@/lib/processing/version";
@@ -45,12 +45,14 @@ test("ERP package: the system size of the pages, with the strings as a note", as
   assert.equal(s.facts.panelCount, 6);
   assert.equal(s.facts.stringsNote, stringsNote(s.size));
   assert.equal(s.facts.stringsNote, "5 of 6 panels in strings · 3.08 kWp");
+  assert.equal(s.facts.capacityInStringsKw, 3.075, "the kWp the units a year are for");
   assert.equal(s.electrical.params.find((x) => x.label === "DC capacity")!.value, "3.075 kWp (5 × 615 Wp)", "was rounded to 3.1");
   assert.equal(s.facts.annualKwh, s.fin.annualKwh);
   assert.ok((await packagePdf(s.facts, null, "http://x")).length > 1000);
   const all = await surfaces(mod615, inv5, 0);
   assert.equal(all.facts.capacityKw, 3.69);
   assert.equal(all.facts.stringsNote, undefined);
+  assert.equal(all.facts.capacityInStringsKw, undefined);
 });
 
 test("ERP package: the total loss is 1 − performance ratio", async () => {
@@ -84,14 +86,39 @@ test("off-grid savings: units used on site, the same as the battery simulation, 
   assert.ok(old.firstYearSaving < r.firstYearSaving);
 });
 
-test("a design with export: net-metering savings are untouched by the month's use", async () => {
+test("a hybrid with export: only the units used or sent to the grid are credited, whatever the export limit", async () => {
   const s = await surfaces(mod550, defaultHybridInverters()[0], 0, { systemType: "HYBRID", battery: defaultBatteries()[0] } as Hybrid);
   const f = { ...DEFAULT_FINANCE, tariff: 8, monthlyUnits: 300 }, gen = s.fin.estimate!.months.map((m) => m.clean * s.fin.kwp!);
-  const split = batterySplit(s.eng.result.battery)!;
-  const a = computeFinance(f, 3.3, gen, split), b = computeFinance(f, 3.3, gen, { ...split, asApproved: true });
-  assert.equal(a.firstYearSaving, b.firstYearSaving);
-  assert.equal(a.co2TonnesYear, b.co2TonnesYear);
-  assert.equal(a.offsetPct, b.offsetPct);
+  const at = (limit: number | null, o: object = {}) => {
+    const v = { ...(s.v as object), engineering: { ...s.eng.design, exportLimitKw: limit } } as never;
+    const bat = evaluateSaved(s.p, v, undefined, { monthlyUnits: 300 })!.result.battery!;
+    const fin = { ...f, ...o };
+    return { sim: bat.sim!.annual, split: batterySplit(bat)!, r: computeFinance(fin, 3.3, gen, batterySplit(bat)), old: computeFinance(fin, 3.3, gen, { ...batterySplit(bat)!, asApproved: true }) };
+  };
+  const total = gen.reduce((x, y) => x + y, 0);
+  const all = [null, 10, 1, 0.5].map((l) => at(l));
+  for (const { sim, r } of all) {
+    const units = (total * (sim.pvKwh - sim.unusedKwh - sim.curtailedKwh - (sim.batInAcKwh - sim.batOutKwh * (sim.batInAcKwh / (sim.batInAcKwh + sim.gridChargeKwh))))) / sim.pvKwh;
+    assert.ok(Math.abs(r.coveredUnits! - units) < 12, `${r.coveredUnits} counted, ${Math.round(units)} by the simulation`);
+    const saving = Math.min(3600, units) * 8 + Math.max(0, units - 3600) * f.exportRate;
+    assert.ok(Math.abs(r.firstYearSaving - saving) < 100, `${r.firstYearSaving} against ${Math.round(saving)}`);
+    assert.equal(r.co2TonnesYear, Math.round((r.coveredUnits! * 0.716) / 100) / 10);
+    assert.equal(lostUnits(r), r.firstYearUnits - r.coveredUnits!);
+    assert.equal(r.firstYearUnits, Math.round(total), "the generation stays the design's");
+  }
+  assert.ok(all[3].sim.unusedKwh > 100 && all[3].split.exportLimited && !all[0].split.exportLimited);
+  assert.equal(all[0].r.firstYearSaving, all[1].r.firstYearSaving, "a limit that is never reached changes nothing");
+  assert.ok(all[1].r.firstYearSaving > all[2].r.firstYearSaving && all[2].r.firstYearSaving > all[3].r.firstYearSaving, "was the same with every limit");
+  // approved with the earlier savings: every unit credited
+  const plain = computeFinance(f, 3.3, gen);
+  for (const { old } of all) assert.deepEqual([old.firstYearSaving, old.totalSaving, old.co2TonnesYear, old.offsetPct, old.coveredUnits], [plain.firstYearSaving, plain.totalSaving, plain.co2TonnesYear, plain.offsetPct, undefined]);
+  // gross metering cannot sell the lost units; without the use, they save nothing
+  for (const o of [{ meteringMode: "GROSS" as const }, { monthlyUnits: null }]) {
+    const free = at(null, o).r, tight = at(0.5, o).r, rate = "meteringMode" in o ? f.exportRate : 8;
+    assert.ok(Math.abs(free.firstYearSaving - tight.firstYearSaving - (free.coveredUnits! - tight.coveredUnits!) * rate) < 10);
+    assert.ok(tight.firstYearSaving < free.firstYearSaving);
+  }
+  const { split, r: a } = all[0];
   // the units bought follow the simulation
   assert.ok(Math.abs(a.split!.importedUnits! - s.eng.result.battery!.sim!.annual.importKwh) < 0.03 * 3600);
   // net billing without a battery: the use of each month adds up to the year's
