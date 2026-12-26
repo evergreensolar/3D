@@ -41,6 +41,9 @@ export interface ShadeSurface {
   atM: number;
 }
 
+/** The height one surface is looked at from; the one with the most panels comes first. */
+export type SurfaceHeight = Pick<ShadeSurface, "at" | "atM" | "panels">;
+
 export interface ShadeArea {
   rev: number;
   kind: "area";

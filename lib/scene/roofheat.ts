@@ -13,7 +13,8 @@ import * as THREE from "three";
 import { sunState, SIM_YEAR } from "./sun";
 import { istDate } from "@/lib/time";
 import { minAreaRect } from "./rect";
-import { heatColor, type HeatMap } from "./heatmap";
+import { heatColor, heightsOver, type HeatMap } from "./heatmap";
+import type { SurfaceHeight } from "./shade-area-result";
 import { NEAR_SKIP_M, type ShadingEngine } from "./shading";
 import type { Panel } from "./panels";
 
@@ -342,6 +343,8 @@ export async function buildRoofHeat(o: {
   engine: ShadingEngine; lat: number; lng: number; northOffsetDeg?: number;
   /** Height above the roof to look from; not given: the panels' own (their middle), 0.3 m without panels. */
   at?: number;
+  /** One height for each surface, as the shade-free area has them (shade-area.ts panelHeights); instead of `at`. */
+  heights?: SurfaceHeight[] | null;
   maxCells?: number; cancelled?: () => boolean;
 }): Promise<RoofHeat | null> {
   const { engine } = o, { panels: solar, parts } = engine, t = engine.triangles, count = t.length / 9;
@@ -595,7 +598,9 @@ export async function buildRoofHeat(o: {
   const highest = above.reduce((a, h) => Math.max(a, h.most), 0), mids = above.map((h) => h.mid).filter((h) => h === h);
   // (no panel right over the roof: they all hang beside it)
   if (solar.length && !mids.length) mids.push(median(rects.map((r) => r.c.y)) - median([...g.y].filter((_, k) => on[k])));
-  const at = o.at ?? (mids.length ? Math.max(0.15, median(mids)) : 0.3);
+  const at = o.heights?.length ? o.heights[0].atM : o.at ?? (mids.length ? Math.max(0.15, median(mids)) : 0.3);
+  const over = o.heights?.length ? heightsOver(o.heights, (x, z) => { const k = cellOf(g, x, z); return k >= 0 && on[k] ? { y: g.y[k], gx: g.gx[k], gz: g.gz[k] } : null; }) : () => at;
+  let least = Infinity, highestAt = -Infinity;
 
   // ---- the shade. What carries the panels is left out down to the roof: the rails right under them, and further down
   // what is as thin as a leg or a brace (a tank or a stair room under a high structure still gives its shade)
@@ -629,7 +634,9 @@ export async function buildRoofHeat(o: {
     if (await rest()) return null;
     if (inWall(k)) continue;
     let lost = 0;
-    ray.origin.set(xOf(k), g.y[k] + at, zOf(k));
+    const up = over(xOf(k), g.y[k], zOf(k));
+    least = Math.min(least, up); highestAt = Math.max(highestAt, up);
+    ray.origin.set(xOf(k), g.y[k] + up, zOf(k));
     for (const s of suns) { ray.direction = s.dir; if (blocked(ray, NEAR_SKIP_M, 2000)) lost += s.w * s.dir.y; }
     raw[k] = lost / total;
   }
@@ -662,7 +669,7 @@ export async function buildRoofHeat(o: {
     }
     panels = { quads: Float32Array.from(quads), loss: Float32Array.from(pl) };
   }
-  return { x0: g.x0, z0: g.z0, size: g.size, nx: g.nx, nz: g.nz, loss, cause: new Int16Array(loss.length).fill(-1), names: [], at, y: g.y, gx: g.gx, gz: g.gz, panels };
+  return { x0: g.x0, z0: g.z0, size: g.size, nx: g.nx, nz: g.nz, loss, cause: new Int16Array(loss.length).fill(-1), names: [], at, ...(least < highestAt ? { atRange: [least, highestAt] as [number, number] } : {}), y: g.y, gx: g.gx, gz: g.gz, panels };
 }
 
 /** The map as a coloured skin just above the roof and the panels (never picked, never counted as shade). Dispose its geometry and materials. */

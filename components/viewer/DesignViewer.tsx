@@ -9,7 +9,7 @@ import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFi
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
 import type { ShadingEngine, ShadingSummary } from "@/lib/scene/shading";
-import { HEAT_LEGEND } from "@/lib/scene/heatmap";
+import { heatHeightText, HEAT_LEGEND } from "@/lib/scene/heatmap";
 import { DATE_PRESETS, MONTH_DAY, SIM_YEAR, compassPoint, dayLight } from "@/lib/scene/sun";
 import { MONTHS, formatHour, istDate } from "@/lib/time";
 import { ShadingChart } from "./ShadingChart";
@@ -299,8 +299,7 @@ export function DesignViewer(p0: DesignViewerProps) {
   const [heatOn, setHeatOn] = useState(false);
   // ---- shade-free area: opens by itself once the 3D is there, and stays out of the way of everything else
   const area = useShadeArea({ summary: p.summary, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg });
-  const areaAt = area.state === "ready" ? area.area.surfaces.reduce((a, b) => (b.panels > a.panels ? b : a)) : null;
-  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software, at: areaAt?.panels ? areaAt.atM : undefined });
+  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software, heights: area.heights });
   const [fixes, setFixes] = useState<RoofFix[]>(p.shadeArea?.fixes ?? []);
   const fixesKey = JSON.stringify(p.shadeArea?.fixes ?? []);
   useEffect(() => setFixes(JSON.parse(fixesKey) as RoofFix[]), [fixesKey]);
@@ -506,7 +505,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               {heat.state === "busy" || heat.state === "off" ? "Working out the shade for the whole year…"
                 : heat.state === "none" ? "No roof could be found in this model."
                 : heat.state === "failed" ? "The heat map could not be made on this device."
-                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heat.heat!.at.toFixed(1)} m above it.`}
+                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heatHeightText(heat.heat!, (m) => `${m.toFixed(1)} m`)} above it.`}
             </div>
           </div>
         )}
