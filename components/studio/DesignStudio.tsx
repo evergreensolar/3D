@@ -14,24 +14,24 @@ import { autoFillBlocks, blockCorners, blockIssues, blockProblems, canRemoveModu
 import { addItems, copyOf, defaultSpacing, getItem, mirrored, repeated, type Dir, type Item } from "@/lib/design/edit";
 import { deleteTargets, editKey, followMe, paintTarget, parseScale, scaleTarget, targetName, type EditTarget } from "@/lib/design/tools3";
 import { CATEGORY_LABEL, OBJECT_CATEGORIES, type LibraryObject, type ObjectCategory } from "@/lib/design/objects";
-import { fitModel, loadedObjects, objectsFor } from "@/lib/design/objects3d";
+import { fitModel, objectsFor } from "@/lib/design/objects3d";
 import { buildDesignScene } from "@/lib/design/build3d";
 import { mapHalf, MAP_HALF_WIDE } from "@/lib/design/map-area";
 import { bearingOf, closingGap, edgesOf, isRectangle, rectangle, setSideLength, walk } from "@/lib/design/outline";
-import { bearingLong, bearingName, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
+import { bearingLong, bearingName, fmtArea, fmtLen, parseLen, UNIT_NAMES, type Units } from "@/lib/design/units";
 import { DRAW_TOOLS, keyLetter, PlanView, placeWithTool, SKETCH_TOOLBAR, SketchToolbar, ToolbarPrefs, type Selection, type Tool } from "./PlanView";
 import { isDraw3d, useDraw3d } from "./draw3d";
 import { Preview3D, libraryFor, type HeightRef, type PullHandlers, type PullTarget, type SkSel } from "./Scene3D";
 import { addLoop, BLOCK_COLORS, deleteShape, dimId, eraseLine, faceKey, faces as sketchFacesOf, pushPull, solidOf, type Solid } from "@/lib/design/sketch";
 import * as THREE from "three";
-import { buildHeatMap, heatAt, HEAT_LEGEND, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
-import { buildRoofHeat } from "@/lib/scene/roofheat";
-import { ShadingEngine } from "@/lib/scene/shading";
-import { detectPanels } from "@/lib/scene/panels";
-import { inFace, interiorPoint } from "@/lib/design/sketch";
+import { heatAt, heatHeightText, HEAT_LEGEND, shadeOnPanels, type HeatMap } from "@/lib/scene/heatmap";
+import { isRoofHeat, LAND_LEFT_OUT } from "@/lib/scene/roofheat";
+import type { SurfaceHeight } from "@/lib/scene/shade-area-result";
+import { castKey, Kept, studioHeat, studioHeights } from "@/lib/design/studio-heat";
+import { interiorPoint } from "@/lib/design/sketch";
 import { autoLayout, blocksOnLevel, slopeAt, type AutoOptions } from "@/lib/design/autolayout";
 import { TREE_SPECIES, speciesOf } from "@/lib/design/trees";
-import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSource, withoutPanels } from "@/lib/design/base";
+import { loadBase, placeBase, surfaceHeight, surfaceProbe, topView, type BaseSource } from "@/lib/design/base";
 import { baseKey, setBaseSurface } from "@/lib/design/base-surface";
 import { imageryFor } from "@/lib/design/imagery";
 import { ImageryPicker, metresBetween } from "./ImageryPicker";
@@ -412,47 +412,44 @@ export function DesignStudio(p: {
   const heatWanted = heatAll || (heatOn && tab === "structures");
   const [heat, setHeat] = useState<HeatMap | null>(null);
   const [heatBusy, setHeatBusy] = useState(false);
-  const heatKey = JSON.stringify([d.building, d.obstacles, d.sketch?.solids, d.array.structureHeight, d.base?.hidden, d.base?.hiddenSides, d.site]);
-  /** The shade map of the roof (or, with no roof outline, of the tops of the blocks pulled up) at a height above it. */
-  const heatFor = async (dd: Design, at: number, cancelled: () => boolean): Promise<HeatMap | null> => {
-    const ol = dd.building.outline;
-    const tops = (dd.sketch?.solids ?? []).filter((s) => s.h > 0.5);
-    // an uploaded model has its own roof: what is pulled up beside or on it only adds to that
-    const areas = ol.length >= 3 ? [ol] : placed ? [] : tops.map((s) => s.outline);
-    if (!areas.length && !placed) return null;
-    const xs = areas.flat().map((q) => q[0]), zs = areas.flat().map((q) => q[1]);
-    const scene = buildDesignScene({ ...dd, blocks: [], objects: (dd.objects ?? []).filter((o) => o.shade !== false) }, {}, loadedObjects());
-    if (!areas.length) {
-      // no outline drawn: the roof is found in the uploaded model itself (blocks pulled up are in the scene too)
-      const both = new THREE.Group();
-      both.add(scene, placed!.group.clone(true));
-      const panels = detectPanels(both);
-      return buildRoofHeat({ engine: new ShadingEngine(both, panels), lat: dd.site.lat, lng: dd.site.lng, at: panels.length ? undefined : at, cancelled });
-    }
-    const roots: THREE.Object3D[] = [scene];
-    if (placed?.group) roots.push(withoutPanels(placed.group));
-    return buildHeatMap({
-      roots, bounds: { x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs) },
-      inside: ol.length >= 3 ? (q) => pointInPolygon(q, ol) : (q) => tops.some((s) => inFace(q, s)),
-      surface: (q) => standAt(dd, q), at, lat: dd.site.lat, lng: dd.site.lng, cancelled,
-    });
+  const base = placed?.group ?? null;
+  // worked out again only when something that casts shade, a panel or the place changes: switched off and on, or a change undone, it is there at once
+  const kept = useRef({ maps: new Kept<HeatMap | null>(), heights: new Kept<SurfaceHeight[] | null>() });
+  const heatIds = (dd: Design) => {
+    const from = `${base ? "model" : ""}|${castKey(dd)}`; // (which model, and what is taken out of it, is in the design)
+    return { from, panels: `${from}|${JSON.stringify(dd.blocks)}` };
   };
+  const wanted = useRef("");
+  /** The shade map of the roof (or, with no roof outline, of the tops of the blocks pulled up) at a height above it, or (null) at its panels' own. */
+  const heatFor = async (dd: Design, at: number | null, unwanted?: () => boolean): Promise<HeatMap | null> => {
+    const k = kept.current, id = heatIds(dd), objs = await objectsFor(dd);
+    const heights = at !== null ? null : await k.heights.get(id.panels, async (cancelled) => studioHeights({ d: dd, base, objs, lib: await libraryFor(dd, metas), cancelled }), unwanted);
+    if (unwanted?.()) return null;
+    const own = at ?? Math.max(0.3, dd.array.structureHeight);
+    return k.maps.get(`${id.from}|${JSON.stringify(heights ?? own)}`, (cancelled) => studioHeat({ d: dd, base, objs, heights, at: own, cancelled }), unwanted);
+  };
+  const heatId = useMemo(() => `${heatIds(d).panels}|${d.array.structureHeight}`, [d, base]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownFor = useRef("");
   useEffect(() => {
     if (!heatWanted) return;
     let stop = false;
+    wanted.current = heatId;
+    if (shownFor.current === heatId) { setHeatBusy(false); return; }
     setHeatBusy(true); // from now on, also while waiting for the drawing to settle: no "no roof" before anyone has looked
     const t = setTimeout(async () => {
       // the roof: the outline, or (no outline drawn) the uploaded model's own roof, or the tops of the blocks pulled up
       try {
-        const h = await heatFor(d, Math.max(0.3, d.array.structureHeight), () => stop);
-        if (!stop) setHeat(h);
+        const h = await heatFor(d, null, () => wanted.current !== heatId);
+        if (!stop) { shownFor.current = heatId; setHeat(h); }
       } catch (e) { console.error("Shade map:", e); }
       finally { if (!stop) setHeatBusy(false); }
     }, 600);
     return () => { stop = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heatKey, heatWanted, placed]);
+  }, [heatId, heatWanted]);
+  useEffect(() => () => { wanted.current = ""; }, []);
   const showHeat = heatWanted ? heat : null;
+  const landNote = heat && isRoofHeat(heat) && heat.landLeftOut ? ` ${LAND_LEFT_OUT}` : "";
   const noHeat = p.base && !placed ? (baseError ? "The uploaded model could not be loaded." : "Waiting for the uploaded model…") : placed ? "No roof was found in the uploaded model: draw the roof outline on the plan." : "Draw the roof (or pull up the building) first.";
   /** Each structure's panels in shade (more than 15% of the year's sun lost) and what shades them. */
   const shadeOf = (b: Block) => {
@@ -786,12 +783,20 @@ export function DesignStudio(p: {
     if (planNeeded && surveyAt === "2d") setSurveySide("3d"); // the plan is needed: the survey goes to the other side
   };
 
+  // the colours of the heat map and the height it looks from
+  const heatKey = <>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 max-lg:gap-x-2">
+      <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
+      {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 whitespace-nowrap"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
+    </div>
+    <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof).${landNote}`}</div>
+  </>;
   return (
     <ToolbarPrefs.Provider value={toolPrefs}>
     <div className="flex h-[calc(100dvh-57px)] flex-col lg:flex-row">
       {autoAt && (
         <AutoDialog d={d} at={autoAt} modules={p.modules ?? []} onClose={() => setAutoAt(null)}
-          heatFor={(dd, h) => heatFor(dd, h, () => false)}
+          heatFor={(dd, h) => heatFor(dd, h)}
           onPlace={(blocks, replace, m) => {
             update((x) => {
               if (replace.length) x.blocks = x.blocks.filter((b) => !replace.includes(b.id));
@@ -815,7 +820,7 @@ export function DesignStudio(p: {
           );
         })}
       </nav>
-      <div style={{ ["--studio-top" as string]: `${topH}px` }} className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200 max-lg:min-h-[64dvh] max-lg:pt-[var(--studio-top)]">
+      <div style={{ ["--studio-top" as string]: `${topH}px` }} className="relative flex min-h-[55vh] flex-1 overflow-hidden bg-slate-200 max-lg:min-h-[max(64dvh,calc(var(--studio-top)+300px))] max-lg:pt-[var(--studio-top)]">
         {show3d && (
           <div className={`relative h-full ${show2d ? "hidden w-1/2 border-r-2 border-white lg:block" : "w-full"}`}>
             {surveyAt === "3d" && p.survey && <SurveyPane survey={p.survey} onClose={() => setSurveyOn(false)} side="3d" under={view !== "split"} onSwap={view === "split" ? () => setSurveySide("2d") : undefined} onLocation={() => setImgOpen(true)} />}
@@ -913,9 +918,11 @@ export function DesignStudio(p: {
               </label>
             </>
           )}
+          {/* on a phone in the bar itself: over the picture it would lie on the roof or on the 3D view's buttons */}
+          {heatAll && <div data-heat-legend className="basis-full px-2 pb-1 text-[11px] lg:hidden">{heatKey}</div>}
         </div>
         {show2d && (
-          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${heatAll ? "max-lg:hidden" : ""} ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             {hint ? (
               <div className="pointer-events-auto max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
                 {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
@@ -980,16 +987,8 @@ export function DesignStudio(p: {
             </div>
           </div>
         )}
-        {/* on a phone in the place of the step's hint: lower down it would lie on the roof */}
-        {heatAll && (
-          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 max-lg:bottom-auto max-lg:top-[calc(var(--studio-top)+8px)] max-lg:w-max max-lg:max-w-[96%] rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 max-lg:gap-x-2">
-              <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
-              {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 whitespace-nowrap"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
-            </div>
-            <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${fmtLen(heat.at, d.units)} above the roof)`}</div>
-          </div>
-        )}
+        {/* beside the plan it stays in the 3D half, clear of the plan's tools; on a phone it is in the bar at the top */}
+        {heatAll && <div data-heat-legend className={`pointer-events-none absolute z-30 -translate-x-1/2 max-lg:hidden ${view === "split" ? "bottom-[148px] left-1/4" : "bottom-24 left-1/2"} rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10`}>{heatKey}</div>}
         {help && <ShortcutHelp onClose={() => setHelp(false)} />}
         {show2d && <div className="pointer-events-none absolute bottom-1 right-14 text-[10px] text-white/90 drop-shadow">{p.attribution}</div>}
       </div>
@@ -1013,7 +1012,7 @@ export function DesignStudio(p: {
           <div className="mt-2 grid grid-cols-4 gap-1.5 text-center">
             <Stat label="Panels" value={placed?.panels ? `${stats.panels} + ${placed.panels}` : String(stats.panels)} />
             <Stat label="System" value={`${stats.kwp.toFixed(2)} kWp`} />
-            <Stat label="Roof" value={d.units === "ft" ? `${Math.round(area * 10.7639)} ft²` : `${area.toFixed(0)} m²`} />
+            <Stat label="Roof" value={fmtArea(area, d.units, 0)} />
             <Stat label="Warnings" value={String(warnings)} bad={warnings > 0} />
           </div>
         </div>
@@ -1037,7 +1036,7 @@ export function DesignStudio(p: {
                     {([["#22c55e", "full sun"], ["#facc15", "5–15% lost"], ["#f97316", "15–30%"], ["#dc2626", "over 30%"]] as const).map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    {heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `Share of the year's direct sun lost at panel height (${fmtLen(heat.at, d.units)} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.`}
+                    {heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `Share of the year's direct sun lost at panel height (${heatHeightText(heat, (m) => fmtLen(m, d.units))} above the roof) to the parapet, tanks, trees, buildings… Put panels on green.${landNote}`}
                   </p>
                   {selBlock && (() => { const s = shadeOf(selBlock); return s && s.total ? (
                     <p className={`mt-1 text-xs font-semibold ${s.bad.length ? "text-orange-700" : "text-green-700"}`}>
@@ -1051,11 +1050,11 @@ export function DesignStudio(p: {
           {tab === "structures" && (
             <StructuresTab d={d} metas={metas} templates={p.templates} update={update} selBlock={selBlock} setSel={setSel} setBlock={setBlock}
               tool={tool} setTool={pickTool} isAdmin={p.isAdmin} modules={p.modules ?? []}
-              tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
+              tools={selBlock ? <ItemTools it={{ kind: "block", b: selBlock }} units={d.units} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />
           )}
           {tab === "obstacles" && <ObstaclesTab d={d} update={update} sel={selObstacle} setSel={setSel} setObstacle={setObstacle} tool={tool} setTool={pickTool}
             selObject={selObject} objLib={objLib} reloadObjLib={loadObjLib}
-            tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
+            tools={selObstacle ? <ItemTools it={{ kind: "obstacle", o: selObstacle }} units={d.units} metas={metas} add={addAndSelect} open={repeatOpen} setOpen={setRepeatOpen} /> : null} />}
           {tab === "inverter" && <InverterTab d={d} update={update} kwp={stats.kwp} inverters={p.inverters ?? []} />}
         </div>
         <div className="border-t border-slate-100 p-3">
@@ -1264,7 +1263,11 @@ function Len({ label, value, units, onChange, zero }: { label?: string; value: n
   const [text, setText] = useState(fmtLen(value, units));
   const [bad, setBad] = useState(false);
   useEffect(() => { setText(fmtLen(value, units)); setBad(false); }, [value, units]);
-  const commit = () => { const m = parseLen(text, units); if (m != null && Number.isFinite(m) && (m > 0 || (zero && m === 0))) onChange(m); else setBad(true); };
+  const commit = () => {
+    if (text === fmtLen(value, units)) return setBad(false); // left as it was: the exact length stays, not the rounded text
+    const m = parseLen(text, units);
+    if (m != null && Number.isFinite(m) && (m > 0 || (zero && m === 0))) onChange(m); else setBad(true);
+  };
   return (
     <label className="block">
       {label && <span className="mb-1 block text-[11px] font-medium text-slate-600">{label}</span>}
@@ -1715,7 +1718,7 @@ function ObstaclesTab({ d, update, sel, setSel, setObstacle, tool, setTool, tool
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!sel.ignore} onChange={(e) => setObstacle(sel.id, { ignore: e.target.checked })} />
             <span><b>Panels can go over it</b> (pillar, tank or skylight under a raised structure). It still casts shade.</span>
           </label>
-          {sel.kind === "skylight" && <button className="btn-secondary w-full text-xs" onClick={() => setObstacle(sel.id, { h: 0.1, clearance: 0.05 })}>Flush skylight (10 cm high, 5 cm clearance)</button>}
+          {sel.kind === "skylight" && <button className="btn-secondary w-full text-xs" onClick={() => setObstacle(sel.id, { h: 0.1, clearance: 0.05 })}>Flush skylight ({fmtLen(0.1, u)} high, {fmtLen(0.05, u)} clearance)</button>}
           {tools}
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={sel.onRoof} onChange={(e) => setObstacle(sel.id, { onRoof: e.target.checked })} />
@@ -1769,7 +1772,7 @@ function InverterTab({ d, update, kwp, inverters }: { d: Design; update: (fn: (x
 
 // ---------------------------------------------------------------- speed tools (Arka-style)
 
-function ItemTools({ it, metas, add, open, setOpen }: { it: Item; metas: Record<string, TemplateMeta>; add: (items: Item[]) => void; open: boolean; setOpen: (v: boolean) => void }) {
+function ItemTools({ it, units, metas, add, open, setOpen }: { it: Item; units: Units; metas: Record<string, TemplateMeta>; add: (items: Item[]) => void; open: boolean; setOpen: (v: boolean) => void }) {
   const [dir, setDir] = useState<Dir>("E");
   const [n, setN] = useState(3);
   const [spacing, setSpacing] = useState<number | null>(null);
@@ -1797,9 +1800,7 @@ function ItemTools({ it, metas, add, open, setOpen }: { it: Item; metas: Record<
               <option value="E">East →</option><option value="W">← West</option><option value="S">South ↓</option><option value="N">North ↑</option>
             </select>
           </label>
-          <label className="block"><span className="mb-1 block text-[11px] text-slate-600">Every (m)</span>
-            <input className="input px-2 py-1.5 text-sm" type="number" step={0.05} min={0.1} value={sp} onChange={(e) => setSpacing(Math.max(0.1, Number(e.target.value) || 0.1))} />
-          </label>
+          <Len label="Every" value={sp} units={units} onChange={(m) => setSpacing(Math.max(0.1, m))} />
           <button className="btn-primary h-9 px-3 text-xs" onClick={() => { add(repeated(it, n, dir, sp)); setOpen(false); }}>Add</button>
           <p className="col-span-4 text-[11px] text-slate-500">Centre to centre. Default = its own size plus a gap, so copies sit side by side.</p>
         </div>
@@ -2063,7 +2064,7 @@ function RoofParts({ d, update }: { d: Design; update: (fn: (x: Design) => Desig
           onDeg: (v) => { if (b.roof) setRoof(b.id, { ...b.roof, slopeDeg: v }); } })
       ))}
       {roofParts.map((f, i) => (
-        row(f.key, { name: `Roof part ${blocks.length + i + 1} (${polygonArea(f.outline).toFixed(1)} m²)`, value: "same", deg: null,
+        row(f.key, { name: `Roof part ${blocks.length + i + 1} (${fmtArea(polygonArea(f.outline), d.units)})`, value: "same", deg: null,
           onDir: (v) => {
             if (v === "same") return;
             // the part becomes a thin sheet on the roof that carries its own slope

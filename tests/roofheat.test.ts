@@ -207,6 +207,24 @@ test("heat map: land drawn as a thick block or with a skirt is land, a wide hall
   assert.deepEqual(plan(hall), [130, 130]);
 });
 
+test("heat map: with panels on the house, its raised plot, or thick land in one mesh with it, is not coloured, and it says so", async () => {
+  const lift = (o: THREE.Object3D, y: number) => { o.position.y += y; return o; };
+  const plot = group(box("Land", 120, 0.1, 120, 0, -0.1, 0), box("Plot", 30, 2.5, 30, 0, 0, 0), lift(box("House", 12, 6, 10, 0, 0, 0), 2.5), panelAt(1, 0, 10.8, 0));
+  const parts = [box("L", 60, 3, 60, 0, -3, 0), box("H", 12, 6, 10, 0, 0, 0)].map((m) => { m.updateMatrixWorld(true); return m.geometry.toNonIndexed().applyMatrix4(m.matrixWorld).getAttribute("position").array; });
+  const one = new THREE.BufferGeometry();
+  one.setAttribute("position", new THREE.Float32BufferAttribute(parts.flatMap((a) => [...a]), 3));
+  for (const g of [plot, group(new THREE.Mesh(one, new THREE.MeshStandardMaterial()), panelAt(1, 0, 8, 0))]) {
+    const h = await heatOf(g);
+    near(h, 120);
+    assert.equal(h.landLeftOut, true);
+  }
+  // a terrace around a stair room with the panels on it is a roof, with land and without, and so is a wide low part under a tower
+  const top = [box("Stair room", 9, 3, 6, 0, 6, 0), panelAt(1, 0, 10, 0)];
+  for (const g of [house(...top), house(box("Land", 60, 0.1, 60, 0, -0.1, 0), ...top)]) { const h = await heatOf(g); near(h, 120); assert.ok(!h.landLeftOut); }
+  const tower = await heatOf(group(box("Land", 120, 0.1, 120, 0, -0.1, 0), box("Podium", 40, 4, 40, 0, 0, 0), box("Tower", 15, 20, 15, 0, 4, 0), panelAt(1, 0, 26, 0)));
+  near(tower, 1600);
+});
+
 /** Walls and roof without a floor, as SketchUp's Push/Pull leaves them. */
 const shell = (w: number, h: number, d: number, x: number, z: number) => { const m = box("Shell", w, h, d, x, 0, z), i = [...m.geometry.index!.array]; m.geometry.setIndex(i.filter((_, k) => k < 18 || k >= 24)); return m; };
 

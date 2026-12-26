@@ -8,6 +8,7 @@ import { isSeeThrough } from "./shading";
 import { sunState } from "./sun";
 import { istDate } from "@/lib/time";
 import type { Pt } from "@/lib/design/types";
+import type { SurfaceHeight } from "./shade-area-result";
 
 export interface HeatMap {
   /** Grid: cell (i, j) has its centre at x0 + (i + 0.5)·size, z0 + (j + 0.5)·size. */
@@ -17,8 +18,31 @@ export interface HeatMap {
   /** What casts most of the shade on each cell (index into names; -1 = nothing). */
   cause: Int16Array;
   names: string[];
-  /** Height above the surface the map was made at (m). */
+  /** Height above the surface the map was made at (m): the one of the roof with the most panels. */
   at: number;
+  /** The lowest and the highest one, when its surfaces have different heights. */
+  atRange?: [number, number];
+}
+
+/** The heights a map was made at, in words: `2.28 m`, or `0.10 m to 2.28 m` for several surfaces. */
+export const heatHeightText = (h: Pick<HeatMap, "at" | "atRange">, fmt: (m: number) => string) =>
+  h.atRange && fmt(h.atRange[0]) !== fmt(h.atRange[1]) ? `${fmt(h.atRange[0])} to ${fmt(h.atRange[1])}` : fmt(h.at);
+
+/**
+ * The height above the roof at any spot: that of the surface it lies on, as the shade-free area measures it (shade-area.ts).
+ * A surface is known by a point on it and the slope there; a spot on none of them gets the first one's height.
+ */
+export function heightsOver(surfaces: SurfaceHeight[], slopeAt: (x: number, z: number) => { y: number; gx: number; gz: number } | null): (x: number, y: number, z: number) => number {
+  if (surfaces.every((s) => s.atM === surfaces[0].atM)) return () => surfaces[0].atM;
+  const known = surfaces.map((s) => { const g = slopeAt(s.at[0], s.at[2]); return { s, g: g && Math.abs(g.y - s.at[1]) < 0.5 ? g : { y: s.at[1], gx: 0, gz: 0 } }; });
+  return (x, y, z) => {
+    let best = surfaces[0], far = Infinity;
+    for (const { s, g } of known) {
+      const dx = x - s.at[0], dz = z - s.at[2], d = Math.hypot(dx, dz);
+      if (d < far && Math.abs(y - g.y - g.gx * dx - g.gz * dz) < 0.2 + 0.02 * d) { far = d; best = s; }
+    }
+    return best.atM;
+  };
 }
 
 /** Sun positions sampled: the 21st of every other month, every hour from 7:00 to 17:00 (IST). */
@@ -48,6 +72,8 @@ export async function buildHeatMap(opts: {
   inside: (p: Pt) => boolean;
   surface: (p: Pt) => number;
   at: number;
+  /** One height for each surface instead (heightsOver); `at` is then the main one. */
+  heights?: SurfaceHeight[] | null;
   lat: number; lng: number;
   maxCells?: number;
   cancelled?: () => boolean;
@@ -88,6 +114,11 @@ export async function buildHeatMap(opts: {
     bvh = new MeshBVH(g);
   }
   const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3());
+  const main = opts.heights?.length ? opts.heights[0].atM : opts.at, D = 0.25;
+  const over = opts.heights?.length ? heightsOver(opts.heights, (x, z) => ({
+    y: opts.surface([x, z]), gx: (opts.surface([x + D, z]) - opts.surface([x - D, z])) / (2 * D), gz: (opts.surface([x, z + D]) - opts.surface([x, z - D])) / (2 * D),
+  })) : () => main;
+  let least = Infinity, most = -Infinity;
   const tally = new Float32Array(names.length);
   for (let j = 0; j < nz; j++) {
     if (j % 6 === 5) {
@@ -97,7 +128,8 @@ export async function buildHeatMap(opts: {
     for (let i = 0; i < nx; i++) {
       const p: Pt = [b.x0 + (i + 0.5) * size, b.z0 + (j + 0.5) * size];
       if (!opts.inside(p)) continue;
-      const y = opts.surface(p) + opts.at;
+      const roof = opts.surface(p), up = over(p[0], roof, p[1]), y = roof + up;
+      least = Math.min(least, up); most = Math.max(most, up);
       let lost = 0;
       tally.fill(0);
       if (bvh) for (const s of sun) {
@@ -115,7 +147,7 @@ export async function buildHeatMap(opts: {
       if (lost > 0) { let best = 0; for (let k = 1; k < tally.length; k++) if (tally[k] > tally[best]) best = k; cause[at] = best; }
     }
   }
-  return { x0: b.x0, z0: b.z0, size, nx, nz, loss, cause, names, at: opts.at };
+  return { x0: b.x0, z0: b.z0, size, nx, nz, loss, cause, names, at: main, ...(least < most ? { atRange: [least, most] as [number, number] } : {}) };
 }
 
 /** The map's value at a point (NaN off the roof). */

@@ -32,5 +32,6 @@ export async function startup() {
   setTimeout(() => { void import("@/lib/processing/server").then((m) => m.healSystemSizes()).catch((e) => console.error("[size]", e)); }, 90_000);
   // designs processed before the estimate held the electrical effect of shade on the strings: their figures are corrected
   setTimeout(() => { void import("@/lib/processing/shade-heal").then((m) => m.healShadeLosses()).catch((e) => console.error("[shade]", e)); }, 100_000);
-
+  // designs processed before the shade-free area was kept with them: worked out here, so the browser need not
+  setTimeout(() => { void import("@/lib/processing/shade-area-store").then((m) => m.fillShadeAreas()).catch((e) => console.error("[shade area]", e)); }, 180_000);
 }

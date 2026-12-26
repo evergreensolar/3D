@@ -17,6 +17,7 @@ import type { Layout } from "@/lib/scene/layout";
 import type { Measure } from "@/components/viewer/Scene3D";
 import { DesignViewer } from "@/components/viewer/DesignViewer";
 import { shadeAreaView } from "@/lib/shade-area-types";
+import { summaryWithArea } from "@/lib/processing/shade-area-store";
 import { CopyLink, SendToCustomer, Reprocess } from "./ProjectActions";
 import { BrowserProcessor } from "./BrowserProcessor";
 import { healShadeLoss, needsReprocessing } from "@/lib/processing/shade-heal";
@@ -139,6 +140,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const panelsUrl = ready?.panelsKey ? await storage().getUrl(ready.panelsKey, { expiresInSec: 6 * 3600 }) : null;
   const ground = modelUrl && ready ? await siteGround(p, ready) : null;
   const shadeArea = modelUrl && ready ? await shadeAreaView(p.id, ready.id) : null;
+  const shadingSummary = ready ? await summaryWithArea<ShadingSummary>(p, ready) : null;
   const link = `${env.appUrl}/p/${p.shareToken}`;
   const canEdit = user.role !== "SALES";
   const noPanels = ready?.detectedPanelCount === 0;
@@ -213,7 +215,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               annotateVersionId={canEdit ? ready.id : null}
               comments={{ endpoint: `/api/team/projects/${p.id}/comments`, versionId: ready.id, team: true, locked: !!ready.lockedAt }}
               lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
-              summary={ready.shadingSummary as unknown as ShadingSummary | null}
+              summary={shadingSummary}
               energy={est}
               kwp={kwp}
               energySource={fin?.source}

@@ -4,9 +4,9 @@ Replaces hand-made 3D walkthrough videos. The design team uploads the SketchUp e
 turns it into a 3D page with real sun and shadows plus a PDF report, and the customer opens it on
 their phone with an OTP. No app and no account are needed.
 
-**Status: Phase 1 built** (upload → processing → 3D viewer with sun/shadow simulation → PDF + QR →
-customer link with OTP → send by WhatsApp/SMS/email). Phases 2 and 3 are planned in [`docs/PLAN.md`](docs/PLAN.md),
-and the database schema already covers them.
+**Status:** all three phases of [`docs/PLAN.md`](docs/PLAN.md) are built: upload → processing → 3D viewer with
+sun/shadow simulation → PDF + QR → customer link with OTP → send by WhatsApp/email; comments, meetings and video calls;
+approval on video.
 
 ---
 
@@ -58,11 +58,12 @@ For development with ready-made team users: put `DATABASE_URL="mysql://…"` and
    *RCC roof* and the *Tin shed* each, and for both together. On a phone it is a low sheet with the six figures (*More*:
    ft², total area, explanation). Close it with × or Esc; the small *Shade-free* button in the 3D opens it again, and the
    same figures stand at the top of the *Shading* tab. Details: "Shade-free area" below.
-4. **PDF**: *Download PDF*. It has 4 pages: summary + QR → model views → shading at 9 AM / 12 noon / 3 PM for summer and winter → monthly summary.
-5. **Send to customer**: tick WhatsApp/SMS/email → *Send design to customer*. Check the terminal for the messages
+4. **PDF**: *Download PDF*. It has 5 pages: summary + QR → model views → shading at 9 AM / 12 noon / 3 PM for
+   summer and winter → units lost to shade by month → expected generation (P50 / P90). A saved electrical design adds its own pages.
+5. **Send to customer**: tick WhatsApp / email → *Send design to customer*. Check the terminal for the messages
    (all begin "Dear Mr./Mrs. …" or "Dear Sir/Ma'am"). The project status moves to *Sent to customer*.
 6. **Customer link**: open the link in a private window or on your phone (same network: set `APP_URL` to your PC's
-   LAN IP, e.g. `http://192.168.1.20:3000`) → *Send code by SMS* → enter the code → the 3D design opens. Wrong codes are
+   LAN IP, e.g. `http://192.168.1.20:3000`) → *Send code on WhatsApp* → enter the code → the 3D design opens. Wrong codes are
    limited to 5 tries; resends have a 45 s cooldown, max 6 per hour. The session lasts 30 days on that phone.
 7. **Edit details** (e.g. north rotation or coordinates) → the latest version is re-processed with new shading and a new PDF.
 
@@ -90,14 +91,25 @@ For development with ready-made team users: put `DATABASE_URL="mysql://…"` and
   ("Other roof" beside a named one). An unnamed tin sheet that is almost level (under 4°) under a raised structure looks
   like RCC: name it, or correct it. A correction belongs to one version of the design; the last one saved counts.
   Corrections are kept in the project's event log, so an approved design, its PDF and its lock do not change.
-- **Where it is worked out.** While processing (kept in the design's shading summary), and for older designs in the viewer
-  itself, without writing anything: `lib/scene/shade-area.ts` in both places. After a change of the method raise
-  `SHADE_AREA_REV` in `lib/scene/shade-area-result.ts`: results kept by an older one are then worked out again on opening.
+- **Height.** Each surface is looked at from the height its panels stand at above it: half of its panels are lower, half
+  higher; a surface without panels uses that of the surfaces of its kind that have some, else 0.3 m. The heat maps of the studio and of the viewer use the
+  same heights (`panelHeights` in `lib/scene/shade-area.ts`), so the card and the colours agree.
+- **A raised plot** more than twice as large as the roof, with the ground less than 2.6 m below its edge, is land, not a roof:
+  it is not counted, and the heat map leaves it uncoloured and says so. The same shape without panels on the house, or a
+  plot raised higher than that, can't be told from a roof: name it "Ground" or "Terrain".
+- **Where it is worked out.** While processing (kept in the design's shading summary). Designs processed before that,
+  approved ones too: once on the server, 3 minutes after the app starts, one at a time in a process of its own at low
+  priority (`lib/processing/shade-area-store.ts`, `scripts/shade-area-child.ts`; under a second for a house). The result
+  is a small file beside the 3D model (`model.glb.area.json`); the version, its figures and its PDF are not written. It is
+  void when the place, north or the model changes. Until it is there, or when a model can't be opened there, the viewer
+  works it out itself. The same `lib/scene/shade-area.ts` everywhere. After a change of the method raise `SHADE_AREA_REV`
+  in `lib/scene/shade-area-result.ts`: results kept by an older one are then worked out again. `npm run build` makes the
+  separate program (`scripts/build-shade-area.mjs`); without it only the viewer does the work.
   In the viewer's compressed model, materials that look the same are merged under one name, so there a material's name
   alone never names a roof: it then says "Roof".
 
-Automated tests: `npm test` (respectful-address rule, sun maths for Kolkata, input parsing, panel detection and
-shading on the sample model). Type check: `npm run typecheck`.
+Automated tests: `npm test` (all of `tests/`: sun and shade, generation, electrical design, studio, quotes, PVERP, logins …;
+some need the database of `DATABASE_URL`). Type check: `npm run typecheck`.
 
 ## 3. What the designer enters vs. what is measured
 
@@ -142,6 +154,7 @@ shrinks 5–10×; the server unpacks it in `assembleUpload`, at most 1 GB), sent
 
 **Server speed (one Node process for everyone).** Anything heavy on the main thread freezes every page and download for every user, so:
 - 3D model compression (after processing, and the one-time upgrade of old models) runs in its own process, `scripts/optimize-glb.mjs`, started by `lib/processing/optimize-child.ts` (low priority, one at a time, 1.5 GB limit, 10-minute limit). If it runs out of memory only that process stops and the model is kept uncompressed.
+- The shade-free area of older designs is worked out the same way, in a process of its own (`lib/processing/shade-area-store.ts`: 1 GB, 5 minutes; a model that fails twice is left to the browser).
 - Quote PDFs are kept for 10 minutes (`cachedQuotePdf`): opening the same quotation again is instant.
 - The configurator catalogue is kept in memory for 30 s and dropped on every admin change (`invalidateCatalog`).
 - Pages read only the columns they show (no design drafts, model JSON or quote snapshots on list pages); the home page's expected-generation figure is kept for 5 minutes; new indexes for the activity bell, quote lists, meetings, surveys and jobs.
@@ -232,7 +245,9 @@ When creating a project, choose **Design in the portal**.
   colours the roof and the panels by the share of the year's direct sun they lose to shade. Green under 5 %, yellow
   5–15 %, orange 15–30 %, red over 30 %. In the studio it uses the roof outline or the blocks drawn; with nothing drawn
   on an uploaded model, and in the viewer, the roof is found in the model itself (`lib/scene/roofheat.ts`), at the height
-  of the panels. Worked out in the browser when it is switched on; nothing is stored. It is lost **sun**, not lost units:
+  of the panels of each roof (the one the shade-free area uses; the legend says it). Worked out in the browser when it is
+  switched on and kept while the page is open, in the studio until something that casts shade, a panel, the place or north
+  changes; nothing is stored. It is lost **sun**, not lost units:
   a shaded panel also holds back its string, so units fall by more.
 - **⬇ Export GLB** (top bar): downloads the design as it is on the screen as one `.glb`, the same model Save makes
   (building, obstructions, panels, structures and the uploaded model; not the satellite photo). Nothing is saved or sent.
@@ -378,7 +393,7 @@ Studio — each creates Version N+1; the customer link shows the newest version.
 ## 3c. Comments, meetings, video calls and approval
 
 - **Comments:** customers tap a spot on the 3D model (numbered pin) or write a general comment; the designer
-  gets an email, replies from the project page (customer gets WhatsApp/SMS) and marks it resolved.
+  gets an email, replies from the project page (customer gets WhatsApp) and marks it resolved.
 - **Meetings:** each designer sets weekly hours, meeting length and leave under **Availability**. Customers tap
   **Talk to a designer** and pick a free slot (next 14 days, from 2 hours ahead). The project's designer is chosen if free,
   otherwise the next free designer; a database lock prevents double-booking. Confirmation goes out at once, reminders
@@ -679,7 +694,7 @@ address ("Mr. Amit Roy" / "Sir/Ma'am").
 4. Uploaded files are kept in `~/.evergreen-portal/storage`. They are streamed, and a browser that already has a model
    gets "not modified" instead of downloading it again (file links stay the same for up to an hour; `lib/storage`). To keep them on Cloudflare R2, so big
    files come straight from Cloudflare: Admin → File storage (below). `STORAGE_DRIVER=s3` is for a new installation only: it does not copy files that are on the disk already.
-5. To test the customer link before an SMS provider is set up, add `DEV_SHOW_OTP=true` (it shows the code on screen). Remove it before sending links to real customers.
+5. To test the customer link before WhatsApp or email is set up, add `DEV_SHOW_OTP=true` (it shows the code on screen). Remove it before sending links to real customers.
 
 ### Files on Cloudflare R2
 Admin → File storage. The bucket stays private, needs an API token "Object Read & Write" for that bucket only, and the

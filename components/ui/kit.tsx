@@ -33,10 +33,10 @@ export function StatStrip({ stats }: { stats: Stat[] }) {
   return (
     <div className={`card grid ${stats.length === 4 ? "grid-cols-4" : "grid-cols-3"} divide-x divide-slate-100 px-1 py-3`}>
       {stats.map((s) => (
-        <div key={s.label} className="min-w-0 px-4">
-          <div className="truncate text-[11px] font-medium text-muted">{s.label}</div>
+        <div key={s.label} className="min-w-0 px-3 sm:px-4">
+          <div className="text-[11px] font-medium text-muted">{s.label}</div>
           <div className="num mt-0.5 text-2xl font-bold text-ink"><CountUp value={s.value} decimals={s.decimals ?? 0} />{s.unit && <span className="ml-1 text-xs font-semibold text-muted">{s.unit}</span>}</div>
-          {s.context && <div className="truncate text-[11px] text-muted">{s.context}</div>}
+          {s.context && <div className="text-[11px] leading-snug text-muted">{s.context}</div>}
         </div>
       ))}
     </div>
@@ -49,7 +49,7 @@ export function CardHead({ icon, tone, title, subtitle, chip }: { icon: string; 
       <IconTile name={icon} tone={tone} />
       <div className="min-w-0 flex-1">
         <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
-        {subtitle && <p className="truncate text-xs text-muted">{subtitle}</p>}
+        {subtitle && <p className="text-xs text-muted">{subtitle}</p>}
       </div>
       {chip}
     </div>

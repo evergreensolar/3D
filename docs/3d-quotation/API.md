@@ -94,7 +94,7 @@ Discounts above the role's `discountLimitPct` return 403 `DISCOUNT_LIMIT`.
 
 | Method & path | Body | Notes |
 |---|---|---|
-| `POST /api/q/:token/otp` | `{ mobile, channel: "SMS"\|"WHATSAPP" }` | Mobile must match the quote. 45 s cooldown, 6 per hour. `COOLDOWN` / `RATE` / `LOCKED` → 429 |
+| `POST /api/q/:token/otp` | `{ mobile, channel: "SMS"\|"WHATSAPP" }` | Mobile must match the quote. The code goes on WhatsApp (and email), never by SMS, whichever `channel` is sent. 45 s cooldown, 6 per hour. `COOLDOWN` / `RATE` / `LOCKED` → 429 |
 | `POST /api/q/:token/verify` | `{ mobile, code }` | Sets an HttpOnly cookie for this quote (30 days). 5 tries per code; 3 failed codes lock the quote for 30 min |
 | `POST /api/q/:token/access-code` | `{ mobile, code }` | Optional alternative to OTP |
 | `POST /api/q/:token/price` | `{ selection }` | Any staff discount already on the quote is kept |

@@ -29,7 +29,7 @@ import type { Panel } from "./panels";
 import { SIM_YEAR, sunState } from "./sun";
 import { istDate } from "@/lib/time";
 import { minAreaRect } from "./rect";
-import { FULL_SUN_LOSS, SHADE_AREA_REV, SHADE_CLASSES, inShadeClass, surfaceType, type RoofKind, type ShadeArea, type ShadeAreaResult, type ShadeSurface } from "./shade-area-result";
+import { FULL_SUN_LOSS, SHADE_AREA_REV, SHADE_CLASSES, inShadeClass, surfaceType, type RoofKind, type ShadeArea, type ShadeAreaResult, type ShadeSurface, type SurfaceHeight } from "./shade-area-result";
 import { isLand, isNeighbour, isPlant, isSolar, kindByNames, namesMerged, saysRoof, studioPart } from "./roof-names";
 import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
 
@@ -46,6 +46,8 @@ export interface ShadeAreaOptions {
   cancelled?: () => boolean;
   /** The roof was found: a figure will follow. */
   onFound?: () => void;
+  /** The surfaces and the height each is measured at (null: no roof for sure), known long before the figures. */
+  onHeights?: (h: SurfaceHeight[] | null) => void;
 }
 
 /** Roof points / panel points that rays to the sun are sent from (the rest of the work is far smaller). */
@@ -87,11 +89,25 @@ const now = () => (typeof performance !== "undefined" ? performance.now() : Date
 /** Null when it was cancelled; kind "none" when no surface could be found for sure. */
 export async function computeShadeArea(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   try {
-    return await run(o);
+    let told = false;
+    const r = await run({ ...o, onHeights: (h) => { told = true; o.onHeights?.(h); } });
+    if (!told) o.onHeights?.(null);
+    return r;
   } catch (e) {
     if (e instanceof Cancelled) return null;
     throw e;
   }
+}
+
+/** Only the surfaces and their heights, as computeShadeArea measures them: for the heat maps (heatmap.ts heightsOver). Null: no roof for sure. */
+export async function panelHeights(o: Omit<ShadeAreaOptions, "onFound" | "onHeights">): Promise<SurfaceHeight[] | null> {
+  let out: SurfaceHeight[] | null = null;
+  try {
+    await run({ ...o, onHeights: (h) => { out = h; } }, true);
+  } catch (e) {
+    if (!(e instanceof Cancelled)) throw e;
+  }
+  return out;
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0);
@@ -276,7 +292,7 @@ interface Piece {
 const KEY = 1 << 20;
 const key = (i: number, j: number) => (i + KEY / 2) * KEY + (j + KEY / 2);
 
-async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
+async function run(o: ShadeAreaOptions, heightsOnly = false): Promise<ShadeAreaResult | null> {
   const { engine } = o;
   const none: ShadeAreaResult = { rev: SHADE_AREA_REV, kind: "none" };
   const slice = new Slicer(o.sliceMs ?? 12, o.cancelled);
@@ -695,6 +711,17 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
   }
   const cellCount = free.reduce((s, l) => s + l.length, 0);
   if (!cellCount) return none;
+  /** The cell in the middle of a surface, as a point of the model. */
+  const middle = (list: number[]): [number, number, number] => {
+    const mid = list.reduce((s, k) => [s[0] + toX(I[k], J[k], size) / list.length, s[1] + toZ(I[k], J[k], size) / list.length], [0, 0]);
+    let c = list[0], far = Infinity;
+    for (const k of list) { const d = Math.hypot(toX(I[k], J[k], size) - mid[0], toZ(I[k], J[k], size) - mid[1]); if (d < far) { far = d; c = k; } }
+    return [r1(toX(I[c], J[c], size)), r1(Y[c]), r1(toZ(I[c], J[c], size))];
+  };
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  o.onHeights?.(kept.map((k, n) => ({ k, list: free[n] })).filter((x) => x.list.length).sort((a, b) => b.k.p.panels - a.k.p.panels || b.list.length - a.list.length)
+    .map(({ k, list }) => ({ at: middle(list), atM: r2(k.at), panels: k.p.panels })));
+  if (heightsOnly) return null;
 
   // ---- the year's sun on every cell, or on an evenly spread share of the cells of a big roof
   const marks = new Uint8Array(sun.dirs.length);
@@ -725,12 +752,9 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
     }
     if (!open) continue;
     const scale = (m2 * list.length) / looked;
-    const mid = list.reduce((s, k) => [s[0] + toX(I[k], J[k], size) / list.length, s[1] + toZ(I[k], J[k], size) / list.length], [0, 0]);
-    let c = list[0], far = Infinity;
-    for (const k of list) { const d = Math.hypot(toX(I[k], J[k], size) - mid[0], toZ(I[k], J[k], size) - mid[1]); if (d < far) { far = d; c = k; } }
     surfaces.push({
-      ...type, panels: p.panels, at: [r1(toX(I[c], J[c], size)), r1(Y[c]), r1(toZ(I[c], J[c], size))], slopeDeg: r1(slopeDeg), waves, flush,
-      totalM2: r1(open * scale), classes: SHADE_CLASSES.map((pct, i) => ({ pct, m2: r1(sums[i] * scale) })), atM: Math.round(at * 100) / 100,
+      ...type, panels: p.panels, at: middle(list), slopeDeg: r1(slopeDeg), waves, flush,
+      totalM2: r1(open * scale), classes: SHADE_CLASSES.map((pct, i) => ({ pct, m2: r1(sums[i] * scale) })), atM: r2(at),
     });
   }
   if (!surfaces.some((s) => s.panels)) return none;
@@ -788,7 +812,11 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
           if (s) below.push(s);
         }
       }
-      for (const list of [ridge, beside, below]) if (list.length * size >= 1.5) await grownFrom(list, list === ridge ? p.cells.length * size * size : 0);
+      for (const list of [ridge, beside, below]) if (list.length * size >= 1.5) {
+        const from = pieces.length;
+        await grownFrom(list, list === ridge ? p.cells.length * size * size : 0);
+        if (list === below) for (const q of pieces.slice(from)) if (q.cells.length > 2 * p.cells.length && await isPlot(q)) q.cells = [];
+      }
       if (p.panels && Math.hypot(p.gx, p.gz) < LEVEL) await onTop(p);
     }
     // the roof drawn in the Design Studio, when all panels stand on another part of the building
@@ -799,6 +827,21 @@ async function run(o: ShadeAreaOptions): Promise<ShadeAreaResult | null> {
         if (s && partAt(s.x, s.y, s.z) === part && !mine(iOf(s.x, s.z), jOf(s.x, s.z), s.y) && (await tryExtra(s)).length) break;
       }
     }
+  }
+  /** The raised plot a house stands on, not a terrace: all around, the ground lies less than a storey below its edge. */
+  async function isPlot(p: Piece) {
+    const drops: number[] = [];
+    let open = 0;
+    for (const k of p.cells) for (const [a, b] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const y = Y[k] + slopeStep(p, a, b);
+      if (cellAt(I[k] + a, J[k] + b, y, 0.15 + 0.5 * size) !== undefined) continue;
+      if ((wait = slice.due())) await wait;
+      const x = toX(I[k] + 2 * a, J[k] + 2 * b, size), z = toZ(I[k] + 2 * a, J[k] + 2 * b, size);
+      if (surfaceIn(x, z, y + 30, y + 0.5) !== null) continue; // up against the house
+      const h = surfaceIn(x, z, y + 0.5, y - 60);
+      if (h === null) open++; else drops.push(y - h);
+    }
+    return drops.length > open && median(drops) < 2.6;
   }
   /** Tries starting spots until each lies on a surface found or refused, or a few of those have failed. */
   async function grownFrom(list: Seed[], ridge: number) {

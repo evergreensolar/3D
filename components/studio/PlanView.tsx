@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { OBSTACLE_PRESETS, ROUND_KINDS, roofHeight, type Block, type Design, type ObstacleKind, type Pt, type TemplateMeta, uid } from "@/lib/design/types";
 import { blockCorners, blockIssues, faceStand, canRemoveModules, libraryModuleList, paramLegs, libraryModules, obstacleCorners, paramPanels, roofTopAt, solidBottom } from "@/lib/design/layout";
 import { edgesOf } from "@/lib/design/outline";
-import { bearingName, fmtLen, parseLen, type Units } from "@/lib/design/units";
+import { bearingName, fmtArea, fmtLen, parseLen, type Units } from "@/lib/design/units";
 import { atLength, inferPoint, type SnapResult } from "@/lib/design/snap";
 import type { SkSel } from "./Scene3D";
 import type { EditTarget } from "@/lib/design/tools3";
@@ -1166,7 +1166,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
           {selLine ? `Line · ${fmtLen(Math.hypot(selLine.b[0] - selLine.a[0], selLine.b[1] - selLine.a[1]), d.units)}`
             : skSel.t?.kind === "roof" ? "Roof"
             : skSel.t?.kind === "solid" ? `Block · ${fmtLen(Math.abs(sk.solids.find((x) => x.id === (skSel.t as { id: string }).id)?.h ?? 0), d.units)} high`
-            : `Face · ${d.units === "ft" ? `${Math.round(selFace!.area * 10.7639)} ft²` : `${selFace!.area.toFixed(1)} m²`}${selFace!.holes.length ? ` (${selFace!.holes.length} hole${selFace!.holes.length > 1 ? "s" : ""})` : ""}`}
+            : `Face · ${fmtArea(selFace!.area, d.units)}${selFace!.holes.length ? ` (${selFace!.holes.length} hole${selFace!.holes.length > 1 ? "s" : ""})` : ""}`}
           <span className="ml-2 text-slate-500">— now pick a tool: P push/pull · M move · Q rotate · F offset · Delete removes · click empty space to clear</span>
           {selFace && !selFace.holes.length && skSel.t?.kind === "face" && <button className="ml-3 font-semibold text-brand-700" onClick={() => { update((q) => { q.building.outline = selFace.outline.map((x) => [x[0], x[1]] as Pt); return q; }); setSkSel(null); }}>Use as roof outline</button>}
           {(selFace || skSel.t?.kind === "roof") && <button className="ml-3 font-semibold text-brand-700" onClick={() => setTool("pushpull")}>Push/Pull…</button>}
@@ -1188,7 +1188,7 @@ export function PlanView({ d, metas, tool, setTool, sel, setSel, update, tileUrl
       )}
       <SketchToolbar tool={tool} setTool={setTool} units={d.units} setUnits={(u) => update((q) => { q.units = u; return q; })} />
       {/* north–south: the plan is always north-up (kept low, clear of the toolbars above) */}
-      <div className="pointer-events-none absolute bottom-3 right-14 z-20 flex h-[4.5rem] w-9 flex-col items-center justify-between rounded-full bg-white/95 py-1 text-[11px] font-bold shadow ring-1 ring-black/10" data-north title="North is up on the plan">
+      <div className="pointer-events-none absolute bottom-5 right-14 z-20 flex h-[4.5rem] w-9 flex-col items-center justify-between rounded-full bg-white/95 py-1 text-[11px] font-bold shadow ring-1 ring-black/10" data-north title="North is up on the plan">
         <span className="leading-none text-red-600">N</span>
         <svg viewBox="0 0 10 30" className="h-7 w-2.5" aria-hidden><path d="M5 0 L9 13 L5 11 L1 13 Z" fill="#dc2626" /><path d="M5 30 L1 17 L5 19 L9 17 Z" fill="#475569" /></svg>
         <span className="leading-none text-slate-600">S</span>
@@ -1336,7 +1336,7 @@ export function SketchToolbar({ tool, setTool, units, setUnits, where = "plan" }
   const tipAt = row ? "left-1/2 top-full mt-2 -translate-x-1/2" : onRight ? "right-full top-1/2 mr-2 -translate-y-1/2" : "left-full top-1/2 ml-2 -translate-y-1/2";
   return (
     <div ref={box} style={at ? { left: at.x, top: at.y } : undefined} data-toolbar={where}
-      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${open ? "max-lg:z-[36]" : ""} ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : `left-3 top-1/2 -translate-y-1/2 max-lg:top-auto max-lg:translate-y-0 ${where === "3d" ? "max-lg:bottom-[84px]" : "max-lg:bottom-9"}`} ${row ? "flex items-center gap-1" : ""}`}
+      className={`absolute z-10 rounded-xl bg-white/95 p-1 shadow ring-1 ring-black/10 ${open ? "max-lg:z-[36]" : ""} ${at ? "" : row ? "left-1/2 top-16 -translate-x-1/2" : `left-3 top-1/2 -translate-y-1/2 max-lg:top-auto max-lg:translate-y-0 ${where === "3d" ? "max-lg:bottom-[84px]" : "max-lg:bottom-[52px]"}`} ${row ? "flex items-center gap-1" : ""}`}
       onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       <button type="button" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={() => { setOpen(!open); redraw((n) => n + 1); }}
         className="flex h-10 items-center gap-2 rounded-lg px-2.5 text-xs font-semibold text-slate-700 lg:hidden">

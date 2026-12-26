@@ -1197,7 +1197,7 @@ export function Preview3D({ d: live, metas, tileUrl, satellite, half, bad, compa
         </button>
       </div>
       {/* north–south dial: turns with the camera (north = −z) */}
-      <div className="pointer-events-none absolute bottom-16 right-2 z-10 flex h-14 w-14 items-center justify-center rounded-full bg-white/90 shadow ring-1 ring-black/10" data-north3d title="North / south">
+      <div className="pointer-events-none absolute bottom-[84px] right-2 z-10 flex h-14 w-14 items-center justify-center rounded-full bg-white/90 shadow ring-1 ring-black/10" data-north3d title="North / south">
         <div ref={northRef} className="relative flex h-12 w-12 flex-col items-center justify-between py-0.5 text-[10px] font-bold">
           <span className="leading-none text-red-600">N</span>
           <svg viewBox="0 0 10 30" className="h-5 w-2" aria-hidden><path d="M5 0 L9 13 L5 11 L1 13 Z" fill="#dc2626" /><path d="M5 30 L1 17 L5 19 L9 17 Z" fill="#475569" /></svg>

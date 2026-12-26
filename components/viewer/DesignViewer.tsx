@@ -9,7 +9,7 @@ import { fetchFile, fileOf, mbText, type FetchProgress } from "@/lib/net/fetchFi
 import { browserLabel, gpuInfo, type GpuInfo } from "@/lib/scene/gpu";
 import type { SunResult } from "@/lib/scene/stage";
 import type { ShadingEngine, ShadingSummary } from "@/lib/scene/shading";
-import { HEAT_LEGEND } from "@/lib/scene/heatmap";
+import { heatHeightText, HEAT_LEGEND } from "@/lib/scene/heatmap";
 import { DATE_PRESETS, MONTH_DAY, SIM_YEAR, compassPoint, dayLight } from "@/lib/scene/sun";
 import { MONTHS, formatHour, istDate } from "@/lib/time";
 import { ShadingChart } from "./ShadingChart";
@@ -22,6 +22,7 @@ import type { Measure, Vec3, ViewApi } from "./Scene3D";
 import type { SiteGround } from "@/lib/site-photo";
 import { useSitePhoto } from "./useSitePhoto";
 import { useRoofHeat } from "./useRoofHeat";
+import { LAND_LEFT_OUT } from "@/lib/scene/roofheat";
 import { useShadeArea } from "./useShadeArea";
 import { BelowView, ShadeAreaCard, ShadeAreaChip, ShadeAreaSection } from "./ShadeAreaCard";
 import { shownTypes, type RoofFix } from "@/lib/scene/shade-area-result";
@@ -299,8 +300,7 @@ export function DesignViewer(p0: DesignViewerProps) {
   const [heatOn, setHeatOn] = useState(false);
   // ---- shade-free area: opens by itself once the 3D is there, and stays out of the way of everything else
   const area = useShadeArea({ summary: p.summary, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg });
-  const areaAt = area.state === "ready" ? area.area.surfaces.reduce((a, b) => (b.panels > a.panels ? b : a)) : null;
-  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software, at: areaAt?.panels ? areaAt.atM : undefined });
+  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software, heights: area.heights });
   const [fixes, setFixes] = useState<RoofFix[]>(p.shadeArea?.fixes ?? []);
   const fixesKey = JSON.stringify(p.shadeArea?.fixes ?? []);
   useEffect(() => setFixes(JSON.parse(fixesKey) as RoofFix[]), [fixesKey]);
@@ -321,6 +321,19 @@ export function DesignViewer(p0: DesignViewerProps) {
   }, [areaHeld, areaShown, tab, turnArea]);
   // on a phone it lies over the lower part of the controls, which can be scrolled out from under it; on a computer it stands below the controls, which scroll in the rest of
   // their column: neither the panels nor a control is ever behind it
+  // a small 3D view has no room for the camera arrows above the box at its bottom
+  const [small, setSmall] = useState({ tight: false, narrow: false });
+  useEffect(() => {
+    const e = viewRef.current;
+    if (!e) return;
+    const ro = new ResizeObserver(() => {
+      const w = e.clientWidth, h = e.clientHeight;
+      const tight = h < (w < 640 ? (full ? 474 : 338) : full ? 306 : 288), narrow = w < 316;
+      setSmall((s) => (s.tight === tight && s.narrow === narrow ? s : { tight, narrow }));
+    });
+    ro.observe(e);
+    return () => ro.disconnect();
+  }, [full]);
   const [room, setRoom] = useState<"sheet" | "column" | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null), tabBodyRef = useRef<HTMLDivElement>(null);
   const [covered, setCovered] = useState(0);
@@ -477,10 +490,10 @@ export function DesignViewer(p0: DesignViewerProps) {
             Tap the spot on the model your comment is about · <button className="underline" onClick={() => setCommentPicking(false)}>Cancel</button>
           </div>
         )}
-        <NavPad api={api} dragMode={dragMode} setDragMode={setDragMode} measuring={measuring} full={full} onFull={() => (full ? (history.state?.evgFull ? history.back() : exitFull()) : enterFull())}
+        <NavPad {...small} api={api} dragMode={dragMode} setDragMode={setDragMode} measuring={measuring} full={full} onFull={() => (full ? (history.state?.evgFull ? history.back() : exitFull()) : enterFull())}
           setMeasuring={(on) => { setMeasuring(on); setPending(null); if (on) setTab("details"); }} />
         {measuring && (
-          <div className="absolute left-3 top-[72px] max-w-[60%] rounded-2xl bg-alert-500 px-3 py-2 text-xs text-white shadow-[0_8px_20px_rgba(244,63,94,0.3)]">
+          <div className={`absolute left-3 z-30 ${full ? "top-[162px]" : "top-[110px]"} max-w-[calc(100%-148px)] rounded-2xl bg-alert-500 sm:max-w-[60%] px-3 py-2 text-xs text-white shadow-[0_8px_20px_rgba(244,63,94,0.3)]`}>
             {pending ? "Tap the second point" : "Tap the first point on the model"}
             <div className="mt-1 flex gap-3 font-semibold">
               {sessionMeasures.length > 0 && <button className="underline" onClick={() => setSessionMeasures((s) => s.slice(0, -1))}>Undo</button>}
@@ -492,11 +505,11 @@ export function DesignViewer(p0: DesignViewerProps) {
         {panelCount !== null && !error && (
           <button type="button" aria-pressed={heatOn} onClick={() => setHeatOn(!heatOn)} data-heat={heat.state}
             title={heatOn ? "Hide the heat map" : "Colour the roof and the panels by how much of the year's sun they lose to shade"}
-            className={`absolute left-3 z-30 ${measuring ? "top-[150px]" : full ? "top-[120px]" : "top-[68px]"} ${p.overlay ? "max-sm:bottom-[104px] max-sm:top-auto" : ""} min-h-9 rounded-full border px-3 py-1.5 text-xs font-semibold ${heatOn ? "border-orange-600 bg-orange-600 text-white shadow-[0_8px_20px_rgba(234,88,12,0.35)]" : "glass text-ink"}`}>
+            className={`absolute left-3 z-30 ${full ? "top-[120px]" : "top-[68px]"} ${p.overlay ? "max-sm:bottom-[104px] max-sm:top-auto" : ""} min-h-9 rounded-full border px-3 py-1.5 text-xs font-semibold ${heatOn ? "border-orange-600 bg-orange-600 text-white shadow-[0_8px_20px_rgba(234,88,12,0.35)]" : "glass text-ink"}`}>
             🌡 Heat map{heat.state === "busy" ? " …" : ""}
           </button>
         )}
-        {heatOn && panelCount !== null && (
+        {heatOn && panelCount !== null && !(measuring && small.tight) && (
           <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass rounded-2xl px-3.5 py-2.5 text-xs ${p.overlay ? "sm:bottom-16 sm:left-[480px]" : "sm:right-auto sm:max-w-[70%]"}`} role="status">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <b className="text-ink">Sun lost to shade in a year</b>
@@ -506,13 +519,13 @@ export function DesignViewer(p0: DesignViewerProps) {
               {heat.state === "busy" || heat.state === "off" ? "Working out the shade for the whole year…"
                 : heat.state === "none" ? "No roof could be found in this model."
                 : heat.state === "failed" ? "The heat map could not be made on this device."
-                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heat.heat!.at.toFixed(1)} m above it.`}
+                : `Green gets nearly all the sun. Roof: ${panelCount ? "at the height of the panels, " : ""}${heatHeightText(heat.heat!, (m) => `${m.toFixed(1)} m`)} above it.${heat.heat!.landLeftOut ? ` ${LAND_LEFT_OUT}` : ""}`}
             </div>
           </div>
         )}
         {/* shading status */}
-        {!heatOn && sun?.sun.up && panelCount !== null && panelCount > 0 && (
-          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-3.5 py-2.5 text-xs sm:right-auto sm:max-w-[70%]`}>
+        {!heatOn && !(measuring && small.tight) && sun?.sun.up && panelCount !== null && panelCount > 0 && (
+          <div className={`pointer-events-none absolute z-30 ${full ? "bottom-20" : "bottom-3"} left-3 right-3 glass flex flex-wrap items-center gap-x-3 rounded-2xl ${small.narrow ? "px-2.5 py-1" : "gap-y-1 px-3.5 py-2.5"} text-xs sm:right-auto sm:max-w-[70%]`}>
             <span className={`chip px-2.5 py-1 ${sun.shadedPanels === 0 ? "bg-money-50 text-money-600 ring-money-500/20" : "bg-sun-50 text-sun-600 ring-sun-100"}`}>
               {sun.shadedPanels === 0 ? "No shade on any panel" : `${sun.shadedPanels} of ${panelCount} panels have shade`}
             </span>
@@ -531,15 +544,16 @@ export function DesignViewer(p0: DesignViewerProps) {
             )}
           </div>
         )}
+        {/* inside the 3D box: that box alone is what the browser shows in full screen */}
+        {full && (
+          <div className="glass absolute bottom-3 left-3 right-3 z-[60] flex items-center gap-3 rounded-full px-3 py-2">
+            <button className="btn-primary h-9 w-9 shrink-0 rounded-full p-0" onClick={() => setPlaying((x) => !x)} aria-label={playing ? "Pause" : "Animate the day"}>{playing ? "❚❚" : "▶"}</button>
+            <input aria-label="Time of day" type="range" min={5} max={19} step={1 / 12} value={hour} onChange={(e) => { setPlaying(false); setHour(Number(e.target.value)); }} className="min-w-0 flex-1" />
+            <span className="w-24 shrink-0 text-right text-xs font-semibold">{day} {MONTHS[month - 1]} {formatHour(hour)}</span>
+          </div>
+        )}
       </div>
 
-      {full && (
-        <div className="glass fixed bottom-3 left-3 right-3 z-[60] flex items-center gap-3 rounded-full px-3 py-2">
-          <button className="btn-primary h-9 w-9 shrink-0 rounded-full p-0" onClick={() => setPlaying((x) => !x)} aria-label={playing ? "Pause" : "Animate the day"}>{playing ? "❚❚" : "▶"}</button>
-          <input aria-label="Time of day" type="range" min={5} max={19} step={1 / 12} value={hour} onChange={(e) => { setPlaying(false); setHour(Number(e.target.value)); }} className="min-w-0 flex-1" />
-          <span className="w-24 shrink-0 text-right text-xs font-semibold">{day} {MONTHS[month - 1]} {formatHour(hour)}</span>
-        </div>
-      )}
       {/* controls */}
       <div ref={controlsRef} className={`flex max-h-[54vh] flex-col border-t border-slate-100 bg-white ${p.boxed ? "min-h-0" : ""} lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0`}>
         {areaShown && room === "sheet" && (

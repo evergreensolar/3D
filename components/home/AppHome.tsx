@@ -61,8 +61,8 @@ export function AppHome({ now, name, role, waiting, tiles, pills, reports = [], 
           <Link key={t.href + t.label} href={t.href} className="evg-card evg-report">
             <span className="evg-round" data-tone={t.tone}><Icon name={t.icon} className="h-5 w-5" /></span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] font-bold text-ink">{t.label}</span>
-              {t.sub && <span className="block truncate text-[12.5px] text-muted">{t.sub}</span>}
+              <span className="block text-[14px] leading-snug font-bold text-ink">{t.label}</span>
+              {t.sub && <span className="block text-[12.5px] leading-snug text-muted">{t.sub}</span>}
             </span>
           </Link>
         ))}
@@ -73,11 +73,11 @@ export function AppHome({ now, name, role, waiting, tiles, pills, reports = [], 
         {month.map((f) => (
           <Link key={f.label} href={f.href} className="evg-card block px-4 py-3.5">
             <span className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-[13px] text-muted">{f.label}</span>
+              <span className="min-w-0 text-[13px] leading-snug text-muted">{f.label}</span>
               <span className="evg-square" data-tone={f.tone}><Icon name={f.icon} className="h-[18px] w-[18px]" /></span>
             </span>
             <span className="num mt-2 block truncate text-[26px] leading-tight font-bold text-ink">{f.value}{f.unit && <span className="ml-1 text-[13px] font-semibold text-muted">{f.unit}</span>}</span>
-            {f.sub && <span className="block truncate text-[12.5px] text-muted">{f.sub}</span>}
+            {f.sub && <span className="block text-[12.5px] leading-snug text-muted">{f.sub}</span>}
           </Link>
         ))}
       </div>

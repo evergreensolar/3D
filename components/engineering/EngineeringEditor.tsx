@@ -502,7 +502,7 @@ export function EngineeringEditor(p: {
               return (
                 <div key={i} className="flex flex-col items-center gap-1" title={`Air ${mo.ambC} °C · cells at noon ${mo.cellNoonC} °C · loss ${f1(mo.lossPct)} %`}>
                   <span className="text-[9.5px] tabular-nums text-muted">{f1(mo.lossPct)}</span>
-                  <div className="w-full rounded-t bg-gradient-to-t from-sun-400 to-alert-500" style={{ height: `${Math.max(4, (mo.lossPct / max) * 70)}px` }} />
+                  <div className="w-full rounded-t bg-gradient-to-t from-sun-400 to-alert-500" style={{ height: `${Math.max(4, (mo.lossPct / max) * 70).toFixed(1)}px` }} />
                   <span className="text-[10px] text-muted">{"JFMAMJJASOND"[i]}</span>
                   <span className="text-[9.5px] tabular-nums text-slate-500">{mo.cellNoonC}°</span>
                 </div>
@@ -546,7 +546,7 @@ export function EngineeringEditor(p: {
             <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Losses</div>
             {r.losses.map((l) => (
               <div key={l.label} className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 truncate text-slate-600" title={l.note}>{l.label}</span>
+                <span className="min-w-0 text-slate-600" title={l.note}>{l.label}</span>
                 <span className={`shrink-0 tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : "text-ink"}`}>{f1(l.pct)} %</span>
               </div>
             ))}
