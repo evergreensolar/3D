@@ -4,6 +4,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import type { User } from "@prisma/client";
+import { SEED_STRUCTURE_DESIGNS } from "../modules/configurator-quote/seed/catalog";
 
 process.env.SESSION_SECRET ??= "test-secret-test-secret-test-secret-0123";
 process.env.SMS_PROVIDER ??= "console";
@@ -23,6 +24,16 @@ let mods: {
 };
 let sales: User, admin: User;
 const made: string[] = [];
+/** The tests' own structure type with its own bands, so what an admin linked from the Library (or an earlier test left
+ *  behind) does not decide which panel counts can be quoted here. */
+const OWN = "cq-test-low";
+const OWN_BANDS = [{ key: `${OWN}-6p`, minPanels: 1, maxPanels: 6, tiers: 2, cost: 18000 }, { key: `${OWN}-10p`, minPanels: 7, maxPanels: 10, tiers: 2, cost: 30000 }];
+const own = { structure: OWN };
+async function removeOwn() {
+  await mods.db.configuratorRule.deleteMany({ where: { type: "STRUCTURE_DESIGN", key: { startsWith: OWN } } });
+  await mods.db.configuratorOption.deleteMany({ where: { slotKey: "structure", key: OWN } });
+  mods.cat.invalidateCatalog();
+}
 const meta = { ip: "203.0.113.9", userAgent: "test" };
 let mobileSeq = 0;
 const mobile = () => `97${String(Date.now()).slice(-6)}${String(mobileSeq++).padStart(2, "0")}`;
@@ -38,6 +49,10 @@ before(async () => {
       erp: await import("@/modules/configurator-quote/server/erp"), engine: await import("@/modules/configurator-quote/engine"),
     };
     await mods.cat.seedCatalog(db);
+    await removeOwn();
+    await db.configuratorOption.create({ data: { slotKey: "structure", key: OWN, nameEn: "Test low-rise", nameBn: "Test low-rise", spec: {}, terms: [], sort: 990 } });
+    for (const { key, ...b } of OWN_BANDS) await db.configuratorRule.create({ data: { type: "STRUCTURE_DESIGN", key, sort: 0, data: { ...b, optionKey: OWN, name: { en: key, bn: key } } } });
+    mods.cat.invalidateCatalog();
     mods.otp.setOtpSender(mods.otp.memoryOtpSender);
     const mk = (email: string, role: "SALES" | "ADMIN") => db.user.upsert({ where: { email }, update: {}, create: { email, name: `cq-test ${role}`, role, passwordHash: "x" } });
     sales = await mk("cq-test-sales@evergreen.test", "SALES");
@@ -49,6 +64,7 @@ before(async () => {
 after(async () => {
   if (!dbOk) return;
   const { db } = mods;
+  await removeOwn();
   await db.quote3D.updateMany({ where: { id: { in: made } }, data: { currentVersionId: null } });
   for (const m of [db.quote3DEvent, db.quote3DOtp, db.quote3DDelivery, db.quote3DVersion] as unknown as { deleteMany: (a: unknown) => Promise<unknown> }[]) await m.deleteMany({ where: { quoteId: { in: made } } });
   await db.quote3D.deleteMany({ where: { id: { in: made } } });
@@ -114,7 +130,7 @@ test("saving the same configuration twice does not make a new version", async (t
 test("finalize: recomputed on the server, immutable, double-submit safe", async (t) => {
   if (!dbOk) return t.skip("no database");
   const q = await newQuote();
-  await mods.q.saveVersion(q.id, { requestedKw: 3, choices: { panels: "waaree620" } }, { type: "CUSTOMER" });
+  await mods.q.saveVersion(q.id, { requestedKw: 3, choices: { ...own, panels: "waaree620" } }, { type: "CUSTOMER" });
   // Sales cannot approve before the customer sends it; a customer cannot approve at all.
   await assert.rejects(mods.q.finalizeQuote(q.id, salesActor()), (e: { code?: string }) => e.code === "NOT_SUBMITTED");
   await assert.rejects(mods.q.finalizeQuote(q.id, { type: "CUSTOMER" }), (e: { code?: string }) => e.code === "SALES_ONLY");
@@ -227,28 +243,59 @@ test("customer edit → CUSTOMER_EDITED; a cancelled quote cannot be finalized",
 test("a customer change after sending it to sales needs sending again; a pending discount blocks approval", async (t) => {
   if (!dbOk) return t.skip("no database");
   const q = await newQuote();
+  await mods.q.saveVersion(q.id, { requestedKw: 3, choices: own }, salesActor());
   await mods.q.submitQuote(q.id);
-  await mods.q.saveVersion(q.id, { requestedKw: 4, choices: {} }, { type: "CUSTOMER" });
+  await mods.q.saveVersion(q.id, { requestedKw: 4, choices: own }, { type: "CUSTOMER" });
   const e = await fresh(q.id);
   assert.equal(e.status, "CUSTOMER_EDITED");
   assert.equal(e.submittedAt, null);
   await mods.q.submitQuote(q.id);
-  await mods.q.saveVersion(q.id, { requestedKw: 4, choices: {} }, salesActor(), { discount: { amount: 1000, reason: "Festival" } });
+  await mods.q.saveVersion(q.id, { requestedKw: 4, choices: own }, salesActor(), { discount: { amount: 1000, reason: "Festival" } });
   await assert.rejects(mods.q.finalizeQuote(q.id, salesActor()), (x: { code?: string }) => x.code === "DISCOUNT_PENDING");
   await mods.q.rejectDiscount(q.id, { type: "SALES", user: admin }, "no");
   await mods.q.finalizeQuote(q.id, salesActor());
   assert.equal((await fresh(q.id)).status, "FINALIZED");
 });
 
+test("a panel count no Library structure holds cannot be sent to sales; a fitting structure can", async (t) => {
+  if (!dbOk) return t.skip("no database");
+  const lib = await mods.db.structureTemplate.create({ data: { name: "cq-test 4P", wp: 550, panelCount: 4, meta: {}, modelKey: "cq-test", createdById: admin.id } });
+  const key = `${OWN}-lib`;
+  await mods.db.configuratorRule.create({ data: { type: "STRUCTURE_DESIGN", key, sort: 0, data: { optionKey: OWN, minPanels: 1, maxPanels: 4, tiers: 1, cost: 15000, libraryId: lib.id, name: { en: key, bn: key } } } });
+  mods.cat.invalidateCatalog();
+  try {
+    const q = await newQuote();
+    const r = await mods.q.saveVersion(q.id, { requestedKw: 3, choices: own }, { type: "CUSTOMER" });
+    const w = r.priced.result.warnings.find((x) => x.code === "STRUCTURE_UNAVAILABLE");
+    assert.deepEqual([w?.severity, w?.vars], ["error", { panels: 6, max: 4 }], "the page says which count is the most");
+    await assert.rejects(mods.q.submitQuote(q.id), (e: { code?: string }) => e.code === "INVALID");
+    await mods.q.saveVersion(q.id, { requestedKw: 2, choices: own }, { type: "CUSTOMER" });
+    await mods.q.submitQuote(q.id);
+    assert.equal((await fresh(q.id)).status, "SUBMITTED");
+  } finally {
+    await mods.db.configuratorRule.deleteMany({ where: { key } });
+    await mods.db.structureTemplate.delete({ where: { id: lib.id } });
+    mods.cat.invalidateCatalog();
+  }
+});
+
 test("structure designs: seeded into older catalogues; 7 panels are priced and stored with the 10-panel design", async (t) => {
   if (!dbOk) return t.skip("no database");
   const full = await mods.cat.loadCatalog();
   assert.ok((full.catalog.structureDesigns ?? []).length >= 2, "designs loaded");
+  // a catalogue without designs gets the standard ones; one that has any is left alone
+  const added: { key: string }[] = [];
+  const older = (have: number) => ({ configuratorRule: { count: async () => have, create: async (a: { data: { key: string } }) => { added.push(a.data); return a.data; } } }) as unknown as Parameters<typeof mods.cat.seedStructureDesigns>[0];
+  assert.equal(await mods.cat.seedStructureDesigns(older(3)), false);
+  assert.equal(added.length, 0);
+  assert.equal(await mods.cat.seedStructureDesigns(older(0)), true);
+  assert.deepEqual(added.map((d) => d.key).sort(), SEED_STRUCTURE_DESIGNS.map((d) => d.key).sort());
   const q = await newQuote();
-  const six = await mods.q.saveVersion(q.id, { requestedKw: 3, panelCount: 6, choices: {} }, salesActor());
-  const seven = await mods.q.saveVersion(q.id, { requestedKw: 3, panelCount: 7, choices: {} }, salesActor());
+  const six = await mods.q.saveVersion(q.id, { requestedKw: 3, panelCount: 6, choices: own }, salesActor());
+  const seven = await mods.q.saveVersion(q.id, { requestedKw: 3, panelCount: 7, choices: own }, salesActor());
   const r6 = six.priced.result, r7 = seven.priced.result;
   assert.equal(r7.structure?.maxPanels, 10);
+  assert.equal(r7.structure!.cost - r6.structure!.cost, 12000);
   assert.equal((r7.lines.find((l) => l.slotKey === "structure")!.amount) - (r6.lines.find((l) => l.slotKey === "structure")!.amount), r7.structure!.cost - r6.structure!.cost);
   await mods.q.submitQuote(q.id);
   await mods.q.finalizeQuote(q.id, salesActor());

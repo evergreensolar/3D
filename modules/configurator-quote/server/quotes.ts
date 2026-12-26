@@ -2,7 +2,7 @@
 // Every price stored here is computed on the server by the engine from the selection alone.
 import { createHash, randomBytes } from "node:crypto";
 import QRCode from "qrcode";
-import { Prisma, type Quote3D, type Quote3DStatus, type Role, type User } from "@prisma/client";
+import { Prisma, type Quote3D, type Quote3DStatus, type Quote3DVersion, type Role, type User } from "@prisma/client";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { encryptKey, decryptKey } from "@/lib/ai/settings";
@@ -39,6 +39,18 @@ export function forQuote(full: FullCatalog, q: { cpTopUp?: number | null }): Ful
   return q.cpTopUp ? { ...full, catalog: withTopUp(full.catalog, q.cpTopUp) } : full;
 }
 
+/** The version as the page shows it, for the PDF and messages: an open quote's current version at today's prices (the
+ *  page and the approval use them too); approved, cancelled, expired and older versions as stored. Stores nothing. */
+export function versionForPrint(all: FullCatalog, q: Pick<Quote3D, "status" | "currentVersionId" | "cpTopUp">, v: Quote3DVersion): Quote3DVersion {
+  if (LOCKED.includes(q.status) || q.status === "EXPIRED" || v.finalizedAt || v.id !== q.currentVersionId) return v;
+  const cat = forQuote(all, q);
+  const p = priceOnServer(cat, v.selection, v.discount > 0 ? { amount: v.discount, reason: v.discountReason ?? "" } : null);
+  return {
+    ...v, result: { ...p.result, finance: p.finance } as unknown as Prisma.JsonValue, catalogSnapshot: catalogSnapshot(cat.catalog, p.result) as unknown as Prisma.JsonValue,
+    kw: p.result.dcKwp, panelCount: p.result.panelCount, floors: p.result.floors, totalPrice: p.result.tax.inclusive,
+  };
+}
+
 /** Fields only staff may set (LA extension, PM Surya Ghar or not). A customer's selection keeps the values from the
  *  last saved version. */
 export function keepStaffFields(raw: unknown, prev: unknown): unknown {
@@ -63,10 +75,22 @@ export function catalogSnapshot(cat: Catalog, r: PriceResult) {
 
 // ------------------------------------------------------------------ codes, tokens, events
 
-export async function nextQuoteCode() {
-  const prefix = `EQ-${new Date().getFullYear()}-`;
-  const last = await db.quote3D.findFirst({ where: { code: { startsWith: prefix } }, orderBy: { code: "desc" }, select: { code: true } });
-  return prefix + String((last ? parseInt(last.code.slice(prefix.length), 10) : 0) + 1).padStart(4, "0");
+export async function nextQuoteCode(year = new Date().getFullYear()) {
+  const prefix = `EQ-${year}-`;
+  // the longest number first: as text "9999" would sort after "10000"
+  const last = await db.$queryRaw<{ code: string }[]>`SELECT code FROM Quote3D WHERE code LIKE ${`${prefix}%`} ORDER BY CHAR_LENGTH(code) DESC, code DESC LIMIT 1`;
+  return prefix + String((last[0] ? parseInt(last[0].code.slice(prefix.length), 10) : 0) + 1).padStart(4, "0");
+}
+
+/** Runs again when another request took the same number (or the same row) at that very moment. */
+async function retryOnClash<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await fn(); } catch (e) {
+      const code = (e as { code?: string }).code;
+      if ((code !== "P2002" && code !== "P2034") || attempt >= 9) throw e;
+      await new Promise((r) => setTimeout(r, 10 + Math.random() * 40 * (attempt + 1)));
+    }
+  }
 }
 
 export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -122,19 +146,21 @@ export async function createQuote(input: CreateInput, actor: Actor & { type: "SA
   if (input.packageKey) selection.packageKey = input.packageKey;
   if (input.subsidyScheme) selection.subsidyScheme = input.subsidyScheme;
   const priced = priceOnServer(full, selection);
-  const code = await nextQuoteCode();
-  const quote = await db.$transaction(async (tx) => {
-    const q = await tx.quote3D.create({
-      data: {
-        code, customerSalutation: input.customerSalutation ?? "NONE", customerName: input.customerName.trim(), customerMobile: mobile,
-        customerEmail: input.customerEmail || null, address: input.address || null, erpInquiryId: input.erpInquiryId || null,
-        erpCustomerId: input.erpCustomerId || null, erpClientId: input.erpClientId || null, language: input.language ?? full.settings.defaultLanguage,
-        answers: (input.answers ?? undefined) as Prisma.InputJsonValue | undefined, validUntil: validUntilFrom(full.settings), createdById: actor.user.id,
-        leadSource: input.leadSource ?? (input.erpClientId ? "ERP" : "STAFF"),
-      },
+  const quote = await retryOnClash(async () => {
+    const code = await nextQuoteCode();
+    return db.$transaction(async (tx) => {
+      const q = await tx.quote3D.create({
+        data: {
+          code, customerSalutation: input.customerSalutation ?? "NONE", customerName: input.customerName.trim(), customerMobile: mobile,
+          customerEmail: input.customerEmail || null, address: input.address || null, erpInquiryId: input.erpInquiryId || null,
+          erpCustomerId: input.erpCustomerId || null, erpClientId: input.erpClientId || null, language: input.language ?? full.settings.defaultLanguage,
+          answers: (input.answers ?? undefined) as Prisma.InputJsonValue | undefined, validUntil: validUntilFrom(full.settings), createdById: actor.user.id,
+          leadSource: input.leadSource ?? (input.erpClientId ? "ERP" : "STAFF"),
+        },
+      });
+      const v = await tx.quote3DVersion.create({ data: versionData(q.id, 1, priced, full.catalog, actor, "Created") });
+      return tx.quote3D.update({ where: { id: q.id }, data: { currentVersionId: v.id } });
     });
-    const v = await tx.quote3DVersion.create({ data: versionData(q.id, 1, priced, full.catalog, actor, "Created") });
-    return tx.quote3D.update({ where: { id: q.id }, data: { currentVersionId: v.id } });
   });
   await logQuoteEvent(quote.id, "CREATED", actor, { erpInquiryId: input.erpInquiryId ?? null, total: priced.result.tax.inclusive, subsidyScheme: priced.finance.scheme });
   return quote;
@@ -197,8 +223,7 @@ export async function saveVersion(quoteId: string, rawSelection: unknown, actor:
   const priced = priceOnServer(full, selectionIn, discount);
   if (actor.type === "SALES" && o.discount && o.discount.amount > 0) {
     // the role limit applies to what was asked, approved or not
-    const gross = priced.result.total + (priced.result.discount?.amount ?? 0);
-    checkDiscount(full.settings, actor.user.role, { ...priced, result: { ...priced.result, total: gross - o.discount.amount } }, o.discount.amount);
+    checkDiscount(full.settings, actor.user.role, priced, o.discount.amount, approved?.amount ?? 0);
   }
   if (request !== undefined) {
     await db.quote3D.update({ where: { id: quoteId }, data: { discountRequest: request === null ? Prisma.DbNull : (request as unknown as Prisma.InputJsonValue) } });
@@ -211,27 +236,31 @@ export async function saveVersion(quoteId: string, rawSelection: unknown, actor:
   if (prev && stable(prev.selection) === stable(priced.selection) && prev.discount === (priced.result.discount?.amount ?? 0) && prev.totalPrice === priced.result.tax.inclusive) {
     return { quote, version: prev, priced, unchanged: true as const };
   }
-  const nextNo = ((await db.quote3DVersion.aggregate({ where: { quoteId }, _max: { versionNo: true } }))._max.versionNo ?? 0) + 1;
   // A customer change after sending it to sales takes it back to "edited" (they send it again).
   const status: Quote3DStatus = actor.type === "CUSTOMER" ? "CUSTOMER_EDITED" : quote.status === "EXPIRED" ? "DRAFT" : quote.status;
-  const version = await db.$transaction(async (tx) => {
-    const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, o.note) });
-    // Guarded: if a finalize/cancel landed in between, this save must not reopen the quote.
-    const moved = await tx.quote3D.updateMany({
-      where: { id: quoteId, status: { notIn: LOCKED } },
-      data: { currentVersionId: v.id, status, ...(actor.type === "CUSTOMER" ? { submittedAt: null } : {}), ...(quote!.status === "EXPIRED" && actor.type === "SALES" ? { validUntil: validUntilFrom(full.settings) } : {}) },
+  const version = await retryOnClash(async () => {
+    const nextNo = ((await db.quote3DVersion.aggregate({ where: { quoteId }, _max: { versionNo: true } }))._max.versionNo ?? 0) + 1;
+    return db.$transaction(async (tx) => {
+      const v = await tx.quote3DVersion.create({ data: versionData(quoteId, nextNo, priced, full.catalog, actor, o.note) });
+      // Guarded: if a finalize/cancel landed in between, this save must not reopen the quote.
+      const moved = await tx.quote3D.updateMany({
+        where: { id: quoteId, status: { notIn: LOCKED } },
+        data: { currentVersionId: v.id, status, ...(actor.type === "CUSTOMER" ? { submittedAt: null } : {}), ...(quote!.status === "EXPIRED" && actor.type === "SALES" ? { validUntil: validUntilFrom(full.settings) } : {}) },
+      });
+      if (moved.count !== 1) throw new QuoteError(409, "This quotation is locked", "LOCKED");
+      return v;
     });
-    if (moved.count !== 1) throw new QuoteError(409, "This quotation is locked", "LOCKED");
-    return v;
   });
-  await logQuoteEvent(quoteId, "SAVED", actor, { versionNo: nextNo, total: priced.result.tax.inclusive, discount: priced.result.discount?.amount ?? 0, reason: priced.result.discount?.reason }, o.req);
+  await logQuoteEvent(quoteId, "SAVED", actor, { versionNo: version.versionNo, total: priced.result.tax.inclusive, discount: priced.result.discount?.amount ?? 0, reason: priced.result.discount?.reason }, o.req);
   return { quote: { ...quote, status }, version, priced, unchanged: false as const };
 }
 
-export function checkDiscount(s: CqSettings, role: Role, p: Priced, amount: number) {
-  const gross = p.result.total + amount; // total before the discount
+/** The role's limit on a discount. One an admin already approved (or less) may stay when a salesperson saves other
+ *  changes: up to what the approving roles may give, so it cannot grow past that on a smaller system. */
+export function checkDiscount(s: CqSettings, role: Role, p: Priced, amount: number, approved = 0) {
+  const gross = p.result.total + (p.result.discount?.amount ?? 0); // total before the discount
   const pct = gross > 0 ? (amount / gross) * 100 : 100;
-  const limit = discountLimit(s, role);
+  const limit = Math.max(discountLimit(s, role), ...(amount <= approved ? s.priceEditorRoles.map((r) => discountLimit(s, r)) : []));
   if (pct > limit + 1e-9) throw new QuoteError(403, `Your role may give at most ${limit}% discount (asked ${pct.toFixed(1)}%).`, "DISCOUNT_LIMIT");
 }
 
@@ -341,7 +370,8 @@ export async function shareQuote(quoteId: string, actor: Actor & { type: "SALES"
   const quote = await db.quote3D.findUnique({ where: { id: quoteId }, include: { currentVersion: true } });
   if (!quote) throw new QuoteError(404, "Quote not found");
   if (quote.status === "CANCELLED") throw new QuoteError(409, "This quotation is cancelled");
-  const s = (await loadCatalog()).settings;
+  const full = await loadCatalog();
+  const s = full.settings;
   let token = !o.regenerate && quote.shareTokenEnc && quote.shareExpiresAt && quote.shareExpiresAt > new Date() ? safeDecrypt(quote.shareTokenEnc) : null;
   if (!token) {
     token = randomBytes(32).toString("base64url");
@@ -356,8 +386,9 @@ export async function shareQuote(quoteId: string, actor: Actor & { type: "SALES"
   }
   const link = quoteLink(token);
   const lang = quote.language === "en" ? "en" : "bn";
-  const total = quote.currentVersion?.totalPrice ?? 0;
-  const kw = quote.currentVersion?.kw ?? 0;
+  const shown = quote.currentVersion ? versionForPrint(full, quote, quote.currentVersion) : null;
+  const total = shown?.totalPrice ?? 0;
+  const kw = shown?.kw ?? 0;
   const rendered = quoteMessages.share(quote, { kw, total, link, code: quote.code, lang, validUntil: quote.validUntil ? formatIST(quote.validUntil, { dateStyle: "medium" }) : null });
   if (o.send?.length) {
     await dispatch({ template: "quote_share", rendered, channels: o.send, to: { mobile: quote.customerMobile, email: quote.customerEmail } });

@@ -5,7 +5,8 @@
 //  - Main package: profit and installation, each a % of the package price (before any top-up) or a flat ₹.
 //    One default for every package, optionally overridden per package.
 //  - Building floors above what the package includes (G+2, G+3 …): one rule per floor; a % is of that
-//    floor's extra price (the PER_FLOOR items), a ₹ is per that floor. The last rule repeats for higher floors.
+//    floor's extra price (the PER_FLOOR items, or the amount typed in for that height), a ₹ is per that floor.
+//    The last rule repeats for higher floors.
 //  - Every other answer (panel brand, inverter, structure, walkway, earthing …): a % of that answer's extra
 //    over the package (negative when the answer is cheaper, so the CP earns less), or a flat ± ₹ that applies
 //    when the answer differs from what the package includes.
@@ -128,9 +129,10 @@ export const gstOf = (r: Pick<PriceResult, "total" | "tax">): CpGst => ({ pct: r
 export const cpGroupOf = (row: Pick<CpRow, "kind" | "group">): "kit" | "panels" | "upsell" =>
   row.group ?? (row.kind === "package" ? "kit" : row.kind === "extraPanels" ? "panels" : "upsell");
 
-/** ₹ of a price line that comes from the floors (PER_FLOOR items): selected minus included. */
+/** ₹ of a price line that comes from the floors (PER_FLOOR items, or the amount typed in for the height): selected
+ *  minus included. Results stored before the mark existed keep the figures they had. */
 export function floorPart(parts: PriceResult["lines"][number]["parts"]) {
-  return parts.reduce((n, p) => (p.type !== "PER_FLOOR" ? n : p.side === "selected" ? n + p.amount : n - p.amount), 0);
+  return parts.reduce((n, p) => (p.type !== "PER_FLOOR" && !p.floor ? n : p.side === "selected" ? n + p.amount : n - p.amount), 0);
 }
 
 /** The package price a result was built on: its base price minus the top-up folded into it. */
@@ -159,7 +161,7 @@ export function cpEarning(cat: Pick<Catalog, "packages" | "options"> & Partial<P
   const pr = ruleForPackage(plan, r.packageKey);
   rows.push({ kind: "package", key: r.packageKey, label: pkg?.name ?? { en: r.packageKey, bn: r.packageKey }, base: packagePrice, profit: cpAmount(pr.profit, packagePrice), install: cpAmount(pr.install, packagePrice) });
 
-  // Floors: the PER_FLOOR part of every line, split evenly per extra floor (the items are linear in floors).
+  // Floors: the floor part of every line, split evenly per extra floor (the items are linear in floors).
   const floorTotal = r.lines.reduce((n, l) => n + floorPart(l.parts), 0);
   const included = r.floors - r.extraFloors;
   for (let i = 0; i < r.extraFloors; i++) {

@@ -45,7 +45,7 @@ function scriptFonts(lang: "bn" | "hi") {
 }
 const hasDevanagari = (s: string | null | undefined) => /[\u0900-\u097F]/.test(s ?? "");
 
-interface Snapshot { slots: CatalogSlot[]; options: CatalogOption[]; package?: { name: { en: string } }; structureDesign?: { name: { en: string }; layout?: { en: string } } | null }
+interface Snapshot { settings?: { pricesIncludeGst?: boolean }; slots: CatalogSlot[]; options: CatalogOption[]; package?: { name: { en: string } }; structureDesign?: { name: { en: string }; layout?: { en: string } } | null }
 export interface PdfPhoto { img: Buffer; caption?: { en?: string; bn?: string }; place?: string; kw?: number | null }
 
 /** Finance of a version: what was stored, with the long-run figures filled in for versions priced before they existed
@@ -78,7 +78,7 @@ const pdfCache = ((globalThis as unknown as { __evgQuotePdf?: Map<string, { at: 
 export async function cachedQuotePdf(o: Parameters<typeof buildQuotePdf>[0]): Promise<Buffer> {
   // fields that change on every visit and are not printed
   const { viewCount: _v, lastViewedAt: _l, updatedAt: _u, ...quote } = o.quote as Quote3D & Record<string, unknown>;
-  const key = createHash("sha256").update(JSON.stringify({ quote, version: o.version.id, finalizedAt: o.version.finalizedAt, settings: o.settings, link: o.link, brands: o.brands, languages: o.languages ?? null })).digest("hex");
+  const key = createHash("sha256").update(JSON.stringify({ quote, version: o.version.id, result: o.version.result, finalizedAt: o.version.finalizedAt, settings: o.settings, link: o.link, brands: o.brands, languages: o.languages ?? null })).digest("hex");
   const now = Date.now();
   for (const [k, e] of pdfCache) if (now - e.at > PDF_CACHE_MS) pdfCache.delete(k);
   const hit = pdfCache.get(key);
@@ -116,6 +116,12 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
   const photos = photosIn.map((p) => { try { return { ...p, image: openImage(p.img) }; } catch { return null; } }).filter((p): p is NonNullable<typeof p> => !!p);
 
   const approved = !!v.finalizedAt;
+  // An approved quotation is printed from what was stored with it, whatever the settings say later. (Versions priced
+  // before the year-by-year figures existed do not say whether savings were on: today's setting is used for them.)
+  const stored = approved && !!r.finance?.cumulative;
+  const gstIncluded = snap.settings?.pricesIncludeGst ?? s.engine.pricesIncludeGst;
+  const showSubsidy = stored || s.engine.subsidy.enabled;
+  const showSavings = stored ? r.finance!.cumulative!.length > 0 : s.engine.savings.enabled;
   let cur: PdfLang = langs[0] ?? "en";
   const pageLang: PdfLang[] = [];
   // Until sales approve it, every page says it is a pre-approval quotation (not final), in the page's language.
@@ -217,7 +223,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     y += 56;
 
     // ---- what it makes, saves and when the money comes back (three big figures)
-    const savingsOn = !!f && s.engine.savings.enabled && f.yearlySaving > 0;
+    const savingsOn = !!f && showSavings && f.yearlySaving > 0;
     if (savingsOn && f) {
       const cards = [
         { k: L.cards[0], big: L.units(f.monthlyUnits), sub: L.perMonthYear(n(f.yearlyUnits)), bg: "#fffbeb", fg: "#b45309" },
@@ -286,7 +292,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
       ...(r.discount ? [[L.discount(r.discount.reason), `-${m(r.discount.amount)}`] as [string, string]] : []),
       ...(r.offers ?? []).filter((x) => x.unlocked).map((x) => [L.gift(bnOr(x.gift)), L.free] as [string, string]),
       [L.total(r.tax.display === "EXCLUSIVE"), m(r.tax.display === "EXCLUSIVE" ? r.tax.exclusive : r.tax.inclusive), "bold"],
-      [L.gst(r.tax.gstPct, s.engine.pricesIncludeGst), m(r.tax.gst)],
+      [L.gst(r.tax.gstPct, gstIncluded), m(r.tax.gst)],
       ...(r.tax.display === "EXCLUSIVE" ? [[L.totalIncl, m(r.tax.inclusive), "bold"] as [string, string, string]] : []),
     ];
     const subsidyOn = !!f && f.subsidy > 0;
@@ -313,7 +319,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     }
 
     // ---- how the subsidy is worked out (or what it would be, on a quote made without it)
-    if (f && s.engine.subsidy.enabled) {
+    if (f && showSubsidy) {
       const steps = f.subsidySteps ?? [];
       const possible = f.subsidyPossible ?? f.subsidy;
       if (subsidyOn && steps.length) {
@@ -330,7 +336,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
           doc.font(F.bold).text(T(m(st.amount)), 40, y, { width: W - 12, align: "right", lineBreak: false });
           y += 15;
         }
-        if (f.subsidyCapped) { doc.font(F.reg).fontSize(9.5).fillColor(INK).text(L.cap, 56, y, { lineBreak: false }); doc.font(F.bold).text(T(m(s.engine.subsidy.maxAmount)), 40, y, { width: W - 12, align: "right", lineBreak: false }); y += 15; }
+        if (f.subsidyCapped) { doc.font(F.reg).fontSize(9.5).fillColor(INK).text(L.cap, 56, y, { lineBreak: false }); doc.font(F.bold).text(T(m(f.subsidyPossible ?? s.engine.subsidy.maxAmount)), 40, y, { width: W - 12, align: "right", lineBreak: false }); y += 15; }
         doc.moveTo(56, y).lineTo(28 + W, y).strokeColor(RULE).stroke();
         y += 4;
         doc.font(F.bold).fontSize(10).fillColor(GREEN).text(L.yourSubsidy, 56, y, { lineBreak: false }).text(T(m(f.subsidy)), 40, y, { width: W - 12, align: "right", lineBreak: false });
@@ -459,7 +465,7 @@ export async function buildQuotePdf(o: { quote: Quote3D; version: Quote3DVersion
     y += 10;
     heading(L.terms, 10);
     for (const term of terms) { const t = anyText(term); ensure(14); doc.font(t.font).fontSize(8.5).fillColor(SOFT).text(`•  ${t.text}`, 40, y, { width: W }); y = doc.y + 2; }
-    if (s.engine.subsidy.enabled && subsidyOn) {
+    if (showSubsidy && subsidyOn) {
       const note = lang === "hi" ? SUBSIDY_NOTE_HI : bnOr(s.engine.subsidy.note);
       const t = anyText(note);
       ensure(26);

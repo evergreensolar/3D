@@ -2,7 +2,7 @@
 // Detail sheet for one component: what's included, the options with their price difference and status,
 // "How is this price calculated?", warranty / badges, and slot-specific controls (panel count, floors, inverter mode).
 import { useMemo, useState } from "react";
-import { inr, inrSigned, findOption, toBengaliDigits, isHybridInverter, BATTERY_SLOT, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
+import { inr, inrSigned, findOption, designsFor, toBengaliDigits, isHybridInverter, BATTERY_SLOT, type CatalogOption, type PriceResult, type Selection, type OptionStatus } from "../engine";
 import { mft, t, tx, type Lang } from "../i18n";
 import type { ClientCatalog } from "./types";
 import { usePricer } from "./pricer";
@@ -269,7 +269,8 @@ function StructureBox({ result, selection, data, lang, bd, locked, onChange }: {
   result: PriceResult; selection: Selection; data: ClientCatalog; lang: Lang; bd: boolean; locked: boolean; onChange: (s: Selection) => void;
 }) {
   const st = result.structure!;
-  const designs = (data.catalog.structureDesigns ?? []).filter((d) => d.optionKey === st.optionKey).sort((a, b) => a.minPanels - b.minPanels || (a.sort ?? 0) - (b.sort ?? 0));
+  // only the designs this quote can be priced with: a kit's own ones belong to that kit alone
+  const designs = designsFor(data.catalog, st.optionKey, result.packageType === "FIXED_KIT" ? result.packageKey : null).filter((d) => !d.unavailable);
   const cur = designs.find((d) => d.key === st.designKey);
   const choices = designs.filter((d) => result.panelCount >= d.minPanels && result.panelCount <= d.maxPanels);
   const fmt = (n: number) => inr(n, { bengaliDigits: bd });
