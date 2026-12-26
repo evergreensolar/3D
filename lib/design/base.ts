@@ -8,6 +8,7 @@ import { loadModel, type ModelFormat } from "@/lib/scene/load";
 import { prepareModel } from "@/lib/scene/stage";
 import { MeshBVH } from "three-mesh-bvh";
 import { detectPanels, isHelper, nodePath, pushMeshTriangles, type PanelTag } from "@/lib/scene/panels";
+import { hasWalls, siteOf } from "@/lib/scene/roofheat";
 import type { Pt } from "./types";
 import type { BaseModel } from "./types";
 
@@ -60,17 +61,17 @@ export function placeBase(loaded: THREE.Object3D, b: BaseModel, tags: PanelTag[]
   return { group, panels: left };
 }
 
-/** The building and what stands around it, without a wide flat terrain (a SketchUp location picture can be hundreds of metres wide). */
+/** The building and what stands around it, without the wide land it stands on. */
 export function siteBox(group: THREE.Object3D): THREE.Box3 {
-  const out = new THREE.Box3(), b = new THREE.Box3(), s = new THREE.Vector3();
+  const meshes: Parameters<typeof siteOf>[0] = [];
   group.updateMatrixWorld(true);
   group.traverse((o) => {
     if (!(o as THREE.Mesh).isMesh) return;
-    b.setFromObject(o); b.getSize(s);
-    const wide = Math.max(s.x, s.z);
-    if (!(wide > 60 && s.y < Math.max(3, wide * 0.08))) out.union(b);
+    const box = new THREE.Box3().setFromObject(o);
+    const walled = () => { const t: number[] = []; pushMeshTriangles(o as THREE.Mesh, t); return hasWalls(t); };
+    if (!box.isEmpty()) meshes.push({ box, walled });
   });
-  return out.isEmpty() ? out.setFromObject(group) : out;
+  return siteOf(meshes);
 }
 
 /** Top-down picture of the placed model for the plan (north up, east right), with its extent in metres. */
