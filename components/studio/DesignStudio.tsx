@@ -915,7 +915,7 @@ export function DesignStudio(p: {
           )}
         </div>
         {show2d && (
-          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
+          <div className={`pointer-events-none absolute top-[60px] z-10 flex justify-center px-3 max-lg:top-[calc(var(--studio-top)+8px)] ${heatAll ? "max-lg:hidden" : ""} ${view === "split" ? "inset-x-0 lg:left-1/2" : "inset-x-0"}`}>
             {hint ? (
               <div className="pointer-events-auto max-w-[95%] rounded-xl bg-slate-900/90 px-3 py-2 text-xs text-white shadow">
                 {hint} <button className="ml-2 font-semibold underline" onClick={() => setTool("select")}>Done</button>
@@ -980,11 +980,12 @@ export function DesignStudio(p: {
             </div>
           </div>
         )}
+        {/* on a phone in the place of the step's hint: lower down it would lie on the roof */}
         {heatAll && (
-          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 max-lg:bottom-[140px] max-lg:w-max max-lg:max-w-[92%] rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
-            <div className="flex items-center gap-x-3 gap-y-1">
+          <div className="pointer-events-none absolute bottom-24 left-1/2 z-30 -translate-x-1/2 max-lg:bottom-auto max-lg:top-[calc(var(--studio-top)+8px)] max-lg:w-max max-lg:max-w-[96%] rounded-xl bg-white/95 px-3 py-1.5 text-[11px] shadow ring-1 ring-black/10">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 max-lg:gap-x-2">
               <b className="text-slate-700">🌡 Year&apos;s sun lost</b>
-              {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
+              {HEAT_LEGEND.map(([c, t]) => <span key={c} className="flex items-center gap-1 whitespace-nowrap"><span className="h-3 w-3 rounded-sm" style={{ background: c, opacity: 0.8 }} />{t}</span>)}
             </div>
             <div className="text-slate-500">{heatBusy ? "Working out the shade over the year…" : !heat ? noHeat : `At panel height (${fmtLen(heat.at, d.units)} above the roof)`}</div>
           </div>
