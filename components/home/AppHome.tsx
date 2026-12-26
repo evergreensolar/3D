@@ -61,7 +61,7 @@ export function AppHome({ now, name, role, waiting, tiles, pills, reports = [], 
           <Link key={t.href + t.label} href={t.href} className="evg-card evg-report">
             <span className="evg-round" data-tone={t.tone}><Icon name={t.icon} className="h-5 w-5" /></span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] font-bold text-ink">{t.label}</span>
+              <span className="block text-[14px] leading-snug font-bold text-ink">{t.label}</span>
               {t.sub && <span className="block text-[12.5px] leading-snug text-muted">{t.sub}</span>}
             </span>
           </Link>
