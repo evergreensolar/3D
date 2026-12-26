@@ -161,7 +161,7 @@ export function BatteryCard({ d, r, update, ro, batteries, surveyRunM }: {
         {!offGrid && b?.eps && (
           <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div><label className="label" htmlFor="epsm">Backup DB run</label><Num id="epsm" value={backup?.epsRunM ?? 5} min={1} max={300} suffix="m" disabled={ro} onChange={(n) => setBackup({ epsRunM: n })} /></div>
-            <p className="col-span-1 self-end pb-2 text-[11px] text-muted sm:col-span-3">Backup output {b.eps.kw} kW · MCB {b.eps.mcbA} A · {b.eps.cable.spec.split(",")[0]}</p>
+            <p className="col-span-1 self-end pb-2 text-[11px] text-muted sm:col-span-3">Backup output {b.eps.kw} kW · {b.eps.dev ?? "MCB"} {b.eps.mcbA} A · {b.eps.cable.spec.split(",")[0]}</p>
           </div>
         )}
       </div>

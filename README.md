@@ -427,7 +427,7 @@ Open a project → **Electrical design** (available once a version is processed)
   cold-morning Voc vs the inverter's max DC voltage, hot-day Vmp vs the MPPT minimum, current / Isc per MPPT, strings per MPPT,
   DC/AC ratio, mixed directions in one string (east–west mismatch loss), unequal strings, DCR and single-phase limits.
 - **Losses**: shading, orientation / string mismatch, clipping, inverter, DC and AC cable drop → expected units after losses.
-- **SLD**: PV arrays per MPPT → DCDB (fuses when ≥ 3 strings, isolator, Type II SPD) → inverter(s) → ACDB (MCB, RCCB, SPD) → solar meter → net meter → grid, with the earth buses.
+- **SLD**: PV arrays per MPPT → DCDB (fuses when ≥ 3 strings, isolator, Type II SPD) → inverter(s) → ACDB (MCB, RCCB, SPD) → solar meter → net meter → grid, with the earth buses. With several inverters each has its own MCB in one common ACDB, and the breaker, cable and busbar after it are sized for all of them together. Above 125 A the breaker is an MCCB with an earth-leakage relay. Sizes and rules: `lib/engineering/ratings.ts`; a version approved before these sizes keeps the ratings of its approved PDF (`ratingRules`).
 - **Earthing plan**: E1 DC pit (module frames, structure, DC SPD), E2 AC pit (inverter, ACDB, AC SPD), E3 lightning-arrester pit.
 - **Cables, protection ratings and the BOM** are sized from the design.
 

@@ -349,6 +349,8 @@ export interface EngineeringDesign {
   groups: OrientationGroup[];
   dcRunM: number; // one-way string cable run, array → inverter
   acRunM: number; // inverter → ACDB → meter
+  /** Rating rules the design was saved or approved with (ratings.ts RATING_RULES); set by the server. */
+  ratingRules?: number;
   /** AC cable: "al" = aluminium XLPE armoured (company standard), "cu" = copper armoured, "cu-flex" = copper flexible. Missing = copper armoured (older designs). */
   acCable?: "cu" | "al" | "cu-flex";
   /** Chosen sizes (mm²) and AC cores; missing/null = the suggested size. */
@@ -428,6 +430,8 @@ export interface EngineeringResult {
   };
   protection: {
     dcSpd: string; acSpd: string; acMcb: string; dcIsolator: string; rccb: string; fuses: string | null;
+    /** Several inverters only: the common breaker after the ACDB, for their combined current. */
+    acMain?: string;
     /** Hybrid only: battery DC breaker / fuse, backup (EPS) MCB and RCCB, bypass changeover. */
     batteryBreaker?: string; backupMcb?: string; backupRccb?: string; changeover?: string;
   };
@@ -442,6 +446,8 @@ export interface EngineeringResult {
   moduleLoss?: import("./module-model").ModuleLosses;
   /** Hybrid / off-grid with a battery: sizing, checks, simulation and storage losses (absent otherwise). */
   battery?: BatteryResult;
+  /** Set when the design was approved with the earlier rating rules and is shown with them. */
+  oldRatings?: true;
 }
 
 // ---------------------------------------------------------------- battery results (filled by the battery engine)
@@ -543,10 +549,14 @@ export interface BatteryResult {
     pvKwp: number; clearDayPvKwh: number | null; maxUserKw: number; avgUserKw: number;
     chargeHoursFullSun: number | null; dischargeHoursAvgLoad: number | null; dischargeHoursCritical: number;
   };
+  /** Lead-acid emptied faster than its 10-hour rate: the share of its energy it then gives (absent = all of it). */
+  rateK?: number;
+  /** The reserve was set by hand or held at its highest useful value (absent = worked out from the need). */
+  reserveFrom?: "hand" | "cap";
   /** Battery cable sizes the designer can pick (A rating, drop at this run). */
   cableOptions: { auto: number; options: { mm2: number; amp: number; dropPct: number; ok: boolean }[] };
   /** Backup (EPS) output: kW, MCB and cable to the backup DB (absent without a backup port). */
-  eps?: { kw: number; mcbA: number; cable: CableSize };
+  eps?: { kw: number; mcbA: number; /** Breaker type when it is not an MCB. */ dev?: "MCCB" | "ACB"; cable: CableSize };
   /** Grid present (false = OFF_GRID) and PV surplus may be exported (false = solar PCU or a 0 kW export limit). */
   grid?: boolean;
   exportAllowed?: boolean;

@@ -20,6 +20,7 @@ import {
   type DesignYield, type DesignYieldModel,
 } from "./sim";
 import { acAmps, acVolts, derateText, inverterCurve, phaseIssue, yearEff } from "./inverter-data";
+import { acBreaker, breakerText, cableByCurrent, residualText, stringsText, AC_CABLE_AL_BIG, AC_CABLE_CU_BIG, AC_CABLE_FLEX_BIG, MCBS } from "./ratings";
 import { evaluateBattery, inverterBomItem, resolveBackup, resolveLoad, suggestBattery, type BatteryEval } from "./battery";
 import type {
   BomLine, CableSize, Check, CheckLevel, EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec,
@@ -46,19 +47,23 @@ export const directionName = (az: number) => NAMES[compassPoint(az)] ?? compassP
 
 // ---------------------------------------------------------------- earthing conductors (company standard)
 
-const CU_SIZES = [4, 6, 10, 16, 25, 35, 50];
-/** DC / AC equipment earth and LA down conductor for the chosen material. */
-export function earthConductors(material: "copper" | "gi", acMm2: number) {
+const CU_SIZES = [4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150];
+/** A 19 × 3 mm GI strip earths about as well as this copper size (steel against copper, IS 3043 k factors). */
+const STRIP_AS_CU = 22;
+/** DC / AC equipment earth and LA down conductor for the chosen material; `runs` AC cables in parallel get one earth wire each. */
+export function earthConductors(material: "copper" | "gi", acMm2: number, runs = 1) {
+  const stripOk = (runs * acMm2) / 2 <= STRIP_AS_CU;
   if (material === "gi") {
     const strip = "19 × 3 mm GI strip";
-    return { dcMm2: 57, acMm2: 57, laMm2: 57, dc: strip, ac: strip, la: strip, acBumped: false, short: "19 × 3 mm GI strip for DC, AC and LA earth" };
+    return { dcMm2: 57, acMm2: 57, laMm2: 57, dc: strip, ac: strip, la: strip, acBumped: false, stripOk, short: "19 × 3 mm GI strip for DC, AC and LA earth" };
   }
   // 4 mm² Cu is enough while the AC phase conductor is small; above 10 mm² follow IS 3043 (≥ half the phase size)
-  const acNeed = acMm2 > 10 ? CU_SIZES.find((x) => x >= acMm2 / 2) ?? 50 : 4;
+  const acNeed = acMm2 > 10 ? CU_SIZES.find((x) => x >= acMm2 / 2) ?? 150 : 4;
+  const n = runs > 1 ? `${runs} × ` : "";
   return {
-    dcMm2: 4, acMm2: acNeed, laMm2: 10,
-    dc: "4 mm² Cu, green, PVC insulated", ac: `${acNeed} mm² Cu, green, PVC insulated`, la: "10 mm² Cu",
-    acBumped: acNeed > 4, short: `${acNeed > 4 ? `4 / ${acNeed}` : "4"} mm² Cu green earth wire, 10 mm² Cu for LA`,
+    dcMm2: 4, acMm2: acNeed, laMm2: 10, stripOk,
+    dc: "4 mm² Cu, green, PVC insulated", ac: `${n}${acNeed} mm² Cu, green, PVC insulated${n ? " (one with each parallel main cable)" : ""}`, la: "10 mm² Cu",
+    acBumped: acNeed > 4, short: `${acNeed > 4 ? `4 / ${n}${acNeed}` : "4"} mm² Cu green earth wire, 10 mm² Cu for LA`,
   };
 }
 
@@ -332,8 +337,10 @@ export function clippingLoss(e: EnergyEstimate | null, kwp: number, acKw: number
 
 const STD = (sizes: number[], min: number) => sizes.find((s) => s >= min - 1e-9) ?? sizes[sizes.length - 1];
 const FUSES = [10, 12, 15, 16, 20, 25, 30, 32];
-const ISOLATORS = [16, 20, 25, 32, 40, 50, 63];
-const MCBS = [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125];
+const ISOLATORS_OLD = [16, 20, 25, 32, 40, 50, 63];
+const ISOLATORS = [...ISOLATORS_OLD, 80, 100, 125, 160, 200, 250, 315];
+/** DC voltage class of isolators and fuses. */
+const dcClass = (v: number) => (v > 1000 ? "1500" : v > 600 ? "1000" : "600");
 const DC_CABLE: [number, number][] = [[4, 44], [6, 57], [10, 79], [16, 104]]; // mm², A (EN 50618, on tray, derated)
 const AC_CABLE: [number, number][] = [[2.5, 24], [4, 32], [6, 41], [10, 57], [16, 76], [25, 101], [35, 125]]; // Cu, multicore
 const AC_CABLE_AL: [number, number][] = [[4, 25], [6, 32], [10, 44], [16, 59], [25, 78], [35, 96], [50, 116], [70, 145]]; // Al XLPE armoured, multicore, in air (IS 7098, derated)
@@ -341,10 +348,10 @@ const AC_CABLE_FLEX: [number, number][] = [[1.5, 15], [2.5, 20], [4, 27], [6, 34
 export const DC_SIZES = DC_CABLE.map(([s]) => s).concat([16]);
 
 export type AcCableType = "al" | "cu" | "cu-flex";
-export const AC_CABLE_TYPES: Record<AcCableType, { label: string; metal: "Al" | "Cu"; spec: string; table: [number, number][] }> = {
-  al: { label: "Aluminium armoured (XLPE)", metal: "Al", spec: "Al XLPE armoured, 1.1 kV (IS 7098)", table: AC_CABLE_AL },
-  cu: { label: "Copper armoured (XLPE)", metal: "Cu", spec: "Cu XLPE armoured, 1.1 kV (IS 7098)", table: AC_CABLE },
-  "cu-flex": { label: "Copper flexible (unarmoured)", metal: "Cu", spec: "Cu flexible PVC, 1.1 kV (IS 694), in conduit", table: AC_CABLE_FLEX },
+export const AC_CABLE_TYPES: Record<AcCableType, { label: string; metal: "Al" | "Cu"; spec: string; table: [number, number][]; big: [number, number][] }> = {
+  al: { label: "Aluminium armoured (XLPE)", metal: "Al", spec: "Al XLPE armoured, 1.1 kV (IS 7098)", table: AC_CABLE_AL, big: AC_CABLE_AL_BIG },
+  cu: { label: "Copper armoured (XLPE)", metal: "Cu", spec: "Cu XLPE armoured, 1.1 kV (IS 7098)", table: AC_CABLE, big: AC_CABLE_CU_BIG },
+  "cu-flex": { label: "Copper flexible (unarmoured)", metal: "Cu", spec: "Cu flexible PVC, 1.1 kV (IS 694), in conduit", table: AC_CABLE_FLEX, big: AC_CABLE_FLEX_BIG },
 };
 /** Cores of the AC cable: phase(s) + neutral, optionally with an earth core. */
 export const acCoreChoices = (phase: 1 | 3) => (phase === 1 ? ["2C", "3C"] : ["3.5C", "4C", "5C"]);
@@ -383,7 +390,9 @@ export interface EvalContext { lat: number; lng: number; northOffsetDeg: number;
   /** The site's electricity supply from the survey (phase, sanctioned load), when known. */
   supply?: Supply | null;
   /** Monthly units from the project's savings inputs (battery simulation, when the design and survey have none). */
-  monthlyUnits?: number | null }
+  monthlyUnits?: number | null;
+  /** A design approved before the larger breaker, isolator and cable sizes: keep the ratings it was approved with. */
+  oldRatings?: boolean }
 
 /**
  * The site's supply as the survey records it. The optional fields come with lib/engineering/supply.ts ProjectSupply:
@@ -399,6 +408,9 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const poa = poaCache ?? poaTable(d.groups, ctx);
   const checks: Check[] = [];
   const add = (level: CheckLevel, title: string, detail: string) => checks.push({ level, title, detail });
+  const old = !!ctx.oldRatings;
+  // the lower of the inverter's and the module's voltage limit
+  const limV = old ? inv.maxDcV : Math.min(inv.maxDcV, m.maxSystemV);
 
   // mounting per panel group (tin shed / flush runs hotter than a raised structure)
   const flushOf: Record<string, boolean> = Object.fromEntries(d.groups.map((g) => [g.id, mountOf(d, g.id).flush]));
@@ -433,14 +445,14 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     const r: MpptResult = {
       index: i, strings: strings.length, seriesMax, vocCold: seriesMax * L.vocCold, vmpHot: seriesMin * L.vmpHot, vmpCold: seriesMax * L.vmpCold,
       impTotal, iscTotal, kwp: (lens.reduce((a, b) => a + b, 0) * m.wp) / 1000, groups, mismatchPct: mismatch * 100,
-      fuseA, isolatorA: STD(ISOLATORS, 1.25 * Math.max(m.isc, iscTotal)),
+      fuseA, isolatorA: STD(old ? ISOLATORS_OLD : ISOLATORS, 1.25 * Math.max(m.isc, iscTotal)),
       volt: strings.length ? mpptVoltage(mp, m, inv, ctx.lat, poa, mpUc(mp)) : { lossPct: 0, startLossPct: 0, windowLossPct: 0, effLossPct: 0, winterStart: { actual: null, ideal: null }, summerStop: { actual: null, ideal: null }, minVmp: 0 },
     };
     if (!strings.length) return r;
     const tag = `${nInv > 1 ? `Inverter ${Math.floor(i / inv.mpptCount) + 1} · ` : ""}MPPT ${(i % inv.mpptCount) + 1}`;
-    if (r.vocCold > Math.min(inv.maxDcV, m.maxSystemV)) add("fail", `${tag}: voltage too high`, `${seriesMax} panels in series reach ${r.vocCold.toFixed(0)} V on a cold ${d.site.minC} °C morning — above the inverter's ${inv.maxDcV} V limit. Use at most ${L.nMax} panels per string.`);
-    else if (r.vocCold > inv.maxDcV * 0.95) add("warn", `${tag}: close to the voltage limit`, `Cold-morning Voc ${r.vocCold.toFixed(0)} V is within 5 % of the ${inv.maxDcV} V limit.`);
-    else add("ok", `${tag}: cold-morning voltage`, `Voc at ${d.site.minC} °C = ${r.vocCold.toFixed(0)} V (limit ${inv.maxDcV} V).`);
+    if (r.vocCold > Math.min(inv.maxDcV, m.maxSystemV)) add("fail", `${tag}: voltage too high`, `${seriesMax} panels in series reach ${r.vocCold.toFixed(0)} V on a cold ${d.site.minC} °C morning — above the ${limV < inv.maxDcV ? "module" : "inverter"}'s ${limV} V limit. Use at most ${L.nMax} panels per string.`);
+    else if (r.vocCold > limV * 0.95) add("warn", `${tag}: close to the voltage limit`, `Cold-morning Voc ${r.vocCold.toFixed(0)} V is within 5 % of the ${limV} V limit${limV < inv.maxDcV ? " of the module" : ""}.`);
+    else add("ok", `${tag}: cold-morning voltage`, `Voc at ${d.site.minC} °C = ${r.vocCold.toFixed(0)} V (limit ${limV} V).`);
     if (r.vmpHot < inv.mpptMinV) add("fail", `${tag}: voltage too low in summer`, `${seriesMin} panels give only ${r.vmpHot.toFixed(0)} V at ${L.cellHotC.toFixed(0)} °C cell temperature — below the MPPT range (${inv.mpptMinV}–${inv.mpptMaxV} V). Use at least ${L.nMin} panels per string.`);
     else if (r.vmpHot < inv.startV) add("warn", `${tag}: late start-up`, `Hot-day Vmp ${r.vmpHot.toFixed(0)} V is below the start voltage ${inv.startV} V; the inverter starts later in the morning.`);
     else add("ok", `${tag}: hot-day voltage`, `Vmp at ${L.cellHotC.toFixed(0)} °C cell = ${r.vmpHot.toFixed(0)} V (MPPT from ${inv.mpptMinV} V).`);
@@ -492,7 +504,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     const alt = mpptVoltage({ strings: parts.map((c) => ({ segments: [{ group: g.id, count: c }] })) }, m, inv, ctx.lat, poa, ucDesign[g.id] ?? tiers.ucLow);
     const now = on.reduce((a, r) => a + r.volt.lossPct * r.kwp, 0) / (on.reduce((a, r) => a + r.kwp, 0) || 1);
     if (now - alt.lossPct < 0.3) continue;
-    add("warn", `${g.label}: join the short strings`, `${on.map((r) => `${tagOf(r.index)} has ${r.strings} × ${r.seriesMax}`).join(", ")} panels. Put all ${total} on one MPPT as ${parts.length > 1 ? `${parts.length} strings of ${parts.join(" / ")}` : `one string of ${total}`}: higher voltage, earlier start and about ${(now - alt.lossPct).toFixed(1)} % more energy from these panels. The spare MPPT can stay empty.`);
+    add("warn", `${g.label}: join the short strings`, `${on.map((r) => `${tagOf(r.index)} has ${old ? `${r.strings} × ${r.seriesMax}` : stringsText(d, r)}`).join(", ")} panels. Put all ${total} on one MPPT as ${parts.length > 1 ? `${parts.length} strings of ${parts.join(" / ")}` : `one string of ${total}`}: higher voltage, earlier start and about ${(now - alt.lossPct).toFixed(1)} % more energy from these panels. The spare MPPT can stay empty.`);
   }
 
   const dcKwp = (usedPanels * m.wp) / 1000;
@@ -567,23 +579,35 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const acType = AC_CABLE_TYPES[d.acCable ?? "cu"] ?? AC_CABLE_TYPES.cu;
   const acAl = acType.metal === "Al";
   const acDrop = (mm2: number) => ((inv.phase === 1 ? 2 : Math.sqrt(3)) * d.acRunM * acI * (acAl ? RHO_AL : RHO_CU) / (mm2 * acV)) * 100;
-  const mcb = STD(MCBS, 1.25 * acI);
-  const acAuto = pickCable(acType.table, mcb, acDrop, 1.5);
-  const acMm2 = d.acMm2 && acType.table.some(([s]) => s === d.acMm2) ? d.acMm2 : acAuto;
+  const acBr = old ? { kind: "MCB" as const, a: STD(MCBS, 1.25 * acI) } : acBreaker(1.25 * acI);
+  const mcb = acBr.a;
+  // sizes above the usual list are offered only when the breaker needs them
+  const acTable = !old && acType.table[acType.table.length - 1][1] < mcb ? [...acType.table, ...acType.big] : acType.table;
+  const acAuto = pickCable(acTable, mcb, acDrop, 1.5);
+  const acMm2 = d.acMm2 && acTable.some(([s]) => s === d.acMm2) ? d.acMm2 : acAuto;
   const acCores = d.acCores && acCoreChoices(inv.phase).includes(d.acCores) ? d.acCores : inv.phase === 1 ? "2C" : "4C";
   const acMetal = acType.metal;
   const ampOf = (t: [number, number][], mm2: number) => t.find(([s]) => s === mm2)?.[1] ?? 0;
-  if (acMm2 !== acAuto && ampOf(acType.table, acMm2) < mcb) add("fail", "AC cable too thin", `${acMm2} mm² ${acType.label.toLowerCase()} carries about ${ampOf(acType.table, acMm2)} A — less than the ${mcb} A MCB. Use ${acAuto} mm² or more.`);
+  const acAmp = ampOf(acTable, acMm2);
+  if (acMm2 !== acAuto && acAmp < mcb) add("fail", "AC cable too thin", `${acMm2} mm² ${acType.label.toLowerCase()} carries about ${acAmp} A — less than the ${mcb} A ${acBr.kind}. Use ${acAuto} mm² or more.`);
+  else if (!old && acAmp < mcb) add("fail", "AC cable too thin", `Even ${acMm2} mm² ${acType.label.toLowerCase()} carries only about ${acAmp} A — less than the ${mcb} A ${acBr.kind}. Use ${acAl ? "" : "another cable type or "}parallel cables sized by an engineer.`);
   if (dcMm2 !== dcAuto && ampOf(DC_CABLE, dcMm2) < dcDesignA) add("fail", "DC cable too thin", `${dcMm2} mm² carries ${ampOf(DC_CABLE, dcMm2)} A — less than ${dcDesignA.toFixed(1)} A (1.25 × Isc).`);
   const cableOptions = {
     dcAuto, acAuto,
     dc: DC_CABLE.map(([mm2, amp]) => ({ mm2, amp, dropPct: Math.round(dcDrop(mm2) * 100) / 100, ok: amp >= dcDesignA })),
-    ac: acType.table.map(([mm2, amp]) => ({ mm2, amp, dropPct: Math.round(acDrop(mm2) * 100) / 100, ok: amp >= mcb })),
+    ac: acTable.map(([mm2, amp]) => ({ mm2, amp, dropPct: Math.round(acDrop(mm2) * 100) / 100, ok: amp >= mcb })),
     acCores: acCoreChoices(inv.phase), acCoresAuto: inv.phase === 1 ? "2C" : "4C",
   };
   // earth conductor sized against the copper-equivalent area of the phase conductor
-  const E = earthConductors(d.earthing.material ?? "copper", acAl ? acMm2 * 0.61 : acMm2);
-  if (E.acBumped) add("warn", "AC earth conductor", `The AC cable is ${acMm2} mm² ${acMetal}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${E.acMm2} mm² Cu, or 19 × 3 mm GI strip.`);
+  // several inverters: everything after the ACDB carries their combined current
+  const mainBr = nInv > 1 && !old ? acBreaker(1.25 * acI * nInv) : null;
+  const mainCable = mainBr ? cableByCurrent([...acType.table, ...acType.big], mainBr.a) : null;
+  const acBig = mainCable && mainCable.mm2 > acMm2 ? mainCable.mm2 : acMm2; // the thickest AC phase conductor
+  const acRuns = mainCable?.runs ?? 1, acCu = acAl ? acBig * 0.61 : acBig;
+  const E = earthConductors(d.earthing.material ?? "copper", acCu, acRuns);
+  const acPhase = `The AC ${acBig > acMm2 || acRuns > 1 ? "main " : ""}cable is ${acRuns > 1 ? `${acRuns} × ` : ""}${acBig} mm² ${acMetal}`;
+  if (E.acBumped) add("warn", "AC earth conductor", `${acPhase}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${acRuns > 1 ? `${acRuns} × ` : ""}${E.acMm2} mm² Cu${acRuns > 1 ? ", one with each parallel cable" : ""}${E.stripOk ? ", or 19 × 3 mm GI strip" : ""}.`);
+  else if (!E.stripOk) add("warn", "AC earth conductor", `${acPhase}. One 19 × 3 mm GI strip is less than half of that (IS 3043), so it is too small for the inverter/ACDB earth: use a larger strip sized by an engineer, or copper.`);
   const cables: CableSize[] = [
     { label: "DC string cable", mm2: dcMm2, designA: dcDesignA, dropPct: dcDrop(dcMm2), lengthM: d.dcRunM, spec: `${dcMm2} mm² Cu solar cable, 1.5 kV DC, EN 50618 / IS 17293 (red +, black −)` },
     { label: "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² ${acType.spec}${acAl ? ", Al-Cu bimetallic lugs at the inverter & MCB" : ""}` },
@@ -591,6 +615,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { label: "Equipment earthing (AC side)", mm2: E.acMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.ac },
     { label: "Lightning arrester down conductor", mm2: E.laMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.la },
   ];
+  if (mainBr && mainCable) cables.push({ label: `AC main cable (ACDB → meter → busbar, ${nInv} inverters together)`, mm2: mainCable.mm2, designA: 1.25 * acI * nInv, dropPct: 0, lengthM: 0, spec: `${mainCable.runs > 1 ? `${mainCable.runs} in parallel, each ` : ""}${acCores} × ${mainCable.mm2} mm² ${acType.spec}, sized for the ${mainBr.a} A main breaker` });
   if (dcDrop(dcMm2) > 1.5) add("warn", "DC voltage drop", `${dcDrop(dcMm2).toFixed(2)} % over ${d.dcRunM} m even with ${dcMm2} mm² — shorten the run.`);
   if (acDrop(acMm2) > 1.5) add("warn", "AC voltage drop", `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm² ${acMetal}.`);
 
@@ -641,7 +666,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     bev = evaluateBattery({ ...d, battery: d.battery }, {
       systemType: sysType, inv, nInv, dcKwp, profile: yld?.profile ?? null, profileClear: yld?.profileClear ?? null,
       days: est?.months.map((x) => x.days), pvAnnualKwh: yld ? yld.p50 * dcKwp : null,
-      surveyUnits: sup?.monthlyUnits ?? null, surveyBackup: sup?.backup ?? null, financeUnits: ctx.monthlyUnits ?? null,
+      surveyUnits: sup?.monthlyUnits ?? null, surveyBackup: sup?.backup ?? null, financeUnits: ctx.monthlyUnits ?? null, ...(old ? { oldRatings: true } : {}),
     });
     checks.push(...bev.checks);
   } else if (sysType !== "ON_GRID") {
@@ -658,13 +683,15 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const spdV = [600, 1000, 1200].find((v) => v >= vocMax * 1.2) ?? 1500;
   const isoA = Math.max(16, ...mppts.map((r) => r.isolatorA));
   const fuse = mppts.find((r) => r.fuseA)?.fuseA ?? null;
+  const poles = inv.phase === 1 ? "2-pole" : "4-pole";
   const protection = {
-    dcIsolator: `2-pole DC isolator ${isoA} A, ${vocMax > 600 ? "1000" : "600"} V DC, one per MPPT`,
+    dcIsolator: `2-pole DC isolator ${isoA} A, ${old ? (vocMax > 600 ? "1000" : "600") : dcClass(vocMax)} V DC, one per MPPT`,
     dcSpd: `Type II DC SPD, Ucpv ≥ ${Math.ceil(vocMax * 1.2)} V (use ${spdV} V DC), 20/40 kA`,
-    fuses: fuse ? `gPV string fuses ${fuse} A, 1000 V DC, on + and − of each string` : null,
-    acMcb: `${inv.phase === 1 ? "2-pole" : "4-pole"} MCB ${mcb} A, C-curve, 10 kA`,
+    fuses: fuse ? `gPV string fuses ${fuse} A, ${!old && vocMax > 1000 ? "1500" : "1000"} V DC, on + and − of each string` : null,
+    acMcb: `${breakerText(acBr, poles)}${mainBr ? `, one for each of the ${nInv} inverters` : ""}`,
+    ...(mainBr ? { acMain: `${breakerText(mainBr, poles)}, common to the ${nInv} inverters (${nInv} × ${acI} A × 1.25)` } : {}),
     acSpd: `Type II AC SPD, 275 V, ${inv.phase === 1 ? "1P + N" : "3P + N"}, 20/40 kA`,
-    rccb: `${inv.phase === 1 ? "2-pole" : "4-pole"} RCCB ${STD([25, 40, 63, 80, 100], mcb)} A, 300 mA (where the DISCOM requires it)`,
+    rccb: old ? `${poles} RCCB ${STD([25, 40, 63, 80, 100], mcb)} A, 300 mA (where the DISCOM requires it)` : residualText((mainBr ?? acBr).a, poles),
     ...(bev ? bev.protection : {}),
   };
   if (bev) cables.push(...bev.cables);
@@ -686,15 +713,18 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { item: invBom.item, spec: `${inv.make} ${inv.model} · ${inv.acKw} kW · ${inv.phase === 1 ? "single" : "three"} phase · ${inv.mpptCount} MPPT${invBom.extra}`, qty: nInv, unit: "nos" },
     { item: "Mounting structure", spec: "As per the 3D design", qty: 1, unit: "set" },
     { item: "DC cable", spec: `${dcMm2} mm² Cu solar cable (red & black)`, qty: Math.ceil(strLen / 10) * 10, unit: "m (approx.)" },
-    { item: "AC cable", spec: `${acCores} × ${acMm2} mm² ${acType.label}${acAl ? " + bimetallic lugs" : ""}`, qty: Math.ceil((d.acRunM * 1.1) / 5) * 5, unit: "m (approx.)" },
-    { item: "DCDB & ACDB", spec: "With isolator, SPDs, MCB (ratings in Protection)", qty: nInv, unit: "set" },
+    { item: "AC cable", spec: `${acCores} × ${acMm2} mm² ${acType.label}${acAl ? " + bimetallic lugs" : ""}`, qty: Math.ceil((d.acRunM * 1.1 * (old ? 1 : nInv)) / 5) * 5, unit: "m (approx.)" },
+    ...(mainBr ? [
+      { item: "DCDB", spec: "With isolators and SPDs (ratings in Protection)", qty: nInv, unit: "nos" },
+      { item: "ACDB", spec: `Common: ${nInv} × ${acBr.kind} ${acBr.a} A, main ${mainBr.kind} ${mainBr.a} A, SPD (ratings in Protection)`, qty: 1, unit: "nos" },
+    ] : [{ item: "DCDB & ACDB", spec: `With isolator, SPDs, ${acBr.kind} (ratings in Protection)`, qty: nInv, unit: "set" }]),
     { item: "Earthing", spec: `3 chemical earth pits (DC, AC, LA) · ${E.short}`, qty: Math.max(3, d.earthing.pits), unit: "pits" },
     { item: "Lightning arrester", spec: d.earthing.laType === "ese" ? "ESE with mast" : "Conventional, 1 m spike", qty: 1, unit: "nos" },
     sysType === "OFF_GRID"
       ? { item: "Energy meter", spec: `Solar generation meter (${inv.phase === 1 ? "1-phase" : "3-phase"}; no grid connection)`, qty: 1, unit: "nos" }
       : { item: "Net meter & solar meter", spec: `As per DISCOM (${inv.phase === 1 ? "1-phase" : "3-phase"})`, qty: 1, unit: "set" },
   ];
-  if (bev) bom.splice(bom.findIndex((x) => x.item === "DCDB & ACDB") + 1, 0, ...bev.bom);
+  if (bev) bom.splice(bom.findIndex((x) => /ACDB$/.test(x.item)) + 1, 0, ...bev.bom);
 
   if (bif.bifacial && !bif.flush && bif.parts?.some((x) => x.flush)) add("ok", `Bifacial rear gain +${bif.gainPct} % (raised panels only)`, `${bif.note} ${bif.parts.filter((x) => !x.flush).map((x) => `${d.groups.find((g) => g.id === x.group)?.label ?? x.group}: +${x.gainPct} %`).join(", ")}; flush panels: none.`);
   else if (bif.bifacial && bif.flush) add("warn", "Bifacial module, but flush mounted", `${m.make} ${m.model} is bifacial, but flush on the roof its rear side gets no light — no extra generation. On a raised structure (about 2 m) it would add about ${bif.if2m} %. Otherwise a monofacial module does the same job.`);
@@ -710,6 +740,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     ...(chain ? { chain } : {}),
     yieldModel,
     ...(bev ? { battery: bev.result } : {}),
+    ...(old ? { oldRatings: true as const } : {}),
   };
 }
 

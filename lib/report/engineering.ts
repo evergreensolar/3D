@@ -4,6 +4,7 @@ import type PDFKit from "pdfkit";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { buildSld, SLD_COLORS, wireStyle, type Sld, type SldItem } from "@/lib/engineering/sld";
 import { buildConnection, type Diagram } from "@/lib/engineering/connection";
+import { breakerOf, stringsText } from "@/lib/engineering/ratings";
 import { adjustedYield, stringLimits, RHO_AL, RHO_CU } from "@/lib/engineering/calc";
 import { acAmps, acVolts, derateText, effAt, phaseIssue, yearEff } from "@/lib/engineering/inverter-data";
 import { datasheetCheck, datasheetFor, type DsKind } from "@/lib/engineering/datasheets";
@@ -289,7 +290,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     return [
       `${nInv > 1 ? `Inv ${Math.floor(mp.index / inv.mpptCount) + 1} · ` : ""}MPPT ${(mp.index % inv.mpptCount) + 1}`,
       mp.groups.map((g) => d.groups.find((x) => x.id === g)?.label ?? g).join(" + "),
-      `${mp.strings} × ${mp.seriesMax}  (${desc})`,
+      `${stringsText(d, mp, " × ", r.oldRatings)}  (${desc})`,
       mp.kwp.toFixed(2), `${mp.vocCold.toFixed(0)} V`, `${mp.vmpHot.toFixed(0)} V`, `${mp.impTotal.toFixed(1)} / ${mp.iscTotal.toFixed(1)} A`, `${f1(mp.mismatchPct)} %`,
     ];
   }), { title: tA, tint: (i) => (used[i].mismatchPct > 3 ? "#fef3c7" : null) });
@@ -316,7 +317,8 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
       ...used.map((x) => [`7. Current, ${nInv > 1 ? `inv ${Math.floor(x.index / inv.mpptCount) + 1} ` : ""}MPPT ${(x.index % inv.mpptCount) + 1}`, `${x.strings} string × Imp ${m.imp} A = ${x.impTotal.toFixed(1)} A (limit ${inv.maxInputA} A); ${x.strings} × Isc ${m.isc} A = ${x.iscTotal.toFixed(1)} A (limit ${inv.maxIscA} A)`, x.iscTotal > inv.maxIscA ? "Isc TOO HIGH" : x.impTotal > inv.maxInputA ? "Clips a little" : "OK"]),
       ["8. DC / AC ratio", `${r.dcKwp.toFixed(2)} kWp ÷ ${r.acKw} kW`, r.dcAcRatio.toFixed(2)],
       ["9. AC current", inv.phase === 1 ? `${inv.acKw * 1000} W ÷ ${vA} V (single phase)` : `${inv.acKw * 1000} W ÷ (1.732 × ${vA} V) (three phase)`, `${iAc.toFixed(1)} A per inverter (max ${inv.maxAcA} A)`],
-      ["10. AC MCB", `next standard size above 1.25 × ${inv.maxAcA} A = ${(1.25 * inv.maxAcA).toFixed(1)} A`, r.protection.acMcb],
+      [`10. AC ${breakerOf(r.protection.acMcb).kind}`, `next standard size above 1.25 × ${inv.maxAcA} A = ${(1.25 * inv.maxAcA).toFixed(1)} A`, r.protection.acMcb],
+      ...(r.protection.acMain ? [["10a. Common AC breaker", `next standard size above 1.25 × ${nInv} × ${inv.maxAcA} A = ${(1.25 * nInv * inv.maxAcA).toFixed(1)} A`, r.protection.acMain]] : []),
       ["11. DC cable voltage drop", `2 × ${dc.lengthM} m × ${m.imp} A × ${RHO_CU} ÷ (${dc.mm2} mm² × ${(nSer * m.vmp).toFixed(0)} V) × 100`, `${dc.dropPct.toFixed(2)} %`],
       ["12. AC cable voltage drop", `${inv.phase === 1 ? "2" : "1.732"} × ${ac.lengthM} m × ${inv.maxAcA} A × ${acAl ? RHO_AL : RHO_CU} (${acAl ? "Al" : "Cu"}) ÷ (${ac.mm2} mm² × ${vA} V) × 100`, `${ac.dropPct.toFixed(2)} %`],
       ["13. Inverter efficiency for the year", ye.from === "euro" ? `European weighted (5 % to 100 % load) from the OND file` : ye.from === "curve" ? "Weighted from the efficiency curve: 3 % × η5 + 6 % × η10 + 13 % × η20 + 10 % × η30 + 48 % × η50 + 20 % × η100" : "Max efficiency (no curve known)", `${ye.pct} %`],
@@ -490,7 +492,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   const P = r.protection;
   table([{ h: "Where", w: 90 }, { h: "Device", w: 380 }], [
     ["DCDB", P.dcIsolator], ...(P.fuses ? [["DCDB", P.fuses]] : []), ["DCDB", P.dcSpd],
-    ["ACDB", P.acMcb], ["ACDB", P.acSpd], ["ACDB", P.rccb],
+    ["ACDB", P.acMcb], ...(P.acMain ? [["ACDB / main", P.acMain]] : []), ["ACDB", P.acSpd], ["ACDB", P.rccb],
     // hybrid: battery DC breaker, backup DB and bypass changeover
     ...(P.batteryBreaker ? [["Battery", P.batteryBreaker]] : []),
     ...(P.backupMcb ? [["Backup DB", P.backupMcb]] : []), ...(P.backupRccb ? [["Backup DB", P.backupRccb]] : []),
@@ -976,7 +978,7 @@ function drawItem(doc: PDFKit.PDFDocument, it: SldItem) {
         case "mcb": case "rccb":
           doc.roundedRect(x - 15, y - 9, 30, 18, 3).lineWidth(1.5).fillAndStroke("#ffffff", "#0f1e45");
           doc.restore(); doc.save();
-          txt(doc, it.kind === "mcb" ? "MCB" : "RCCB", x, y + 4, it.kind === "mcb" ? 9 : 8, { bold: true, anchor: "middle" }); break;
+          txt(doc, it.dev ?? (it.kind === "mcb" ? "MCB" : "RCCB"), x, y + 4, it.kind === "mcb" ? 9 : 8, { bold: true, anchor: "middle" }); break;
         case "spd":
           doc.rect(x - 8, y - 12, 16, 24).lineWidth(1.5).fillAndStroke("#ffffff", "#e11d48");
           doc.moveTo(x + 3, y - 8).lineTo(x - 3, y + 1).lineTo(x + 3, y + 1).lineTo(x - 3, y + 9).lineWidth(1.5).stroke("#e11d48"); break;
@@ -1064,6 +1066,7 @@ function batteryPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult, 
   const f2 = (x: number) => x.toFixed(2);
   const pk = bat.series * bat.parallel;
   const outK = Math.sqrt(B.eff.batteryRoundTripPct / 100) * (B.eff.inverterPct / 100);
+  const rate = B.rateK ? ` × ${f2(B.rateK)} (faster than the 10-hour rate)` : "";
   const chem = (x: string) => ({ LFP: "Lithium (LFP)", LEAD_ACID_TUBULAR: "Tubular lead-acid", LEAD_ACID_VRLA: "Sealed lead-acid (VRLA)" } as Record<string, string>)[x] ?? x;
   const checkList = (list: { level: "ok" | "warn" | "fail"; title: string; detail: string }[], title: string) => {
     for (const ch of list) {
@@ -1120,14 +1123,14 @@ function batteryPages(c: EngPdfCtx, d: EngineeringDesign, r: EngineeringResult, 
       ["5. Lowest daily charge", "Off-grid: no reserve is kept; the battery may go down to its minimum every day", `${B.socMinPct} %`],
       ["6. Autonomy from full", "the essential load from a full battery (row 7)", `${B.backupHoursFull.toFixed(1)} h`],
     ] : [
-      [B.strategy === "BACKUP" ? "5. Reserve kept for cuts" : "5. Daily floor", B.strategy === "BACKUP" ? `${B.socMinPct} % + ${f2(sz.needKwh)} kWh ÷ (${f2(B.nomKwh)} kWh × ${f2(outK)} battery and inverter efficiency)` : "Normal use stops here; a power cut may go down to the minimum", `${B.reservePct} %`],
-      [B.strategy === "BACKUP" ? "6. Backup, guaranteed" : "6. Backup from the floor", `(${B.reservePct} % − ${B.socMinPct} %) × ${f2(B.nomKwh)} kWh × ${f2(outK)} ÷ ${B.backup.criticalKw.toFixed(2)} kW`, `${B.backupHoursGuaranteed.toFixed(1)} h`],
+      [B.strategy === "BACKUP" ? "5. Reserve kept for cuts" : "5. Daily floor", B.strategy === "BACKUP" ? `${B.socMinPct} % + ${f2(sz.needKwh)} kWh ÷ (${f2(B.nomKwh)} kWh × ${f2(outK)} battery and inverter efficiency${rate})${B.reserveFrom === "hand" ? "; set by the designer" : B.reserveFrom === "cap" ? "; held lower so the battery still works every day" : ""}` : "Normal use stops here; a power cut may go down to the minimum", `${B.reservePct} %`],
+      [B.strategy === "BACKUP" ? "6. Backup, guaranteed" : "6. Backup from the floor", `(${B.reservePct} % − ${B.socMinPct} %) × ${f2(B.nomKwh)} kWh × ${f2(outK)}${rate} ÷ ${B.backup.criticalKw.toFixed(2)} kW`, `${B.backupHoursGuaranteed.toFixed(1)} h`],
     ]),
-    ["7. Backup from full", `(${B.socMaxPct} % − ${B.socMinPct} %) × ${f2(B.nomKwh)} kWh × ${f2(outK)} ÷ ${B.backup.criticalKw.toFixed(2)} kW`, `${B.backupHoursFull.toFixed(1)} h`],
+    ["7. Backup from full", `(${B.socMaxPct} % − ${B.socMinPct} %) × ${f2(B.nomKwh)} kWh × ${f2(outK)}${rate} ÷ ${B.backup.criticalKw.toFixed(2)} kW`, `${B.backupHoursFull.toFixed(1)} h`],
     ["8. At end of warranty", `${B.backupHoursFull.toFixed(1)} h × ${spec.eolPct} %`, `${B.backupHoursEol.toFixed(1)} h`],
-    ["9. Battery DC current", `1.25 × ${f2(B.dischargeKw)} kW ÷ (${B.packVMin.toFixed(1)} V empty × ${B.eff.inverterPct} %)`, `${B.dcDesignA.toFixed(1)} A`],
+    ["9. Battery DC current", (B.chargeKw * 1000) / B.packV > (B.dischargeKw * 1000) / (B.packVMin * (B.eff.inverterPct / 100)) ? `1.25 × ${f2(B.chargeKw)} kW charging ÷ ${B.packV.toFixed(1)} V` : `1.25 × ${f2(B.dischargeKw)} kW ÷ (${B.packVMin.toFixed(1)} V empty × ${B.eff.inverterPct} %)`, `${B.dcDesignA.toFixed(1)} A`],
     ["10. Battery cable & breaker", `breaker ≥ design current; cable rated ≥ breaker, drop ≤ 1 % over ${bat.runM} m`, `${B.cable.mm2} mm² · ${B.breaker.match(/(\d+) A/)?.[1] ?? ""} A · ${B.cable.dropPct.toFixed(2)} %`],
-    ...(B.eps ? [["11. Backup (EPS) output", `${B.eps.kw} kW ÷ ${inv.phase === 3 ? "(3 × 230 V)" : "230 V"} × 1.25`, `MCB ${B.eps.mcbA} A · ${B.eps.cable.mm2} mm²`]] : []),
+    ...(B.eps ? [["11. Backup (EPS) output", `${B.eps.kw} kW ÷ ${inv.phase === 3 ? "(3 × 230 V)" : "230 V"} × 1.25`, `${B.eps.dev ?? "MCB"} ${B.eps.mcbA} A · ${B.eps.cable.mm2} mm²`]] : []),
   ];
   table([{ h: "Step", w: 140 }, { h: "Working", w: 280 }, { h: "Result", w: 100, align: "right" }], rows, { title: tE1 });
   para(c, `Sizing for the end-of-warranty capacity (× ${0.8}); lead-acid discharged faster than its 10-hour rating gives about 15 % less. Battery efficiency = square root of the round trip each way. Charging stops at ${B.socMaxPct} %; ${OG ? `off-grid the battery may go down to ${B.socMinPct} % every day.` : `${B.strategy === "BACKUP" ? `with the grid up the battery stops at the ${B.reservePct} % reserve, ` : `with the grid up daily use stops at the ${B.reservePct} % floor, `}in a power cut it may go down to ${B.socMinPct} %.`}`, tE1, { size: 7.8, color: C.MUTED, dy: -4 });

@@ -9,10 +9,13 @@ import type { Layout } from "@/lib/scene/layout";
 import type { ShadingSummary } from "@/lib/scene/shading";
 import { DEFAULT_REAR } from "./bifacial";
 import { adjustedYield, evaluate, type AdjustedYield, type Supply } from "./calc";
+import { approvedWithOldRatings } from "./ratings";
 import { estimateAssumptions } from "./sim";
 import type { EngineeringDesign, EngineeringResult } from "./types";
 
-type VersionRow = Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown };
+type VersionRow = Pick<DesignVersion, "engineering" | "energyEstimate" | "shadingSummary" | "detectedPanelCount"> & { layout?: unknown; lockedAt?: Date | string | null };
+/** Version columns the final estimate reads: `lockedAt` too, an approved design keeps the cables it was approved with. */
+export const ESTIMATE_COLUMNS = { energyEstimate: true, engineering: true, shadingSummary: true, detectedPanelCount: true, layout: true, lockedAt: true } as const;
 type Site = Pick<Project, "latitude" | "longitude" | "northOffsetDeg">;
 
 /** The saved electrical design of a version, evaluated (null when none is saved). */
@@ -31,6 +34,7 @@ export function evaluateSaved(p: Site, v: VersionRow, supply?: Supply | null, o:
     energy: readEstimate(v.energyEstimate), panelsAvailable: v.detectedPanelCount ?? 0,
     shadingPct: (v.shadingSummary as unknown as ShadingSummary | null)?.annualPct ?? null,
     supply,
+    ...(approvedWithOldRatings(v) ? { oldRatings: true } : {}),
     ...(o.monthlyUnits != null ? { monthlyUnits: o.monthlyUnits } : {}),
   });
   return { design, result };

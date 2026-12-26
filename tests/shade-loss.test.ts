@@ -19,7 +19,9 @@ import { isFullCell } from "@/lib/engineering/module-model";
 import { evaluate } from "@/lib/engineering/calc";
 import { designYield } from "@/lib/engineering/sim";
 import { PIPELINE_VERSION } from "@/lib/processing/version";
-import { designStringShade } from "@/lib/engineering/store";
+import { designStringShade, versionGroups, versionStringShade } from "@/lib/engineering/store";
+import { buildStringPlan } from "@/lib/engineering/stringplan";
+import { panelShade, stringShading } from "@/lib/engineering/stringshade";
 import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
 import { orientationGroups, rankInverters, suggestDesign } from "@/lib/engineering/calc";
 import { defaultInverters, defaultModules } from "@/lib/engineering/catalog";
@@ -115,6 +117,20 @@ function designFor(r: Awaited<typeof tower>, split: boolean) {
   const inv = split ? { spec: defaultInverters().find((x) => x.mpptCount === 2 && x.acKw >= 3)!, count: 1 } : rankInverters(defaultInverters().map((spec) => ({ spec })), (6 * mod.wp) / 1000, groups.length)[0];
   return suggestDesign(groups, mod, inv.spec, inv.count);
 }
+
+test("older shade codes: the open electrical page works out the same units as the saved design", async () => {
+  const r = await tower, d = designFor(r, true), v = { panelsKey: "test/open-editor-panels.json", energyEstimate: r.old };
+  await storage().put(v.panelsKey, Buffer.from(JSON.stringify(r.oldFile)), { contentType: "application/json" });
+  try {
+    const g = await versionGroups(site, v, { site, estimate: readEstimate(r.old) }), area = g.shadeArea;
+    // as components/engineering/EngineeringEditor.tsx does it
+    const shade = panelShade(g.shapes, g.shadeMoments, area ? (m) => area[m] : undefined)!.shade;
+    const open = stringShading(buildStringPlan(g.shapes, g.of, d, 0), g.shapes, SITE, shade, d.module)!, saved = (await versionStringShade(site, v, d))!;
+    const units = (ss: typeof open) => finalEstimate(site as never, { engineering: { ...d, stringShade: ss }, energyEstimate: r.old, shadingSummary: null, detectedPanelCount: 6 } as never).annualKwh;
+    assert.equal(units(open), units(saved));
+    assert.deepEqual(open.k, saved.k);
+  } finally { await storage().delete(v.panelsKey); }
+});
 
 test("a saved design brings its own strings: counted once, the shade-free figure stays free of shade", async () => {
   const r = await tower;

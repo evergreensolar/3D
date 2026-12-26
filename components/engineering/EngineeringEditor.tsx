@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import { adjustedYield, autoStrings, evaluate, invertersNeeded, panelSizeMatch, poaTable, rankInverters, stringLimits, type ModelPanelSize } from "@/lib/engineering/calc";
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
+import { approvedWithOldRatings, breakerOf } from "@/lib/engineering/ratings";
 import { SYSTEM_TYPE_LABEL, takesBattery, type BatterySpec, type EngineeringDesign, type InverterSpec, type ModuleSpec, type OrientationGroup, type PvString, type SystemType } from "@/lib/engineering/types";
 import { fitBattery as fitBatteryTo, switchSystem, SYSTEM_CHOICES, type Kept } from "@/lib/engineering/battery-pick";
 import { BatteryCard } from "./BatteryCard";
@@ -49,6 +50,8 @@ export function EngineeringEditor(p: {
   shapes?: { center: number[]; tris: number[]; normal: number[]; bypass?: string; shade?: string; skyShade?: number }[]; of?: string[];
   /** Moments per half hour in the panels' shade (panels.json shadeMoments). */
   shadeMoments?: number;
+  /** Shaded area by month for the older shade codes, as saving the design uses it. */
+  shadeArea?: number[];
   /** Design temperatures from the site location. */
   climate?: { minC: number; maxAmbC: number; from: string };
   /** Grid operator name for the connection diagram. */
@@ -72,13 +75,14 @@ export function EngineeringEditor(p: {
   const ctx = useMemo(() => ({ lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg }), [p.lat, p.lng, p.northOffsetDeg]);
   const poa = useMemo(() => poaTable(d.groups, ctx), [d.groups, ctx]);
   const plan = useMemo(() => (p.shapes?.length && p.of ? buildStringPlan(p.shapes, p.of, d, p.northOffsetDeg) : null), [p.shapes, p.of, d, p.northOffsetDeg]);
-  // the panels' shade is read once; the older codes take their area from the estimate, as when the design is saved
-  const area = p.energy?.series?.area;
+  // the panels' shade is read once; the older codes take the same area as when the design is saved
+  const area = p.shadeArea;
   const shade = useMemo(() => (p.shapes?.length ? panelShade(p.shapes, p.shadeMoments, area ? (m) => area[m] : undefined)?.shade ?? null : null), [p.shapes, p.shadeMoments, area]);
   // an approved design keeps the string loss it was approved with, as on every other page
   const kept = p.locked && p.saved, savedShade = p.initial.stringShade ?? null;
   const ss = useMemo(() => (kept ? savedShade : plan && p.shapes && shade ? stringShading(plan, p.shapes, ctx, shade, d.module) : null), [kept, savedShade, plan, p.shapes, ctx, shade, d.module]);
-  const r = useMemo(() => evaluate(d, { ...ctx, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply, monthlyUnits: p.financeUnits ?? null }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply, p.financeUnits]);
+  const oldRatings = approvedWithOldRatings({ lockedAt: p.locked && p.saved, engineering: p.initial });
+  const r = useMemo(() => evaluate(d, { ...ctx, oldRatings, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply, monthlyUnits: p.financeUnits ?? null }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply, p.financeUnits, oldRatings]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   // the design's expected units (P50): the estimate's loss chain with this module, mounting, strings, cables and inverter
   const yld = useMemo(() => adjustedYield(p.energy, r, d.inverter), [p.energy, r, d.inverter]);
@@ -648,7 +652,7 @@ export function EngineeringEditor(p: {
           <div>
             <h3 className="text-sm font-semibold text-ink">Protection</h3>
             <dl className="mt-2 divide-y divide-slate-100 text-[13px]">
-              {([["DC isolator", r.protection.dcIsolator], ...(r.protection.fuses ? [["String fuses", r.protection.fuses]] : []), ["DC SPD", r.protection.dcSpd], ["AC MCB", r.protection.acMcb], ["AC SPD", r.protection.acSpd], ["RCCB", r.protection.rccb],
+              {([["DC isolator", r.protection.dcIsolator], ...(r.protection.fuses ? [["String fuses", r.protection.fuses]] : []), ["DC SPD", r.protection.dcSpd], [`AC ${breakerOf(r.protection.acMcb).kind}`, r.protection.acMcb], ...(r.protection.acMain ? [["AC main", r.protection.acMain]] : []), ["AC SPD", r.protection.acSpd], ["RCCB", r.protection.rccb],
                 ...(r.protection.batteryBreaker ? [["Battery breaker", r.protection.batteryBreaker]] : []), ...(r.protection.backupMcb ? [["Backup MCB", r.protection.backupMcb]] : []),
                 ...(r.protection.backupRccb ? [["Backup RCCB", r.protection.backupRccb]] : []), ...(r.protection.changeover ? [["Changeover", r.protection.changeover]] : [])] as [string, string][]).map(([k, v]) => (
                 <div key={k} className="flex gap-3 py-1.5"><dt className="w-24 shrink-0 text-muted">{k}</dt><dd className="text-ink">{v}</dd></div>

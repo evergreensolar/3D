@@ -9,6 +9,7 @@ import { consentText, recordHash, sha256, sniffVideo } from "@/lib/approval";
 import { customerVersion, logEvent } from "@/lib/projects";
 import { storage } from "@/lib/storage";
 import { clientMeta } from "@/lib/request";
+import { RATING_RULES } from "@/lib/engineering/ratings";
 import { dispatch } from "@/lib/notify";
 import { templates } from "@/lib/notify/templates";
 
@@ -71,7 +72,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     otpChallengeId: otp.challengeId, ip: meta.ip ?? null, userAgent: meta.userAgent?.slice(0, 500) ?? null, approvedAt,
   };
   const approval = await db.$transaction(async (tx) => {
-    const locked = await tx.designVersion.updateMany({ where: { id: v.id, lockedAt: null }, data: { lockedAt: approvedAt } });
+    // the rating rules this version is approved with stay on it (lib/engineering/ratings.ts)
+    const eng = (await tx.designVersion.findUnique({ where: { id: v.id }, select: { engineering: true } }))?.engineering;
+    const locked = await tx.designVersion.updateMany({
+      where: { id: v.id, lockedAt: null },
+      data: { lockedAt: approvedAt, ...(eng && typeof eng === "object" ? { engineering: { ...(eng as Prisma.JsonObject), ratingRules: RATING_RULES } } : {}) },
+    });
     if (!locked.count) throw new Error("already approved");
     const a = await tx.approval.create({
       data: { ...fields, videoKey: key, recordHash: recordHash(fields), deviceInfo: (d.device ?? {}) as Prisma.InputJsonValue },

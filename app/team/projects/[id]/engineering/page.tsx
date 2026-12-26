@@ -49,15 +49,16 @@ export default async function EngineeringPage({ params, searchParams }: { params
     return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("Upload or design the system first. Once the 3D model is processed, the panel directions are found and you can choose the inverter and strings here.")}</main>;
   }
 
+  const energy = readEstimate(version.energyEstimate);
   const [found, modules, inverters, batteries, supply] = await Promise.all([
-    versionGroups(project, version).catch((e) => { if (isStorageUnavailable(e)) return null; throw e; }),
+    versionGroups(project, version, version.lockedAt ? undefined : { site: project, estimate: energy }).catch((e) => { if (isStorageUnavailable(e)) return null; throw e; }),
     listEquipment<ModuleSpec>("module"),
     listEquipment<InverterSpec>("inverter"),
     listEquipment<BatterySpec>("battery"),
     projectSupply(project.id),
   ]);
   if (!found) return <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6">{header("The file storage is not answering, so this version's panels cannot be read right now. Please try again in a minute; nothing is lost.")}</main>;
-  const { groups, of, shapes, panelCount, wp, panelSize, shadeMoments } = found;
+  const { groups, of, shapes, panelCount, wp, panelSize, shadeMoments, shadeArea } = found;
   // monthly units from the project's savings inputs (battery simulation, when the design and the survey have none)
   const fu = (project.finance as { monthlyUnits?: unknown } | null)?.monthlyUnits;
   const financeUnits = typeof fu === "number" && Number.isFinite(fu) && fu > 0 ? fu : null;
@@ -114,7 +115,6 @@ export default async function EngineeringPage({ params, searchParams }: { params
   initial = { ...initial, groups: initial.groups.map((g) => { const f = groups.find((x) => x.id === g.id); return f?.mount ? { ...g, mount: f.mount, heightM: f.heightM ?? null } : g; }) };
   const shading = version.shadingSummary as unknown as ShadingSummary | null;
   const canEdit = user.role !== "SALES";
-  const energy = readEstimate(version.energyEstimate);
   return (
     <main className="mx-auto max-w-7xl px-4 pt-6 pb-16 sm:px-6 sm:pt-8">
       {header(saved ? <>Saved {saved.savedAt ? formatIST(new Date(saved.savedAt)) : ""}{saved.savedBy ? ` by ${saved.savedBy}` : ""}. Change the module, inverter or strings and save again — the PDF report updates.</> : "Suggested from the 3D model: the best-fit inverter with one MPPT per panel direction. Check it, adjust it and save to add it to the report.")}
@@ -123,7 +123,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={energy} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
         climate={climate} supply={supply} modelPanel={panelSize} modelHeightM={modelHeightM} discom={discomFor(project.latitude, project.longitude)}
-        groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of} shadeMoments={shadeMoments}
+        groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of} shadeMoments={shadeMoments} shadeArea={shadeArea}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         batteries={batteries.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))} financeUnits={financeUnits}
