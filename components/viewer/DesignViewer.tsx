@@ -297,9 +297,10 @@ export function DesignViewer(p0: DesignViewerProps) {
   // ---- heat map: how much of the year's sun each spot of the roof and the panels loses to shade
   const [engine, setEngine] = useState<ShadingEngine | null>(null);
   const [heatOn, setHeatOn] = useState(false);
-  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software });
   // ---- shade-free area: opens by itself once the 3D is there, and stays out of the way of everything else
   const area = useShadeArea({ summary: p.summary, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg });
+  const areaAt = area.state === "ready" ? area.area.surfaces.reduce((a, b) => (b.panels > a.panels ? b : a)) : null;
+  const heat = useRoofHeat({ on: heatOn, engine: panelCount === null ? null : engine, lat: p.lat, lng: p.lng, northOffsetDeg: p.northOffsetDeg, lite: !!gpu?.software, at: areaAt?.panels ? areaAt.atM : undefined });
   const [fixes, setFixes] = useState<RoofFix[]>(p.shadeArea?.fixes ?? []);
   const fixesKey = JSON.stringify(p.shadeArea?.fixes ?? []);
   useEffect(() => setFixes(JSON.parse(fixesKey) as RoofFix[]), [fixesKey]);
