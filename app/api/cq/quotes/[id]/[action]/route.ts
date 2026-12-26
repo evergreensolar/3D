@@ -38,7 +38,8 @@ export async function POST(req: Request, ctx: Ctx) {
       }
       case "save": {
         const b = pricedBody.parse(body);
-        const r = await saveVersion(id, b.selection, actor, { discount: b.discount ?? null, note: b.note, req: meta });
+        // no discount in the request: the one in the price stays (null takes it off)
+        const r = await saveVersion(id, b.selection, actor, { discount: b.discount, checkKept: true, note: b.note, req: meta });
         return json({ ok: true, versionNo: r.version.versionNo, unchanged: r.unchanged, priced: r.priced });
       }
       case "finalize": {

@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { DEFAULT_CP_PLAN, FLAT_CP_PLAN, cpEarning, floorPart, maxTopUp, optionsOf, price, topUpGross, topUpProfit, type CpEarning, type CpGst, type CpPlan, type PriceResult, type Text2 } from "../engine";
 import { loadCatalog, type FullCatalog } from "./catalog";
 import { canEditPrices } from "./settings";
-import { QuoteError, logQuoteEvent, priceOnServer, saveVersion, type Actor } from "./quotes";
+import { CURRENT_SELECTION, QuoteError, logQuoteEvent, priceOnServer, saveVersion, type Actor } from "./quotes";
 
 const KEY = "cpPlan";
 const amt = z.object({ mode: z.enum(["PCT", "INR"]), value: z.coerce.number().finite().min(-10_000_000).max(10_000_000) })
@@ -148,7 +148,7 @@ export async function setTopUp(quoteId: string, amount: number, actor: Actor & {
   await logQuoteEvent(quoteId, "CP_TOP_UP", actor, { from: q.cpTopUp, to: gross, profit: amount, fromProfit: topUpProfit(plan, gst, q.cpTopUp) }, req);
   const note = gross !== amount ? `Own profit ₹${amount.toLocaleString("en-IN")} + GST = ₹${gross.toLocaleString("en-IN")}` : `Top-up ₹${amount.toLocaleString("en-IN")}`;
   try {
-    await saveVersion(quoteId, selection ?? q.currentVersion.selection, actor, { note, req });
+    await saveVersion(quoteId, selection ?? CURRENT_SELECTION, actor, { note, req });
   } catch (e) {
     await db.quote3D.update({ where: { id: quoteId }, data: { cpTopUp: q.cpTopUp } });
     throw e;

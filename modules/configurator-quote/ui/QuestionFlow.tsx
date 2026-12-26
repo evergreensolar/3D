@@ -11,8 +11,9 @@ import { SlotSheet } from "./SlotSheet";
 import type { ClientCatalog } from "./types";
 import { usePricer, type Pricer } from "./pricer";
 
-/** Total of a selection minus the current total; NaN while the price is on its way, 0 when it cannot be priced. */
-const diffOf = (pricer: Pricer, s: Selection, total: number) => { const r = pricer.run(s); return r === undefined ? NaN : r ? r.total - total : 0; };
+/** Total of a selection (with the same discount) minus the current total; NaN while the price is on its way, 0 when it
+ *  cannot be priced. */
+const diffOf = (pricer: Pricer, s: Selection, now: PriceResult) => { const r = pricer.run(s, { discount: now.discount }); return r === undefined ? NaN : r ? r.total - now.total : 0; };
 /** inrSigned that shows "…" for a price on its way. */
 const signed = (v: number, bd: boolean) => (Number.isNaN(v) ? "…" : inrSigned(v, { bengaliDigits: bd }));
 import { optionKey, questionKey } from "../voice/scripts";
@@ -130,7 +131,7 @@ export function QuestionFlow({ data, selection, result, lang, bd, readOnly, staf
   const amountOf = (step: string) => {
     if (step === "la") return laLine - (la?.amount ?? 0);
     if (step === "building") { // building work + the longer cable, against the floors in the base price
-      const d = diffOf(pricer, { ...selection, floors: null }, result.total);
+      const d = diffOf(pricer, { ...selection, floors: null }, result);
       return d === 0 ? 0 : -d;
     }
     if (step === "la_ext") return la?.amount ?? 0;
@@ -338,7 +339,7 @@ function WalkwayQuestion({ data, result, selection, lang, bd, onChange }: { data
   if (!yes || !no) return null;
   const cur = result.choices.walkway;
   const set = (key: string, v: "YES" | "NO") => onChange({ ...selection, choices: { ...selection.choices, walkway: key }, answers: { ...(selection.answers ?? {}), walkway: v } });
-  const delta = (key: string) => diffOf(pricer, { ...selection, choices: { ...selection.choices, walkway: key } }, result.total);
+  const delta = (key: string) => diffOf(pricer, { ...selection, choices: { ...selection.choices, walkway: key } }, result);
   return (
     <div className="space-y-2">
       <Choice on={cur === yes.key} onClick={() => set(yes.key, "YES")} title={t(lang, "walk.yes")} sub={t(lang, "walk.yesSub")}
@@ -406,8 +407,8 @@ function FloorsQuestion({ data, result, selection, lang, bd, onChange }: { data:
   const cur = result.floors;
   const choices = [0, 1, 2, 3, 4, ...(cur > 4 ? [cur] : [])];
   const pricer = usePricer(data.catalog);
-  const delta = (n: number) => diffOf(pricer, { ...selection, floors: n }, result.total);
-  const base = pricer.run({ ...selection, floors: null })?.floors; // floors in the base price (G+1)
+  const delta = (n: number) => diffOf(pricer, { ...selection, floors: n }, result);
+  const base = pricer.run({ ...selection, floors: null }, { discount: result.discount })?.floors; // floors in the base price (G+1)
   const included = (n: number) => n === base;
   return (
     <div className="mb-4">

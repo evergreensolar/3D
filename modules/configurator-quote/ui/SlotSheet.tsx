@@ -56,12 +56,12 @@ export function SlotSheet({ slotKey, data, selection, result, lang, locked, onCh
     for (const o of visible) {
       if (statuses[o.key] === "HIDDEN") continue;
       const s: Selection = { ...selection, choices: { ...selection.choices, [slotKey]: o.key }, ...(slot?.kind === "INVERTER" ? { inverterMode: "MANUAL" as const } : {}), ...(slot?.kind === "PANEL" && o.key !== result.panelOptionKey ? { panelCount: null, ...keepSize() } : {}) };
-      const r = pricer.run(s);
+      const r = pricer.run(s, { discount: result.discount });
       if (r === undefined) out[o.key] = NaN;
       else if (r) out[o.key] = r.total - result.total; // null: option not priceable
     }
     return out;
-  }, [visible, selection, result.total, result.kwTier, result.panelCountAuto, pricer, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, selection, result.total, result.discount, result.kwTier, result.panelCountAuto, pricer, slotKey, slot?.kind, statuses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!slot) return null;
   const choose = (o: CatalogOption) => {
@@ -367,11 +367,11 @@ function InverterBrands({ data, selection, result, lang, bd, onChange }: { data:
     }
     return [...m.entries()].map(([f, rep]) => {
       const s: Selection = { ...selection, inverterMode: "AUTO", choices: { ...selection.choices, inverter: rep.key } };
-      const r = pricer.run(s);
+      const r = pricer.run(s, { discount: result.discount });
       // undefined: the price is on its way (the brand is shown with "…" for a moment)
       return { family: f, rep, pending: r === undefined, picked: r ? findOption(cat, "inverter", r.choices.inverter) : undefined, delta: r ? r.total - result.total : 0 };
     }).filter((x) => x.pending || (x.picked && String(x.picked.spec.family) === x.family));
-  }, [cat, selection, result.total, st, pricer]);
+  }, [cat, selection, result.total, result.discount, st, pricer]);
   const brandName = (k?: string | null) => data.brands.find((b) => b.key === k)?.name;
   return (
     <section>

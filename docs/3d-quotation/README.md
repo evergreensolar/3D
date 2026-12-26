@@ -56,6 +56,7 @@ Tests:
 ```bash
 npm test                                                   # all unit tests; DB tests skip without DATABASE_URL
 DATABASE_URL=mysql://… npx tsx --test tests/cq-service.test.ts   # OTP limits/lockout, tampering, finalize, links, discounts
+DATABASE_URL=mysql://… npx tsx --test tests/cq-discount.test.ts  # price differences with a discount, approvals kept
 BASE_URL=http://localhost:3000 node tests/e2e/cq-happy-path.mjs  # Playwright: sales → share → OTP → upgrade → confirm
 ```
 
@@ -80,9 +81,14 @@ total = package.basePrice                       (largest configurable kW tier �
       + Σ slot lines                            (cost of selected option − cost of the package's baseline option)
       + (panelCount − baselinePanelCount) × extraPanelRate
       − discount                                (staff only, within the role limit, reason required; one an admin
-                                                approved stays when a salesperson saves other changes)
+                                                approved stays when anyone saves other changes; the page
+                                                sends a discount only when it was changed there)
 rounded to whole rupees; GST shown inclusive or exclusive (settings.engine.taxDisplay / pricesIncludeGst)
 ```
+
+The "+₹ / −₹" on an option, the kit cards and the suggested upgrades compare totals with the same discount on both
+sides. Saves and approvals of one quote run one after the other; if it changed while sales were approving it, they are
+asked to look again.
 
 Each option has price **terms** (`FIXED`, `PER_PANEL`, `PER_KW`, `PER_FLOOR`, `PER_METRE`,
 `DELTA_VS_BASELINE_SKU`). A line costs the selected option at the *actual* quantity minus the baseline option

@@ -11,7 +11,7 @@ const ok = (s: string | undefined) => s !== undefined && s !== "HIDDEN" && s !==
 
 /** `run`: where prices come from (the server on the customer's page; undefined = on its way). Default: the engine here. */
 export function upsells(cat: Catalog, selection: Selection, result: PriceResult, brandName: (key?: string | null) => string | undefined,
-  run?: (s: Selection) => PriceResult | null | undefined): Upsell[] {
+  run?: (s: Selection, opt: { discount: PriceResult["discount"] }) => PriceResult | null | undefined): Upsell[] {
   const out: Upsell[] = [];
   const locked = new Set(result.lines.filter((l) => l.locked).map((l) => l.slotKey));
   const inv = findOption(cat, "inverter", result.choices.inverter);
@@ -25,8 +25,9 @@ export function upsells(cat: Catalog, selection: Selection, result: PriceResult,
     if (!findOption(cat, slot, u.upgrade) || !ok(result.optionStatus[slot]?.[u.upgrade])) continue;
     const s: Selection = { ...selection, choices: { ...selection.choices, [slot]: u.upgrade } };
     let r: PriceResult | null | undefined;
-    if (run) r = run(s);
-    else { try { r = price(cat, s); } catch { r = null; /* not possible with this selection */ } }
+    const opt = { discount: result.discount }; // the same discount on both sides of the difference
+    if (run) r = run(s, opt);
+    else { try { r = price(cat, s, opt); } catch { r = null; /* not possible with this selection */ } }
     if (r === undefined) { out.push({ slot, to: u.upgrade, delta: null }); continue; } // price on its way: shown without it
     if (!r || r.choices[slot] !== u.upgrade) continue;
     out.push({ slot, to: u.upgrade, delta: r.total - result.total });

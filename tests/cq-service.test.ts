@@ -257,6 +257,30 @@ test("a customer change after sending it to sales needs sending again; a pending
   assert.equal((await fresh(q.id)).status, "FINALIZED");
 });
 
+test("a change saved while sales approve: refused in plain words or part of what is approved, never lost", async (t) => {
+  if (!dbOk) return t.skip("no database");
+  const bad: string[] = [];
+  let approved = 0;
+  for (let i = 0; i < 30; i++) {
+    const q = await newQuote();
+    await mods.q.saveVersion(q.id, { requestedKw: 3, choices: own }, salesActor());
+    await mods.q.submitQuote(q.id);
+    // half of them ask for a discount, half change the system
+    const change = i % 2
+      ? () => mods.q.saveVersion(q.id, { requestedKw: 3, choices: own }, salesActor(), { discount: { amount: 1000, reason: "Festival" } })
+      : () => mods.q.saveVersion(q.id, { requestedKw: 3, choices: { ...own, hardware: "ss" } }, salesActor());
+    const r = await Promise.allSettled([mods.q.finalizeQuote(q.id, salesActor()), new Promise((ok) => setTimeout(ok, Math.random() * 10)).then(change)]);
+    for (const x of r) if (x.status === "rejected" && !(x.reason instanceof mods.q.QuoteError)) bad.push(`server error: ${String(x.reason).slice(0, 60)}`);
+    const now = await fresh(q.id);
+    if (now.status !== "FINALIZED") continue;
+    approved++;
+    if (now.discountRequest) bad.push("approved with a discount still waiting");
+    if (r[1].status === "fulfilled" && !(i % 2) && (now.currentVersion!.selection as { choices: { hardware?: string } }).choices.hardware !== "ss") bad.push("the saved change is not in what was approved");
+  }
+  assert.deepEqual(bad, []);
+  assert.ok(approved > 0);
+});
+
 test("a panel count no Library structure holds cannot be sent to sales; a fitting structure can", async (t) => {
   if (!dbOk) return t.skip("no database");
   const lib = await mods.db.structureTemplate.create({ data: { name: "cq-test 4P", wp: 550, panelCount: 4, meta: {}, modelKey: "cq-test", createdById: admin.id } });
