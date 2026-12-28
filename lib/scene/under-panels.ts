@@ -358,7 +358,7 @@ export function* surfacesSteps(engine: ShadingEngine): Generator<void, Under> {
   const { panels } = engine;
   const rects: Rect[] = [], of: number[] = [];
   panels.forEach((p, i) => { const r = p.tris.length >= 9 && p.normal.y > 0.05 ? rectOf(p) : null; if (r) { rects.push(r); of.push(i); } });
-  const own = rects.length ? yield* ownPartsSteps(engine, panels, rects, new PanelIndex(rects, RIM), of) : new Uint8Array(Math.floor(engine.triangles.length / 9));
+  const own = rects.length ? yield* ownPartsSteps(engine, panels, rects, new PanelIndex(rects, 1.5 * RIM), of) : new Uint8Array(Math.floor(engine.triangles.length / 9));
   const every = panels.length > 400 ? 2 : 1;
   const hits: Hits[] = [], out: (UnderPanel | null)[] = [];
   for (const p of panels) { yield; const h = p.normal.y > 0.05 ? below(engine, p, own, every) : []; hits.push(h); out.push(broadest(p, h)); }

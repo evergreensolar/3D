@@ -127,6 +127,8 @@ test("a module's body wider than its glass, or one body under a whole table, is 
   }
   // a single one too
   assert.equal(measure(backedTable("rim", { count: 1 })).l.mount, "structure");
+  // turned to any direction
+  for (const turn of [0.4, 1]) for (const kind of ["rim", "body"] as const) { const root = backedTable(kind, { rim: 0.12, tilt: 5 }); root.rotation.y = turn; assert.equal(measure(root).l.mount, "structure", `${kind} turned ${turn}`); }
 });
 
 test("the same modules on a tin sheet are flush, measured to the sheet", () => {
