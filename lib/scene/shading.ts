@@ -155,10 +155,20 @@ export class ShadingEngine {
       if (!hit || !hit.face) return null;
       const tri = Math.floor(hit.face.a / 3); // the BVH sorts the triangles; the corner number still tells which one it is
       if (!skip || !skip[tri]) return { distance: hit.distance, tri };
+      // a surface can lie exactly on a skipped one: a sheet drawn at the height of the glass
+      const same = this.castAll(ray, Math.min(far, hit.distance + 1e-4), skip, Math.max(near, hit.distance - 1e-6))[0];
+      if (same) return same;
       near = hit.distance + 1e-4;
       if (near >= far) return null;
     }
     return null;
+  }
+
+  /** Every surface along a ray within `far` metres, nearest first, without the triangles marked in `skip`: also one that lies exactly on a marked one. */
+  castAll(ray: THREE.Ray, far: number, skip?: Uint8Array | null, near = 0): { distance: number; tri: number }[] {
+    if (!this.bvh) return [];
+    return this.bvh.raycast(ray, THREE.DoubleSide, near, far).flatMap((h) => { const tri = h.face ? Math.floor(h.face.a / 3) : -1; return tri < 0 || skip?.[tri] ? [] : [{ distance: h.distance, tri }]; })
+      .sort((a, b) => a.distance - b.distance);
   }
 
   /**
