@@ -5,19 +5,9 @@ import type { Panel } from "./panels";
 import type { ShadingEngine } from "./shading";
 import { cornersOf, surfacesUnder, tablesOf } from "./under-panels";
 import { tiltAzimuth } from "@/lib/energy/model";
-import { orientationGroups } from "@/lib/engineering/calc";
 import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
+import { LAYOUT_REV, panelDirections, type Facing } from "@/lib/engineering/mounting";
 export { FLUSH_MAX_M };
-
-/**
- * How the mounting was measured. 2 = to the roof surface itself (under-panels.ts): before, a thin sheet close under the
- * panels was missed and the height of a tin shed's panels was taken down to the ground. Versions measured by an older
- * one are measured again (lib/processing/mount-heal.ts).
- */
-export const LAYOUT_REV = 2;
-
-/** Panels facing one way. */
-export interface Facing { tiltDeg: number; azimuthDeg: number; panels: number }
 
 export interface Layout {
   /** LAYOUT_REV it was measured with (missing: 1). */
@@ -51,12 +41,6 @@ const pct = (arr: number[], p: number) => {
   const s = [...arr].sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.max(0, Math.floor(p * (s.length - 1))))];
 };
-
-/** The directions the panels face (tilt within 4°, facing within 12° is one direction), most panels first. */
-export function panelDirections(normals: [number, number, number][], northOffsetDeg: number): Facing[] {
-  return orientationGroups(normals, northOffsetDeg).groups
-    .map((g) => ({ tiltDeg: g.tilt, azimuthDeg: g.azimuth, panels: g.count })).sort((a, b) => b.panels - a.panels);
-}
 
 export function measureLayout(panels: Panel[], engine: ShadingEngine, northOffsetDeg: number): Layout {
   if (!panels.length) return { rev: LAYOUT_REV, panelCount: 0, tiltDeg: 0, azimuthDeg: 0, structureHeightM: null, structureType: "No panels found" };

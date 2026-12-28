@@ -19,6 +19,7 @@ import { StringLegend, StringPlanView, StringShadeTable } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { panelShade, stringShading } from "@/lib/engineering/stringshade";
 import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMounts, type BifacialResult, type GroupMount, type RearSurface } from "@/lib/engineering/bifacial";
+import { mountConflicts, withModelMounting } from "@/lib/engineering/mounting";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { LossDiagram } from "@/components/viewer/GenerationPanel";
 import { Icon } from "@/components/ui/Icon";
@@ -62,6 +63,8 @@ export function EngineeringEditor(p: {
   modelPanel?: ModelPanelSize | null;
   /** Height of the panels' middle above the roof, measured in the 3D model (m). */
   modelHeightM?: number | null;
+  /** The model's mounting was measured by the present method: only then the saved one is compared with it. */
+  mountMeasured?: boolean;
 }) {
   const router = useRouter();
   const [d, setD] = useState<EngineeringDesign>(p.initial);
@@ -127,6 +130,7 @@ export function EngineeringEditor(p: {
   }
 
   const score = LV[r.score];
+  const conflicts = p.mountMeasured ? mountConflicts(d) : [];
   const groupLabel = (id: string) => d.groups.find((g) => g.id === id)?.label ?? id;
 
   return (
@@ -374,6 +378,14 @@ export function EngineeringEditor(p: {
               </div>
             )}
           </div>
+          {!ro && conflicts.length > 0 && (
+            <div className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600" data-mount-conflict>
+              <b>The mounting does not match the 3D model.</b>{" "}
+              {conflicts.map(({ group: g, model }) => `${d.groups.length > 1 ? `${g.id} (${g.label.split(" · ")[0]}): the` : "The"} 3D model shows the panels ${model === "flush" ? "lying on the roof / tin shed" : `on a raised structure${g.heightM != null ? ` (${g.heightM} m)` : ""}`}, this design says ${model === "flush" ? "a raised structure" : "flush on the roof"}.`).join(" ")}{" "}
+              The heat loss, string voltages and rear gain follow this answer.{" "}
+              <button type="button" className="font-semibold underline" onClick={() => update((x) => withModelMounting(x, p.modelHeightM ?? null))}>Use the 3D model</button>
+            </div>
+          )}
           {d.mounts ? (
             <div className="mt-3 rounded-xl ring-1 ring-slate-200" data-group-mounts>
               <div className="flex items-center justify-between gap-2 px-3 pt-2">

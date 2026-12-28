@@ -106,3 +106,15 @@ export function shed(o: { gap: number; slope: number; sheet: SheetKind; module: 
   root.updateMatrixWorld(true);
   return root;
 }
+
+/** The model as the GLB file the portal stores. */
+export async function glbOf(root: THREE.Object3D): Promise<Buffer> {
+  // GLTFExporter writes through FileReader, which Node does not have
+  (globalThis as { FileReader?: unknown }).FileReader ??= class {
+    result: ArrayBuffer | null = null;
+    onloadend: (() => void) | null = null;
+    readAsArrayBuffer(b: Blob) { void b.arrayBuffer().then((r) => { this.result = r; this.onloadend?.(); }); }
+  };
+  const { GLTFExporter } = await import("three/examples/jsm/exporters/GLTFExporter.js");
+  return Buffer.from((await new GLTFExporter().parseAsync(root, { binary: true })) as ArrayBuffer);
+}

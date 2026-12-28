@@ -78,6 +78,7 @@ export function eventText(type: string): { text: string; icon: string; tone: "su
     "roof.types": ["Kind of roof set (RCC / tin shed)", "layers", "neutral"],
     "size.corrected": ["System size matched to the electrical design's module", "bolt", "neutral"],
     "shade.corrected": ["Units corrected: shade now counts for whole strings, not only for the shaded panels", "sun", "neutral"],
+    "mount.corrected": ["Panel mounting measured again from the 3D model; heights, units and the PDF corrected", "layers", "neutral"],
     "report.sent": ["Design sent to the customer", "arrow", "energy"],
     "customer.verified": ["Customer opened the design", "check", "energy"],
     "comment.customer": ["Customer left a comment", "chat", "alert"],

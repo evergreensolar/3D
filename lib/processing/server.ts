@@ -14,6 +14,7 @@ import type { SnapshotMeta } from "./types";
 import { PIPELINE_VERSION, REPORT_REV, SAVINGS_REV } from "./version";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
+import { LAYOUT_REV, panelDirections, remeasuredDesign } from "@/lib/engineering/mounting";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { designStringShade, projectEngineering, projectSupply, savedEngineering } from "@/lib/engineering/store";
 import type { EngineeringDesign } from "@/lib/engineering/types";
@@ -123,7 +124,8 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
   }
 
   // the saved electrical design's string-wise shading follows the newly processed model
-  const saved = version.engineering as unknown as EngineeringDesign | null;
+  let saved = version.engineering as unknown as EngineeringDesign | null;
+  if (saved?.module && saved.inverter) saved = await withNewMounting(saved, version, r).catch((e) => { console.error("[mounting]", e); return saved; });
   const engineering = saved?.module && saved.inverter ? { ...saved, stringShade: designStringShade(project, r.panelsFile, saved) } : null;
 
   const appUrl = env.appUrl;
@@ -162,6 +164,18 @@ export async function finalizeVersion(versionId: string, r: FinalizeInput) {
 }
 
 /**
+ * A saved design of a version whose mounting was measured by an older method: what that had filled in follows the new
+ * measurement, as when it is measured again in the background (mount-heal.ts).
+ */
+async function withNewMounting(d: EngineeringDesign, v: { layout: unknown; panelsKey: string | null; project: { northOffsetDeg: number } }, r: FinalizeInput): Promise<EngineeringDesign> {
+  const was = v.layout as Layout | null;
+  if (!was || (was.rev ?? 1) >= LAYOUT_REV || !v.panelsKey) return d;
+  const old = (JSON.parse((await storage().get(v.panelsKey)).toString("utf8")) as PanelsFile).panels, now = r.panelsFile.panels;
+  if (old.length !== now.length || old.some((x, i) => x.center.some((c, k) => Math.abs(c - now[i].center[k]) > 0.05))) return d; // other panels: the editor asks to do the design again
+  return remeasuredDesign(d, now, v.project.northOffsetDeg, { layout: was, heights: old.map((x) => x.heightM ?? null) }, { layout: r.layout, heights: now.map((x) => x.heightM ?? null) }).design;
+}
+
+/**
  * Rebuilds the PDF of a processed version from its stored snapshots (e.g. after the electrical design is saved).
  * Rebuilds of one version run one after another (a later save always writes last). `strict` (automatic rebuilds of an
  * older layout): fail instead of leaving out a picture or the panels that cannot be read, and do not write if the
@@ -192,12 +206,16 @@ async function doRebuildReport(versionId: string, opts: { strict?: boolean }) {
   const eng = await projectEngineering(v.project, v, await projectSupply(v.project.id));
   const final = finalOf(v.project, v, eng);
   const panelsBuf = v.panelsKey ? await read(v.panelsKey) : null;
+  const panels = panelsBuf ? (() => { try { return (JSON.parse(panelsBuf.toString("utf8")) as PanelsFile).panels; } catch (e) { if (opts.strict) throw e; return null; } })() : null;
+  // a version processed before the directions were kept: from its panels (an approved one keeps the text it was approved with)
+  let layout = v.layout as unknown as Layout;
+  if (!layout.directions && !v.lockedAt && panels) layout = { ...layout, directions: panelDirections(panels.map((x) => x.normal as [number, number, number]), v.project.northOffsetDeg) };
   const pdf = await buildReportPdf({
     project: v.project, version: v, images, summary: v.shadingSummary as unknown as ShadingSummary,
     liveUrl: `${appUrl}/p/${v.project.shareToken}`, detectedPanelCount: v.detectedPanelCount ?? 0,
-    energy, layout: v.layout as unknown as Layout,
+    energy, layout,
     engineering: eng,
-    panels: panelsBuf ? (() => { try { return (JSON.parse(panelsBuf.toString("utf8")) as PanelsFile).panels; } catch (e) { if (opts.strict) throw e; return null; } })() : null,
+    panels,
     final,
     finance: projectFinance(v.project, final?.estimate ?? energy, final?.kwp, eng?.result.battery, await savingsAsApproved(v)),
   });
@@ -217,6 +235,11 @@ export const reportRevKey = (reportKey: string) => `${reportKey}.rev`;
 async function markReportRev(reportKey: string, kw: number | null) {
   await storage().put(reportRevKey(reportKey), Buffer.from(`${REPORT_REV}\nkw=${kw ?? ""}`), { contentType: "text/plain" })
     .catch((e) => console.error("[report] could not store the layout revision", e));
+}
+/** Marks a stored PDF as made by an older layout: it is rebuilt when next opened. The savings it was made with stay known. */
+export async function staleReport(reportKey: string) {
+  const { rev, kw } = await storedReportStamp(reportKey);
+  await storage().put(reportRevKey(reportKey), Buffer.from(`${Math.min(rev, REPORT_REV - 1)}${kw === undefined ? "" : `\nkw=${kw ?? ""}`}`), { contentType: "text/plain" });
 }
 /** A storage error that means "no such file" (local ENOENT, S3 NoSuchKey / 404), not a failed read. */
 function isNotFound(e: unknown) {

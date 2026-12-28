@@ -453,6 +453,13 @@ rear gain → **GlobEff** → irradiance level → temperature (PVsyst Uc by pan
 raised 1 m and up 29 W/m²K) → spectral → shade: electrical loss in the string (see below) → module quality →
 LID → module mismatch → mismatch between strings / orientations → DC wiring → **EArray** → inverter efficiency curve →
 clipping → voltage window → power threshold → night use → AC wiring → unavailability → **E_Grid**.
+**Panel height** (`lib/scene/under-panels.ts`, `layout.ts`): square to the roof surface under the panel, found from everything
+below it. A thin sheet, corrugated or tiled, touching the panel or up to 35 cm under it is the surface; rails, purlins, legs,
+cable trays and the panel's own frame and back are not. Under 35 cm the panels are flush: no front / back height, Uc 20, no
+rear gain. The first electrical design starts with this answer; the editor says so when a saved one differs. Versions
+measured before this (`LAYOUT_REV` 2) are measured again once after start, one at a time in a separate process
+(`lib/processing/mount-heal.ts`): heights, units, shade-free area, the design's mounting where nobody had changed it, and the
+PDF. Approved versions stay as approved. What cannot be corrected safely is processed again when the project is opened.
 Weather is NASA POWER monthly data, run as a mixture of a clear and a cloudy day per month (the share of clear days is
 solved so the mixture hits the month's GlobEff). The base estimate (processing) uses the reference module and inverter;
 with a saved electrical design (`lib/engineering/yield.ts` `finalEstimate`, `lib/engineering/sim.ts` `designYield`)

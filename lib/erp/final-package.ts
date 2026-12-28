@@ -6,7 +6,7 @@ import { shadeView } from "@/lib/energy/shade-view";
 import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import type { Approval, DesignVersion, Project } from "@prisma/client";
-import { projectDetails } from "@/lib/details";
+import { directionText, projectDetails, versionLayout } from "@/lib/details";
 import { addressCustomer } from "@/lib/notify/address";
 import { compassPoint } from "@/lib/scene/sun";
 import type { Layout } from "@/lib/scene/layout";
@@ -224,7 +224,7 @@ export function structureLinesOf(design: Design | null | undefined, layout: Layo
   out.forEach((l) => counts.set(l, (counts.get(l) ?? 0) + 1));
   const lines = [...counts].map(([l, n]) => (n > 1 ? `${n} × ${l}` : l));
   if (!lines.length && layout?.panelCount) {
-    lines.push(`${layout.structureType}${layout.tables ? `, ${layout.tables} panel table${layout.tables > 1 ? "s" : ""}` : ""}, ${layout.tiltDeg}° tilt facing ${compassPoint(layout.azimuthDeg)}`);
+    lines.push(`${layout.structureType}${layout.tables ? `, ${layout.tables} panel table${layout.tables > 1 ? "s" : ""}` : ""}, ${(layout.directions?.length ?? 0) > 1 ? directionText(layout) : `${layout.tiltDeg}° tilt facing ${compassPoint(layout.azimuthDeg)}`}`);
   }
   return lines;
 }
@@ -235,7 +235,7 @@ export function packageFacts(o: {
   annualP90Kwh?: number | null; performanceRatio?: number | null; migratedFrom?: number | null;
 }): PackageFacts {
   const { project: p, version: v, eng } = o;
-  const layout = v.layout as unknown as Layout | null;
+  const layout = versionLayout(p, v);
   const d = eng?.design;
   const studio = v.designJson as unknown as Design | null;
   // the size the customer approved, as on every page (lib/engineering/size.ts); the units are for the kWp in the strings

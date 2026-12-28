@@ -59,10 +59,10 @@ export function roof(near: "tower" | "nothing" | "block" = "nothing") {
   return root;
 }
 
-/** What processing does with a model (lib/processing/run.ts), without the pictures and the PDF. `old`: as pipeline 8 did. */
-export async function processed(root: THREE.Object3D, o: { moments?: number } = {}) {
+/** What processing does with a model (lib/processing/run.ts), without the pictures and the PDF. `old`: as pipeline 8 did. `heightM`: panel heights as an older measurement read them. */
+export async function processed(root: THREE.Object3D, o: { moments?: number; heightM?: number } = {}) {
   const panels = detectPanels(root), engine = new ShadingEngine(root, panels);
-  const sky = panelSkyShade(engine), heights = panelHeights(panels, engine);
+  const sky = panelSkyShade(engine), heights = o.heightM === undefined ? panelHeights(panels, engine) : panels.map(() => o.heightM!);
   const codes = panels.map(() => new Array<string>(12 * PROFILE_HOURS.length).fill("000"));
   const groups = panels.map((p, i) => ({ normal: p.normal.toArray() as [number, number, number], weight: 1, skyShade: sky[p.index] ?? 0, uc: ucFor(heights[i]) }));
   const old = estimateEnergy({ ...SITE, panels: groups, shadeAt: (m, h) => {
@@ -70,7 +70,7 @@ export async function processed(root: THREE.Object3D, o: { moments?: number } = 
     r.codes.forEach((c, i) => { codes[i][(m - 1) * PROFILE_HOURS.length + PROFILE_HOURS.indexOf(h)] = c; });
     return r.fractions;
   } });
-  const traced = await traceYear(engine, { ...SITE, ...o });
+  const traced = await traceYear(engine, { ...SITE, ...(o.moments ? { moments: o.moments } : {}) });
   const file: PanelsFile = serializePanels(panels);
   file.shadeMoments = traced.shade.moments;
   file.panels.forEach((x, i) => { x.bypass = codes[i].join(""); x.shade = traced.shade.encode(i); x.heightM = heights[i]; x.skyShade = sky[i]; });

@@ -9,7 +9,7 @@ import { panelSizeMatch, rankInverters, suggestDesign } from "@/lib/engineering/
 import { siteExtremes } from "@/lib/engineering/climate";
 import { discomFor } from "@/lib/engineering/connection";
 import type { Layout } from "@/lib/scene/layout";
-import { DEFAULT_REAR, detectedMounts, mixedMounts } from "@/lib/engineering/bifacial";
+import { LAYOUT_REV, modelHeightM, modelMounting } from "@/lib/engineering/mounting";
 import { takesBattery, type BatterySpec, type EngineeringDesign, type InverterSpec, type ModuleSpec } from "@/lib/engineering/types";
 import { pickBattery } from "@/lib/engineering/battery-pick";
 import { resolveBackup } from "@/lib/engineering/battery";
@@ -104,13 +104,13 @@ export default async function EngineeringPage({ params, searchParams }: { params
 
   // bifacial rear gain: mounting and panel height from the 3D model
   const lay = version.layout as unknown as Layout | null;
-  const modelHeightM = lay?.frontClearM != null && lay.backClearM != null ? Math.round(((lay.frontClearM + lay.backClearM) / 2) * 10) / 10 : null;
-  if (!initial.rear) initial = { ...initial, rear: { ...DEFAULT_REAR, heightM: modelHeightM } };
-  if (!initial.mounting && lay?.mount) initial = { ...initial, mounting: lay.mount === "flush" ? "flush" : "elevated" };
+  const heightM = modelHeightM(lay), model = modelMounting(lay, groups, { mounting: initial.mounting, rear: initial.rear });
+  if (!initial.rear) initial = { ...initial, rear: model.rear };
+  if (!initial.mounting && model.mounting) initial = { ...initial, mounting: model.mounting };
   // panels mounted in more than one way (e.g. some on a tin shed, some on a raised structure): one set of questions per group
   const savedMounts = saved?.mounts && initial.groups.every((g) => saved.mounts![g.id]) ? saved.mounts : undefined;
   if (savedMounts) initial = { ...initial, mounts: savedMounts };
-  else if (!(saved && same) && mixedMounts(groups)) initial = { ...initial, mounts: detectedMounts(groups, initial) };
+  else if (!(saved && same) && model.mounts) initial = { ...initial, mounts: model.mounts };
   // the measured mounting of each group (newer processing), for the editor
   initial = { ...initial, groups: initial.groups.map((g) => { const f = groups.find((x) => x.id === g.id); return f?.mount ? { ...g, mount: f.mount, heightM: f.heightM ?? null } : g; }) };
   const shading = version.shadingSummary as unknown as ShadingSummary | null;
@@ -122,7 +122,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={energy} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
-        climate={climate} supply={supply} modelPanel={panelSize} modelHeightM={modelHeightM} discom={discomFor(project.latitude, project.longitude)}
+        climate={climate} supply={supply} modelPanel={panelSize} modelHeightM={heightM} mountMeasured={(lay?.rev ?? 1) >= LAYOUT_REV} discom={discomFor(project.latitude, project.longitude)}
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of} shadeMoments={shadeMoments} shadeArea={shadeArea}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}

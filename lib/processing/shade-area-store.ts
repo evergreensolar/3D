@@ -12,15 +12,16 @@ import { storage } from "@/lib/storage";
 import { customerVersion } from "@/lib/projects";
 import { SHADE_AREA_REV, readShadeArea, storedShadeArea, type ShadeAreaResult } from "@/lib/scene/shade-area-result";
 import type { PanelsFile } from "@/lib/scene/panels";
+import type { MountJob } from "./measure-mount";
 
 type Site = { latitude: number; longitude: number; northOffsetDeg: number };
 type Version = { modelKey: string | null; panelsKey: string | null; processedAt: Date | null; shadingSummary: unknown };
 
 export const areaKeyOf = (modelKey: string) => `${modelKey}.area.json`;
-const SCRIPT = path.join(process.cwd(), "scripts", "built", "shade-area.mjs");
+export const SCRIPT = path.join(process.cwd(), "scripts", "built", "shade-area.mjs");
 const TIME_LIMIT_MS = 5 * 60_000;
 const MAX_MB = 1024;
-const MAX_MODEL_BYTES = 80 * 1024 * 1024;
+export const MAX_MODEL_BYTES = 80 * 1024 * 1024;
 /** A model that stopped the server or the process twice is left to the browser. */
 const MAX_TRIES = 2;
 
@@ -53,13 +54,21 @@ export async function summaryWithArea<T>(p: Site, v: Version): Promise<T | null>
   return area && area.rev === SHADE_AREA_REV ? { ...summary, shadeArea: area } : summary;
 }
 
-/** Runs the separate process on one model. */
-export async function areaInChild(o: { glb: Uint8Array; panels: PanelsFile | null; lat: number; lng: number; northOffsetDeg: number }, script = SCRIPT): Promise<ShadeAreaResult | null> {
+type ChildJob = { glb: Uint8Array; panels: PanelsFile | null; lat: number; lng: number; northOffsetDeg: number };
+
+/** Runs the separate process on one model for its shade-free area. */
+export async function areaInChild(o: ChildJob, script = SCRIPT): Promise<ShadeAreaResult | null> {
+  const { area } = await runChild<{ area?: unknown }>(o, script);
+  return area == null ? null : readShadeArea(area);
+}
+
+/** Runs the separate process (scripts/shade-area-child.ts) on one model and returns its answer; throws when it failed. */
+export async function runChild<T>(o: ChildJob & { mount?: MountJob }, script = SCRIPT): Promise<T> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "evg-area-"));
   try {
     const model = path.join(dir, "model.glb"), job = path.join(dir, "job.json");
     await writeFile(model, o.glb);
-    await writeFile(job, JSON.stringify({ model, panels: o.panels, lat: o.lat, lng: o.lng, northOffsetDeg: o.northOffsetDeg }));
+    await writeFile(job, JSON.stringify({ model, panels: o.panels, lat: o.lat, lng: o.lng, northOffsetDeg: o.northOffsetDeg, mount: o.mount }));
     const out = await new Promise<string>((resolve, reject) => {
       const child = spawn(process.execPath, [`--max-old-space-size=${MAX_MB}`, script, job], { stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, NODE_OPTIONS: "" } });
       try { if (child.pid) os.setPriority(child.pid, 15); } catch { /* not allowed on this host */ }
@@ -71,9 +80,9 @@ export async function areaInChild(o: { glb: Uint8Array; panels: PanelsFile | nul
     });
     const line = out.trim().split("\n").pop() ?? "";
     if (!line) throw new Error("the process stopped without an answer");
-    const r = JSON.parse(line) as { ok: boolean; area?: unknown; error?: string };
+    const r = JSON.parse(line) as T & { ok: boolean; error?: string };
     if (!r.ok) throw new Error(r.error ?? "failed");
-    return r.area == null ? null : readShadeArea(r.area);
+    return r;
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
