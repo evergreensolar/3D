@@ -21,6 +21,11 @@ export const PIPELINE_VERSION = 9;
 //     out, lead-acid backup hours at the real discharge rate (lib/engineering/ratings.ts RATING_RULES).
 // 6 = the panels' mounting measured to the roof sheet itself (flush panels show no structure height and get no rear gain);
 //     each direction of the panels with its own tilt and count.
+//     Also P75, P95 and P99 next to P50 and P90, each with its performance ratio; one rounding of each figure on every page;
+//     the rear-side light of bifacial panels in its own row; clearer cable and string voltage notes and drawings
+//     (lib/engineering/ratings.ts RATING_RULES 3).
 export const REPORT_REV = 6;
 /** The first REPORT_REV with those savings: a version approved with an older PDF keeps the savings it was approved with. */
 export const SAVINGS_REV = 5;
+/** The first REPORT_REV with P75, P95 and P99 and their performance ratio. */
+export const PXX_REV = 6;

@@ -3,7 +3,7 @@
 import type { EngineeringDesign, EngineeringResult } from "./types";
 import { BATTERY_CHEM_LABEL } from "./types";
 import { acVolts } from "./inverter-data";
-import { breakerOf, earthSize, stringsText } from "./ratings";
+import { breakerOf, earthSize, MAX_DROP_PCT, siteWords, stringsText } from "./ratings";
 
 export type Pt = [number, number];
 export type Tone = "pv" | "dc" | "inv" | "ac" | "grid" | "earth" | "la" | "bat";
@@ -47,12 +47,16 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   const br = breakerOf(r.protection.acMcb), brMain = r.protection.acMain ? breakerOf(r.protection.acMain) : br;
   const mcbSym = (b: typeof br, x: number, y: number): SldItem => ({ type: "sym", kind: "mcb", x, y, label: `${b.a} A`, ...(b.kind === "MCB" ? {} : { dev: b.kind }) });
   const relay = !/RCCB/.test(r.protection.rccb);
+  const words = siteWords(inv, r), asNow = r.rules === undefined;
+  // many MPPTs: one earth line for the frames (left of the boxes) and one for the SPDs, not a line through every row
+  const joined = asNow && used.length > 2;
 
   items.push({ type: "text", x: 20, y: 30, text: "Single line diagram", size: 20, bold: true });
   items.push({ type: "text", x: 20, y: 50, text: `${r.dcKwp.toFixed(2)} kWp DC · ${r.acKw} kW AC · ${r.panelsUsed} × ${m.wp} Wp · ${nInv > 1 ? `${nInv} × ` : ""}${inv.make} ${inv.model}`, size: 12, color: "#66728a" });
 
   // ---- PV arrays, DCDB and inverter inputs
   const DCDB = { x: 300, w: 250 }, INV = { x: 610, w: 150 };
+  const FRAME_LINE = 10, SPD_LINE = DCDB.x + DCDB.w - 12, INV_LINE = INV.x + INV.w + 58;
   items.push({ type: "box", x: DCDB.x, y: TOP - 8, w: DCDB.w, h: rows * ROW + 8, title: `DCDB · IP65${r.protection.acMain ? " · one per inverter" : ""}`, lines: [], tone: "dc", dashed: true });
 
   const mixed = (mp: (typeof used)[number]) => stringsText(d, mp, " × ", r.oldRatings).includes("+");
@@ -82,11 +86,16 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     const sx = DCDB.x + 185;
     items.push({ type: "wire", pts: [[sx, y], [sx, y + 18]], kind: "dc" });
     items.push({ type: "sym", kind: "spd", x: sx, y: y + 30, label: "SPD II", vertical: true });
-    items.push({ type: "wire", pts: [[sx, y + 42], [sx, busY]], kind: "earth" });
+    items.push({ type: "wire", pts: joined ? [[sx, y + 42], [sx, y + 48], [SPD_LINE, y + 48]] : [[sx, y + 42], [sx, busY]], kind: "earth" });
     // module frames / structure to the DC earth bus
-    items.push({ type: "wire", pts: [[40 + k * 10, y + 44], [40 + k * 10, busY]], kind: "earth" });
+    items.push({ type: "wire", pts: joined ? [[20, y], [FRAME_LINE, y]] : [[40 + k * 10, y + 44], [40 + k * 10, busY]], kind: "earth" });
     items.push({ type: "text", x: INV.x - 8, y: y - 6, text: `MPPT ${mpNo}`, size: 10, anchor: "end", color: "#66728a" });
   });
+
+  if (joined) {
+    items.push({ type: "wire", pts: [[FRAME_LINE, yOf(0)], [FRAME_LINE, busY], [30, busY]], kind: "earth" });
+    items.push({ type: "wire", pts: [[SPD_LINE, yOf(0) + 48], [SPD_LINE, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth" });
+  }
 
   // ---- inverters
   // y1: the rows' bottom (sets the AC side); yb: the box's drawn bottom, lower when a long model name needs more lines
@@ -106,11 +115,14 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     const yb = y0 + box.h;
     invRows.push({ y0, y1, yb, mid: (y0 + y1) / 2, no: i + 1 });
     items.push(box);
-    items.push({ type: "wire", pts: [[INV.x + INV.w / 2, yb], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
+    // an inverter above another one is earthed at its side, so the line does not run through the ones below; the top one
+    // draws the line, the others only join it
+    items.push({ type: "wire", pts: joined && next ? [[INV.x + INV.w, yb - 12], [INV_LINE, yb - 12], ...(invRows.length > 1 ? [] : [[INV_LINE, busY + 70] as [number, number]])] : [[INV.x + INV.w / 2, yb], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
   }
 
   // ---- ACDB, meters, grid
-  const AC = { x: 800, w: 190 };
+  // larger systems: room for the longer cable size between the inverter and the ACDB
+  const AC = { x: joined || (asNow && words.load !== "Home load") ? 825 : 800, w: 190 };
   const top = Math.min(...invRows.map((x) => x.y0)), bot = Math.max(...invRows.map((x) => x.y1));
   items.push({ type: "box", x: AC.x, y: top - 8, w: AC.w, h: Math.max(100, bot - top + 16), title: "ACDB · IP65", lines: [], tone: "ac", dashed: true });
   const outY = (top + bot) / 2;
@@ -139,7 +151,8 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "wire", pts: [[bx + 2, outY - 34], [bx + 2, outY + 34]], kind: "ac" });
   items.push({ type: "text", x: bx, y: outY - 42, text: "AC busbar", size: 9.5, anchor: "middle", color: "#334155" });
   items.push({ type: "wire", pts: [[bx, outY + 34], [bx, outY + 62]], kind: "ac" });
-  items.push({ type: "box", x: bx - 48, y: outY + 62, w: 96, h: 44, tone: "ac", title: "Home load", lines: ["House DB"] });
+  const loadW = Math.max(96, Math.ceil(textWidth(words.load, 12, true)) + 22);
+  items.push({ type: "box", x: bx - loadW / 2, y: outY + 62, w: loadW, h: 44, tone: "ac", title: words.load, lines: [words.db] });
   const sx2 = bx + 55;
   if (offGrid) {
     items.push({ type: "text", x: bx + 14, y: outY + 4, text: "No grid connection (off-grid)", size: 10.5, color: "#66728a" });
@@ -157,7 +170,9 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: `DC earth bus · ${earthTxt(r.cables[2])}`, labelAt: [DCDB.x - 140, busY - 6] });
   items.push({ type: "wire", pts: [[DCDB.x + 60, busY], [DCDB.x + 60, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: DCDB.x + 60, y: busY + 110, label: "E1 · DC earth", sub: "Module frames, structure, DC SPD" });
-  items.push({ type: "wire", pts: [[INV.x + INV.w / 2, busY + 70], [ax, busY + 70]], kind: "earth", label: `AC earth bus · ${earthTxt(r.cables[3])}`, labelAt: [INV.x + INV.w / 2 + 10, busY + 64] });
+  // the bus label stands clear of the earth line that comes down from the inverters above
+  const sideEarths = joined && invRows.length > 1;
+  items.push({ type: "wire", pts: [[INV.x + INV.w / 2, busY + 70], [ax, busY + 70]], kind: "earth", label: `AC earth bus · ${earthTxt(r.cables[3])}`, labelAt: [sideEarths ? INV_LINE + 8 : INV.x + INV.w / 2 + 10, busY + 64] });
   items.push({ type: "wire", pts: [[INV.x + INV.w + 40, busY + 70], [INV.x + INV.w + 40, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: INV.x + INV.w + 40, y: busY + 110, label: "E2 · AC earth", sub: "Inverter body, ACDB, AC SPD" });
   // lightning arrester with its own pit
@@ -209,7 +224,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
         items.push({ type: "sym", kind: "changeover", x: cox, y: yw });
         items.push({ type: "text", x: cox - 6, y: yw + 20, text: "Bypass changeover", size: 9.5, anchor: "middle", color: "#334155" });
         // second way: the house supply (grid) so the critical loads run while the inverter is serviced
-        items.push({ type: "wire", pts: [[bx, outY + 106], [bx, y0 - 14], [cox - 15, y0 - 14], [cox - 15, yw - 16]], kind: "ac", label: "Bypass from the house DB", labelAt: [cox + 6, y0 - 20] });
+        items.push({ type: "wire", pts: [[bx, outY + 106], [bx, y0 - 14], [cox - 15, y0 - 14], [cox - 15, yw - 16]], kind: "ac", label: `Bypass from the ${words.inDb}`, labelAt: [cox + 6, y0 - 20] });
       }
       const dbx = co ? cox + 45 : ex + 215;
       items.push({ type: "wire", pts: [[co ? cox + 15 : ex + 180, yw], [dbx, yw]], kind: "ac" });
@@ -235,7 +250,8 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     items.push({ type: "wire", pts: [[lx0, H - 36], [lx0 + 30, H - 36]], kind: k });
     items.push({ type: "text", x: lx0 + 38, y: H - 32, text: t, size: 10, color: "#334155" });
   });
-  items.push({ type: "text", x: 20, y: H - 14, text: "Notes: earth pits are chemical electrodes (IS 3043), each ≤ 5 Ω, tested and recorded at commissioning. Cable sizes for ≤ 1.5 % voltage drop.", size: 10, color: "#66728a" });
+  items.push({ type: "text", x: 20, y: H - 14, text: `Notes: earth pits are chemical electrodes (IS 3043), each ≤ 5 Ω, tested and recorded at commissioning. ${asNow && r.cables.slice(0, 2).some((c) => c.dropPct > MAX_DROP_PCT)
+    ? `Voltage drop at full sun: DC ${r.cables[0].dropPct.toFixed(2)} %, AC ${r.cables[1].dropPct.toFixed(2)} %.` : `Cable sizes for ≤ ${MAX_DROP_PCT} % voltage drop.`}`, size: 10, color: "#66728a" });
   // every box's text stays inside its box (long model / customer names)
   for (const it of items) if (it.type === "box") it.h = fitBox(it);
   return { w: W, h: H, items };

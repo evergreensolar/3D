@@ -11,7 +11,7 @@ import { datasheetCheck, datasheetFor, type DsKind } from "@/lib/engineering/dat
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
 import { mountingSummary } from "@/lib/engineering/bifacial";
-import { agingTable, chainFactor, p90Factor, pxx as pxxOf, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { agingTable, chainFactor, DEFAULT_UNCERTAINTY, monthPr, p90Factor, PXX_P99_NOTE, PXX_PR_NOTE, pxxRows, sigmaPct, yearPr, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { estimateAssumptions } from "@/lib/engineering/sim";
 
 /** Standard PDF fonts only have WinAnsi glyphs: swap the few symbols they lack. */
@@ -264,7 +264,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     rows.push(["DC current", `${inv.maxInputA} A per MPPT · Isc ${inv.maxIscA} A per MPPT`, inv.dcTotalA ? (inv.dcPerMppt ? `File: ${inv.dcTotalA} A per MPPT (short-circuit limit)` : `File: ${inv.dcTotalA} A for all inputs together`) : ""]);
     if (inv.maxDcKw || inv.nomDcKw) rows.push(["PV power", `${inv.nomDcKw ? `${inv.nomDcKw} kW rated · ` : ""}${inv.maxDcKw ? `${inv.maxDcKw} kWp max` : ""}`, inv.maxDcKw ? `Max DC/AC ${(inv.maxDcKw / inv.acKw).toFixed(2)}` : ""]);
     const ye = yearEff(inv);
-    rows.push(["Efficiency", `${inv.effPct} % max${inv.euroEffPct ? ` · ${inv.euroEffPct} % European` : ""}`, ye.from === "max" ? "Max efficiency used for the year" : `${ye.pct} % ${ye.from === "euro" ? "European weighted" : "weighted from the curve"} used for the year's energy`]);
+    rows.push(["Efficiency", `${inv.effPct} % max${inv.euroEffPct ? ` · ${inv.euroEffPct} % European` : ""}`, ye.from === "max" ? "The year uses a typical efficiency curve scaled to this maximum" : `${ye.pct} % ${ye.from === "euro" ? "European weighted" : "weighted from the curve"} used for the year's energy`]);
     if (inv.effCurve?.length) rows.push(["Efficiency curve", [5, 10, 20, 30, 50, 75, 100].map((l) => `${l} %: ${effAt(inv.effCurve!, l).toFixed(1)}`).join(" · "), "Efficiency at each share of rated output (from the OND file)"]);
     const dt = derateText(inv);
     if (dt) rows.push(["Output by temperature", dt, "Ambient air around the inverter"]);
@@ -662,8 +662,8 @@ export function generationPages(c: EngPdfCtx, o: { estimate: EnergyEstimate; cha
       prev = s.value;
     });
     doc.y = top + rows.length * rowH + 8;
-    const pr = E.performanceRatio;
-    para(`${Number.isFinite(pr) ? `Performance ratio PR = E_Grid / (GlobInc x 1 kWp) = ${pr.toFixed(3)}. ` : ""}Source tags: PVsyst = PVsyst's default value; 3D model = ray-traced from the uploaded model; PAN / OND file = the manufacturer's PVsyst file; design = this electrical design; model = the irradiance model. Zero rows of this design are left out. Clipping within the half hour and at cloud edges is not modelled.`, 7.8);
+    const pr = yearPr(E);
+    para(`${pr !== null ? `Performance ratio PR = E_Grid / (GlobInc x 1 kWp) = ${pr.toFixed(3)}. ` : ""}Source tags: PVsyst = PVsyst's default value; 3D model = ray-traced from the uploaded model; PAN / OND file = the manufacturer's PVsyst file; design = this electrical design; model = the irradiance model. Zero rows of this design are left out. Clipping within the half hour and at cloud edges is not modelled.`, 7.8);
   }
 
   // ---- 2. balances and main results
@@ -682,24 +682,25 @@ export function generationPages(c: EngPdfCtx, o: { estimate: EnergyEstimate; cha
     const rows = months.map((x, i) => [
       MONTHS3[i], f1(x.globHor ?? 0), x.diffHor !== undefined ? f1(x.diffHor) : "-", x.tAmb !== undefined ? f1(x.tAmb) : "-", f1(x.globInc ?? 0),
       x.globEff !== undefined ? f1(x.globEff * kEff) : "-", x.eArray !== undefined ? n0(x.eArray * kwp) : "-", n0(x.clean * kwp),
-      x.globInc ? ((x.clean / x.globInc)).toFixed(3) : "-",
+      monthPr(x)?.toFixed(3) ?? "-",
     ]);
-    const gInc = sum((x) => x.globInc);
+    // the year: the chain's and the estimate's own figures, not the sum of months rounded to 0.1 kWh
+    const lv = (key: LossKey) => o.chain.find((s) => s.key === key)?.value;
     rows.push([
-      "Year", f1(sum((x) => x.globHor)), months.every((x) => x.diffHor !== undefined) ? f1(sum((x) => x.diffHor)) : "-",
-      hasT ? f1(sum((x) => (x.tAmb ?? 0) * x.days) / days) : "-", f1(gInc),
+      "Year", f1(lv("globHor") ?? sum((x) => x.globHor)), months.every((x) => x.diffHor !== undefined) ? f1(sum((x) => x.diffHor)) : "-",
+      hasT ? f1(sum((x) => (x.tAmb ?? 0) * x.days) / days) : "-", f1(lv("globInc") ?? sum((x) => x.globInc)),
       months.every((x) => x.globEff !== undefined) ? f1(sum((x) => x.globEff) * kEff) : "-",
-      months.every((x) => x.eArray !== undefined) ? n0(sum((x) => x.eArray) * kwp) : "-", n0(sum((x) => x.clean) * kwp),
-      gInc > 0 ? (sum((x) => x.clean) / gInc).toFixed(3) : "-",
+      months.every((x) => x.eArray !== undefined) ? n0((lv("eArray") ?? sum((x) => x.eArray)) * kwp) : "-", n0(p50 * kwp),
+      yearPr(E)?.toFixed(3) ?? "-",
     ]);
     grid([
       { h: "", w: 40 }, { h: "GlobHor\nkWh/m²", w: 62, align: "right" }, { h: "DiffHor\nkWh/m²", w: 62, align: "right" }, { h: "T_Amb\n°C", w: 48, align: "right" },
       { h: "GlobInc\nkWh/m²", w: 62, align: "right" }, { h: "GlobEff\nkWh/m²", w: 62, align: "right" }, { h: "EArray\nkWh", w: 60, align: "right" },
       { h: "E_Grid\nkWh", w: 60, align: "right" }, { h: "PR\n", w: 44, align: "right" },
     ], rows, (i) => i === 12, "Balances and main results");
-    para("PR uses the sunshine on the panel plane before any shade (PVsyst's definition), so shade on the roof lowers it. T_Amb is the daytime mean, about 2-3 °C above the 24-hour mean.", 7.8);
+    para("PR uses the sunshine on the panel plane before any shade (PVsyst's definition), so shade on the roof lowers it. T_Amb is the daytime mean, about 2-3 °C above the 24-hour mean. Months are rounded one by one, so their sum can differ from the year by a few kWh.", 7.8);
     // energy by month
-    const p90k = p90Factor(a.uncertainty);
+    const p90k = (E.annual.p90 ?? p50 * p90Factor(a.uncertainty)) / Math.max(1e-9, p50);
     doc.moveDown(0.3);
     doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T("Energy to the grid by month (kWh, average year P50)"), 40, doc.y);
     para(`Poor year, 1 in 10 (P90): about ${n0(p50 * p90k * kwp)} kWh over the year (${Math.round((1 - p90k) * 1000) / 10} % below P50; yearly value only).`, 7.8);
@@ -712,7 +713,7 @@ export function generationPages(c: EngPdfCtx, o: { estimate: EnergyEstimate; cha
     const yr = x.yr ?? (x.globInc !== undefined ? x.globInc / days : undefined);
     const ya = x.ya ?? (x.eArray !== undefined ? x.eArray / days : undefined);
     const yf = x.yf ?? x.clean / days;
-    return { yr, ya, yf };
+    return { yr, ya, yf, pr: monthPr(x) ?? (yr ? yf / yr : null) };
   });
   if (months.length === 12 && norm.every((x) => x.yr !== undefined && x.ya !== undefined)) {
     newPage("Normalised production");
@@ -721,12 +722,13 @@ export function generationPages(c: EngPdfCtx, o: { estimate: EnergyEstimate; cha
     note();
     const rows = norm.map((x, i) => {
       const yr = x.yr!, ya = x.ya!, yf = x.yf;
-      return [MONTHS3[i], yr.toFixed(2), ya.toFixed(2), yf.toFixed(2), (yr - ya).toFixed(2), (ya - yf).toFixed(2), yr > 0 ? (yf / yr).toFixed(3) : "-"];
+      return [MONTHS3[i], yr.toFixed(2), ya.toFixed(2), yf.toFixed(2), (yr - ya).toFixed(2), (ya - yf).toFixed(2), x.pr?.toFixed(3) ?? "-"];
     });
     const days = months.reduce((t, x) => t + x.days, 0) || 365;
     const Y = (f: (x: (typeof norm)[number], m: EnergyEstimate["months"][number]) => number) => norm.reduce((t, x, i) => t + f(x, months[i]) * months[i].days, 0) / days;
     const yr = Y((x) => x.yr!), ya = Y((x) => x.ya!), yf = Y((x) => x.yf);
-    rows.push(["Year", yr.toFixed(2), ya.toFixed(2), yf.toFixed(2), (yr - ya).toFixed(2), (ya - yf).toFixed(2), yr > 0 ? (yf / yr).toFixed(3) : "-"]);
+    const prYear = yearPr(E) ?? (yr > 0 ? yf / yr : null);
+    rows.push(["Year", yr.toFixed(2), ya.toFixed(2), yf.toFixed(2), (yr - ya).toFixed(2), (ya - yf).toFixed(2), prYear?.toFixed(3) ?? "-"]);
     grid([{ h: "", w: 50 }, { h: "Yr", w: 60, align: "right" }, { h: "Ya", w: 60, align: "right" }, { h: "Yf", w: 60, align: "right" }, { h: "Lc", w: 60, align: "right" }, { h: "Ls", w: 60, align: "right" }, { h: "PR", w: 60, align: "right" }], rows, (i) => i === 12, "Normalised production");
     doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T("Normalised production (kWh/kWp/day)"), 40, doc.y);
     doc.moveDown(0.3);
@@ -737,36 +739,34 @@ export function generationPages(c: EngPdfCtx, o: { estimate: EnergyEstimate; cha
       { values: norm.map((x) => x.yr! - x.ya!), color: LOSS_RED },
     ], (v) => v.toFixed(1));
     if (doc.y + 170 > doc.page.height - 50) newPage("Normalised production");
-    doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T(`Performance ratio by month (year ${(yr > 0 ? yf / yr : 0).toFixed(3)})`), 40, doc.y);
+    doc.font("Helvetica-Bold").fontSize(10.5).fill(C.INK).text(T(`Performance ratio by month (year ${prYear?.toFixed(3) ?? "-"})`), 40, doc.y);
     doc.moveDown(0.3);
-    bars(80, doc.y + 4, W() - 50, 120, [{ values: norm.map((x) => (x.yr! > 0 ? x.yf / x.yr! : 0)), color: GAIN_GREEN }], (v) => v.toFixed(2), 1, true);
+    bars(80, doc.y + 4, W() - 50, 120, [{ values: norm.map((x) => x.pr ?? 0), color: GAIN_GREEN }], (v) => v.toFixed(2), 1, true);
   }
 
-  // ---- 4. P50 / P90
-  const px = E.pxx ?? pxxOf(p50, a.uncertainty);
-  newPage("Expected generation: P50 and P90");
-  doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Expected generation: P50, P75, P90, P95"), 40, doc.y);
+  // ---- 4. P50 to P99, with the performance ratio of each
+  const terms = E.pxx?.terms?.length ? E.pxx.terms : a.uncertainty?.length ? a.uncertainty : DEFAULT_UNCERTAINTY;
+  const px = pxxRows(E, terms), sigma = sigmaPct(terms);
+  newPage("Expected generation: P50 to P99");
+  doc.font("Helvetica-Bold").fontSize(13).fill(C.INK).text(T("Expected generation: P50, P75, P90, P95, P99"), 40, doc.y);
   para("P50 is the expected yield of an average year: half of all years do better, half worse. Px is the yield exceeded in x % of years. The year-to-year uncertainties below are independent, so they combine as the square root of the sum of their squares (sigma); Px = P50 x (1 - z x sigma), PVsyst's Gaussian convention. Yearly values only: single months vary much more.");
   note();
   grid([{ h: "Uncertainty (one year)", w: 380 }, { h: "sigma %", w: 80, align: "right" }],
-    [...px.terms.map((t) => [t.label, t.pct.toFixed(1)]), ["Combined (square root of the sum of squares)", px.sigmaPct.toFixed(2)]], (i) => i === px.terms.length, "Expected generation: P50 and P90");
+    [...terms.map((t) => [t.label, t.pct.toFixed(1)]), ["Combined (square root of the sum of squares)", sigma.toFixed(2)]], (i) => i === terms.length, "Expected generation: P50 to P99");
   doc.moveDown(0.4);
-  const prob: [string, string, number, number][] = [
-    ["P50", "expected, average year", 0, px.p50], ["P75", "3 years in 4 at least", 0.6745, px.p75],
-    ["P90", "poor year, 1 in 10", 1.2816, px.p90], ["P95", "1 year in 20 below", 1.645, px.p95],
-  ];
-  grid([{ h: "", w: 50 }, { h: "Meaning", w: 150 }, { h: "z", w: 50, align: "right" }, { h: "kWh/kWp a year", w: 90, align: "right" }, { h: `kWh a year (${kwp.toFixed(2)} kWp)`, w: 110, align: "right" }, { h: "of P50", w: 60, align: "right" }],
-    prob.map(([k, mean, z, v]) => [k, mean, z ? z.toFixed(3) : "0", f1(v), n0(v * kwp), `${((v / Math.max(1e-9, px.p50)) * 100).toFixed(1)} %`]), (i) => i === 0 || i === 2, "Expected generation: P50 and P90");
+  grid([{ h: "", w: 38 }, { h: "Meaning", w: 132 }, { h: "z", w: 40, align: "right" }, { h: "kWh/kWp a year", w: 80, align: "right" }, { h: `kWh a year (${kwp.toFixed(2)} kWp)`, w: 120, align: "right" }, { h: "of P50", w: 52, align: "right" }, { h: "PR", w: 44, align: "right" }],
+    px.map((r) => [r.key, r.meaning, r.z ? r.z.toFixed(3) : "0", f1(r.perKwp), n0(r.perKwp * kwp), `${(r.ofP50 * 100).toFixed(1)} %`, r.pr?.toFixed(3) ?? "-"]), (i) => i === 0 || i === 2, "Expected generation: P50 to P99");
+  para(`${px[0].pr !== null ? `${PXX_PR_NOTE} ` : ""}${PXX_P99_NOTE}`, 7.8);
   {
-    // the four values on one bar each
-    const y0 = doc.y + 6, h = 16, maxV = px.p50 * 1.05;
-    prob.forEach(([k, , , v], i) => {
-      const y = y0 + i * (h + 6);
-      doc.font("Helvetica-Bold").fontSize(8.4).fill(C.INK).text(k, 40, y + 4, { width: 40, lineBreak: false });
-      doc.rect(80, y, ((W() - 160) * v) / maxV, h).fill(i === 0 ? C.BRAND : i === 2 ? C.ACCENT : "#94a3b8");
-      doc.font("Helvetica").fontSize(8).fill(C.INK).text(`${n0(v * kwp)} kWh`, 80 + ((W() - 160) * v) / maxV + 6, y + 4, { lineBreak: false });
+    // each value on a bar
+    const y0 = doc.y + 6, h = 16, maxV = p50 * 1.05;
+    px.forEach((r, i) => {
+      const y = y0 + i * (h + 6), w = ((W() - 160) * r.perKwp) / Math.max(1e-9, maxV);
+      doc.font("Helvetica-Bold").fontSize(8.4).fill(C.INK).text(r.key, 40, y + 4, { width: 40, lineBreak: false });
+      doc.rect(80, y, w, h).fill(i === 0 ? C.BRAND : i === 2 ? C.ACCENT : "#94a3b8");
+      doc.font("Helvetica").fontSize(8).fill(C.INK).text(`${n0(r.perKwp * kwp)} kWh`, 80 + w + 6, y + 4, { lineBreak: false });
     });
-    doc.y = y0 + 4 * (h + 6) + 8;
+    doc.y = y0 + px.length * (h + 6) + 8;
   }
   para("The weather terms are for one year. Over many years the average comes close to P50, so the 25-year totals below use P50 with ageing.", 7.8);
 
@@ -831,7 +831,7 @@ function drawPlanPage(c: EngPdfCtx, plan: StringPlan, shade?: number[]) {
   doc.addPage({ size: "A4", layout: wide ? "landscape" : "portrait", margin: 40 });
   c.header("String layout");
   const W = doc.page.width - 80;
-  doc.font("Helvetica").fontSize(8.6).fill(C.MUTED).text(pdfText(`Top view, north up. Each panel shows string . position in the wiring order (for example 2.5 = string 2, fifth panel). Strings start from the panel marked .1 and run in number order.${shade?.some((x) => x > 1) ? " Darkened panels get shade (their own yearly loss shown)." : ""} Indicative: cable routes are decided on site.`), 40, doc.y, { width: W });
+  doc.font("Helvetica").fontSize(8.6).fill(C.MUTED).text(pdfText(`Top view, north up. Each panel shows string . position in the wiring order (for example 2.5 = string 2, fifth panel). Strings start from the panel marked .1 and run in number order.${shade?.some((x) => x > 1) ? " Darkened panels get shade: the % under the number is their own yearly loss." : ""} Indicative: cable routes are decided on site.`), 40, doc.y, { width: W });
   doc.moveDown(0.5);
   // legend height
   const multi = plan.strings.some((s) => s.inverter > 1);
@@ -862,8 +862,9 @@ function drawPlanPage(c: EngPdfCtx, plan: StringPlan, shade?: number[]) {
     }
     if (p.string) {
       const [cx, cy] = P(p.cx, p.cy);
-      doc.font("Helvetica-Bold").fontSize(fs).fill(sh > 1 ? "#ffffff" : p.color).text(`${p.string}.${p.pos}`, cx - 20, cy - fs * 0.45, { width: 40, align: "center", lineBreak: false });
-      if (sh > 1) doc.font("Helvetica").fontSize(fs * 0.62).fill("#fde68a").text(`shade ${Math.round(sh)}%`, cx - 25, cy + fs * 0.65, { width: 50, align: "center", lineBreak: false });
+      const on = sh > 13 ? "#ffffff" : C.INK; // white only where the panel is dark enough for it
+      doc.font("Helvetica-Bold").fontSize(fs).fill(sh > 1 ? on : p.color).text(`${p.string}.${p.pos}`, cx - 20, cy - fs * 0.45, { width: 40, align: "center", lineBreak: false });
+      if (sh > 1) doc.font("Helvetica-Bold").fontSize(fs * 0.8).fill(on).text(`${Math.round(sh)}%`, cx - 25, cy + fs * 0.65, { width: 50, align: "center", lineBreak: false });
     }
   }
   // north arrow

@@ -13,6 +13,7 @@ import { projectDetails } from "@/lib/details";
 import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
 import { customerEstimate } from "@/lib/energy/shade-view";
+import { showsPxx } from "@/lib/processing/server";
 import { systemSize } from "@/lib/engineering/size";
 import { addressCustomer } from "@/lib/notify/address";
 import { siteGround } from "@/lib/site-photo";
@@ -163,7 +164,7 @@ export default async function ApprovedDesign({ params }: { params: Promise<{ tok
                   modelUrl={modelUrl} modelGzUrl={modelGzUrl} panelsUrl={panelsUrl}
                   lat={p.latitude} lng={p.longitude} northOffsetDeg={p.northOffsetDeg}
                   summary={shadingSummary}
-                  energy={customerEstimate(fin.estimate)} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice}
+                  energy={customerEstimate(fin.estimate)} kwp={fin.kwp} energySource={fin.source} liveFactor={liveFactor} energyNotice={energyNotice} showPxx={await showsPxx(v)}
                   details={projectDetails(p, v)}
                   electrical={electricalView(p, v, addressCustomer(p), eng)}
                   annotations={v.annotations as unknown as Measure[] | null}

@@ -55,6 +55,8 @@ export interface DesignViewerProps {
   liveFactor?: number | null;
   /** A line at the top of the Generation tab (e.g. the approved package's own yearly figure). */
   energyNotice?: string | null;
+  /** Show the P50 to P99 table (default); false for a version approved before it (lib/processing/server.ts showsPxx). */
+  showPxx?: boolean;
   details: { label: string; value: string }[];
   reportUrl?: string;
   /** Extra panel content (e.g. team actions) shown in the "Details" tab. */
@@ -631,7 +633,7 @@ export function DesignViewer(p0: DesignViewerProps) {
           )}
 
           {tab === "energy" && (
-            p.energy ? <GenerationPanel energy={p.energy} kwp={p.kwp ?? null} source={p.energySource} notice={p.energyNotice} month={month} hour={hour} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); }} />
+            p.energy ? <GenerationPanel energy={p.energy} kwp={p.kwp ?? null} source={p.energySource} notice={p.energyNotice} showPxx={p.showPxx} month={month} hour={hour} onMonth={(m) => { setMonth(m); setDay(MONTH_DAY); }} />
               : <p className="text-sm text-slate-500">The generation estimate is not available for this version yet. Re-process it to calculate.</p>
           )}
 

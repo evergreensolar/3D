@@ -20,7 +20,7 @@ import {
   type DesignYield, type DesignYieldModel,
 } from "./sim";
 import { acAmps, acVolts, derateText, inverterCurve, phaseIssue, yearEff } from "./inverter-data";
-import { acBreaker, breakerText, cableByCurrent, residualText, stringsText, AC_CABLE_AL_BIG, AC_CABLE_CU_BIG, AC_CABLE_FLEX_BIG, MCBS } from "./ratings";
+import { acBreaker, breakerText, cableByCurrent, residualText, stringsText, AC_CABLE_AL_BIG, AC_CABLE_CU_BIG, AC_CABLE_FLEX_BIG, MAX_DROP_PCT, MCBS, RATING_RULES } from "./ratings";
 import { evaluateBattery, inverterBomItem, resolveBackup, resolveLoad, suggestBattery, type BatteryEval } from "./battery";
 import type {
   BomLine, CableSize, Check, CheckLevel, EngineeringDesign, EngineeringResult, InverterSpec, ModuleSpec,
@@ -109,6 +109,9 @@ export function orientationGroups(normals: [number, number, number][], northOffs
 }
 
 // ---------------------------------------------------------------- temperatures & string limits
+
+/** Within a quarter of the inverter's best voltage: "a little below" it. Further away the note says only "below". */
+const nearBestV = (v: number, inv: InverterSpec) => v >= nominalDcV(inv) * 0.75;
 
 export function stringLimits(m: ModuleSpec, inv: InverterSpec, site = WB_SITE) {
   const cold = site.minC, hot = site.maxAmbC + CELL_RISE;
@@ -361,6 +364,20 @@ function pickCable(table: [number, number][], designA: number, dropOf: (mm2: num
   return table[table.length - 1][0];
 }
 
+const dropText = (pct: number, m: number, mm2: number, metal: string) => `${pct.toFixed(2)} % over ${m} m with ${mm2} mm² ${metal}, above the ${MAX_DROP_PCT} % limit.`;
+/** What to do about a voltage drop above the limit: the smallest larger size that meets it, else a shorter run. */
+function dropAdvice(table: [number, number][], now: number, designA: number, dropOf: (mm2: number) => number, beyond: [number, number][] = []) {
+  const bigger = table.filter(([mm2, amp]) => mm2 > now && amp >= designA);
+  const fit = bigger.find(([mm2]) => dropOf(mm2) <= MAX_DROP_PCT);
+  const pct = (mm2: number) => `${dropOf(mm2).toFixed(2)} %`;
+  // a size above the ones offered here
+  const more = fit ? undefined : beyond.find(([mm2, amp]) => mm2 > now && amp >= designA && dropOf(mm2) <= MAX_DROP_PCT);
+  if (more) return `${more[0]} mm² would meet it (${pct(more[0])}), but it is above the sizes offered here: shorten the run, or have the cable sized by an engineer.`;
+  if (!fit) return bigger.length ? `Even ${bigger[bigger.length - 1][0]} mm² gives ${pct(bigger[bigger.length - 1][0])}: shorten the run.` : "No larger size in the list: shorten the run.";
+  const short = bigger.filter(([mm2]) => mm2 < fit[0]).map(([mm2]) => `${mm2} mm² still gives ${pct(mm2)}`);
+  return `Use ${fit[0]} mm² (${pct(fit[0])})${short.length ? `; ${short.join(", ")}` : ""}. Or shorten the run.`;
+}
+
 // ---------------------------------------------------------------- panel size vs the 3D model
 
 /** Panel size measured in the 3D model, mm (median over panels); `varies` when the model mixes sizes. */
@@ -392,7 +409,9 @@ export interface EvalContext { lat: number; lng: number; northOffsetDeg: number;
   /** Monthly units from the project's savings inputs (battery simulation, when the design and survey have none). */
   monthlyUnits?: number | null;
   /** A design approved before the larger breaker, isolator and cable sizes: keep the ratings it was approved with. */
-  oldRatings?: boolean }
+  oldRatings?: boolean;
+  /** Rules a design was approved with, when older than ratings.ts RATING_RULES: its notes, names and lists stay as approved. */
+  rules?: number }
 
 /**
  * The site's supply as the survey records it. The optional fields come with lib/engineering/supply.ts ProjectSupply:
@@ -409,6 +428,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const checks: Check[] = [];
   const add = (level: CheckLevel, title: string, detail: string) => checks.push({ level, title, detail });
   const old = !!ctx.oldRatings;
+  const rules = ctx.rules ?? (old ? 1 : RATING_RULES), asNow = rules >= 3;
   // the lower of the inverter's and the module's voltage limit
   const limV = old ? inv.maxDcV : Math.min(inv.maxDcV, m.maxSystemV);
 
@@ -458,16 +478,28 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     else add("ok", `${tag}: hot-day voltage`, `Vmp at ${L.cellHotC.toFixed(0)} °C cell = ${r.vmpHot.toFixed(0)} V (MPPT from ${inv.mpptMinV} V).`);
     if (r.vmpCold > inv.mpptMaxV) add("warn", `${tag}: above the MPPT range on cold days`, `Vmp ${r.vmpCold.toFixed(0)} V on cold mornings is above ${inv.mpptMaxV} V — the inverter limits output then.`);
     const v = r.volt;
-    if (v.lossPct >= 0.5) {
+    const voltageNote = () => {
+      if (v.lossPct < 0.5) return;
+      const late0 = v.startLossPct + v.windowLossPct;
+      // long enough to start and track all year, only the inverter's efficiency is a little lower: a note, not a fault
+      if (asNow && late0 < 0.05 && r.vmpHot >= inv.mpptMinV && (seriesMin >= nRec || v.lossPct < 1)) {
+        const best = Math.min(L.nHi, Math.max(seriesMin, Math.ceil(nominalDcV(inv) / L.vmpHot)));
+        add("ok", `${tag}: voltage ${nearBestV(r.vmpHot, inv) ? "a little " : ""}below the inverter's best`, `${seriesMin} panels in series give ${r.vmpHot.toFixed(0)} V on hot afternoons. The inverter starts and works normally all year; it is most efficient near ${nominalDcV(inv).toFixed(0)} V, so about ${v.lossPct.toFixed(1)} % less generation. ${best > seriesMin ? `Strings of ${best} panels ${best * L.vmpHot >= nominalDcV(inv) ? "reach that voltage" : "come closest to it"} (at most ${L.nHi} here).` : "This is already the longest string allowed here."}`);
+        return;
+      }
       const low = v.windowLossPct > 0 && r.vmpCold > inv.mpptMaxV && seriesMin >= nRec ? "high" : "low";
       const late = v.winterStart.actual !== null && v.winterStart.ideal !== null && v.winterStart.actual > v.winterStart.ideal + 0.1
         ? ` In December the inverter starts at ${fmtHour(v.winterStart.actual)} instead of ${fmtHour(v.winterStart.ideal)}${v.summerStop.actual !== null && v.summerStop.ideal !== null && v.summerStop.actual < v.summerStop.ideal - 0.1 ? `; in June it stops at ${fmtHour(v.summerStop.actual)} instead of ${fmtHour(v.summerStop.ideal)}` : ""}.`
         : "";
+      const lowAdvice = !asNow || seriesMin < nRec ? `Use at least ${nRec} panels per string.`
+        : seriesMin < L.nHi ? `Use longer strings, up to ${L.nHi} panels.` : "This is already the longest string allowed: choose an inverter that starts at a lower voltage.";
+      const highAdvice = !asNow || L.nMppt >= L.nMin ? `Use at most ${L.nMppt} panels per string.` : "No string length suits this panel and inverter together: choose another inverter.";
       add(v.lossPct > 3 ? "fail" : "warn", `${tag}: string voltage too ${low} — about ${v.lossPct.toFixed(1)} % less generation`,
         low === "low"
-          ? `${seriesMin} panel${seriesMin > 1 ? "s" : ""} in series give only ${r.vmpHot.toFixed(0)} V on hot afternoons (lowest ${v.minVmp.toFixed(0)} V). The inverter starts at ${inv.startV} V, tracks from ${inv.mpptMinV} V and works best near ${nominalDcV(inv).toFixed(0)} V.${late}${v.startLossPct + v.windowLossPct > 0.05 ? ` Lost to late start / below the MPPT range: ${(v.startLossPct + v.windowLossPct).toFixed(1)} %.` : ""}${v.effLossPct > 0.05 ? ` Lower inverter efficiency at this low voltage: ${v.effLossPct.toFixed(1)} %.` : ""} Use at least ${nRec} panels per string.`
-          : `Vmp reaches ${r.vmpCold.toFixed(0)} V on cold mornings, above the ${inv.mpptMaxV} V MPPT maximum. Use at most ${L.nMppt} panels per string.`);
-    }
+          ? `${seriesMin} panel${seriesMin > 1 ? "s" : ""} in series give only ${r.vmpHot.toFixed(0)} V on hot afternoons (lowest ${v.minVmp.toFixed(0)} V). The inverter starts at ${inv.startV} V, tracks from ${inv.mpptMinV} V and works best near ${nominalDcV(inv).toFixed(0)} V.${late}${v.startLossPct + v.windowLossPct > 0.05 ? ` Lost to late start / below the MPPT range: ${(v.startLossPct + v.windowLossPct).toFixed(1)} %.` : ""}${v.effLossPct > 0.05 ? ` Lower inverter efficiency at this low voltage: ${v.effLossPct.toFixed(1)} %.` : ""} ${lowAdvice}`
+          : `Vmp reaches ${r.vmpCold.toFixed(0)} V on cold mornings, above the ${inv.mpptMaxV} V MPPT maximum. ${highAdvice}`);
+    };
+    voltageNote();
     if (strings.length > inv.stringsPerMppt) add("fail", `${tag}: too many strings`, `${strings.length} strings in parallel; this MPPT takes ${inv.stringsPerMppt}. Use a combiner only if the inverter manual allows it.`);
     if (iscTotal > inv.maxIscA) add("fail", `${tag}: short-circuit current too high`, `${strings.length} × ${m.isc} A = ${iscTotal.toFixed(1)} A; the MPPT allows ${inv.maxIscA} A Isc.`);
     else if (impTotal > inv.maxInputA) add("warn", `${tag}: current limited`, `${impTotal.toFixed(1)} A at full sun vs ${inv.maxInputA} A usable input — a little power is clipped around noon (${((1 - inv.maxInputA / impTotal) * 100).toFixed(0)} % at peak).`);
@@ -606,18 +638,18 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const acRuns = mainCable?.runs ?? 1, acCu = acAl ? acBig * 0.61 : acBig;
   const E = earthConductors(d.earthing.material ?? "copper", acCu, acRuns);
   const acPhase = `The AC ${acBig > acMm2 || acRuns > 1 ? "main " : ""}cable is ${acRuns > 1 ? `${acRuns} × ` : ""}${acBig} mm² ${acMetal}`;
-  if (E.acBumped) add("warn", "AC earth conductor", `${acPhase}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${acRuns > 1 ? `${acRuns} × ` : ""}${E.acMm2} mm² Cu${acRuns > 1 ? ", one with each parallel cable" : ""}${E.stripOk ? ", or 19 × 3 mm GI strip" : ""}.`);
+  if (E.acBumped) add(asNow ? "ok" : "warn", "AC earth conductor", `${acPhase}, so a 4 mm² earth wire is too small for the inverter/ACDB earth (IS 3043: at least half the phase conductor). Use ${acRuns > 1 ? `${acRuns} × ` : ""}${E.acMm2} mm² Cu${acRuns > 1 ? ", one with each parallel cable" : ""}${E.stripOk ? ", or 19 × 3 mm GI strip" : ""}.${asNow ? " This design already has it, in the cable list and on the drawings." : ""}`);
   else if (!E.stripOk) add("warn", "AC earth conductor", `${acPhase}. One 19 × 3 mm GI strip is less than half of that (IS 3043), so it is too small for the inverter/ACDB earth: use a larger strip sized by an engineer, or copper.`);
   const cables: CableSize[] = [
     { label: "DC string cable", mm2: dcMm2, designA: dcDesignA, dropPct: dcDrop(dcMm2), lengthM: d.dcRunM, spec: `${dcMm2} mm² Cu solar cable, 1.5 kV DC, EN 50618 / IS 17293 (red +, black −)` },
-    { label: "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² ${acType.spec}${acAl ? ", Al-Cu bimetallic lugs at the inverter & MCB" : ""}` },
+    { label: mainBr && asNow ? "AC cable (each inverter → ACDB)" : "AC cable (inverter → ACDB → meter)", mm2: acMm2, designA: 1.25 * acI, dropPct: acDrop(acMm2), lengthM: d.acRunM, spec: `${acCores} × ${acMm2} mm² ${acType.spec}${acAl ? ", Al-Cu bimetallic lugs at the inverter & MCB" : ""}` },
     { label: "Equipment earthing (DC side)", mm2: E.dcMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.dc },
     { label: "Equipment earthing (AC side)", mm2: E.acMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.ac },
     { label: "Lightning arrester down conductor", mm2: E.laMm2, designA: 0, dropPct: 0, lengthM: 0, spec: E.la },
   ];
   if (mainBr && mainCable) cables.push({ label: `AC main cable (ACDB → meter → busbar, ${nInv} inverters together)`, mm2: mainCable.mm2, designA: 1.25 * acI * nInv, dropPct: 0, lengthM: 0, spec: `${mainCable.runs > 1 ? `${mainCable.runs} in parallel, each ` : ""}${acCores} × ${mainCable.mm2} mm² ${acType.spec}, sized for the ${mainBr.a} A main breaker` });
-  if (dcDrop(dcMm2) > 1.5) add("warn", "DC voltage drop", `${dcDrop(dcMm2).toFixed(2)} % over ${d.dcRunM} m even with ${dcMm2} mm² — shorten the run.`);
-  if (acDrop(acMm2) > 1.5) add("warn", "AC voltage drop", `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm² ${acMetal}.`);
+  if (dcDrop(dcMm2) > MAX_DROP_PCT) add("warn", "DC voltage drop", asNow ? `${dropText(dcDrop(dcMm2), d.dcRunM, dcMm2, "Cu")} ${dropAdvice(DC_CABLE, dcMm2, dcDesignA, dcDrop)}` : `${dcDrop(dcMm2).toFixed(2)} % over ${d.dcRunM} m even with ${dcMm2} mm² — shorten the run.`);
+  if (acDrop(acMm2) > MAX_DROP_PCT) add("warn", "AC voltage drop", asNow ? `${dropText(acDrop(acMm2), d.acRunM, acMm2, acMetal)} ${dropAdvice(acTable, acMm2, mcb, acDrop, acType.big)}` : `${acDrop(acMm2).toFixed(2)} % over ${d.acRunM} m even with ${acMm2} mm² ${acMetal}.`);
 
   // module behaviour from its datasheet / PAN file: glass reflection, weak-light efficiency, power tolerance, LID
   const ml = moduleLossesFromRun(m, runDesign);
@@ -628,7 +660,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     for (const row of ss.rows) {
       const extra = row.stringLossPct - row.panelLossPct;
       const tag = `String ${row.no} (${nInv > 1 ? `inverter ${row.inverter}, ` : ""}MPPT ${row.mppt})`;
-      const who = row.worst ? `${row.shadedPanels ? `${row.shadedPanels} of ${row.panels} panels lose more than 1 % of their own sun to shade: panel` : "Panel"} ${row.worst.pos} of the string loses ${row.shadedPanels ? "most" : "a little"}, ${row.worst.lossPct} %` : "";
+      const who = row.worst ? `${row.shadedPanels ? `${row.shadedPanels} of ${row.panels} panels ${asNow && row.shadedPanels === 1 ? "loses" : "lose"} more than 1 % of ${asNow && row.shadedPanels === 1 ? "its" : "their"} own sun to shade: panel` : "Panel"} ${row.worst.pos} of the string loses ${row.shadedPanels ? "most" : "a little"}, ${row.worst.lossPct} %` : "";
       if (row.stringLossPct >= 3 && extra >= 1) add("warn", `${tag}: shade costs the whole string ${row.stringLossPct} %`, `${who}. Panel by panel that is only ${row.panelLossPct} %, but in series the string loses ${row.stringLossPct} % a year. Put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.`);
       else if (row.stringLossPct >= 1) add("ok", `${tag}: shading ${row.stringLossPct} %`, `${who}. In series the string loses ${row.stringLossPct} % a year (${row.panelLossPct} % panel by panel).`);
     }
@@ -650,7 +682,9 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     },
     notes: {}, sources: {},
   };
-  const notes = designNotes({ d, m, inv, ml, lid, th, ss, bif, ic, totMis, totVolt, dcPct: dcDrop(dcMm2), dcMm2, acPct: acNomDrop(acMm2), acMm2, acMetal, nInv });
+  const notes = designNotes({ d, m, inv, ml, lid, th, ss, bif, ic, totMis, totVolt, dcPct: dcDrop(dcMm2), dcMm2, acPct: acNomDrop(acMm2), acMm2, acMetal, nInv,
+    voltEffOnly: asNow && totVolt >= 0.05 && mppts.every((x) => x.volt.startLossPct + x.volt.windowLossPct < 0.05),
+    voltNearBest: mppts.every((x) => !x.strings || nearBestV(x.vmpHot, inv)) });
   yieldModel.notes = notes.notes; yieldModel.sources = notes.sources;
   const yld = est ? designYield(est, yieldModel) : null;
   // without an estimate: the inverter stage on the unshaded sky, for the clipping figure
@@ -714,6 +748,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     { item: "Mounting structure", spec: "As per the 3D design", qty: 1, unit: "set" },
     { item: "DC cable", spec: `${dcMm2} mm² Cu solar cable (red & black)`, qty: Math.ceil(strLen / 10) * 10, unit: "m (approx.)" },
     { item: "AC cable", spec: `${acCores} × ${acMm2} mm² ${acType.label}${acAl ? " + bimetallic lugs" : ""}`, qty: Math.ceil((d.acRunM * 1.1 * (old ? 1 : nInv)) / 5) * 5, unit: "m (approx.)" },
+    ...(mainBr && mainCable && asNow ? [{ item: "AC main cable", spec: `ACDB → meter → busbar: ${acCores} × ${mainCable.mm2} mm² ${acType.label}${acAl ? " + bimetallic lugs" : ""}; length to be measured on site`, qty: mainCable.runs, unit: mainCable.runs > 1 ? "runs" : "run" }] : []),
     ...(mainBr ? [
       { item: "DCDB", spec: "With isolators and SPDs (ratings in Protection)", qty: nInv, unit: "nos" },
       { item: "ACDB", spec: `Common: ${nInv} × ${acBr.kind} ${acBr.a} A, main ${mainBr.kind} ${mainBr.a} A, SPD (ratings in Protection)`, qty: 1, unit: "nos" },
@@ -741,6 +776,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     yieldModel,
     ...(bev ? { battery: bev.result } : {}),
     ...(old ? { oldRatings: true as const } : {}),
+    ...(asNow ? {} : { rules }),
   };
 }
 
@@ -822,6 +858,9 @@ interface NotesIn {
   d: EngineeringDesign; m: ModuleSpec; inv: InverterSpec; ml: NonNullable<EngineeringResult["moduleLoss"]>; lid: ReturnType<typeof moduleLid>;
   th: EngineeringResult["thermal"]; ss: EngineeringResult["stringShade"]; bif: EngineeringResult["bifacial"]; ic: ReturnType<typeof inverterCurve>;
   totMis: number; totVolt: number; dcPct: number; dcMm2: number; acPct: number; acMm2: number; acMetal: string; nInv: number;
+  /** The voltage loss is only the inverter's slightly lower efficiency (no late start, nothing outside the MPPT range). */
+  voltEffOnly: boolean;
+  voltNearBest: boolean;
 }
 
 /** Notes and source tags of the design's own steps (chain and loss list). */
@@ -843,7 +882,7 @@ function designNotes(o: NotesIn) {
     dcOhmic: `${d.dcRunM} m of ${o.dcMm2} mm² Cu: ${f2(o.dcPct)} % at full sun; the loss follows the current squared`,
     invEff: (ic.from === "ond" ? `Efficiency curve from the OND file (European ${ic.euroPct} %)` : ic.from === "euro" ? `Generic curve scaled to the datasheet's European efficiency ${ic.euroPct} %` : `Generic curve scaled to the ${inv.effPct} % maximum efficiency (European about ${ic.euroPct} %)`) + ", half hour by half hour on clear and cloudy days",
     invClip: `${o.nInv > 1 ? `${o.nInv} × ` : ""}${inv.acKw} kW AC on clear and cloudy days; clipping within the half hour and at cloud edges is not modelled`,
-    invVoltage: o.totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter",
+    invVoltage: o.voltEffOnly ? `Strings long enough all year, ${o.voltNearBest ? "a little " : ""}below the inverter's best voltage` : o.totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter",
     invThreshold: inv.thresholdW ? `Below ${inv.thresholdW} W of PV per inverter it feeds nothing (OND file)` : "No power threshold in the inverter data",
     invNight: inv.nightLossW ? `${inv.nightLossW} W${o.nInv > 1 ? ` × ${o.nInv} inverters` : ""} drawn from the grid at night (OND file)` : "No night consumption in the inverter data",
     acOhmic: `${f2(o.acPct)} % at rated output, the loss follows the current squared · ${d.acRunM} m of ${o.acMm2} mm² ${o.acMetal}`,

@@ -11,7 +11,7 @@
 //  • Inverter: a generic efficiency curve (Euro 97.25 %) and clipping at the inverter's AC rating.
 //  • Weather mixture: each month is a mix of clear days and cloudy days (0.3 × clear) holding the month's
 //    energy, so heat, clipping and inverter part-load are not flattened by an "average day".
-//  • P50 / Pxx from combined yearly uncertainties; ageing over 25 years.
+//  • P50 / Pxx (with the PR of each) from combined yearly uncertainties; ageing over 25 years.
 // Isomorphic (no three.js / DOM). Must not import lib/energy/model.ts at runtime (model.ts imports this).
 import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
 
@@ -288,7 +288,7 @@ export const DEFAULT_UNCERTAINTY: UncertaintyTerm[] = [
   { label: "Soiling and mismatch (dust)", pct: 1.5 },
   { label: "Degradation estimate", pct: 1.0 },
 ];
-export const Z = { p75: 0.6745, p90: 1.2816, p95: 1.645 } as const;
+export const Z = { p75: 0.6745, p90: 1.2816, p95: 1.645, p99: 2.3263 } as const;
 
 export function sigmaPct(terms: UncertaintyTerm[] = DEFAULT_UNCERTAINTY) {
   return Math.sqrt(terms.reduce((s, t) => s + t.pct * t.pct, 0));
@@ -304,6 +304,49 @@ export function pxx(p50: number, terms: UncertaintyTerm[] = DEFAULT_UNCERTAINTY)
   const s = sigmaPct(terms);
   const at = (z: number) => Math.round(p50 * (1 - (z * s) / 100) * 10) / 10;
   return { sigmaPct: Math.round(s * 100) / 100, terms, p50: Math.round(p50 * 10) / 10, p75: at(Z.p75), p90: at(Z.p90), p95: at(Z.p95) };
+}
+
+/** Performance ratio of the average year: one figure for the pages, the PDF and the package (null when unknown). */
+export function yearPr(e: { performanceRatio?: number | null; normalized?: { pr: number } | null }): number | null {
+  const v = e.performanceRatio ?? e.normalized?.pr;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+}
+/** Performance ratio of one month: units at the meter ÷ sunlight on the panel plane. The same for every table. */
+export function monthPr(m: { clean: number; globInc?: number; pr?: number }): number | null {
+  return m.globInc && m.globInc > 0 ? Math.round((m.clean / m.globInc) * 1000) / 1000 : m.pr ?? null;
+}
+
+export interface PxxRow {
+  key: "P50" | "P75" | "P90" | "P95" | "P99";
+  meaning: string;
+  z: number;
+  /** kWh per kWp a year, not rounded: round(perKwp × kWp) is the same whole number on every page. */
+  perKwp: number;
+  /** Share of P50 (1 = P50). */
+  ofP50: number;
+  /** This year's energy ÷ (the average year's sunlight on the panel plane × kWp); null when the PR is unknown. */
+  pr: number | null;
+}
+/** Why the PR falls from row to row, in one sentence (PDF and pages). */
+export const PXX_PR_NOTE = "PR here is the year's units divided by the sunlight of an average year on the panels: a poor year has less sun, so its figure is lower, not because the panels work worse.";
+export const PXX_P99_NOTE = "P99 is the most cautious figure in use. There is no P100: the worst possible year has no fixed value.";
+/**
+ * The yearly figures P50 to P99 of an estimate (yearly values only). P50 and P90 are the estimate's own, so they equal
+ * the headline figures; the others follow from P50 with the same uncertainty terms.
+ */
+export function pxxRows(e: { annual: { clean: number; p90?: number }; performanceRatio?: number | null; normalized?: { pr: number } | null }, terms: UncertaintyTerm[] = DEFAULT_UNCERTAINTY): PxxRow[] {
+  const p50 = e.annual.clean, s = sigmaPct(terms), pr = yearPr(e);
+  const row = (key: PxxRow["key"], meaning: string, z: number, perKwp = p50 * (1 - (z * s) / 100)): PxxRow => {
+    const ofP50 = p50 > 0 ? perKwp / p50 : 0;
+    return { key, meaning, z, perKwp, ofP50, pr: pr === null ? null : Math.round(pr * ofP50 * 1000) / 1000 };
+  };
+  return [
+    row("P50", "average year", 0, p50),
+    row("P75", "3 years in 4 reach this", Z.p75),
+    row("P90", "9 years in 10 reach this", Z.p90, e.annual.p90 ?? undefined),
+    row("P95", "19 years in 20 reach this", Z.p95),
+    row("P99", "99 years in 100 reach this", Z.p99),
+  ];
 }
 
 // ---------------------------------------------------------------- ageing

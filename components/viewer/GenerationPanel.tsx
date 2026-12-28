@@ -4,9 +4,10 @@
 // curve for the selected month with the current time marked, a table view and the PVsyst-style loss diagram.
 import { useState } from "react";
 import { cleanSoilingPct, type EnergyEstimate, type LossStep } from "@/lib/energy/model";
-import { p90Factor, sigmaPct } from "@/lib/energy/losschain";
+import { monthPr, p90Factor, pxxRows, sigmaPct, yearPr } from "@/lib/energy/losschain";
 import { shadeView } from "@/lib/energy/shade-view";
 import { MONTHS, formatHour } from "@/lib/time";
+import { PxxTable } from "./PxxTable";
 
 const CLEAN = "#2563eb";
 const DIRTY = "#f5a300";
@@ -14,7 +15,7 @@ const AVG = "#64748b";
 const fmt = (n: number) => Math.round(n).toLocaleString("en-IN");
 const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
-export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, notice }: {
+export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, notice, showPxx = true }: {
   energy: EnergyEstimate;
   kwp: number | null;
   month: number;
@@ -24,6 +25,8 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
   source?: "design" | "base";
   /** A line shown above the figures (e.g. an approved package's own yearly figure differs from today's model). */
   notice?: string | null;
+  /** The P50 to P99 table with the PR of each; off for a version approved before it (its pages stay as approved). */
+  showPxx?: boolean;
 }) {
   const k = kwp ?? 1;
   const unit = kwp ? "units" : "units per kWp";
@@ -32,7 +35,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
   const yrClean = energy.annual.clean * k, yrDirty = energy.annual.dirty * k, yrFree = energy.annual.noShade * k;
   const yrP90 = (energy.annual.p90 ?? energy.annual.clean * p90Factor(terms)) * k;
   const sigma = energy.pxx?.sigmaPct ?? sigmaPct(terms);
-  const pr = energy.normalized?.pr ?? energy.performanceRatio;
+  const pr = showPxx ? yearPr(energy) : energy.normalized?.pr ?? energy.performanceRatio;
   const shade = shadeView(energy);
   const m = energy.months[month - 1];
   const dirtyRange = a.soilingDirtyPct?.length ? `${Math.min(...a.soilingDirtyPct)}–${Math.max(...a.soilingDirtyPct)}` : null;
@@ -53,6 +56,8 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
         <Stat label="Average per day" value={(yrClean / 365).toFixed(1)} unit={unit} note="Expected year (P50)" />
         <Stat label="Performance ratio (PR)" value={pr ? pr.toFixed(2) : "–"} unit="" note="Units at the meter ÷ sunlight on the panels" />
       </div>
+
+      {showPxx && <PxxTable rows={pxxRows(energy, terms)} kwp={kwp} sigma={sigma} />}
 
       <DustCompare cleanUnits={m.clean * k} dirtyUnits={m.dirty * k} lossPct={a.soilingDirtyPct[month - 1]} cleanPct={cleanSoilingPct(a, month)} monthName={MONTHS[month - 1]} unit={unit} />
 
@@ -87,7 +92,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
             {energy.months.map((x, i) => (
               <tr key={i} className={i % 2 ? "" : "bg-slate-50"}>
                 <td className="text-left">{MONTHS[i]}</td><td>{fmt(x.clean * k)}</td><td>{fmt(x.dirty * k)}</td><td>{((x.clean * k) / x.days).toFixed(1)}</td>
-                {energy.months.some((y) => y.pr !== undefined) && <td>{x.pr !== undefined ? x.pr.toFixed(2) : "–"}</td>}
+                {energy.months.some((y) => y.pr !== undefined) && <td>{((showPxx ? monthPr(x) : x.pr) ?? null)?.toFixed(2) ?? "–"}</td>}
               </tr>
             ))}
             <tr className="font-semibold"><td className="text-left">Year</td><td>{fmt(yrClean)}</td><td>{fmt(yrDirty)}</td><td>{(yrClean / 365).toFixed(1)}</td>{energy.months.some((x) => x.pr !== undefined) && <td>{pr ? pr.toFixed(2) : "–"}</td>}</tr>

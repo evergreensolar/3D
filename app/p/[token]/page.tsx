@@ -25,6 +25,7 @@ import { projectDetails } from "@/lib/details";
 import { electricalView, projectEngineering } from "@/lib/engineering/store";
 import { finalEstimate, liveFactorOf } from "@/lib/engineering/yield";
 import { customerEstimate } from "@/lib/energy/shade-view";
+import { showsPxx } from "@/lib/processing/server";
 import { systemSize } from "@/lib/engineering/size";
 import { projectFinance } from "@/lib/finance/view";
 
@@ -109,6 +110,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ token
             energy: customerEstimate(fin.estimate),
             kwp: fin.kwp,
             energySource: fin.source,
+            showPxx: await showsPxx(version),
             liveFactor,
             details: projectDetails(project, version),
             electrical: electricalView(project, version, addressCustomer(project), eng),

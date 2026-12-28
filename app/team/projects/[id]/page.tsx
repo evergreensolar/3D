@@ -166,6 +166,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     : busy ? "The 3D view and report are being prepared." : ready ? (readyEng ? "The design is ready to send to the customer." : "Processed. Do the electrical design, then send it to the customer.") : "Start by designing the system or uploading a model.";
   const genMonths = monthlyKwh(est, kwp);
   const asApproved = ready ? await import("@/lib/processing/server").then((m) => m.savingsAsApproved(ready)) : false;
+  const showPxx = ready ? await import("@/lib/processing/server").then((m) => m.showsPxx(ready)) : true;
   const savings = projectFinance(p, est, kwp, readyEng?.result.battery, asApproved);
   const monthNow = new Date(Date.now() + 330 * 60000).getUTCMonth();
 
@@ -221,6 +222,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
               energy={est}
               kwp={kwp}
               energySource={fin?.source}
+              showPxx={showPxx}
               liveFactor={liveFactor}
               details={projectDetails({ ...p, designDraft: null }, ready)}
               electrical={electricalView(p, ready, addressCustomer(p), readyEng)}

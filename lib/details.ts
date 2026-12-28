@@ -36,7 +36,7 @@ export function sizeText(p: Pick<Project, "systemSizeKw" | "panelCount">, v?: Si
 
 const facing = (x: { tiltDeg: number; azimuthDeg: number }) => `${x.tiltDeg}° facing ${compassPoint(x.azimuthDeg)} (${x.azimuthDeg}°)`;
 
-/** "10° facing E (101°): 139 panels · 10° facing W (281°): 59 panels"; one direction: "15° facing S (180°)". */
+/** "10° facing E (101°): 120 panels · 10° facing W (281°): 60 panels"; one direction: "15° facing S (180°)". */
 export function directionText(l: Pick<Layout, "tiltDeg" | "azimuthDeg" | "directions">): string {
   const all = l.directions ?? [];
   if (all.length < 2) return facing(l);

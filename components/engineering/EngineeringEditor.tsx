@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import { adjustedYield, autoStrings, evaluate, invertersNeeded, panelSizeMatch, poaTable, rankInverters, stringLimits, type ModelPanelSize } from "@/lib/engineering/calc";
 import { buildSld, sldSvgString } from "@/lib/engineering/sld";
-import { approvedWithOldRatings, breakerOf } from "@/lib/engineering/ratings";
+import { breakerOf, rulesContext } from "@/lib/engineering/ratings";
 import { SYSTEM_TYPE_LABEL, takesBattery, type BatterySpec, type EngineeringDesign, type InverterSpec, type ModuleSpec, type OrientationGroup, type PvString, type SystemType } from "@/lib/engineering/types";
 import { fitBattery as fitBatteryTo, switchSystem, SYSTEM_CHOICES, type Kept } from "@/lib/engineering/battery-pick";
 import { BatteryCard } from "./BatteryCard";
@@ -22,6 +22,8 @@ import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMou
 import { mountConflicts, withModelMounting } from "@/lib/engineering/mounting";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { LossDiagram } from "@/components/viewer/GenerationPanel";
+import { PxxTable } from "@/components/viewer/PxxTable";
+import { pxxRows } from "@/lib/energy/losschain";
 import { Icon } from "@/components/ui/Icon";
 import { Num } from "./NumInput";
 import { SHADE_LIMITS } from "@/lib/energy/shade-view";
@@ -86,8 +88,8 @@ export function EngineeringEditor(p: {
   // an approved design keeps the string loss it was approved with, as on every other page
   const kept = p.locked && p.saved, savedShade = p.initial.stringShade ?? null;
   const ss = useMemo(() => (kept ? savedShade : plan && p.shapes && shade ? stringShading(plan, p.shapes, ctx, shade, d.module) : null), [kept, savedShade, plan, p.shapes, ctx, shade, d.module]);
-  const oldRatings = approvedWithOldRatings({ lockedAt: p.locked && p.saved, engineering: p.initial });
-  const r = useMemo(() => evaluate(d, { ...ctx, oldRatings, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply, monthlyUnits: p.financeUnits ?? null }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply, p.financeUnits, oldRatings]);
+  const rules = useMemo(() => rulesContext({ lockedAt: p.locked && p.saved, engineering: p.initial }), [p.locked, p.saved, p.initial]);
+  const r = useMemo(() => evaluate(d, { ...ctx, ...rules, energy: p.energy, panelsAvailable: p.panelsAvailable, shadingPct: p.shadingPct, stringShade: ss, supply: p.supply, monthlyUnits: p.financeUnits ?? null }, poa), [d, ctx, p.energy, p.panelsAvailable, p.shadingPct, poa, ss, p.supply, p.financeUnits, rules]);
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   // the design's expected units (P50): the estimate's loss chain with this module, mounting, strings, cables and inverter
   const yld = useMemo(() => adjustedYield(p.energy, r, d.inverter), [p.energy, r, d.inverter]);
@@ -339,7 +341,7 @@ export function EngineeringEditor(p: {
 
           {/* AC cable */}
           <div className="mt-3 rounded-2xl bg-slate-50 p-3">
-            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-ink">AC cable · inverter → ACDB → meter</span><span className="text-muted">{d.inverter.phase === 1 ? "Single phase" : "Three phase"} · drop {r.cables[1].dropPct.toFixed(2)} %</span></div>
+            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-ink">{r.cables[1].label.replace(/ \((.*)\)$/, " · $1")}</span><span className="text-muted">{d.inverter.phase === 1 ? "Single phase" : "Three phase"} · drop {r.cables[1].dropPct.toFixed(2)} %</span></div>
             <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
               <div className="col-span-2 sm:col-span-1">
@@ -547,6 +549,7 @@ export function EngineeringEditor(p: {
                 <div key={k} className="rounded-xl bg-slate-50 p-3"><div className="text-[11px] text-muted">{k}</div><div className="num text-lg font-bold text-ink">{v}</div><div className="text-[11px] text-muted">{sub}</div></div>
               ))}
             </div>
+            {rules.rules === undefined && yld.kwp > 0 && <div className="mt-3"><PxxTable rows={pxxRows({ annual: { clean: yld.perKwp, p90: yld.p90 / yld.kwp }, performanceRatio: yld.pr }, p.energy?.assumptions?.uncertainty)} kwp={yld.kwp} /></div>}
             {p.energy?.migratedFrom ? <p className="mt-2 text-[11px] text-sun-600">Figures converted from the older model; re-process the design for final figures.</p> : null}
           </section>
         )}
