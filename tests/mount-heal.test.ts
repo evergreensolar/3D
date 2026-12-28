@@ -19,7 +19,7 @@ import type { EnergyEstimate } from "@/lib/energy/model";
 import { needsReprocessing } from "@/lib/processing/shade-heal";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
-import { glbOf, shed } from "./mount-models";
+import { backedTable, glbOf, shed } from "./mount-models";
 import { processed, SITE } from "./shade-models";
 
 const TOP = defaultModules().find((m) => /topcon/i.test(m.tech) && (m.bifacial ?? true)) ?? defaultModules()[0];
@@ -104,6 +104,15 @@ test("measured again: every string keeps its panels when the panel groups part o
   assert.deepEqual(remeasuredDesign(other, f.panels, 0, { layout: oldLayout, heights: flat }, { layout: flushLayout, heights: half }).design.mppts, d.mppts);
 });
 
+test("where the model does not tell clearly, a saved design keeps its answers when it is processed again", async () => {
+  const f = (await before).file, d = savedDesign(f), old = { layout: oldLayout, heights: (await before).heights }, now = { layout: { ...flushLayout, mountUnsure: true }, heights: (await after).heights };
+  for (const x of [d, { ...d, mounts: { A: { mounting: "elevated" as const, rear: { ...DEFAULT_REAR, heightM: 4.1 } }, B: { mounting: "elevated" as const, rear: { ...DEFAULT_REAR, heightM: 4.1 } } } }]) {
+    const r = remeasuredDesign(x, f.panels, 0, old, now);
+    assert.equal(r.corrected, false);
+    assert.equal(mountConflicts(r.design).length, 2, "the editor asks");
+  }
+});
+
 test("each direction is written with its own tilt and panels; an approved version keeps its text", async () => {
   const f = (await after).file, directions = panelDirections(f.panels.map((x) => x.normal as [number, number, number]), 11);
   const l = { ...oldLayout, directions };
@@ -173,6 +182,25 @@ test("older versions are measured again in the background, all figures together;
     assert.deepEqual(same.energyEstimate, right.energyEstimate);
     assert.equal((same.layout as unknown as Layout).directions!.length, 2);
 
+    // raised panels with one back under the whole table: the model does not tell it from a small roof, a person decides
+    const back = await processed(backedTable("back"), { heightM: 2 }), upLayout = { ...oldLayout, panelCount: 8, tiltDeg: 10, azimuthDeg: 180, structureHeightM: 1.6, frontClearM: 1.6, backClearM: 2.4 };
+    const table = await mk(9, { layout: upLayout as never, detectedPanelCount: 8, engineering: { ...savedDesign(back.file), rear: { ...DEFAULT_REAR, heightM: 2 } } as never }, back.file, back.energy);
+    await storage().put(table.modelKey!, await glbOf(backedTable("back")), { contentType: "model/gltf-binary" });
+    assert.equal(await healMount(table.id, script), "unsure");
+    const left = await row(table.id);
+    assert.deepEqual([left.energyEstimate, left.engineering, left.panelsKey, left.reportKey], [table.energyEstimate, table.engineering, table.panelsKey, table.reportKey]);
+    const ll = left.layout as unknown as Layout;
+    assert.deepEqual([ll.mount, ll.frontClearM, ll.mountUnsure, ll.rev, needsReprocessing(left)], ["structure", 1.6, true, LAYOUT_REV, false]);
+    assert.equal(await db.projectEvent.count({ where: { projectId: p.id, type: "mount.unsure" } }), 1);
+    assert.equal(await healMount(table.id, script), null, "once only");
+    // glass drawn smaller than the module's body, on a structure: raised, as it was
+    const rim = await processed(backedTable("rim"));
+    assert.ok(rim.heights.every((h) => h! > 1.7));
+    const rims = await mk(10, { layout: upLayout as never, detectedPanelCount: 8 }, rim.file, rim.energy);
+    await storage().put(rims.modelKey!, await glbOf(backedTable("rim")), { contentType: "model/gltf-binary" });
+    assert.equal(await healMount(rims.id, script), "same");
+    assert.deepEqual((await row(rims.id)).energyEstimate, rims.energyEstimate);
+
     // what cannot be corrected safely is processed again when the team opens it
     const odd = await mk(5, { energyEstimate: { ...r.energy, annual: { ...r.energy.annual, clean: r.energy.annual.clean * 0.9 } } as never });
     const lost = await mk(6, {});
@@ -185,6 +213,12 @@ test("older versions are measured again in the background, all figures together;
       assert.equal(await healMount(x.id, script), null, "not tried again");
     }
     assert.equal(needsReprocessing(now), false);
+    // a missing file: tried twice, then processed again when opened
+    const gone = await mk(11, {});
+    await storage().delete(gone.panelsKey!);
+    for (let i = 0; i < 2; i++) await assert.rejects(healMount(gone.id, script));
+    assert.equal(await healMount(gone.id, script), "later");
+    assert.equal(needsReprocessing(await row(gone.id)), true);
 
     // processed again (in the browser): the saved design's mounting follows there too
     const again = await mk(8, { engineering: d as never });

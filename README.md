@@ -456,11 +456,14 @@ clipping → voltage window → power threshold → night use → AC wiring → 
 
 **Panel height** (`lib/scene/under-panels.ts`, `layout.ts`): square to the roof surface under the panel, found from everything
 below it. A thin sheet, corrugated or tiled, touching the panel or up to 35 cm under it is the surface; rails, purlins, legs,
-cable trays and the panel's own frame and back are not. Under 35 cm the panels are flush: no front / back height, Uc 20, no
+cable trays and the panel's own frame, back or body are not, also when the glass is drawn smaller than the module or one
+body carries a table of glass. Under 35 cm the panels are flush: no front / back height, Uc 20, no
 rear gain. The first electrical design starts with this answer; the editor says so when a saved one differs. Versions
 measured before this (`LAYOUT_REV` 2) are measured again once after start, one at a time in a separate process
 (`lib/processing/mount-heal.ts`): heights, units, shade-free area, the design's mounting where nobody had changed it, and the
-PDF. Approved versions stay as approved. What cannot be corrected safely is processed again when the project is opened.
+PDF. Approved versions stay as approved. When that surface ends where the panels end and another lies
+well below, the model does not tell a small roof from the back of a raised table: it counts as flush for a new version, a
+stored raised one is not changed, and the project's log and the editor ask a person to check. What cannot be corrected safely is processed again when the project is opened.
 
 Weather is NASA POWER monthly data, run as a mixture of a clear and a cloudy day per month (the share of clear days is
 solved so the mixture hits the month's GlobEff). The base estimate (processing) uses the reference module and inverter;

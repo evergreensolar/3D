@@ -6,8 +6,9 @@
 // a few centimetres down. They differ in where they end: a module's part ends at the module's outline, a roof goes on.
 import * as THREE from "three";
 import type { ShadingEngine } from "./shading";
-import type { Panel } from "./panels";
+import { PANEL_SHAPE, type Panel } from "./panels";
 import { minAreaRect } from "./rect";
+import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
 
 /** A panel's outline as a rectangle on its plane: centre, the two directions, half sizes, half diagonal. */
 export interface Rect { c: THREE.Vector3; u: THREE.Vector3; w: THREE.Vector3; n: THREE.Vector3; a: number; b: number; r: number }
@@ -71,6 +72,10 @@ const ABOVE = 0.03, SLAB = 0.07;
 const DEEP = 0.35;
 /** Parts of the module may stand out of the glass outline by this much (the frame), m. */
 const LIP = 0.04;
+/** Glass drawn (or found by its material) smaller than the module: its body or back may stand out by this much, m. */
+const RIM = 0.15;
+/** A body, not a sheet: at least this thick, m. */
+const BODY = 0.015;
 
 /**
  * The triangles that are the panels themselves, one mark for each triangle of the engine. Everything that lies inside a
@@ -87,10 +92,18 @@ export function* ownPartsSteps(engine: ShadingEngine, panels: Panel[], rects: (R
   const push = (m: Map<number, number[]>, i: number, k: number) => { const l = m.get(i); if (l) l.push(k); else m.set(i, [k]); };
   /** Shapes (the three side lengths) of small triangles that cross a panel's outline close under its glass. */
   const crossing = new Set<number>();
+  /** Triangles close under one panel or several, none of it further than RIM beyond their glass. */
+  const close: number[] = [];
+  const isClose = (x: number, y: number, z: number) => index.some(x, z, (r) => {
+    v.set(x, y, z).sub(r.c);
+    const h = v.dot(r.n);
+    return h <= ABOVE && h >= -SLAB && Math.abs(v.dot(r.u)) <= r.a + RIM && Math.abs(v.dot(r.w)) <= r.b + RIM;
+  });
   for (let k = 0; k < count; k++) {
     if (k % 512 === 0) yield;
     const q = k * 9;
     if (Math.max(t[q], t[q + 3], t[q + 6]) < b.x0 || Math.min(t[q], t[q + 3], t[q + 6]) > b.x1 || Math.max(t[q + 2], t[q + 5], t[q + 8]) < b.z0 || Math.min(t[q + 2], t[q + 5], t[q + 8]) > b.z1) continue;
+    if (isClose(t[q], t[q + 1], t[q + 2]) && isClose(t[q + 3], t[q + 4], t[q + 5]) && isClose(t[q + 6], t[q + 7], t[q + 8])) close.push(k);
     const isIn = index.some(t[q], t[q + 2], (r, i) => {
       for (let c = 0; c < 9; c += 3) {
         v.set(t[q + c], t[q + c + 1], t[q + c + 2]).sub(r.c);
@@ -158,7 +171,109 @@ export function* ownPartsSteps(engine: ShadingEngine, panels: Panel[], rects: (R
       if (isGlass || (!goesOn && x.like < 0.5 * x.m2 && (x.low >= -SLAB || whole))) for (const k of x.list) own[k] = 1;
     }
   }
+  yield* bodies(t, own, close, index);
   return own;
+}
+
+/**
+ * Bodies and backs that stand out of the glass on them, marked as the panels' own: of one module whose glass is drawn
+ * with a rim around it or in halves, or one body under a whole table of glass. A sheet is told from them by going on,
+ * by cutting through under a panel, or by being thin and alone.
+ */
+function* bodies(t: ArrayLike<number>, own: Uint8Array, close: number[], index: PanelIndex): Generator<void> {
+  if (!close.some((k) => !own[k])) return;
+  const parent = close.map((_, k) => k);
+  const find = (k: number): number => { while (parent[k] !== k) k = parent[k] = parent[parent[k]]; return k; };
+  const corner = new Map<number, number>(), isClose = new Uint8Array(own.length);
+  for (const [m, k] of close.entries()) {
+    if (m % 512 === 0) yield;
+    isClose[k] = 1;
+    for (let c = 0; c < 9; c += 3) { const id = place(t, k * 9 + c), w = corner.get(id); if (w === undefined) corner.set(id, m); else parent[find(m)] = find(w); }
+  }
+  // joined to something further out: it goes on
+  const goesOn = new Set<number>(), b = index.box;
+  for (let k = 0; k < own.length; k++) {
+    if (k % 512 === 0) yield;
+    if (isClose[k]) continue;
+    for (let c = k * 9; c < k * 9 + 9; c += 3) {
+      if (t[c] < b.x0 || t[c] > b.x1 || t[c + 2] < b.z0 || t[c + 2] > b.z1) continue;
+      const m = corner.get(place(t, c));
+      if (m !== undefined) goesOn.add(find(m));
+    }
+  }
+  const pieces = new Map<number, number[]>();
+  close.forEach((k, m) => { const id = find(m); if (goesOn.has(id)) return; const l = pieces.get(id); if (l) l.push(k); else pieces.set(id, [k]); });
+  const v = new THREE.Vector3(), { rects } = index;
+  /** How deep each panel's own parts go below its glass: 0 = drawn as glass only. */
+  const deep = new Map<number, number>();
+  const depth = (i: number) => {
+    let d = deep.get(i);
+    if (d === undefined) {
+      d = 0;
+      const r = rects[i];
+      for (const k of close) if (own[k]) {
+        v.set(t[k * 9], t[k * 9 + 1], t[k * 9 + 2]).sub(r.c);
+        if (Math.abs(v.dot(r.u)) <= r.a + LIP && Math.abs(v.dot(r.w)) <= r.b + LIP) for (let c = k * 9; c < k * 9 + 9; c += 3) d = Math.max(d, -v.set(t[c], t[c + 1], t[c + 2]).sub(r.c).dot(r.n));
+      }
+      deep.set(i, d);
+    }
+    return d;
+  };
+  const alone: { list: number[]; long: number; short: number; on: number }[] = [];
+  for (const list of pieces.values()) {
+    if (list.every((k) => own[k])) continue;
+    yield;
+    // measured in the directions of a panel it is close to
+    const q0 = list[0] * 9;
+    let ref: Rect | null = null;
+    index.some(t[q0], t[q0 + 2], (r) => {
+      const h = v.set(t[q0], t[q0 + 1], t[q0 + 2]).sub(r.c).dot(r.n);
+      if (h > ABOVE || h < -SLAB || Math.abs(v.dot(r.u)) > r.a + RIM || Math.abs(v.dot(r.w)) > r.b + RIM) return false;
+      ref = r;
+      return true;
+    });
+    const r = ref as Rect | null;
+    if (!r) continue;
+    const box = newBox();
+    let top = -Infinity, low = Infinity;
+    for (const k of list) for (let c = k * 9; c < k * 9 + 9; c += 3) {
+      const h = v.set(t[c], t[c + 1], t[c + 2]).sub(r.c).dot(r.n);
+      top = Math.max(top, h); low = Math.min(low, h);
+      grow(box, v.dot(r.u), v.dot(r.w));
+    }
+    const long = Math.max(box.u1 - box.u0, box.w1 - box.w0), short = Math.min(box.u1 - box.u0, box.w1 - box.w0);
+    if (long < 2 * r.a - LIP || short < 2 * r.b - LIP) continue; // smaller than one panel: a rail, a tile
+    // the glass on it: every panel it reaches lies on it with its whole outline
+    const glass = newBox(), on: number[] = [];
+    let cut = false;
+    rects.forEach((x, i) => {
+      if (x.n.dot(r.n) < 0.995) return;
+      v.copy(x.c).sub(r.c);
+      const h = v.dot(r.n), cu = v.dot(r.u), cw = v.dot(r.w);
+      if (h < low - ABOVE || h > top + SLAB) return;
+      const eu = Math.abs(x.u.dot(r.u)) * x.a + Math.abs(x.w.dot(r.u)) * x.b, ew = Math.abs(x.u.dot(r.w)) * x.a + Math.abs(x.w.dot(r.w)) * x.b;
+      const over = Math.min(Math.min(cu + eu, box.u1) - Math.max(cu - eu, box.u0), Math.min(cw + ew, box.w1) - Math.max(cw - ew, box.w0));
+      if (over < 0.05) return;
+      if (cu - eu < box.u0 - LIP || cu + eu > box.u1 + LIP || cw - ew < box.w0 - LIP || cw + ew > box.w1 + LIP) cut = true;
+      on.push(i); grow(glass, cu - eu, cw - ew); grow(glass, cu + eu, cw + ew);
+    });
+    if (cut || !on.length || glass.u0 - box.u0 > RIM || box.u1 - glass.u1 > RIM || glass.w0 - box.w0 > RIM || box.w1 - glass.w1 > RIM) continue;
+    // a slab right behind the glass: one flat face at its top, one at its bottom, the thickness of a module between them
+    let level = 0, faces = 0;
+    for (const k of list) {
+      const q = k * 9, m2 = areaOf(t, q), hs = [0, 3, 6].map((c) => v.set(t[q + c], t[q + c + 1], t[q + c + 2]).sub(r.c).dot(r.n));
+      if (Math.max(...hs) - Math.min(...hs) > 0.004) continue; // a side
+      level += m2;
+      if (hs[0] > top - 0.004 || hs[0] < low + 0.004) faces += m2;
+    }
+    const slab = top - low >= BODY && top > -0.012 && level > 0 && faces > 0.95 * level;
+    const mark = () => { for (const k of list) own[k] = 1; };
+    if (long > PANEL_SHAPE.maxLong || short > PANEL_SHAPE.maxShort) { if (slab && on.every((i) => depth(i) < BODY)) mark(); } // a whole table's body
+    else if (slab) mark();
+    else alone.push({ list, long, short, on: on[0] });
+  }
+  // thin backs: the same one again under another panel, each under its own
+  for (const x of alone) if (alone.some((y) => y.on !== x.on && Math.abs(y.long - x.long) < 0.01 && Math.abs(y.short - x.short) < 0.01)) for (const k of x.list) own[k] = 1;
 }
 
 interface Box { u0: number; u1: number; w0: number; w1: number }
@@ -217,15 +332,23 @@ export interface Under {
   own: Uint8Array;
   /** The roof, tin shed or ground below each panel of the engine (in its order); null where nothing broad is found. */
   under: (UnderPanel | null)[];
+  /**
+   * Panels close over a surface that ends where their table ends, with another broad one well below: a small roof, or
+   * something drawn behind the panels of a raised structure. The model alone does not tell.
+   */
+  unsure: boolean[];
 }
 const cache = new WeakMap<ShadingEngine, Under>();
 
 /** The surfaces below the panels of the engine, worked out once. */
 export function surfacesUnder(engine: ShadingEngine): (UnderPanel | null)[] {
+  return allUnder(engine).under;
+}
+export function allUnder(engine: ShadingEngine): Under {
   const steps = surfacesSteps(engine);
   let step = steps.next();
   while (!step.done) step = steps.next();
-  return step.value.under;
+  return step.value;
 }
 
 /** The same in steps, for a caller that shares its thread. */
@@ -235,7 +358,7 @@ export function* surfacesSteps(engine: ShadingEngine): Generator<void, Under> {
   const { panels } = engine;
   const rects: Rect[] = [], of: number[] = [];
   panels.forEach((p, i) => { const r = p.tris.length >= 9 && p.normal.y > 0.05 ? rectOf(p) : null; if (r) { rects.push(r); of.push(i); } });
-  const own = rects.length ? yield* ownPartsSteps(engine, panels, rects, new PanelIndex(rects, LIP), of) : new Uint8Array(Math.floor(engine.triangles.length / 9));
+  const own = rects.length ? yield* ownPartsSteps(engine, panels, rects, new PanelIndex(rects, RIM), of) : new Uint8Array(Math.floor(engine.triangles.length / 9));
   const every = panels.length > 400 ? 2 : 1;
   const hits: Hits[] = [], out: (UnderPanel | null)[] = [];
   for (const p of panels) { yield; const h = p.normal.y > 0.05 ? below(engine, p, own, every) : []; hits.push(h); out.push(broadest(p, h)); }
@@ -263,9 +386,41 @@ export function* surfacesSteps(engine: ShadingEngine): Generator<void, Under> {
       out[i] = under(at, panels[i], shareOf(at, panels[i].center, hits[i]));
     }
   }
-  const result = { own, under: out };
+  const result = { own, under: out, unsure: yield* unsureSteps(engine, own, panels, rects, of, out, hits) };
   cache.set(engine, result);
   return result;
+}
+
+/** This far beyond a table the surface under it is looked for again, m, and how far off its plane (a ridge falls away). */
+const BESIDE = 0.2, OFF = 0.15;
+
+function* unsureSteps(engine: ShadingEngine, own: Uint8Array, panels: Panel[], rects: Rect[], of: number[], under: (UnderPanel | null)[], hits: Hits[]): Generator<void, boolean[]> {
+  const out = panels.map(() => false), rectAt = new Map(of.map((p, i) => [p, rects[i]])), v = new THREE.Vector3(), t = engine.triangles;
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+  for (const table of tablesOf(panels)) {
+    yield;
+    const close = table.filter((i) => rectAt.has(i) && under[i] && under[i]!.h < FLUSH_MAX_M);
+    if (close.length < table.length / 2) continue;
+    // another surface under most of it, well below
+    const below = close.reduce((n, i) => n + hits[i].filter((s) => { const u = under[i]!, c = panels[i].center, y = u.y + u.gx * (s.x - c.x) + u.gz * (s.z - c.z); return s.hits.some((h) => h.y < y - OTHER); }).length / Math.max(1, hits[i].length), 0) / close.length;
+    if (below < BROAD) continue;
+    const r = rectAt.get(close[0])!, box = newBox(), mids = close.map((i) => { v.copy(panels[i].center).sub(r.c); return { i, u: v.dot(r.u), w: v.dot(r.w) }; });
+    for (const i of table) { const p = panels[i]; for (let c = 0; c + 2 < p.tris.length; c += 3) { v.set(p.tris[c], p.tris[c + 1], p.tris[c + 2]).sub(r.c); grow(box, v.dot(r.u), v.dot(r.w)); } }
+    const hit = (a: number, b: number) => {
+      const i = mids.reduce((m, x) => (Math.hypot(x.u - a, x.w - b) < Math.hypot(m.u - a, m.w - b) ? x : m)).i, s = under[i]!, c = panels[i].center;
+      v.copy(r.c).addScaledVector(r.u, a).addScaledVector(r.w, b);
+      ray.origin.set(v.x, s.y + s.gx * (v.x - c.x) + s.gz * (v.z - c.z) + OFF, v.z);
+      return engine.castAll(ray, 2 * OFF, own).some(({ tri }) => {
+        const q = tri * 9, ax = t[q + 3] - t[q], ay = t[q + 4] - t[q + 1], az = t[q + 5] - t[q + 2], bx = t[q + 6] - t[q], by = t[q + 7] - t[q + 1], bz = t[q + 8] - t[q + 2], ny = az * bx - ax * bz;
+        return Math.abs(ny) >= 0.3 * Math.hypot(ay * bz - az * by, ny, ax * by - ay * bx);
+      });
+    };
+    const along = [0.1, 0.3, 0.5, 0.7, 0.9], u = (f: number) => box.u0 + f * (box.u1 - box.u0), w = (f: number) => box.w0 + f * (box.w1 - box.w0);
+    const goesOn = [(f: number) => hit(box.u0 - BESIDE, w(f)), (f: number) => hit(box.u1 + BESIDE, w(f)), (f: number) => hit(u(f), box.w0 - BESIDE), (f: number) => hit(u(f), box.w1 + BESIDE)]
+      .some((side) => along.filter(side).length >= 3);
+    if (!goesOn) for (const i of close) out[i] = true;
+  }
+  return out;
 }
 
 /** Is a triangle a part of the surface found under a panel near it: does it lie on it, not upright? */

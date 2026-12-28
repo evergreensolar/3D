@@ -65,6 +65,8 @@ export function EngineeringEditor(p: {
   modelHeightM?: number | null;
   /** The model's mounting was measured by the present method: only then the saved one is compared with it. */
   mountMeasured?: boolean;
+  /** The model does not tell clearly whether the panels lie on a roof or stand on a structure. */
+  mountUnsure?: boolean;
 }) {
   const router = useRouter();
   const [d, setD] = useState<EngineeringDesign>(p.initial);
@@ -378,6 +380,11 @@ export function EngineeringEditor(p: {
               </div>
             )}
           </div>
+          {!ro && p.mountUnsure && (
+            <p className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600" data-mount-unsure>
+              <b>Please check the mounting.</b> The surface close under the panels ends where the panels end, so the 3D model does not show clearly if it is a roof or a part of a raised structure.
+            </p>
+          )}
           {!ro && conflicts.length > 0 && (
             <div className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600" data-mount-conflict>
               <b>The mounting does not match the 3D model.</b>{" "}

@@ -62,17 +62,18 @@ function filledIn(mounting: EngineeringDesign["mounting"], heightM: number | nul
   return model === "flush" || heightM == null || (modelH !== null && Math.abs(heightM - modelH) < 0.051);
 }
 
-interface Measurement { layout: Measured; heights: (number | null)[] }
+interface Measurement { layout: Measured & { mountUnsure?: boolean } | null | undefined; heights: (number | null)[] }
 interface Shape { center: number[]; tris: number[]; normal: number[] }
 
 /**
  * A saved design after the mounting was measured again: mounting and height that the old measurement had filled in
  * follow the new one, a person's own choice stays. The panel groups follow too, with every string keeping its panels.
+ * Where the model does not tell clearly (Layout.mountUnsure) every saved answer stays: the editor asks a person.
  */
 export function remeasuredDesign(d: EngineeringDesign, panels: Shape[], northOffsetDeg: number, old: Measurement, now: Measurement): { design: EngineeringDesign; corrected: boolean } {
   const normals = panels.map((p) => p.normal as [number, number, number]);
   const was = orientationGroups(normals, northOffsetDeg, old.heights), is = orientationGroups(normals, northOffsetDeg, now.heights);
-  const all = filledIn(d.mounting, d.rear?.heightM, mountingOf(old.layout), modelHeightM(old.layout));
+  const unsure = !!now.layout?.mountUnsure, all = !unsure && filledIn(d.mounting, d.rear?.heightM, mountingOf(old.layout), modelHeightM(old.layout));
   let out = d;
   // a design saved for other panels keeps its groups and strings: the editor asks to do it again
   const fits = d.groups.length === was.groups.length && d.groups.every((g, i) => g.id === was.groups[i].id && g.count === was.groups[i].count);
@@ -82,7 +83,7 @@ export function remeasuredDesign(d: EngineeringDesign, panels: Shape[], northOff
   if (all) out = { ...out, mounting: model.mounting, rear: model.rear, ...(!d.mounts && model.mounts ? { mounts: model.mounts } : {}) };
   if (d.mounts && mppts) {
     const base: RearSetup = { ...(d.rear ?? DEFAULT_REAR), heightM: modelHeightM(now.layout) };
-    const auto = (g: OrientationGroup) => { const m = d.mounts![g.id]; return m ? filledIn(m.mounting, m.rear.heightM, g.mount, g.heightM ?? modelHeightM(old.layout)) : all; };
+    const auto = (g: OrientationGroup) => { const m = d.mounts![g.id]; return m ? !unsure && filledIn(m.mounting, m.rear.heightM, g.mount, g.heightM ?? modelHeightM(old.layout)) : all; };
     out = { ...out, mounts: Object.fromEntries(is.groups.map((g): [string, GroupMount] => {
       // the old groups these panels were in, most panels first
       const from = was.groups.map((x) => ({ x, n: was.of.filter((id, i) => id === x.id && is.of[i] === g.id).length })).filter((f) => f.n).sort((a, b) => b.n - a.n).map((f) => f.x);

@@ -6,7 +6,7 @@ import { ucFor } from "@/lib/energy/losschain";
 import { withSeries, YearShade } from "@/lib/energy/shadeloss";
 import { orientationGroups } from "@/lib/engineering/calc";
 import { typicalSeries } from "@/lib/engineering/typical";
-import { measureLayout, panelHeights, type Layout } from "@/lib/scene/layout";
+import { FLUSH_MAX_M, measureLayout, panelHeights, unsurePanels, type Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { computeShadeArea } from "@/lib/scene/shade-area";
 import type { ShadeAreaResult } from "@/lib/scene/shade-area-result";
@@ -28,6 +28,8 @@ export interface MountResult {
   energy: EnergyEstimate | null;
   /** False: the stored units could not be worked out again from what is stored, so nothing may be corrected. */
   safe: boolean;
+  /** Raised panels would turn flush, but the model does not tell clearly (Layout.mountUnsure): a person decides, nothing is corrected. */
+  unsure?: boolean;
   /** The shade-free area measured again (only with `changed`). */
   area?: ShadeAreaResult | null;
 }
@@ -45,6 +47,8 @@ export async function measureMount(stage: DesignStage, f: PanelsFile, site: { la
   const layout = measureLayout(stage.panels, engine, northOffsetDeg), heights = panelHeights(stage.panels, engine);
   const old = f.panels.map((p) => p.heightM ?? null);
   if (!mountChanged(job.layout, old, layout, heights)) return { layout, heights, changed: false, energy: null, safe: true };
+  const doubt = unsurePanels(stage.panels, engine);
+  if (doubt.some((x, i) => x && old[i] !== null && old[i]! >= FLUSH_MAX_M)) return { layout, heights, changed: false, energy: null, safe: true, unsure: true };
   const area = await computeShadeArea({ ...site, engine, sliceMs: 1000 });
   if (!heights.some((h, i) => ucFor(h) !== ucFor(old[i]))) return { layout, heights, changed: true, energy: null, safe: true, area };
 

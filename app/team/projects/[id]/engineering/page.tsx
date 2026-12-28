@@ -122,7 +122,7 @@ export default async function EngineeringPage({ params, searchParams }: { params
         versionId={version.id} projectId={project.id} versionNumber={version.number} locked={!!version.lockedAt} canEdit={canEdit}
         lat={project.latitude} lng={project.longitude} northOffsetDeg={project.northOffsetDeg}
         energy={energy} shadingPct={shading?.annualPct ?? null} panelsAvailable={version.detectedPanelCount ?? panelCount}
-        climate={climate} supply={supply} modelPanel={panelSize} modelHeightM={heightM} mountMeasured={(lay?.rev ?? 1) >= LAYOUT_REV} discom={discomFor(project.latitude, project.longitude)}
+        climate={climate} supply={supply} modelPanel={panelSize} modelHeightM={heightM} mountMeasured={(lay?.rev ?? 1) >= LAYOUT_REV} mountUnsure={!!lay?.mountUnsure} discom={discomFor(project.latitude, project.longitude)}
         groups={groups} initial={initial} saved={!!saved && same} shapes={shapes} of={of} shadeMoments={shadeMoments} shadeArea={shadeArea}
         modules={modules.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}
         inverters={inverters.map((m) => ({ id: m.id, make: m.make, model: m.model, spec: m.spec }))}

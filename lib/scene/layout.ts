@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import type { Panel } from "./panels";
 import type { ShadingEngine } from "./shading";
-import { cornersOf, surfacesUnder, tablesOf } from "./under-panels";
+import { allUnder, cornersOf, surfacesUnder, tablesOf } from "./under-panels";
 import { tiltAzimuth } from "@/lib/energy/model";
 import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
 import { LAYOUT_REV, panelDirections, type Facing } from "@/lib/engineering/mounting";
@@ -14,6 +14,11 @@ export interface Layout {
   rev?: number;
   /** An older version whose mounting could not be measured again in the background: it is processed again when opened. */
   remeasure?: boolean;
+  /**
+   * The model does not tell clearly whether the panels lie on a roof or stand on a structure: the surface close under
+   * them ends where the panels end (lib/scene/under-panels.ts). For the team: a person checks the mounting.
+   */
+  mountUnsure?: boolean;
   panelCount: number;
   /** Of all panels together; with more than one direction see `directions`. */
   tiltDeg: number;
@@ -66,6 +71,7 @@ export function measureLayout(panels: Panel[], engine: ShadingEngine, northOffse
     directions: panelDirections(panels.map((p) => p.normal.toArray() as [number, number, number]), northOffsetDeg),
     structureHeightM: front === null ? null : Math.round(front * 10) / 10, structureType,
     mount: front === null ? null : flush ? "flush" : "structure",
+    ...(unsurePanels(panels, engine).some(Boolean) ? { mountUnsure: true } : {}),
     frontClearM: shown ? r2(shown.front) : null,
     backClearM: shown ? r2(shown.back) : null,
     frontRangeM: range(shown?.fronts),
@@ -84,6 +90,12 @@ const median = (a: number[]) => pct(a, 0.5);
 export function panelHeights(panels: Panel[], engine: ShadingEngine): (number | null)[] {
   const under = surfacesUnder(engine);
   return panels.map((p) => { const u = under[engine.panels.indexOf(p)]; return u ? Math.round(u.h * 100) / 100 : null; });
+}
+
+/** Which panels the model shows close over a surface that may be no roof (see Layout.mountUnsure). */
+export function unsurePanels(panels: Panel[], engine: ShadingEngine): boolean[] {
+  const { unsure } = allUnder(engine);
+  return panels.map((p) => unsure[engine.panels.indexOf(p)] ?? false);
 }
 
 /**

@@ -107,6 +107,39 @@ export function shed(o: { gap: number; slope: number; sheet: SheetKind; module: 
   return root;
 }
 
+/** Ways a module or a whole table is drawn so that its body reaches past the glass that is found. */
+export const BACKED = ["rim", "rim back", "halves", "body", "back"] as const;
+/**
+ * 4 × 2 modules on rails, tilted 10° to the south, the middle `y` above a flat roof, the panels found by the glass alone.
+ * "rim": the glass set in by `rim` on a 35 mm body; "rim back": the same on a full-size backsheet with a frame; "halves":
+ * two glass pieces on one body; "body": one 35 mm body under the whole table; "back": one thin plate 35 mm under it.
+ * `sheet`: a tin sheet lies this far under the glass, far wider than the table.
+ */
+export function backedTable(kind: (typeof BACKED)[number], o: { y?: number; rim?: number; sheet?: number; count?: number; tilt?: number } = {}) {
+  const root = new THREE.Group(), t = new THREE.Group(), y = o.y ?? 2, rim = o.rim ?? 0.045, L = 2.278, B = 1.134;
+  root.add(box(60, 0.1, 60, 0, -6, 0, M.ground, "Ground"), box(16, 0.15, 14, 0, -0.075, 0, M.wall, "Roof"));
+  const flat = (w: number, d: number, up: number, x: number, z: number, m: THREE.Material, name: string) => { const g = field(w, d, 1, 1, () => 0); g.translate(x, up, z); t.add(Object.assign(new THREE.Mesh(g, m), { name })); };
+  const table = kind === "body" || kind === "back", cols = o.count ?? 4, rows = o.count === 1 ? 1 : 2;
+  for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+    const x = (c - (cols - 1) / 2) * 1.154, z = (r - (rows - 1) / 2) * 2.298;
+    if (kind === "halves") for (const s of [-1, 1]) flat(B - 0.034, 1.11, 0.001, x, z + s * 0.565, M.glass, "glass");
+    else flat(table ? B : B - 2 * rim, table ? L : L - 2 * rim, 0.001, x, z, M.glass, "glass");
+    if (kind === "rim" || kind === "halves") t.add(box(B, 0.035, L, x, -0.0175, z, M.alu, "body"));
+    if (kind === "rim back") {
+      flat(B, L, -0.03, x, z, M.back, "back");
+      for (const s of [-1, 1]) t.add(box(0.03, 0.035, L, x + s * (B / 2 - 0.015), -0.0155, z, M.alu, "frame"), box(B, 0.035, 0.03, x, -0.0155, z + s * (L / 2 - 0.015), M.alu, "frame"));
+    }
+  }
+  const w = cols * 1.154, d = rows * 2.298;
+  if (kind === "body") t.add(box(w, 0.035, d, 0, -0.0175, 0, M.steel, "table"));
+  if (kind === "back") flat(w, d, -0.035, 0, 0, M.steel, "plate");
+  for (let r = 0; r < rows; r++) for (const e of [-0.6, 0.6]) t.add(box(w, 0.04, 0.04, 0, -0.056, (r - (rows - 1) / 2) * 2.298 + e, M.alu, "rail"));
+  if (o.sheet !== undefined) flat(w + 3, d + 3, -o.sheet, 0, 0, M.sheet, "Roof sheet");
+  t.rotation.x = ((o.tilt ?? 10) * Math.PI) / 180; t.position.y = y;
+  root.add(t); root.updateMatrixWorld(true);
+  return root;
+}
+
 /** The model as the GLB file the portal stores. */
 export async function glbOf(root: THREE.Object3D): Promise<Buffer> {
   // GLTFExporter writes through FileReader, which Node does not have

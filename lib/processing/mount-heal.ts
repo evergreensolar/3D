@@ -5,6 +5,9 @@
 // together: layout, panel heights, units, shade-free area, the saved electrical design where the old measurement had
 // filled it in, and the PDF. Customer-approved (locked) versions are never touched: figures, pages and PDF stay.
 //
+// Never turned from raised to flush here when the surface close under the panels ends where the panels end (the back of a
+// table, or a roof just as large): the figures stay, the project's log and the editor ask a person to check.
+//
 // Not corrected here but processed again when the team opens the project (layout.remeasure, shade-heal.ts
 // needsReprocessing): models too big for the separate process, models it could not finish, versions whose stored units do
 // not come out of their stored panels, and every version when the process is not built on this server.
@@ -56,25 +59,26 @@ async function write(v: Row, data: Prisma.DesignVersionUpdateInput): Promise<boo
 
 const json = (x: unknown) => x as Prisma.InputJsonValue;
 
-/** Measures one version again. "changed": figures corrected; "same": measured, nothing to correct; "later": processed again when opened. */
-export async function healMount(versionId: string, script = SCRIPT): Promise<"changed" | "same" | "later" | null> {
+/** Measures one version again. "changed": figures corrected; "same": measured, nothing to correct; "unsure": left for a person; "later": processed again when opened. */
+export async function healMount(versionId: string, script = SCRIPT): Promise<"changed" | "same" | "unsure" | "later" | null> {
   let v = await read(versionId);
   if (!v || !mountIsOld(v) || !v.modelKey || !v.panelsKey) return null;
   // the units get the electrical effect of shade first (older versions)
   if (await healShadeLoss(versionId).catch(() => false)) v = await read(versionId);
   if (!v || !mountIsOld(v) || !v.modelKey || !v.panelsKey) return null;
   const s = storage(), p = v.project, was = v.layout as unknown as Layout;
-  const f = JSON.parse((await s.get(v.panelsKey)).toString("utf8")) as PanelsFile;
-  const directions = panelDirections(f.panels.map((x) => x.normal as [number, number, number]), p.northOffsetDeg);
-  const later = async (row: Row) => ((await write(row, { layout: json({ ...was, directions, remeasure: true }) })) ? "later" as const : null);
-  if (!existsSync(script)) return later(v);
+  let directions = was.directions;
+  const later = async (row: Row) => ((await write(row, { layout: json({ ...was, ...(directions ? { directions } : {}), remeasure: true }) })) ? "later" as const : null);
 
-  // first: if this model stops the server, it is not tried for ever
+  // first: if this model stops the server, or a file of it is missing, it is not tried for ever
   const key = triesKeyOf(v.modelKey), made = String(v.processedAt?.getTime() ?? 0);
   const seen = (await s.exists(key).catch(() => false)) ? await s.get(key).then((b) => JSON.parse(b.toString("utf8")) as { for?: string; tries?: number }).catch(() => null) : null;
   const tries = seen?.for === made ? seen.tries ?? 0 : 0;
   if (tries >= MAX_TRIES) return later(v);
   await s.put(key, Buffer.from(JSON.stringify({ for: made, tries: tries + 1 })), { contentType: "application/json" });
+  const f = JSON.parse((await s.get(v.panelsKey)).toString("utf8")) as PanelsFile;
+  directions = panelDirections(f.panels.map((x) => x.normal as [number, number, number]), p.northOffsetDeg);
+  if (!existsSync(script)) { await s.delete(key).catch(() => {}); return later(v); }
   const glb = await s.get(v.modelKey);
   const r = glb.byteLength > MAX_MODEL_BYTES ? null : await runChild<{ mount: MountResult }>({
     glb, panels: f, lat: p.latitude, lng: p.longitude, northOffsetDeg: p.northOffsetDeg,
@@ -82,6 +86,11 @@ export async function healMount(versionId: string, script = SCRIPT): Promise<"ch
   }, script).then((x) => x.mount, (e) => { console.error("[mounting] could not measure", v!.id, (e as Error).message); return null; });
   await s.delete(key).catch(() => {});
   if (!r || !r.safe || r.heights.length !== f.panels.length || r.layout.panelCount !== f.panels.length) return later(v);
+  if (r.unsure) {
+    if (!(await write(v, { layout: json({ ...was, rev: LAYOUT_REV, directions, mountUnsure: true }) }))) return null;
+    await logEvent(v.projectId, "mount.unsure", "system", { version: v.number, kept: was.structureType }).catch(() => {});
+    return "unsure";
+  }
   if (!r.changed) return (await write(v, { layout: json({ ...was, rev: LAYOUT_REV, directions }) })) ? "same" : null;
 
   const file: PanelsFile = { ...f, panels: f.panels.map((x, i) => ({ ...x, heightM: r.heights[i] })) };
@@ -114,8 +123,8 @@ export async function healMount(versionId: string, script = SCRIPT): Promise<"ch
 }
 
 /** Once after start, one at a time: the newest processed version of every project, and the one its customer sees when that is another. */
-export async function healMounts(script = SCRIPT): Promise<{ checked: number; corrected: number; later: number }> {
-  let checked = 0, corrected = 0, later = 0, cursor: string | undefined;
+export async function healMounts(script = SCRIPT): Promise<{ checked: number; corrected: number; unsure: number; later: number }> {
+  let checked = 0, corrected = 0, unsure = 0, later = 0, cursor: string | undefined;
   const small = { id: true, status: true, lockedAt: true, pipelineVersion: true, layout: true, detectedPanelCount: true } as const;
   for (;;) {
     const batch = await db.project.findMany({
@@ -128,13 +137,13 @@ export async function healMounts(script = SCRIPT): Promise<{ checked: number; co
         if (!v || !mountIsOld(v)) continue;
         checked++;
         const r = await healMount(v.id, script).catch((e) => { console.error("[mounting]", v.id, (e as Error).message); return null; });
-        if (r === "changed") corrected++; else if (r === "later") later++;
+        if (r === "changed") corrected++; else if (r === "unsure") unsure++; else if (r === "later") later++;
         await new Promise((ok) => setTimeout(ok, r ? 2000 : 20)); // requests first
       }
     }
     if (batch.length < 50) break;
     cursor = batch[batch.length - 1].id;
   }
-  if (checked) console.log(`[mounting] ${checked} designs measured again: ${corrected} corrected, ${later} to be processed again when opened`);
-  return { checked, corrected, later };
+  if (checked) console.log(`[mounting] ${checked} designs measured again: ${corrected} corrected, ${unsure} for a person to check, ${later} to be processed again when opened`);
+  return { checked, corrected, unsure, later };
 }
