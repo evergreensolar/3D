@@ -443,12 +443,25 @@ export interface Deliverables {
     annualGenerationKwh: number | null; structure: string | null;
     /** Poor year, 1 in 10 (P90), units a year; performance ratio; specific yield kWh/kWp a year. Absent in older deliverables. */
     annualGenerationP90Kwh?: number | null; performanceRatio?: number | null; specificYield?: number | null;
+    /** P75 and P95, units a year, and the performance ratio in a P75, P90 and P95 year. Absent in older deliverables. */
+    annualGenerationP75Kwh?: number; annualGenerationP95Kwh?: number; performanceRatioP75?: number; performanceRatioP90?: number; performanceRatioP95?: number;
   };
   files: Deliverable[];
   /** The approved-design package (facts, survey text, public page link) — newer approvals only. */
   pkg?: { facts: import("./final-package").PackageFacts; survey: import("./final-package").SurveySnapshot | null; link: string };
   /** Parts that could not be made. */
   problems?: string[];
+}
+
+const PXX_FIELDS = ["annualGenerationP75Kwh", "annualGenerationP95Kwh", "performanceRatioP75", "performanceRatioP90", "performanceRatioP95"] as const;
+/** The optional P75 / P95 fields of the summary, with the performance ratio of each. */
+export function pxxSummary(rows: { key: string; kwh: number; pr: number | null }[] | undefined): Pick<Deliverables["summary"], (typeof PXX_FIELDS)[number]> {
+  const at = (key: string) => rows?.find((r) => r.key === key);
+  const p75 = at("P75"), p90 = at("P90"), p95 = at("P95");
+  return {
+    ...(p75 ? { annualGenerationP75Kwh: p75.kwh } : {}), ...(p95 ? { annualGenerationP95Kwh: p95.kwh } : {}),
+    ...(p75?.pr != null ? { performanceRatioP75: p75.pr } : {}), ...(p90?.pr != null ? { performanceRatioP90: p90.pr } : {}), ...(p95?.pr != null ? { performanceRatioP95: p95.pr } : {}),
+  };
 }
 
 /** Fresh 24-hour download links for the final files. */
@@ -505,6 +518,8 @@ export async function buildFinal(surveyId: string) {
     try { estimate = readEstimate(v.energyEstimate); } catch { /* none */ }
     if (estimate && p.systemSizeKw) annual = Math.round(estimate.annual.clean * p.systemSizeKw);
   }
+  const { showsPxx } = await import("@/lib/processing/server");
+  const pxx = await showsPxx(v);
   const performanceRatio = estimate && Number.isFinite(estimate.performanceRatio) ? Math.round(estimate.performanceRatio * 1000) / 1000 : null;
   const specificYield = annual != null && kwp ? Math.round(annual / kwp) : null;
 
@@ -515,7 +530,7 @@ export async function buildFinal(surveyId: string) {
   const link = `${env.appUrl}/d/${publicToken}`;
   const facts = packageFacts({ designId: s.code, project: p, version: v, approval, consent: approval ? consentText(p, v.number) : null, eng, annualKwh: annual,
     annualP90Kwh: p90, performanceRatio, migratedFrom: estimate?.migratedFrom ?? null,
-    electrical: (() => { try { return electricalOf({ eng, estimate, kwp, adjusted: annual, p90 }); } catch (e) { problems.push(`electrical: ${(e as Error).message}`); return null; } })() });
+    electrical: (() => { try { return electricalOf({ eng, estimate, kwp, adjusted: annual, p90, pxx }); } catch (e) { problems.push(`electrical: ${(e as Error).message}`); return null; } })() });
   let survey: import("./final-package").SurveySnapshot | null = null;
   if (s.liveDetails && s.erpClient) {
     try {
@@ -541,7 +556,7 @@ export async function buildFinal(surveyId: string) {
     version: v.number, approvedAt: approval ? iso(approval.approvedAt) : null, recordHash: approval ? `sha256:${approval.recordHash}` : null,
     summary: {
       capacityKwp: facts.capacityKw ?? p.systemSizeKw, panelCount: facts.panelCount, ...(facts.capacityInStringsKw != null ? { capacityInStringsKwp: facts.capacityInStringsKw } : {}), annualGenerationKwh: annual, structure: layout?.structureType ?? p.structureType ?? null,
-      annualGenerationP90Kwh: p90, performanceRatio, specificYield,
+      annualGenerationP90Kwh: p90, performanceRatio, specificYield, ...pxxSummary(facts.electrical?.generation?.pxx),
     },
     files, pkg: { facts, survey, link }, problems,
   };
@@ -625,6 +640,7 @@ export async function designPushForm(surveyId: string, eventId: string) {
       ...(d.summary.annualGenerationP90Kwh != null ? { annualGenerationP90Kwh: d.summary.annualGenerationP90Kwh } : {}),
       ...(d.summary.performanceRatio != null ? { performanceRatio: d.summary.performanceRatio } : {}),
       ...(d.summary.specificYield != null ? { specificYield: d.summary.specificYield } : {}),
+      ...Object.fromEntries(PXX_FIELDS.flatMap((k) => (d.summary[k] != null ? [[k, d.summary[k]]] : []))),
       approvedAt: d.approvedAt, approvedBy: f?.approval?.name ?? null, approvalRecord: d.recordHash,
       ...(f?.electrical ? electricalSummary(f.electrical) : {}),
     },

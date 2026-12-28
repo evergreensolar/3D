@@ -262,7 +262,9 @@ The admin enters your webhook URL in the portal. When the customer approves, the
   "erpSurveyId": "81246CDC", "portalSurveyId": "SV-2026-000123", "designVersion": 3,
   "approval": { "approvedAt": "2026-09-20T17:40:00+05:30", "recordHash": "sha256:…" },
   "summary": { "capacityKwp": 3.24, "panelCount": 6, "annualGenerationKwh": 4300, "structure": "…",
-               "annualGenerationP90Kwh": 3920, "performanceRatio": 0.762, "specificYield": 1327 },
+               "annualGenerationP90Kwh": 3920, "performanceRatio": 0.762, "specificYield": 1327,
+               "annualGenerationP75Kwh": 4100, "annualGenerationP95Kwh": 3811,
+               "performanceRatioP75": 0.726, "performanceRatioP90": 0.695, "performanceRatioP95": 0.675 },
   "files": [
     { "kind": "CUSTOMER_REPORT_PDF", "fileName": "EGS-2026-0042-design-v3.pdf", "mimeType": "application/pdf", "sizeBytes": 1234567, "sha256": "…", "downloadUrl": "https://…" },
     { "kind": "SLD", "fileName": "…-sld-v3.svg", "mimeType": "image/svg+xml", "…": "…" },
@@ -272,7 +274,7 @@ The admin enters your webhook URL in the portal. When the customer approves, the
 }
 ```
 
-**The summary:** `capacityKwp` and `panelCount` are the whole system: the module's Wp × all its panels, the size the customer sees. If a few panels are not in the strings, the package PDF and the design's page say so, `capacityInStringsKwp` gives the kWp in the strings (absent otherwise), and the units and `specificYield` are for that kWp. `annualGenerationKwh` is P50, the expected units of an average year (panels cleaned every 1–2 weeks) for the kWp connected in the design's strings. Optional, absent in older payloads: `annualGenerationP90Kwh` (P90, a poor year that comes about 1 year in 10), `performanceRatio` (PVsyst's PR: units at the meter ÷ sunlight on the panel plane × kWp) and `specificYield` (P50 kWh per kWp a year). All of these count shade with its electrical effect on the strings, so designs in shade (a tower, a tree, a neighbour) give lower figures than designs processed before December 2026; designs without shade are the same.
+**The summary:** `capacityKwp` and `panelCount` are the whole system: the module's Wp × all its panels, the size the customer sees. If a few panels are not in the strings, the package PDF and the design's page say so, `capacityInStringsKwp` gives the kWp in the strings (absent otherwise), and the units and `specificYield` are for that kWp. `annualGenerationKwh` is P50, the expected units of an average year (panels cleaned every 1–2 weeks) for the kWp connected in the design's strings. Optional, absent in older payloads: `annualGenerationP90Kwh` (P90, a poor year that comes about 1 year in 10), `performanceRatio` (PVsyst's PR: units at the meter ÷ sunlight on the panel plane × kWp) and `specificYield` (P50 kWh per kWp a year). Also optional, absent in payloads of designs approved before December 2026: `annualGenerationP75Kwh` and `annualGenerationP95Kwh` (units a year reached in 3 years of 4 and in 19 years of 20), and `performanceRatioP75`, `performanceRatioP90`, `performanceRatioP95`: the units of that year ÷ (an average year's sunlight on the panel plane × kWp). They are lower than `performanceRatio` because a poor year has less sun, not because the panels work worse. All of these count shade with its electrical effect on the strings, so designs in shade (a tower, a tree, a neighbour) give lower figures than designs processed before December 2026; designs without shade are the same.
 
 **The files:**
 - `CUSTOMER_REPORT_PDF`: the full design report, including the electrical pages (string plan, SLD, earthing and BOM).

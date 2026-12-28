@@ -79,11 +79,29 @@ export function allStringsText(d: Pick<EngineeringDesign, "mppts">, used: Pick<M
   return used.map((m) => { const t = stringsText(d, m, times, old); return t.includes("+") && used.length > 1 ? `(${t})` : t; }).join(" + ");
 }
 
+/** Larger buildings: a three-phase system above 10 kW feeds a building's main board, not a "home" ("house" DB). */
+export function siteWords(inv: { phase: 1 | 3 }, r: { acKw: number; rules?: number }) {
+  const big = (r.rules ?? RATING_RULES) >= 3 && inv.phase === 3 && r.acKw > 10;
+  return big ? { load: "Building load", db: "Main DB", inDb: "main DB", supply: "building supply" } : { load: "Home load", db: "House DB", inDb: "house DB", supply: "house supply" };
+}
+
+/** Voltage drop a cable should stay within, % at full sun. */
+export const MAX_DROP_PCT = 1.5;
+
 /**
- * Rating rules a design was approved with. 2 = breakers, isolators and cables above the home sizes, a common breaker for
- * several inverters, lead-acid backup hours at the real discharge rate. An approved version without this mark (approved
- * before) keeps showing the ratings of its approved PDF.
+ * Rules a design was approved with. 2 = breakers, isolators and cables above the home sizes, a common breaker for
+ * several inverters, lead-acid backup hours at the real discharge rate. 3 = notes and drawings only: string voltage a
+ * little below the best is a note, voltage-drop advice names the size, "Building load" on larger systems, the earth
+ * lines of many MPPTs joined, the main AC cable in the material list. An approved version without this mark (approved
+ * before) keeps showing what its approved PDF shows.
  */
-export const RATING_RULES = 2;
-export const approvedWithOldRatings = (v: { lockedAt?: unknown; engineering?: unknown }) =>
-  !!v.lockedAt && ((v.engineering as { ratingRules?: number } | null)?.ratingRules ?? 1) < RATING_RULES;
+export const RATING_RULES = 3;
+type RulesRow = { lockedAt?: unknown; engineering?: unknown };
+export const rulesOf = (v: RulesRow) => (v.lockedAt ? (v.engineering as { ratingRules?: number } | null)?.ratingRules ?? 1 : RATING_RULES);
+/** Approved before rules 2: the smaller breaker, isolator and cable choices. */
+export const approvedWithOldRatings = (v: RulesRow) => rulesOf(v) < 2;
+/** The rules a version is evaluated with (nothing for the current ones). */
+export const rulesContext = (v: RulesRow): { oldRatings?: true; rules?: number } => {
+  const rules = rulesOf(v);
+  return rules >= RATING_RULES ? {} : { rules, ...(rules < 2 ? { oldRatings: true } : {}) };
+};

@@ -19,6 +19,11 @@ export const PIPELINE_VERSION = 9;
 // 5 = savings of designs with a battery count only the units used on site or sent to the grid, with the use of each month.
 //     Also breakers, isolators and cables above the home sizes, a common breaker for several inverters, unequal strings written
 //     out, lead-acid backup hours at the real discharge rate (lib/engineering/ratings.ts RATING_RULES).
-export const REPORT_REV = 5;
+// 6 = P75, P95 and P99 next to P50 and P90, each with its performance ratio; one rounding of each figure on every page;
+//     the rear-side light of bifacial panels in its own row; clearer cable and string voltage notes and drawings
+//     (lib/engineering/ratings.ts RATING_RULES 3).
+export const REPORT_REV = 6;
 /** The first REPORT_REV with those savings: a version approved with an older PDF keeps the savings it was approved with. */
 export const SAVINGS_REV = 5;
+/** The first REPORT_REV with P75, P95 and P99 and their performance ratio. */
+export const PXX_REV = 6;

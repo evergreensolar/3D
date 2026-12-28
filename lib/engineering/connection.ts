@@ -4,7 +4,7 @@
 // drawing renders as SVG on screen and with pdfkit in the report (no SVG library needed in the PDF).
 import type { EngineeringDesign, EngineeringResult } from "./types";
 import { BATTERY_CHEM_LABEL } from "./types";
-import { allStringsText, breakerOf, earthSize } from "./ratings";
+import { allStringsText, breakerOf, earthSize, siteWords, stringLengths } from "./ratings";
 
 export type Shape =
   | { t: "rect"; x: number; y: number; w: number; h: number; r?: number; fill?: string; stroke?: string; sw?: number }
@@ -39,6 +39,14 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   const residual = /RCCB/.test(r.protection.rccb) ? "RCCB" : "Earth-leakage relay";
   const poles = ph1 ? "2P" : "4P";
   const listStrings = (x: string) => allStringsText(d, used, x, r.oldRatings);
+  const words = siteWords(inv, r);
+  // many strings do not fit on one line of the drawing: how many there are and how long they are
+  const stringsLine = (x: string, max: number) => {
+    const all = listStrings(x);
+    if (r.rules !== undefined || all.length <= max) return all;
+    const lens = used.flatMap((m) => stringLengths(d, m)), lo = Math.min(...lens), hi = Math.max(...lens);
+    return `${lens.length} strings of ${lo === hi ? lo : `${lo}–${hi}`} panels`;
+  };
   const isoA = r.protection.dcIsolator.match(/isolator (\d+) A/)?.[1] ?? "";
   const spdDcV = r.protection.dcSpd.match(/use (\d+) V/)?.[1] ?? "1000";
   // hybrid / off-grid with a battery: a battery & backup row at the bottom (an on-grid drawing is unchanged)
@@ -92,7 +100,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   }
   path(`M84 ${Y1 + 104} V${Y1 + 140} M150 ${Y1 + 104} V${Y1 + 140} M216 ${Y1 + 104} V${Y1 + 140} M282 ${Y1 + 104} V${Y1 + 140}`, "#94a3b8", 3);
   path(`M70 ${Y1 + 140} H300`, "#94a3b8", 3);
-  caption(180, Y1 + 160, [`${r.panelsUsed} × ${d.module.wp} Wp · ${r.dcKwp.toFixed(2)} kWp`, `${d.module.make}`.slice(0, 32), listStrings("×") + ` on ${used.length} MPPT`]);
+  caption(180, Y1 + 160, [`${r.panelsUsed} × ${d.module.wp} Wp · ${r.dcKwp.toFixed(2)} kWp`, `${d.module.make}`.slice(0, 32), `${stringsLine("×", 34)} on ${used.length} MPPT`]);
 
   // enclosure helper (grey box, clear cover, yellow name plate)
   const enclosure = (x: number, y: number, w: number, h: number, name: string) => {
@@ -147,7 +155,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   const rows: [string, string][] = [
     ["Size", `${r.dcKwp.toFixed(2)} kWp DC / ${r.acKw} kW AC`],
     ["Panels", `${r.panelsUsed} × ${d.module.wp} Wp ${d.module.dcr ? "DCR" : "non-DCR"}`],
-    ["Strings", listStrings(" × ")],
+    ["Strings", stringsLine(" × ", 34)],
     ["Inverter", `${d.inverterCount > 1 ? `${d.inverterCount} × ` : ""}${inv.make} ${inv.acKw} kW ${ph1 ? "1-ph" : "3-ph"}`],
     ["DC cable", `${r.cables[0].mm2} mm² Cu solar`],
     ["AC cable", r.cables[1].spec.split(",")[0].replace(" XLPE armoured", " armoured").replace(" PVC", "")],
@@ -203,7 +211,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   rect(610, Y2 + 84, 100, 34, "#1f2937", undefined, 3, 0);
   text(660, Y2 + 98, "BUS BAR CHAMBER", 8, { anchor: "middle", fill: "#ffffff", bold: true });
   text(660, Y2 + 111, `${ph1 ? "230" : "415"} V · ${Math.max(32, brMain.a)} A`, 8, { anchor: "middle", fill: "#ffffff" });
-  caption(640, Y2 + 175, ["AC busbar box", "Solar meets the house supply here"]);
+  caption(640, Y2 + 175, ["AC busbar box", `Solar meets the ${words.supply} here`]);
   // MCB
   breaker(ph1 ? 875 : 860, Y2 + 30, ph1 ? 2 : 4);
   rect(ph1 ? 870 : 855, Y2 + 20, ph1 ? 40 : 70, 70, undefined, "#94a3b8", 4, 1);
@@ -239,7 +247,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
 
   // home load
   rect(470, Y2 + 228, 340, 140, "#ffffff", INK, 16, 2);
-  pill(640, Y2 + 213, 120, "HOME LOAD");
+  pill(640, Y2 + 213, words.load.length * 9 + 39, words.load.toUpperCase());
   // bulb
   circle(530, Y2 + 296, 18, "#fde68a", "#ca8a04");
   rect(522, Y2 + 312, 16, 12, "#94a3b8", undefined, 2, 0);
@@ -261,7 +269,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   text(1058, 836, "Earthing: 3 separate pits (DC, AC, LA) — see SLD.", 10, { fill: MUTED });
   text(1058, 852, "Switch OFF: AC side first, then DC.", 10, { fill: MUTED, bold: true });
   text(1058, 868, "Indicative; ratings as per this design.", 10, { fill: MUTED });
-  if (bat) batteryRow(bat.res, bat.des, { rect, text, path, circle, pill, caption, wire, tag, enclosure, breaker, grid: !offGrid, switchMs: d.inverter.backup?.switchMs ?? null, port: d.inverter.backup?.port ?? null });
+  if (bat) batteryRow(bat.res, bat.des, { rect, text, path, circle, pill, caption, wire, tag, enclosure, breaker, grid: !offGrid, inDb: words.inDb, switchMs: d.inverter.backup?.switchMs ?? null, port: d.inverter.backup?.port ?? null });
   return { w: 1400, h: H, shapes: [S[0], ...WIRES, ...S.slice(1)] };
 }
 
@@ -276,7 +284,7 @@ type Draw = {
   tag: (x: number, y: number, t: string, anchor?: "start" | "middle" | "end") => void;
   enclosure: (x: number, y: number, w: number, h: number, name: string) => void;
   breaker: (x: number, y: number, n: number, body?: string, lever?: string) => void;
-  grid: boolean; switchMs: number | null; port: string | null;
+  grid: boolean; inDb: string; switchMs: number | null; port: string | null;
 };
 
 const ORANGE = "#ea580c";
@@ -344,7 +352,7 @@ function batteryRow(B: NonNullable<EngineeringResult["battery"]>, des: NonNullab
       text(722, Y + 4, "I", 9, { bold: true, anchor: "middle" }); text(768, Y + 4, "II", 9, { bold: true, anchor: "middle" });
       text(745, Y + 64, "0", 9, { bold: true, anchor: "middle" });
       path(`M745 ${Y - 10} V940`, "#111827", 3.2);
-      tag(745, 935, "Bypass: from the house DB", "middle");
+      tag(745, 935, `Bypass: from the ${g.inDb}`, "middle");
       caption(745, Y + 140, ["Bypass changeover", "I = inverter backup · II = grid"]);
       x0 = 790;
     }

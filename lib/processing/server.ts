@@ -11,7 +11,7 @@ import type { ShadingSummary } from "@/lib/scene/shading";
 import { withCheckedShadeArea } from "@/lib/scene/shade-area-result";
 import { logEvent } from "@/lib/projects";
 import type { SnapshotMeta } from "./types";
-import { PIPELINE_VERSION, REPORT_REV, SAVINGS_REV } from "./version";
+import { PIPELINE_VERSION, PXX_REV, REPORT_REV, SAVINGS_REV } from "./version";
 import { type EnergyEstimate, readEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
 import type { PanelsFile } from "@/lib/scene/panels";
@@ -231,6 +231,15 @@ export async function savingsAsApproved(v: { lockedAt: Date | null; reportKey: s
   if (!v.lockedAt) return false;
   if (!v.reportKey) return true;
   return (await storedReportRev(v.reportKey).catch(() => 0)) < SAVINGS_REV;
+}
+/**
+ * Whether the pages show the P50 to P99 table for a version: always until it is approved; afterwards only when the PDF
+ * approved with it has the table too, so an approved design's pages stay as approved. When the mark cannot be read: no.
+ */
+export async function showsPxx(v: { lockedAt: Date | null; reportKey: string | null }): Promise<boolean> {
+  if (!v.lockedAt) return true;
+  if (!v.reportKey) return false;
+  return (await storedReportRev(v.reportKey).catch(() => 0)) >= PXX_REV;
 }
 /** The layout revision a stored PDF was made with (0 = none kept: made before revisions). A failed read throws. */
 export async function storedReportRev(reportKey: string): Promise<number> {

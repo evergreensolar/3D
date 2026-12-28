@@ -26,7 +26,7 @@ import { planFromPanels } from "@/lib/engineering/stringplan";
 import { discomFor } from "@/lib/engineering/connection";
 import { adjustedYield } from "@/lib/engineering/calc";
 import { finalEstimate, type FinalEstimate } from "@/lib/engineering/yield";
-import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { chainFactor, p90Factor, yearPr, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { estimateAssumptions } from "@/lib/engineering/sim";
 import { ROUGH_NOTE, SHADE_LIMITS, shadeSentence, shadeView } from "@/lib/energy/shade-view";
 import { DEFAULT_BACKUP_VALUE_PER_KWH, LOST_TO, lostUnits, type FinanceInputs, type FinanceResult } from "@/lib/finance/model";
@@ -95,25 +95,31 @@ export function reportFinal(o: {
   return { estimate, kwp, annualKwh: annual, p90Kwh: annual !== null ? Math.round((estimate.annual.p90 ?? estimate.annual.clean * k90) * kwp!) : null, source };
 }
 
-/** The customer's seven-line loss summary: sunlight on the panels → … → the meter, each group's share of what reached it. */
+/** The customer's loss summary, seven lines (eight with bifacial panels that get light from below): sunlight on the panels → … → the meter, each group's share of what reached it. */
 const SUMMARY_GROUPS: { label: string; keys: LossKey[] }[] = [
   { label: "Shade from the roof and its surroundings", keys: ["farShade", "nearShade", "shadeElec"] },
   { label: "Glass reflection and dust", keys: ["iam", "soiling"] },
+  { label: "Light on the rear side of the panels (bifacial)", keys: ["bifacial"] },
   { label: "Heat (panels make less when hot)", keys: ["temperature"] },
-  { label: "Panels and DC wiring (weak sun, settling, mismatch, cables)", keys: ["bifacial", "irrLevel", "spectral", "quality", "lid", "mismatch", "mismatchStrings", "dcOhmic"] },
+  { label: "Panels and DC wiring (weak sun, settling, mismatch, cables)", keys: ["irrLevel", "spectral", "quality", "lid", "mismatch", "mismatchStrings", "dcOhmic"] },
   { label: "Inverter and AC wiring", keys: ["invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"] },
   { label: "Grid availability (outages, trips, upkeep)", keys: ["unavailability"] },
 ];
-export function lossSummary(chain: LossStep[]): { start: number; rows: { label: string; pct: number; after: number }[]; end: number } | null {
-  const gi = chain.find((s) => s.key === "globInc"), eg = chain.find((s) => s.key === "eGrid");
+/** `p50`: the year's own unrounded figure, so the last line is the same number as everywhere else in the report. */
+export function lossSummary(chain: LossStep[], p50?: number): { start: number; rows: { label: string; pct: number; after: number }[]; end: number } | null {
+  const at = (key: LossKey) => chain.find((s) => s.key === key);
+  const gi = at("globInc"), eg = at("eGrid");
   if (!gi || !eg || !(gi.value > 0)) return null;
+  const end = p50 ?? eg.value;
   let v = gi.value;
-  const rows = SUMMARY_GROUPS.map((g) => {
+  const groups = SUMMARY_GROUPS.filter((g) => g.keys[0] !== "bifacial" || Math.abs(at("bifacial")?.pct ?? 0) >= 0.05);
+  const rows = groups.map((g, i) => {
     const k = chain.filter((s) => g.keys.includes(s.key)).reduce((t, s) => t * chainFactor(s), 1);
-    v *= k;
+    // the array's and the meter's energy are the chain's own values, not the product of rounded percentages
+    v = i === groups.length - 1 ? end : g.keys.includes("dcOhmic") ? at("eArray")?.value ?? v * k : v * k;
     return { label: g.label, pct: (1 - k) * 100, after: v };
   });
-  return { start: gi.value, rows, end: eg.value };
+  return { start: gi.value, rows, end };
 }
 
 export async function buildReportPdf(o: {
@@ -405,7 +411,7 @@ export async function buildReportPdf(o: {
       ["Per year, never cleaned", n0(E.annual.dirty * k), `${unit} (${n0((E.annual.clean - E.annual.dirty) * k)} less)`],
       ["Average per day", ((E.annual.clean * k) / 365).toFixed(1), unit],
       ["Lost to shade per year", n0((E.annual.noShade - E.annual.clean) * k), SV?.electrical ? `${unit} (${SV.yearPct}% of possible)` : unit],
-      ["Performance ratio (PR)", Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(2) : "-", "share of the sunlight on the panels that reaches your meter"],
+      ["Performance ratio (PR)", yearPr(E)?.toFixed(2) ?? "-", "share of the sunlight on the panels that reaches your meter"],
     ];
     const tw = (pageW - 2 * 10) / 3, ty0 = doc.y;
     tiles.forEach(([label, val, u], i) => {
@@ -424,7 +430,7 @@ export async function buildReportPdf(o: {
         40, doc.y, { width: pageW },
       );
     } else {
-    const ls = E.lossChain?.length ? lossSummary(E.lossChain) : null;
+    const ls = E.lossChain?.length ? lossSummary(E.lossChain, E.annual.clean) : null;
     const a = estimateAssumptions(E);
     const cleanTxt = a.soilingCleanMonthlyPct?.length
       ? `about ${a.soilingCleanPct}% dust loss over the year, ${Math.min(...a.soilingCleanMonthlyPct)}-${Math.max(...a.soilingCleanMonthlyPct)}% by month`
@@ -433,7 +439,7 @@ export async function buildReportPdf(o: {
     const genNotes = [
       E.method,
       `Cleaned: panels washed every 1-2 weeks (${cleanTxt}). Not cleaned: dust loss ${Math.min(...a.soilingDirtyPct)}-${Math.max(...a.soilingDirtyPct)}% depending on the month; monsoon rain partly cleans the panels.`,
-      `Expected (P50) is the generation of an average year: half of all years give more, half less. In a poor year, 1 in 10 (P90), it is at least ${n0(p90)} ${unit} (${Math.round((1 - k90) * 1000) / 10}% less), from the year-to-year weather and the uncertainty of the weather data and the model. Performance ratio ${Number.isFinite(E.performanceRatio) ? E.performanceRatio.toFixed(3) : "-"}. The first-year settling of the panels (LID) is included; panels age about ${a.degradationPctYr}% a year after that.`,
+      `Expected (P50) is the generation of an average year: half of all years give more, half less. In a poor year, 1 in 10 (P90), it is at least ${n0(p90)} ${unit} (${Math.round((1 - k90) * 1000) / 10}% less), from the year-to-year weather and the uncertainty of the weather data and the model. Performance ratio ${yearPr(E)?.toFixed(3) ?? "-"}. The first-year settling of the panels (LID) is included; panels age about ${a.degradationPctYr}% a year after that.`,
       ...(migratedNote ? [migratedNote] : []),
     ];
     // The page holds the chart, the month table, the loss lines and the notes. When the notes would run a few lines
@@ -473,7 +479,7 @@ export async function buildReportPdf(o: {
     doc.y = cy + ch + 24;
 
     // table
-    const cols = ["Month", "Cleaned", "Not cleaned", "Per day (cleaned)", "Sunlight on panels (kWh/m²)"];
+    const cols = ["Month", "Cleaned", "Not cleaned", "Per day (cleaned)", "Sunlight after shade (kWh/m²)"];
     const cwid = [70, 90, 90, 110, pageW - 360];
     let ty = doc.y;
     doc.font("Helvetica-Bold").fontSize(8).fill(MUTED);
@@ -490,13 +496,13 @@ export async function buildReportPdf(o: {
       ty += 12;
     });
     doc.y = ty + 8;
-    // where the sunlight goes: seven lines from the sunlight on the panels to the meter
+    // where the sunlight goes: a few lines from the sunlight on the panels to the meter
     if (ls) {
       doc.font("Helvetica-Bold").fontSize(10).fill(INK).text("Where the sunlight goes (average year)", 40, doc.y);
       let ly2 = doc.y + 3;
       const line = (label: string, pct: string, val: string, bold = false) => {
         doc.fill(bold ? INK : MUTED).font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8).text(label, 40, ly2, { width: 300, lineBreak: false });
-        doc.fill(bold ? INK : "#b91c1c").text(pct, 340, ly2, { width: 60, align: "right", lineBreak: false });
+        doc.fill(bold ? INK : pct.startsWith("+") ? "#15803d" : "#b91c1c").text(pct, 340, ly2, { width: 60, align: "right", lineBreak: false });
         doc.fill(INK).text(val, 410, ly2, { width: pageW - 370, align: "right", lineBreak: false });
         ly2 += 11;
       };

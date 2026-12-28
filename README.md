@@ -427,7 +427,7 @@ Open a project → **Electrical design** (available once a version is processed)
   cold-morning Voc vs the inverter's max DC voltage, hot-day Vmp vs the MPPT minimum, current / Isc per MPPT, strings per MPPT,
   DC/AC ratio, mixed directions in one string (east–west mismatch loss), unequal strings, DCR and single-phase limits.
 - **Losses**: shading, orientation / string mismatch, clipping, inverter, DC and AC cable drop → expected units after losses.
-- **SLD**: PV arrays per MPPT → DCDB (fuses when ≥ 3 strings, isolator, Type II SPD) → inverter(s) → ACDB (MCB, RCCB, SPD) → solar meter → net meter → grid, with the earth buses. With several inverters each has its own MCB in one common ACDB, and the breaker, cable and busbar after it are sized for all of them together. Above 125 A the breaker is an MCCB with an earth-leakage relay. Sizes and rules: `lib/engineering/ratings.ts`; a version approved before these sizes keeps the ratings of its approved PDF (`ratingRules`).
+- **SLD**: PV arrays per MPPT → DCDB (fuses when ≥ 3 strings, isolator, Type II SPD) → inverter(s) → ACDB (MCB, RCCB, SPD) → solar meter → net meter → grid, with the earth buses. With several inverters each has its own MCB in one common ACDB, and the breaker, cable and busbar after it are sized for all of them together. Above 125 A the breaker is an MCCB with an earth-leakage relay. Sizes and rules: `lib/engineering/ratings.ts`; a version approved before these sizes keeps the ratings of its approved PDF (`ratingRules`; rules 3 change notes, names, the drawings and the material list only). Three-phase systems above 10 kW say "Building load / Main DB" instead of "Home load / House DB".
 - **Earthing plan**: E1 DC pit (module frames, structure, DC SPD), E2 AC pit (inverter, ACDB, AC SPD), E3 lightning-arrester pit.
 - **Cables, protection ratings and the BOM** are sized from the design.
 
@@ -493,8 +493,12 @@ lattice tower, a railing) can cost several times that. How the second part is wo
 **P50 / P90.** The headline is the **P50** (E_Grid, expected in an average year, regular cleaning). The **P90** (a poor
 year, 1 in 10 below it) is shown next to it: P90 = P50 × (1 − 1.2816 σ), σ = √Σσᵢ² over the uncertainty terms in the
 assumptions (weather 4 %, climate dataset 5 %, model 1.5 %, module 1 %, inverter 0.5 %, soiling and mismatch 1.5 %,
-degradation 1 % → σ ≈ 6.9 %, P90 ≈ 0.911 × P50). P75 and P95 are printed too. Use `p90Factor()`; never hard-code it
-(the quote module imports it). Kolkata, one panel facing south at 15° on a raised structure, unshaded: P50 about
+degradation 1 % → σ ≈ 6.9 %, P90 ≈ 0.911 × P50). Use `p90Factor()`; never hard-code it
+(the quote module imports it). The PDF page "Expected generation", the *Generation* tab, the electrical design page and
+the PVERP package show P50, P75, P90, P95 and P99, each with its performance ratio: the units of that year ÷ (an average
+year's sunlight on the panel plane × kWp). A poor year has less sun, so its figure is lower. All come from `pxxRows()`;
+there is no P100, because the worst possible year has no fixed value. The year's PR is `yearPr()` and a month's `monthPr()`
+everywhere, and yearly units are always round(P50 × kWp), not a sum of rounded months. Kolkata, one panel facing south at 15° on a raised structure, unshaded: P50 about
 1,338 kWh/kWp a year, P90 about 1,220, PR 0.77; the same flush on a tin shed about 1,301 (PR 0.75); Siliguri raised
 about 1,271 (PR 0.78).
 

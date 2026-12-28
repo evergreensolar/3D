@@ -14,7 +14,7 @@ import type { Design } from "@/lib/design/types";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { stringsNote, systemSize } from "@/lib/engineering/size";
 import type { EnergyAssumptions, EnergyEstimate } from "@/lib/energy/model";
-import { chainFactor, p90Factor, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { chainFactor, p90Factor, PXX_P99_NOTE, PXX_PR_NOTE, pxxRows, type LossKey, type LossStep } from "@/lib/energy/losschain";
 import { pdfText } from "@/lib/report/engineering";
 import { stringsText } from "@/lib/engineering/ratings";
 import { formatIST } from "@/lib/time";
@@ -63,6 +63,8 @@ export interface Electrical {
     cleaned: number; notCleaned: number; perKwp: number;
     /** Poor year, 1 in 10 (P90), kWh a year, and the performance ratio. Absent in older packages. */
     p90?: number; performanceRatio?: number | null;
+    /** P50, P75, P90, P95 and P99: kWh a year and the performance ratio of each. Absent in older packages. */
+    pxx?: { key: string; kwh: number; pr: number | null }[];
     /** Units lost to shade, % of what the system would make without it: year and worst month, strings counted as wired. Absent in older packages. */
     shade?: { yearPct: number; worstMonth: string; worstPct: number };
     months: { month: string; cleaned: number; notCleaned: number; dustPct: number }[];
@@ -137,7 +139,7 @@ export const GENERATION_CAVEATS = generationCaveats();
  * (lib/engineering/yield.ts finalEstimate: per kWp, with the design's loss chain) and `adjusted` its units a year
  * (P50); the losses then come from its chain, every step once.
  */
-export function electricalOf(o: { eng: { design: EngineeringDesign; result: EngineeringResult } | null; estimate: EnergyEstimate | null; kwp: number | null; adjusted: number | null; p90?: number | null }): Electrical | null {
+export function electricalOf(o: { eng: { design: EngineeringDesign; result: EngineeringResult } | null; estimate: EnergyEstimate | null; kwp: number | null; adjusted: number | null; p90?: number | null; pxx?: boolean }): Electrical | null {
   const { eng, estimate: e } = o;
   if (!eng && !e) return null;
   const r = eng?.result, d = eng?.design, a = e?.assumptions;
@@ -197,6 +199,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
     generation = {
       cleaned: Math.round(cleaned), notCleaned: Math.round(e.annual.dirty * kwp * k), perKwp: Math.round(cleaned / kwp),
       p90: Math.round(cleaned * k90), performanceRatio: Number.isFinite(e.performanceRatio) ? Math.round(e.performanceRatio * 1000) / 1000 : null,
+      ...(o.pxx ? { pxx: pxxRows(e, a?.uncertainty).map((x) => ({ key: x.key, kwh: x.key === "P90" ? Math.round(cleaned * k90) : Math.round(cleaned === Math.round(e.annual.clean * kwp) ? x.perKwp * kwp : cleaned * x.ofP50), pr: x.pr })) } : {}),
       ...(sv?.electrical ? { shade: { yearPct: sv.yearPct, worstMonth: MONTHS[sv.worst.month - 1], worstPct: sv.worst.pct } } : {}),
       months: e.months.map((m, i) => ({ month: MONTHS[i], cleaned: Math.round(m.clean * kwp * k), notCleaned: Math.round(m.dirty * kwp * k), dustPct: e.assumptions.soilingDirtyPct[i] ?? 0 })),
     };
@@ -368,6 +371,7 @@ export async function packagePdf(f: PackageFacts, survey: SurveySnapshot | null,
       if (g.p90 != null) row("Poor year, 1 in 10 (P90)", `at least about ${g.p90.toLocaleString("en-IN")} kWh a year`);
       if (g.shade) row("Lost to shade", `${g.shade.yearPct} % of the units a year, ${g.shade.worstPct} % in ${g.shade.worstMonth} (counted above)`);
       if (g.performanceRatio != null) row("Performance ratio", `${g.performanceRatio.toFixed(3)} (units at the meter ÷ sunlight on the panels × kWp)`);
+      if (g.pxx) row("P50 to P99", `${g.pxx.map((x) => `${x.key} ${x.kwh.toLocaleString("en-IN")} kWh${x.pr !== null ? ` (PR ${x.pr.toFixed(3)})` : ""}`).join(" · ")}. ${PXX_PR_NOTE} ${PXX_P99_NOTE}`);
       row("Never cleaned", `about ${g.notCleaned.toLocaleString("en-IN")} kWh a year (${Math.round((1 - g.notCleaned / Math.max(1, g.cleaned)) * 100)} % less)`);
       const cx = [40, 130, 250, 370];
       doc.font("Helvetica-Bold").fontSize(8.8).fill(MUTED); room(14);

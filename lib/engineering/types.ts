@@ -448,6 +448,8 @@ export interface EngineeringResult {
   battery?: BatteryResult;
   /** Set when the design was approved with the earlier rating rules and is shown with them. */
   oldRatings?: true;
+  /** The rules it was approved with, when they are older than the current ones (ratings.ts RATING_RULES). */
+  rules?: number;
 }
 
 // ---------------------------------------------------------------- battery results (filled by the battery engine)
