@@ -381,7 +381,9 @@ export function EngineeringEditor(p: {
           {!ro && conflicts.length > 0 && (
             <div className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600" data-mount-conflict>
               <b>The mounting does not match the 3D model.</b>{" "}
-              {conflicts.map(({ group: g, model }) => `${d.groups.length > 1 ? `${g.id} (${g.label.split(" · ")[0]}): the` : "The"} 3D model shows the panels ${model === "flush" ? "lying on the roof / tin shed" : `on a raised structure${g.heightM != null ? ` (${g.heightM} m)` : ""}`}, this design says ${model === "flush" ? "a raised structure" : "flush on the roof"}.`).join(" ")}{" "}
+              {conflicts.every((c) => c.model === conflicts[0].model) && conflicts.length === d.groups.filter((g) => g.count > 0).length
+                ? `The model shows the panels ${conflicts[0].model === "flush" ? "lying on the roof / tin shed, but this design says a raised structure" : "on a raised structure, but this design says flush on the roof"}.`
+                : conflicts.map(({ group: g, model }) => `${g.id} (${g.label.split(" · ")[0]}): ${model === "flush" ? "lying on the roof / tin shed, not raised" : `on a raised structure${g.heightM != null ? ` (${g.heightM} m)` : ""}, not flush`}.`).join(" ")}{" "}
               The heat loss, string voltages and rear gain follow this answer.{" "}
               <button type="button" className="font-semibold underline" onClick={() => update((x) => withModelMounting(x, p.modelHeightM ?? null))}>Use the 3D model</button>
             </div>
@@ -480,7 +482,7 @@ export function EngineeringEditor(p: {
               <div>
                 <label className="label" htmlFor="rearh">Panel height above roof</label>
                 <Num id="rearh" value={d.rear?.heightM ?? DEFAULT_HEIGHT_M} min={0} max={10} step={0.1} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, rear: { ...(x.rear ?? DEFAULT_REAR), heightM: n } }))} />
-                <p className="mt-0.5 text-[10.5px] text-muted">{p.modelHeightM != null ? `3D model: ${p.modelHeightM} m (middle of the panels)` : "Not measured in the 3D model"}</p>
+                <p className="mt-0.5 text-[10.5px] text-muted">{p.modelHeightM != null ? `3D model: ${p.modelHeightM} m (middle of the panels)` : p.mountMeasured && d.groups.some((g) => g.mount) && d.groups.every((g) => g.mount !== "elevated") ? "3D model: lying on the roof" : "Not measured in the 3D model"}</p>
               </div>
             )}
             </>)}

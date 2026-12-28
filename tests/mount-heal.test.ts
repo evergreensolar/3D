@@ -185,6 +185,14 @@ test("older versions are measured again in the background, all figures together;
       assert.equal(await healMount(x.id, script), null, "not tried again");
     }
     assert.equal(needsReprocessing(now), false);
+
+    // processed again (in the browser): the saved design's mounting follows there too
+    const again = await mk(8, { engineering: d as never });
+    const { finalizeVersion } = await import("@/lib/processing/server"), hours = Array.from({ length: 15 }, (_, i) => 9 + i / 2);
+    const summary = { year: 2026, day: 21, hours, months: hours.slice(0, 12).map((_, i) => ({ month: i + 1, shadedPct: 0 })), matrix: hours.slice(0, 12).map(() => hours.map(() => 0)), annualPct: 0, panelCount: 20, panelAreaM2: 50, samplesPerPanel: 64, method: "test" };
+    await finalizeVersion(again.id, { glb, snapshots: [], summary, energy: good.energy, layout: flushLayout, panelCount: 20, totalWp: null, panelsFile: good.file, bbox: { min: [0, 0, 0], max: [1, 1, 1] }, log: [] });
+    const redone = (await row(again.id)).engineering as unknown as EngineeringDesign;
+    assert.deepEqual([redone.mounting, redone.rear!.heightM, redone.groups.map((g) => g.mount)], ["flush", null, ["flush", "flush"]]);
   } finally {
     await db.projectEvent.deleteMany({ where: { projectId: p.id } });
     await db.designVersion.deleteMany({ where: { projectId: p.id } });
