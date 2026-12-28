@@ -28,7 +28,7 @@ import type { ShadingEngine } from "./shading";
 import type { Panel } from "./panels";
 import { SIM_YEAR, sunState } from "./sun";
 import { istDate } from "@/lib/time";
-import { minAreaRect } from "./rect";
+import { DIP, onSurface, PanelIndex, rectOf, surfacesSteps, type Rect } from "./under-panels";
 import { FULL_SUN_LOSS, SHADE_AREA_REV, SHADE_CLASSES, inShadeClass, surfaceType, type RoofKind, type ShadeArea, type ShadeAreaResult, type ShadeSurface, type SurfaceHeight } from "./shade-area-result";
 import { isLand, isNeighbour, isPlant, isSolar, kindByNames, namesMerged, saysRoof, studioPart } from "./roof-names";
 import { FLUSH_MAX_M } from "@/lib/engineering/bifacial";
@@ -178,62 +178,6 @@ function lossOf(sun: SunYear, hit: (k: number) => boolean, w: ArrayLike<number>,
   return over() ? Math.max(loss, FULL_SUN_LOSS) : dark / full;
 }
 
-/** A panel as a flat rectangle with its own axes: `u` along, `w` across, `n` up out of the glass. */
-interface Rect { c: THREE.Vector3; u: THREE.Vector3; w: THREE.Vector3; n: THREE.Vector3; a: number; b: number; r: number }
-
-function rectOf(p: Panel): Rect | null {
-  const n = p.normal;
-  const e = Math.abs(n.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
-  const u = e.addScaledVector(n, -e.dot(n)).normalize(), w = new THREE.Vector3().crossVectors(n, u);
-  const pts: [number, number][] = [];
-  const v = new THREE.Vector3();
-  for (let i = 0; i + 2 < p.tris.length; i += 3) {
-    v.set(p.tris[i] - p.center.x, p.tris[i + 1] - p.center.y, p.tris[i + 2] - p.center.z);
-    pts.push([v.dot(u), v.dot(w)]);
-  }
-  const r = minAreaRect(pts);
-  if (!r) return null;
-  const c = p.center.clone().addScaledVector(u, r.c[0]).addScaledVector(w, r.c[1]);
-  const ax = u.clone().multiplyScalar(r.ax[0]).addScaledVector(w, r.ax[1]).normalize();
-  return { c, u: ax, w: new THREE.Vector3().crossVectors(n, ax), n, a: r.long / 2, b: r.short / 2, r: Math.hypot(r.long, r.short) / 2 };
-}
-
-/** Panels by where they are in plan. */
-class PanelIndex {
-  private cells = new Map<string, number[]>();
-  readonly box = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
-  constructor(readonly rects: Rect[], private reach: number) {
-    rects.forEach((r, i) => {
-      const R = r.r + reach;
-      const b = this.box;
-      b.x0 = Math.min(b.x0, r.c.x - R); b.x1 = Math.max(b.x1, r.c.x + R); b.z0 = Math.min(b.z0, r.c.z - R); b.z1 = Math.max(b.z1, r.c.z + R);
-      for (let x = Math.floor((r.c.x - R) / 2); x <= Math.floor((r.c.x + R) / 2); x++) for (let z = Math.floor((r.c.z - R) / 2); z <= Math.floor((r.c.z + R) / 2); z++) {
-        const k = `${x},${z}`;
-        const l = this.cells.get(k);
-        if (l) l.push(i); else this.cells.set(k, [i]);
-      }
-    });
-  }
-  /** Calls `f` for the panels near a plan position until it says true. */
-  some(x: number, z: number, f: (r: Rect, i: number) => boolean): boolean {
-    const b = this.box;
-    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) return false;
-    const l = this.cells.get(`${Math.floor(x / 2)},${Math.floor(z / 2)}`);
-    if (l) for (const i of l) if (f(this.rects[i], i)) return true;
-    return false;
-  }
-  /** Is a plan position within `m` metres of a panel (m ≤ the index's reach)? */
-  near(x: number, z: number, m: number) {
-    return this.some(x, z, (r) => {
-      const dx = x - r.c.x, dz = z - r.c.z;
-      // on the panel's plane straight above or below the position
-      const dy = -(r.n.x * dx + r.n.z * dz) / r.n.y;
-      const p = Math.max(0, Math.abs(dx * r.u.x + dy * r.u.y + dz * r.u.z) - r.a), q = Math.max(0, Math.abs(dx * r.w.x + dy * r.w.y + dz * r.w.z) - r.b);
-      return p * p + q * q <= m * m;
-    });
-  }
-}
-
 /** Panels that touch edge to edge share a table: they stand on one surface. */
 async function tablesOf(rects: Rect[], index: PanelIndex, slice: Slicer): Promise<number[][]> {
   const parent = rects.map((_, i) => i);
@@ -300,26 +244,22 @@ async function run(o: ShadeAreaOptions, heightsOnly = false): Promise<ShadeAreaR
   const tris = engine.triangles;
   const count = Math.floor(tris.length / 9);
   const panels = engine.panels.filter((p) => p.normal.y > 0.3 && p.tris.length >= 9);
-  const rects: Rect[] = [];
+  const rects: Rect[] = [], of: number[] = [];
   const glass = new Map<Panel, number>(); // m² of one panel, by its outline (its triangles can hold both the glass and the frame under it)
-  for (const p of panels) { const r = rectOf(p); if (r) { rects.push(r); glass.set(p, 4 * r.a * r.b); } if ((wait = slice.due())) await wait; }
+  for (const [i, p] of panels.entries()) { const r = rectOf(p); if (r) { rects.push(r); of.push(i); glass.set(p, 4 * r.a * r.b); } if ((wait = slice.due())) await wait; }
   if (!rects.length || !count) return none;
   const sun = await sunYear(o.lat, o.lng, o.northOffsetDeg, slice);
   if (!sun.coarse.length) return none;
   const index = new PanelIndex(rects, GROUND_AROUND);
 
   // ---- which triangles are the panels themselves, and which the structure carrying them
-  const skip = new Uint8Array(count);
+  // the same as the mounting is measured with (layout.ts)
+  const found0 = surfacesSteps(engine);
+  let step = found0.next();
+  while (!step.done) { if ((wait = slice.due())) await wait; step = found0.next(); }
+  const { own, under } = step.value, skip = own.slice(), inEngine = of.map((i) => engine.panels.indexOf(panels[i]));
   const narrow: number[] = [];
   const v = new THREE.Vector3();
-  const onPanel = (t: number) => index.some(tris[t], tris[t + 2], (r) => {
-    for (let k = 0; k < 9; k += 3) {
-      v.set(tris[t + k], tris[t + k + 1], tris[t + k + 2]).sub(r.c);
-      const h = v.dot(r.n);
-      if (h > 0.03 || h < -0.07 || Math.abs(v.dot(r.u)) > r.a + 0.04 || Math.abs(v.dot(r.w)) > r.b + 0.04) return false;
-    }
-    return true;
-  });
   const underPanel = (x: number, y: number, z: number) => index.some(x, z, (r) => {
     v.set(x - r.c.x, y - r.c.y, z - r.c.z);
     const down = v.dot(r.n);
@@ -334,9 +274,10 @@ async function run(o: ShadeAreaOptions, heightsOnly = false): Promise<ShadeAreaR
     const x = tris[t], z = tris[t + 2], b = index.box;
     lowest = Math.min(lowest, tris[t + 1], tris[t + 4], tris[t + 7]);
     if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) { others++; continue; }
-    if (onPanel(t)) { skip[k] = 1; continue; }
+    if (skip[k]) continue;
     others++;
-    if (triWidth(tris, t) <= 0.2 && underPanel(x, tris[t + 1], z) && underPanel(tris[t + 3], tris[t + 4], tris[t + 5]) && underPanel(tris[t + 6], tris[t + 7], tris[t + 8])) narrow.push(k);
+    // (a corrugated sheet is all narrow strips, but it is the roof)
+    if (triWidth(tris, t) <= 0.2 && !onSurface(tris, t, index, (i) => under[inEngine[i]], (i) => panels[of[i]].center) && underPanel(x, tris[t + 1], z) && underPanel(tris[t + 3], tris[t + 4], tris[t + 5]) && underPanel(tris[t + 6], tris[t + 7], tris[t + 8])) narrow.push(k);
   }
   const members = await thinMembers(engine, narrow, slice);
   for (const k of members) skip[k] = 2;
@@ -390,7 +331,7 @@ async function run(o: ShadeAreaOptions, heightsOnly = false): Promise<ShadeAreaR
       const r = rects[t[i]];
       for (const [a, b] of spots) {
         v.copy(r.c).addScaledVector(r.u, a * r.a).addScaledVector(r.w, b * r.b);
-        const y = v.y, seed = standsOn(v.x, y - 0.005, v.z);
+        const y = v.y, seed = standsOn(v.x, y + DIP, v.z); // (a sheet may touch the glass)
         if (seed) list.push({ seed, h: y - seed.y });
       }
       if ((wait = slice.due())) await wait;

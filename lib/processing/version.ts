@@ -19,6 +19,8 @@ export const PIPELINE_VERSION = 9;
 // 5 = savings of designs with a battery count only the units used on site or sent to the grid, with the use of each month.
 //     Also breakers, isolators and cables above the home sizes, a common breaker for several inverters, unequal strings written
 //     out, lead-acid backup hours at the real discharge rate (lib/engineering/ratings.ts RATING_RULES).
-export const REPORT_REV = 5;
+// 6 = the panels' mounting measured to the roof sheet itself (flush panels show no structure height and get no rear gain);
+//     each direction of the panels with its own tilt and count.
+export const REPORT_REV = 6;
 /** The first REPORT_REV with those savings: a version approved with an older PDF keeps the savings it was approved with. */
 export const SAVINGS_REV = 5;

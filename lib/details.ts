@@ -3,6 +3,8 @@ import { addressCustomer } from "@/lib/notify/address";
 import { formatIST } from "@/lib/time";
 import { compassPoint } from "@/lib/scene/sun";
 import type { Layout } from "@/lib/scene/layout";
+import { panelDirections } from "@/lib/engineering/mounting";
+import type { EngineeringDesign } from "@/lib/engineering/types";
 import { savedDesignOf, stringsNote, systemSize } from "@/lib/engineering/size";
 
 export const kwLabel = (p: Pick<Project, "systemSizeKw">) => (p.systemSizeKw ? `${p.systemSizeKw} kW` : "Size pending");
@@ -32,10 +34,27 @@ export function sizeText(p: Pick<Project, "systemSizeKw" | "panelCount">, v?: Si
   return `${s.kwp} kWp${note ? ` (${note})` : ""}`;
 }
 
+const facing = (x: { tiltDeg: number; azimuthDeg: number }) => `${x.tiltDeg}° facing ${compassPoint(x.azimuthDeg)} (${x.azimuthDeg}°)`;
+
+/** "10° facing E (101°): 139 panels · 10° facing W (281°): 59 panels"; one direction: "15° facing S (180°)". */
+export function directionText(l: Pick<Layout, "tiltDeg" | "azimuthDeg" | "directions">): string {
+  const all = l.directions ?? [];
+  if (all.length < 2) return facing(l);
+  const n = (x: number) => `${x} panel${x === 1 ? "" : "s"}`, shown = all.slice(0, 4), rest = all.slice(4).reduce((s, x) => s + x.panels, 0);
+  return [...shown.map((x) => `${facing(x)}: ${n(x.panels)}`), ...(rest ? [`${n(rest)} facing other ways`] : [])].join(" · ");
+}
+
+/** A version's layout, with the panels' directions from its saved design when it was processed before they were kept; an approved one stays as approved. */
+export function versionLayout(p: Pick<Project, "northOffsetDeg">, v: Pick<DesignVersion, "layout" | "engineering" | "lockedAt">): Layout | null {
+  const l = v.layout as Layout | null, groups = (v.engineering as unknown as EngineeringDesign | null)?.groups;
+  if (!l || l.directions || v.lockedAt || !groups?.length || groups.reduce((s, g) => s + g.count, 0) !== l.panelCount) return l;
+  return { ...l, directions: panelDirections(groups.flatMap((g) => Array<[number, number, number]>(g.count).fill(g.normal)), p.northOffsetDeg) };
+}
+
 export function layoutLines(l: Layout | null | undefined) {
   if (!l || !l.panelCount) return [];
   return [
-    { label: "Panel tilt & direction", value: `${l.tiltDeg}° facing ${compassPoint(l.azimuthDeg)} (${l.azimuthDeg}°)` },
+    { label: "Panel tilt & direction", value: directionText(l) },
     ...structureLines(l),
   ];
 }
@@ -65,7 +84,7 @@ export function projectDetails(p: Project, v?: DesignVersion | null) {
     { label: "Address", value: p.address },
     { label: "System size", value: sizeText(p, v) },
     { label: "Panels", value: panelLabel(p, v) },
-    ...layoutLines(v?.layout as Layout | null | undefined),
+    ...layoutLines(v ? versionLayout(p, v) : null),
     ...((v?.engineering as { inverter?: { make: string; model: string; acKw: number; mpptCount: number }; inverterCount?: number } | null)?.inverter
       ? (() => { const e = v!.engineering as unknown as { inverter: { make: string; model: string; acKw: number; mpptCount: number }; inverterCount: number }; return [{ label: "Inverter", value: `${e.inverterCount > 1 ? `${e.inverterCount} × ` : ""}${e.inverter.make} ${e.inverter.model} · ${e.inverter.acKw} kW · ${e.inverter.mpptCount === 1 ? "single MPPT" : `${e.inverter.mpptCount} MPPT`}` }]; })()
       : ((v?.designJson as { inverter?: { name?: string; kw?: number } | null } | null)?.inverter?.kw)

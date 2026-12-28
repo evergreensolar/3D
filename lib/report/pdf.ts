@@ -17,7 +17,7 @@ import { addressCustomer } from "@/lib/notify/address";
 import { formatIST, MONTHS } from "@/lib/time";
 import type { EnergyEstimate } from "@/lib/energy/model";
 import type { Layout } from "@/lib/scene/layout";
-import { structureLines, panelLabel } from "@/lib/details";
+import { directionText, structureLines, panelLabel } from "@/lib/details";
 import { stringsNote, systemSize } from "@/lib/engineering/size";
 import { compassPoint } from "@/lib/scene/sun";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
@@ -194,7 +194,7 @@ export async function buildReportPdf(o: {
     ["System size", `${S.kwp ? `${S.kwp} kWp (` : ""}${o.detectedPanelCount} panels in the design${sNote ? `; ${sNote}` : ""}${S.kwp ? ")" : ""}`],
     ["Panels", pdfText(panelLabel(p, v))],
     ...(o.engineering ? [["Inverter", pdfText(`${o.engineering.design.inverterCount > 1 ? `${o.engineering.design.inverterCount} × ` : ""}${o.engineering.design.inverter.make} ${o.engineering.design.inverter.model} · ${o.engineering.design.inverter.acKw} kW · ${o.engineering.design.inverter.mpptCount} MPPT`)] as [string, string]] : []),
-    ["Tilt & direction", o.detectedPanelCount ? `${o.layout.tiltDeg}° facing ${compassPoint(o.layout.azimuthDeg)} (${o.layout.azimuthDeg}°)` : "No panels found in the model"],
+    ["Tilt & direction", o.detectedPanelCount ? pdfText(directionText(o.layout)) : "No panels found in the model"],
     ...(o.detectedPanelCount ? structureLines(o.layout).map((x) => [x.label === "Structure" ? "Mounting structure" : x.label, pdfText(x.value)] as [string, string]) : [["Mounting structure", o.layout.structureType] as [string, string]]),
     ["Expected generation (P50, average year)", !o.detectedPanelCount ? "Not available (no panels found)" : F.annualKwh !== null ? `about ${n0(F.annualKwh)} units (kWh) per year${F.kwp && S.kwp && Math.abs(F.kwp - S.kwp) > 0.005 ? ` (for the ${F.kwp.toFixed(2)} kWp connected in strings)` : ""}` : `about ${n0(FE.annual.clean)} units per kWp per year`],
     ...(o.detectedPanelCount ? [["Poor year, 1 in 10 (P90)", F.p90Kwh !== null ? `at least about ${n0(F.p90Kwh)} units (kWh)` : `at least about ${n0(FE.annual.p90 ?? FE.annual.clean * p90Factor(estimateAssumptions(FE).uncertainty))} units per kWp`] as [string, string]] : []),

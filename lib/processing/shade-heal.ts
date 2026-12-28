@@ -19,9 +19,10 @@ const RETRACE_FROM_PCT = 1;
 /**
  * Process this version again when the team opens it? Always when it is older than the PVsyst-style chain (8). From 8 on
  * the string effect is put on the stored figures (healShadeLoss); only a design that shade really costs something is
- * traced again, cell by cell.
+ * traced again, cell by cell. Also a version whose mounting could not be measured again in the background (mount-heal.ts).
  */
-export function needsReprocessing(v: { pipelineVersion: number; energyEstimate: unknown }): boolean {
+export function needsReprocessing(v: { pipelineVersion: number; energyEstimate: unknown; layout?: unknown }): boolean {
+  if ((v.layout as { remeasure?: boolean } | null | undefined)?.remeasure) return true;
   if (v.pipelineVersion >= PIPELINE_VERSION) return false;
   if (v.pipelineVersion < 8) return true;
   const e = readEstimate(v.energyEstimate);

@@ -19,6 +19,7 @@ import { StringLegend, StringPlanView, StringShadeTable } from "./StringPlan";
 import { buildStringPlan } from "@/lib/engineering/stringplan";
 import { panelShade, stringShading } from "@/lib/engineering/stringshade";
 import { DEFAULT_HEIGHT_M, DEFAULT_REAR, REAR_SURFACES, detectedMounts, mixedMounts, type BifacialResult, type GroupMount, type RearSurface } from "@/lib/engineering/bifacial";
+import { mountConflicts, withModelMounting } from "@/lib/engineering/mounting";
 import { CardHead, Chip } from "@/components/ui/kit";
 import { LossDiagram } from "@/components/viewer/GenerationPanel";
 import { Icon } from "@/components/ui/Icon";
@@ -62,6 +63,10 @@ export function EngineeringEditor(p: {
   modelPanel?: ModelPanelSize | null;
   /** Height of the panels' middle above the roof, measured in the 3D model (m). */
   modelHeightM?: number | null;
+  /** The model's mounting was measured by the present method: only then the saved one is compared with it. */
+  mountMeasured?: boolean;
+  /** The model does not tell clearly whether the panels lie on a roof or stand on a structure. */
+  mountUnsure?: boolean;
 }) {
   const router = useRouter();
   const [d, setD] = useState<EngineeringDesign>(p.initial);
@@ -127,6 +132,7 @@ export function EngineeringEditor(p: {
   }
 
   const score = LV[r.score];
+  const conflicts = p.mountMeasured ? mountConflicts(d) : [];
   const groupLabel = (id: string) => d.groups.find((g) => g.id === id)?.label ?? id;
 
   return (
@@ -374,6 +380,21 @@ export function EngineeringEditor(p: {
               </div>
             )}
           </div>
+          {!ro && p.mountUnsure && (
+            <p className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600" data-mount-unsure>
+              <b>Please check the mounting.</b> The surface close under the panels ends where the panels end, so the 3D model does not show clearly if it is a roof or a part of a raised structure.
+            </p>
+          )}
+          {!ro && conflicts.length > 0 && (
+            <div className="mt-3 rounded-xl bg-sun-50 p-3 text-xs text-sun-600" data-mount-conflict>
+              <b>The mounting does not match the 3D model.</b>{" "}
+              {conflicts.every((c) => c.model === conflicts[0].model) && conflicts.length === d.groups.filter((g) => g.count > 0).length
+                ? `The model shows the panels ${conflicts[0].model === "flush" ? "lying on the roof / tin shed, but this design says a raised structure" : "on a raised structure, but this design says flush on the roof"}.`
+                : conflicts.map(({ group: g, model }) => `${g.id} (${g.label.split(" · ")[0]}): ${model === "flush" ? "lying on the roof / tin shed, not raised" : `on a raised structure${g.heightM != null ? ` (${g.heightM} m)` : ""}, not flush`}.`).join(" ")}{" "}
+              The heat loss, string voltages and rear gain follow this answer.{" "}
+              <button type="button" className="font-semibold underline" onClick={() => update((x) => withModelMounting(x, p.modelHeightM ?? null))}>Use the 3D model</button>
+            </div>
+          )}
           {d.mounts ? (
             <div className="mt-3 rounded-xl ring-1 ring-slate-200" data-group-mounts>
               <div className="flex items-center justify-between gap-2 px-3 pt-2">
@@ -468,7 +489,7 @@ export function EngineeringEditor(p: {
               <div>
                 <label className="label" htmlFor="rearh">Panel height above roof</label>
                 <Num id="rearh" value={d.rear?.heightM ?? DEFAULT_HEIGHT_M} min={0} max={10} step={0.1} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, rear: { ...(x.rear ?? DEFAULT_REAR), heightM: n } }))} />
-                <p className="mt-0.5 text-[10.5px] text-muted">{p.modelHeightM != null ? `3D model: ${p.modelHeightM} m (middle of the panels)` : "Not measured in the 3D model"}</p>
+                <p className="mt-0.5 text-[10.5px] text-muted">{p.modelHeightM != null ? `3D model: ${p.modelHeightM} m (middle of the panels)` : p.mountMeasured && d.groups.some((g) => g.mount) && d.groups.every((g) => g.mount !== "elevated") ? "3D model: lying on the roof" : "Not measured in the 3D model"}</p>
               </div>
             )}
             </>)}
