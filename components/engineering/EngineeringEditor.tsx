@@ -335,7 +335,7 @@ export function EngineeringEditor(p: {
 
           {/* AC cable */}
           <div className="mt-3 rounded-2xl bg-slate-50 p-3">
-            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-ink">AC cable · inverter → ACDB → meter</span><span className="text-muted">{d.inverter.phase === 1 ? "Single phase" : "Three phase"} · drop {r.cables[1].dropPct.toFixed(2)} %</span></div>
+            <div className="flex items-center justify-between text-xs"><span className="font-semibold text-ink">{r.cables[1].label.replace(/ \((.*)\)$/, " · $1")}</span><span className="text-muted">{d.inverter.phase === 1 ? "Single phase" : "Three phase"} · drop {r.cables[1].dropPct.toFixed(2)} %</span></div>
             <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div><label className="label">AC run</label><Num value={d.acRunM} min={1} max={500} suffix="m" disabled={ro} onChange={(n) => update((x) => ({ ...x, acRunM: n }))} /></div>
               <div className="col-span-2 sm:col-span-1">

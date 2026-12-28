@@ -11,6 +11,7 @@ import { defaultInverters, defaultModules } from "@/lib/engineering/catalog";
 import { evaluate, orientationGroups, stringLimits, suggestDesign } from "@/lib/engineering/calc";
 import { buildSld, textWidth, type SldItem } from "@/lib/engineering/sld";
 import { buildConnection } from "@/lib/engineering/connection";
+import { earthSize } from "@/lib/engineering/ratings";
 import { evaluateSaved, finalEstimate } from "@/lib/engineering/yield";
 import { estimateEnergy, type EnergyEstimate } from "@/lib/energy/model";
 import { monthPr, pxxRows, sigmaPct, yearPr, Z } from "@/lib/energy/losschain";
@@ -27,20 +28,22 @@ const mod: ModuleSpec = { ...defaultModules().find((m) => m.make === "Waaree" &&
 /** An invented 33 kW three-phase inverter, best near 720 V. */
 const inv: InverterSpec = { ...defaultInverters().find((i) => i.phase === 3)!, make: "Sample", model: "S-33K", acKw: 33, maxAcA: 53, nomAcA: undefined, maxDcV: 1100, mpptMinV: 180, mpptMaxV: 1000, startV: 200, mpptCount: 3, stringsPerMppt: 2, maxInputA: 40, maxIscA: 50, maxDcKw: 50, nomDcV: 720 };
 const home = defaultInverters().find((i) => i.model === "MIN 5000TL-X")!;
-const LENS = [18, 18, 16, 16, 16, 16, 16, 16, 18, 16, 16, 16]; // 198 panels, one string on each of 12 MPPTs
-const normals = LENS.flatMap((n, k) => Array.from({ length: n }, () => facing(k < 6 ? 90 : 270, 10)));
+const LENS = [17, 17, 17, 16, 16, 16, 16, 16, 18, 18, 16, 16, 16, 17, 17]; // an invented large roof: 5 inverters, one string on each of 15 MPPTs
+const COUNT = LENS.reduce((a, b) => a + b, 0);
+const azOf = (k: number) => (k < 8 ? 160 : 340);
+const normals = LENS.flatMap((n, k) => Array.from({ length: n }, () => facing(azOf(k), 7)));
 const E = estimateEnergy({ ...S, panels: normals.map((normal) => ({ normal, uc: 29 })), shadeAt: () => normals.map(() => 0.02) });
 const { groups } = orientationGroups(normals, 0);
-const groupAt = (k: number) => groups.find((g) => Math.abs(g.azimuth - (k < 6 ? 90 : 270)) < 20)!.id;
+const groupAt = (k: number) => groups.find((g) => Math.abs(g.azimuth - azOf(k)) < 20)!.id;
 function large(o: Partial<EngineeringDesign> = {}): EngineeringDesign {
-  const d = suggestDesign(groups, mod, inv, 4);
+  const d = suggestDesign(groups, mod, inv, 5);
   d.mppts = LENS.map((count, k) => ({ strings: [{ segments: [{ group: groupAt(k), count }] }] }));
   return { ...d, mounting: "elevated", rear: { surface: "concrete", albedo: 0.25, heightM: 2 }, dcRunM: 80, acRunM: 40, acCable: "al", ...o };
 }
-const run = (d: EngineeringDesign, x: object = {}) => evaluate(d, { ...S, energy: E, panelsAvailable: 198, ...x });
-const project = { code: "T-1", customerName: "Sample", customerMobile: "9", address: "Kolkata", latitude: S.lat, longitude: S.lng, northOffsetDeg: 0, systemSizeKw: 108.9, shareToken: "x", panelMake: null, panelModel: null, panelWattage: 550, finance: null };
+const run = (d: EngineeringDesign, x: object = {}) => evaluate(d, { ...S, energy: E, panelsAvailable: COUNT, ...x });
+const project = { code: "T-1", customerName: "Sample", customerMobile: "9", address: "Kolkata", latitude: S.lat, longitude: S.lng, northOffsetDeg: 0, systemSizeKw: (COUNT * 550) / 1000, shareToken: "x", panelMake: null, panelModel: null, panelWattage: 550, finance: null };
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
-const finalOf = (d: EngineeringDesign, r = run(d)) => finalEstimate(project as never, { engineering: null, energyEstimate: E as never, shadingSummary: null, detectedPanelCount: 198 }, { engineering: { design: d, result: r } });
+const finalOf = (d: EngineeringDesign, r = run(d)) => finalEstimate(project as never, { engineering: null, energyEstimate: E as never, shadingSummary: null, detectedPanelCount: COUNT }, { engineering: { design: d, result: r } });
 
 /** The words of each page (pdfkit writes one content stream a page). */
 function pages(pdf: Buffer): string[] {
@@ -77,7 +80,7 @@ test("PDF: every Pxx row with its PR; the year's units and the monthly PR are th
   const pdf = await buildReportPdf({
     project: project as never, version: { number: 1, processedAt: new Date() } as never, images: [],
     summary: { annualPct: 1, months: m12, hours: [9, 12], matrix: m12.map(() => [1, 1]), method: "m", panelAreaM2: 20 } as never,
-    liveUrl: "http://x", detectedPanelCount: 198, energy: E, layout: { tiltDeg: 10, azimuthDeg: 90, structureHeightM: 2, structureType: "Elevated" } as never,
+    liveUrl: "http://x", detectedPanelCount: COUNT, energy: E, layout: { tiltDeg: 7, azimuthDeg: 160, structureHeightM: 2, structureType: "Elevated" } as never,
     engineering: { design: d, result: r }, final: f,
   });
   const all = pages(pdf), at = (t: string) => all.find((x) => x.includes(t))!.split("\n");
@@ -127,13 +130,20 @@ test("string voltage: long strings a little below the best are a note with a tru
   // the loss itself is not changed by the wording
   assert.equal(r.voltageLossPct, run(d, { rules: 2 }).voltageLossPct);
   assert.ok(r.voltageLossPct > 0.2);
+  // far below the best, though it starts and tracks all year: the note does not say "a little"
+  const far = run({ ...d, inverter: { ...inv, nomDcV: 1000 } });
+  const below = far.checks.filter((c) => /voltage .*below the inverter's best/.test(c.title));
+  assert.ok(below.length && below.every((c) => c.level === "ok" && !c.title.includes("a little")), below[0]?.title);
+  assert.ok(far.mppts.some((x) => x.volt.lossPct >= 0.5 && x.vmpHot < 750));
+  const why = (r2: typeof r) => r2.chain!.find((s) => s.key === "invVoltage")!.note!;
+  assert.ok(why(r).includes("a little below") && why(far).includes("below the inverter's best") && !why(far).includes("a little"), why(far));
   // truly short: 6 panels start late and work below the range
   const short = large(); short.mppts = short.mppts.map((m, k) => (k ? m : { strings: [{ segments: [{ group: groupAt(0), count: 6 }] }] }));
   const w = run(short).checks.find((c) => c.title.includes("string voltage too low"))!;
   assert.ok(w.level !== "ok" && Number(w.detail.match(/Use at least (\d+)/)![1]) > 6, w.detail);
   // too high: the advice is a length the inverter can track
   const low: InverterSpec = { ...inv, mpptMaxV: 640, nomDcV: 500 };
-  const high = evaluate({ ...large(), inverter: low }, { ...S, energy: E, panelsAvailable: 198 }).checks.find((c) => c.title.includes("string voltage too high"))!;
+  const high = evaluate({ ...large(), inverter: low }, { ...S, energy: E, panelsAvailable: COUNT }).checks.find((c) => c.title.includes("string voltage too high"))!;
   assert.ok(high, "too high");
   assert.ok(Number(high.detail.match(/Use at most (\d+)/)![1]) * stringLimits(mod, low, d.site).vmpCold <= 640, high.detail);
 });
@@ -156,7 +166,7 @@ test("DC voltage drop: the note names the size that meets the limit, automatic s
 test("AC earth: a design that already has the right earth wire is told so, not warned", () => {
   const c = run(large()).checks.find((x) => x.title === "AC earth conductor")!;
   assert.equal(c.level, "ok");
-  assert.ok(c.detail.includes(`Use ${run(large()).cables[3].mm2} mm² Cu`) && c.detail.includes("already has it"), c.detail);
+  assert.ok(c.detail.includes(`Use ${earthSize(run(large()).cables[3])} Cu`) && c.detail.includes("already has it"), c.detail);
 });
 
 test("material list: the main cable after the ACDB of several inverters is listed", () => {
@@ -175,7 +185,7 @@ test("larger systems say building, homes say home", () => {
   assert.ok(small.includes("Home load") && small.includes("House DB") && small.includes("HOME LOAD") && !/building load/i.test(small));
 });
 
-test("SLD of 12 MPPTs: no earth line runs through a box or a surge protector, and the AC cable size is clear of the ACDB", () => {
+test("SLD of 15 MPPTs: no earth line runs through a box or a surge protector, and the AC cable size is clear of the ACDB", () => {
   const items = buildSld(large(), run(large())).items;
   type Box = Extract<SldItem, { type: "box" }>;
   const solid = items.filter((i): i is Box => i.type === "box" && !i.dashed), spds = items.flatMap((i) => (i.type === "sym" && i.kind === "spd" ? [i] : []));
@@ -188,25 +198,32 @@ test("SLD of 12 MPPTs: no earth line runs through a box or a surge protector, an
       for (const s of spds) assert.ok(!(Math.abs(x0 - s.x) < 8 && lo < s.y - 12 && hi > s.y + 12), `earth line at ${x0} through a surge protector`);
     });
   }
+  const down = items.flatMap((i) => (i.type === "wire" && i.kind === "earth" ? i.pts.slice(1).flatMap((p, k) => (p[0] === i.pts[k][0] ? [[p[0], Math.min(p[1], i.pts[k][1]), Math.max(p[1], i.pts[k][1])]] : [])) : []));
+  down.forEach(([x, y0, y1], i) => assert.ok(!down.some(([a, b0, b1], j) => j > i && a === x && b0 < y1 && b1 > y0), `two earth lines on top of each other at ${x}`));
+  for (const bus of items) {
+    if (bus.type !== "wire" || !/earth bus/.test(bus.label ?? "")) continue;
+    const [x, y] = bus.labelAt!, end = x + textWidth(bus.label!, 9.5);
+    for (const [dx, y0, y1] of down) assert.ok(!(dx > x - 2 && dx < end + 2 && y0 < y && y1 > y - 8), `${bus.label}: an earth line at ${dx} runs through it`);
+  }
   const acdb = items.find((i): i is Box => i.type === "box" && i.title.startsWith("ACDB"))!;
   const lab = items.find((i) => i.type === "wire" && /mm² Al$/.test(i.label ?? "")) as Extract<SldItem, { type: "wire" }>;
   assert.ok(lab.labelAt![0] + textWidth(lab.label!, 9.5) <= acdb.x, "AC cable label");
 });
 
-test("connection diagram of 12 strings: the strings fit their place", () => {
+test("connection diagram of 15 strings: the strings fit their place", () => {
   const d = large(), t = buildConnection(d, run(d)).shapes.flatMap((s) => (s.t === "text" ? [s] : []));
-  const card = t.filter((s) => /12 strings of 16–18 panels/.test(s.text));
+  const card = t.filter((s) => /15 strings of 16–18 panels/.test(s.text));
   assert.equal(card.length, 2, "caption and system card");
   for (const s of t) {
     const w = textWidth(s.text, s.size, s.bold), x0 = s.anchor === "middle" ? s.x - w / 2 : s.anchor === "end" ? s.x - w : s.x;
     assert.ok(x0 >= 0 && x0 + w <= 1400, `${s.text} leaves the page`);
-    if (s.text.includes("on 12 MPPT")) assert.ok(x0 + w < 400, "the caption stays left of the DCDB");
+    if (s.text.includes("on 15 MPPT")) assert.ok(x0 + w < 400, "the caption stays left of the DCDB");
   }
 });
 
 test("a design approved with the earlier rules keeps its notes, names, lists and drawings", () => {
   const d = large({ dcMm2: 4 });
-  const row = (o: object, lockedAt: Date | null) => ({ engineering: { ...d, ...o } as never, energyEstimate: E as never, shadingSummary: null, detectedPanelCount: 198, lockedAt });
+  const row = (o: object, lockedAt: Date | null) => ({ engineering: { ...d, ...o } as never, energyEstimate: E as never, shadingSummary: null, detectedPanelCount: COUNT, lockedAt });
   const get = (o: object, at: Date | null) => evaluateSaved(project as never, row(o, at))!.result;
   const old = get({ ratingRules: 2 }, new Date()), now = get({ ratingRules: 3 }, new Date()), open = get({ ratingRules: 2 }, null);
   assert.equal(old.rules, 2);

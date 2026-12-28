@@ -110,6 +110,9 @@ export function orientationGroups(normals: [number, number, number][], northOffs
 
 // ---------------------------------------------------------------- temperatures & string limits
 
+/** Within a quarter of the inverter's best voltage: "a little below" it. Further away the note says only "below". */
+const nearBestV = (v: number, inv: InverterSpec) => v >= nominalDcV(inv) * 0.75;
+
 export function stringLimits(m: ModuleSpec, inv: InverterSpec, site = WB_SITE) {
   const cold = site.minC, hot = site.maxAmbC + CELL_RISE;
   // the Voc limit always uses the datasheet coefficient (what inspectors check against)
@@ -481,7 +484,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
       // long enough to start and track all year, only the inverter's efficiency is a little lower: a note, not a fault
       if (asNow && late0 < 0.05 && r.vmpHot >= inv.mpptMinV && (seriesMin >= nRec || v.lossPct < 1)) {
         const best = Math.min(L.nHi, Math.max(seriesMin, Math.ceil(nominalDcV(inv) / L.vmpHot)));
-        add("ok", `${tag}: voltage a little below the inverter's best`, `${seriesMin} panels in series give ${r.vmpHot.toFixed(0)} V on hot afternoons. The inverter starts and works normally all year; it is most efficient near ${nominalDcV(inv).toFixed(0)} V, so about ${v.lossPct.toFixed(1)} % less generation. ${best > seriesMin ? `Strings of ${best} panels ${best * L.vmpHot >= nominalDcV(inv) ? "reach that voltage" : "come closest to it"} (at most ${L.nHi} here).` : "This is already the longest string allowed here."}`);
+        add("ok", `${tag}: voltage ${nearBestV(r.vmpHot, inv) ? "a little " : ""}below the inverter's best`, `${seriesMin} panels in series give ${r.vmpHot.toFixed(0)} V on hot afternoons. The inverter starts and works normally all year; it is most efficient near ${nominalDcV(inv).toFixed(0)} V, so about ${v.lossPct.toFixed(1)} % less generation. ${best > seriesMin ? `Strings of ${best} panels ${best * L.vmpHot >= nominalDcV(inv) ? "reach that voltage" : "come closest to it"} (at most ${L.nHi} here).` : "This is already the longest string allowed here."}`);
         return;
       }
       const low = v.windowLossPct > 0 && r.vmpCold > inv.mpptMaxV && seriesMin >= nRec ? "high" : "low";
@@ -680,7 +683,8 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     notes: {}, sources: {},
   };
   const notes = designNotes({ d, m, inv, ml, lid, th, ss, bif, ic, totMis, totVolt, dcPct: dcDrop(dcMm2), dcMm2, acPct: acNomDrop(acMm2), acMm2, acMetal, nInv,
-    voltEffOnly: asNow && totVolt >= 0.05 && mppts.every((x) => x.volt.startLossPct + x.volt.windowLossPct < 0.05) });
+    voltEffOnly: asNow && totVolt >= 0.05 && mppts.every((x) => x.volt.startLossPct + x.volt.windowLossPct < 0.05),
+    voltNearBest: mppts.every((x) => !x.strings || nearBestV(x.vmpHot, inv)) });
   yieldModel.notes = notes.notes; yieldModel.sources = notes.sources;
   const yld = est ? designYield(est, yieldModel) : null;
   // without an estimate: the inverter stage on the unshaded sky, for the clipping figure
@@ -856,6 +860,7 @@ interface NotesIn {
   totMis: number; totVolt: number; dcPct: number; dcMm2: number; acPct: number; acMm2: number; acMetal: string; nInv: number;
   /** The voltage loss is only the inverter's slightly lower efficiency (no late start, nothing outside the MPPT range). */
   voltEffOnly: boolean;
+  voltNearBest: boolean;
 }
 
 /** Notes and source tags of the design's own steps (chain and loss list). */
@@ -877,7 +882,7 @@ function designNotes(o: NotesIn) {
     dcOhmic: `${d.dcRunM} m of ${o.dcMm2} mm² Cu: ${f2(o.dcPct)} % at full sun; the loss follows the current squared`,
     invEff: (ic.from === "ond" ? `Efficiency curve from the OND file (European ${ic.euroPct} %)` : ic.from === "euro" ? `Generic curve scaled to the datasheet's European efficiency ${ic.euroPct} %` : `Generic curve scaled to the ${inv.effPct} % maximum efficiency (European about ${ic.euroPct} %)`) + ", half hour by half hour on clear and cloudy days",
     invClip: `${o.nInv > 1 ? `${o.nInv} × ` : ""}${inv.acKw} kW AC on clear and cloudy days; clipping within the half hour and at cloud edges is not modelled`,
-    invVoltage: o.voltEffOnly ? "Strings long enough all year, a little below the inverter's best voltage" : o.totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter",
+    invVoltage: o.voltEffOnly ? `Strings long enough all year, ${o.voltNearBest ? "a little " : ""}below the inverter's best voltage` : o.totVolt < 0.5 ? "Strings long enough all year" : "Strings too short (or too long) for this inverter",
     invThreshold: inv.thresholdW ? `Below ${inv.thresholdW} W of PV per inverter it feeds nothing (OND file)` : "No power threshold in the inverter data",
     invNight: inv.nightLossW ? `${inv.nightLossW} W${o.nInv > 1 ? ` × ${o.nInv} inverters` : ""} drawn from the grid at night (OND file)` : "No night consumption in the inverter data",
     acOhmic: `${f2(o.acPct)} % at rated output, the loss follows the current squared · ${d.acRunM} m of ${o.acMm2} mm² ${o.acMetal}`,

@@ -115,8 +115,9 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
     const yb = y0 + box.h;
     invRows.push({ y0, y1, yb, mid: (y0 + y1) / 2, no: i + 1 });
     items.push(box);
-    // an inverter above another one is earthed at its side, so the line does not run through the ones below
-    items.push({ type: "wire", pts: joined && next ? [[INV.x + INV.w, yb - 12], [INV_LINE, yb - 12], [INV_LINE, busY + 70]] : [[INV.x + INV.w / 2, yb], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
+    // an inverter above another one is earthed at its side, so the line does not run through the ones below; the top one
+    // draws the line, the others only join it
+    items.push({ type: "wire", pts: joined && next ? [[INV.x + INV.w, yb - 12], [INV_LINE, yb - 12], ...(invRows.length > 1 ? [] : [[INV_LINE, busY + 70] as [number, number]])] : [[INV.x + INV.w / 2, yb], [INV.x + INV.w / 2, busY + 70]], kind: "earth" });
   }
 
   // ---- ACDB, meters, grid
@@ -169,7 +170,9 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   items.push({ type: "wire", pts: [[30, busY], [DCDB.x + DCDB.w - 20, busY]], kind: "earth", label: `DC earth bus · ${earthTxt(r.cables[2])}`, labelAt: [DCDB.x - 140, busY - 6] });
   items.push({ type: "wire", pts: [[DCDB.x + 60, busY], [DCDB.x + 60, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: DCDB.x + 60, y: busY + 110, label: "E1 · DC earth", sub: "Module frames, structure, DC SPD" });
-  items.push({ type: "wire", pts: [[INV.x + INV.w / 2, busY + 70], [ax, busY + 70]], kind: "earth", label: `AC earth bus · ${earthTxt(r.cables[3])}`, labelAt: [INV.x + INV.w / 2 + 10, busY + 64] });
+  // the bus label stands clear of the earth line that comes down from the inverters above
+  const sideEarths = joined && invRows.length > 1;
+  items.push({ type: "wire", pts: [[INV.x + INV.w / 2, busY + 70], [ax, busY + 70]], kind: "earth", label: `AC earth bus · ${earthTxt(r.cables[3])}`, labelAt: [sideEarths ? INV_LINE + 8 : INV.x + INV.w / 2 + 10, busY + 64] });
   items.push({ type: "wire", pts: [[INV.x + INV.w + 40, busY + 70], [INV.x + INV.w + 40, busY + 110]], kind: "earth" });
   items.push({ type: "earth", x: INV.x + INV.w + 40, y: busY + 110, label: "E2 · AC earth", sub: "Inverter body, ACDB, AC SPD" });
   // lightning arrester with its own pit
