@@ -62,7 +62,7 @@ export async function sendQuoteOtp(q: Quote3D, mobileInput: string, channel: Otp
 
   const id = randomUUID();
   await channelsReady();
-  const code = fixedOtpCode({ mobile: q.customerMobile, email: q.customerEmail }) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = (await fixedOtpCode({ mobile: q.customerMobile, email: q.customerEmail })) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.quote3DOtp.create({ data: { id, quoteId: q.id, mobile: q.customerMobile, codeHash: hmac(id, code), expiresAt: new Date(Date.now() + s.otp.ttlMin * 60_000), ip: meta.ip } });
   const lang = q.language === "en" ? "en" : "bn";
   const r = await otpSender().send({ to: q.customerMobile, email: q.customerEmail, code, channel: "WHATSAPP", rendered: quoteMessages.otp(q, { code, minutes: s.otp.ttlMin, lang }), name: otpName(addressCustomer(q)), minutes: s.otp.ttlMin }).catch((e) => ({ ok: false, error: String(e) }));

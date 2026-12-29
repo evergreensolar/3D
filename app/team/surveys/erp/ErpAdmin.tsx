@@ -198,7 +198,7 @@ function WhatsAppViaPverp({ s, clients, busy, call, setNote }: { s: WhatsAppStat
         <input type="checkbox" checked={s.on} disabled={busy || !!s.hostForced} className="h-4 w-4 accent-brand-600"
           onChange={async (e) => {
             const on = e.target.checked;
-            if (on && !confirm("Send every WhatsApp message through PVERP? Codes then become random and the fixed code 111222 stops working (site engineer sign-in, customers and survey confirmation). If PVERP cannot send, codes fail; they never fall back to 111222.")) return;
+            if (on && !confirm("Send every WhatsApp message through PVERP? Codes then become random and the shared code (Team → Users) stops working (site engineer sign-in, customers and survey confirmation). If PVERP cannot send, codes fail; they never fall back to it.")) return;
             const j = (await call("/api/team/erp-settings", "POST", { whatsappViaPverp: on, ...(on && cid ? { whatsappClientId: cid } : {}) })) as { ok?: boolean } | null;
             if (j?.ok) setNote(on ? "WhatsApp messages now go through PVERP." : `WhatsApp through PVERP is off (back to ${s.previous}).`);
           }} />

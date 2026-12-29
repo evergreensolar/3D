@@ -1,6 +1,6 @@
 // WhatsApp through PVERP (WHATSAPP_PROVIDER=pverp, lib/notify/pverp-whatsapp.ts) against a local fake PVERP, the admin
 // switch (saveConfig into a temporary data folder), the code hidden in the API log, and what it means for sign-in
-// codes: with WhatsApp on, a site engineer's code is random and 111222 is refused; the master code never signs in.
+// codes: with WhatsApp on, a site engineer's code is random and the shared code is refused; the master code never signs in.
 // All numbers, names and tokens here are invented.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -39,6 +39,7 @@ let C: typeof import("@/lib/config");
 let F: typeof import("@/lib/auth/field");
 let R: typeof import("@/lib/auth/reset");
 let MO: typeof import("@/lib/auth/master-otp");
+let TC: typeof import("@/lib/auth/test-code");
 let db: typeof import("@/lib/db").db;
 let clientId = "", sandboxId = "";
 const users: string[] = [];
@@ -72,6 +73,7 @@ before(async () => {
   F = await import("@/lib/auth/field");
   R = await import("@/lib/auth/reset");
   MO = await import("@/lib/auth/master-otp");
+  TC = await import("@/lib/auth/test-code");
   const { sealToken } = await import("@/lib/erp/pverp");
   assert.equal(C.dataDir(), dataDir, "the config file goes to the temporary folder, never the real one");
 
@@ -171,15 +173,15 @@ test("PVERP gets at most 15 seconds to answer", () => {
   assert.equal(M.PVERP_WA_TIMEOUT_MS, 15_000);
 });
 
-test("whatsappConnected() for pverp stays true when the connection stops qualifying: no fallback to 111222", async () => {
+test("whatsappConnected() for pverp stays true when the connection stops qualifying: no fallback to the shared code", async () => {
   process.env.WHATSAPP_PROVIDER = "pverp";
   assert.equal(O.whatsappConnected(), true);
   await db.erpClient.update({ where: { id: clientId }, data: { active: false } });
   try {
     assert.equal(await M.pverpWhatsAppClient(), null, "nothing to send through");
     assert.equal(O.whatsappConnected(), true, "still chosen: codes stay random (fail closed)");
-    assert.equal(O.fixedOtpCode({ mobile: num(3) }), null, "no fixed code comes back for customers");
-    assert.equal(O.fixedLoginCode({ mobile: num(3) }), null, "nor for site engineers");
+    assert.equal(await O.fixedOtpCode({ mobile: num(3) }), null, "no fixed code comes back for customers");
+    assert.equal(await O.fixedLoginCode({ mobile: num(3) }), null, "nor for site engineers");
     await assert.rejects(P.whatsappProvider().send({ to: num(3), template: "otp", text: "x 123456", params: [], otp: { name: "T", code: "123456", minutes: 10 } }), /no active PVERP connection/);
   } finally {
     await db.erpClient.update({ where: { id: clientId }, data: { active: true } });
@@ -242,20 +244,20 @@ test("site engineer sign-in: the master code never signs in; the fixed code only
   assert.ok((await F.sendFieldOtp(u.phone!)).ok);
   assert.equal((await F.verifyFieldOtp(u.phone!, "424242")).ok, false, "master code after a code was sent: refused");
   // nothing connected: the fixed code is how an engineer gets in
-  assert.ok((await F.verifyFieldOtp(u.phone!, "111222")).ok, "nothing can reach the engineer: fixed 111222 works");
+  assert.ok((await F.verifyFieldOtp(u.phone!, await TC.testCode())).ok, "nothing can reach the engineer: fixed the shared code works");
   delete process.env.OTP_MASTER_CODE;
 });
 
-test("site engineer sign-in with WhatsApp through PVERP: random code by PVERP, 111222 refused (also a fixed code made before)", async () => {
+test("site engineer sign-in with WhatsApp through PVERP: random code by PVERP, the shared code refused (also a fixed code made before)", async () => {
   C.saveConfig({ WHATSAPP_PROVIDER: "console" });
-  await MO.setMasterSwitch(true, "test"); // the master code 111222 is on, and still refused
+  await MO.setMasterSwitch(true, "test"); // the master code the shared code is on, and still refused
   const u = await engineer(5);
   // a fixed code made while nothing was connected …
   assert.ok((await F.sendFieldOtp(u.phone!)).ok);
-  // … then WhatsApp through PVERP is switched on: 111222 no longer works
+  // … then WhatsApp through PVERP is switched on: the shared code no longer works
   assert.ok((await S.setWhatsAppViaPverp(true, clientId)).ok);
-  const stale = await F.verifyFieldOtp(u.phone!, "111222");
-  assert.equal(stale.ok, false, "111222 refused once WhatsApp can reach the engineer");
+  const stale = await F.verifyFieldOtp(u.phone!, await TC.testCode());
+  assert.equal(stale.ok, false, "the shared code refused once WhatsApp can reach the engineer");
   await db.staffOtp.deleteMany({ where: { userId: u.id } }); // past the 45-second wait
   seen.length = 0;
   answer = { status: 200, body: JSON.stringify({ id: "fake-2" }) };
@@ -268,9 +270,9 @@ test("site engineer sign-in with WhatsApp through PVERP: random code by PVERP, 1
   assert.equal(body.params[2], "10", "minutes valid in this flow");
   const code = lastCode();
   assert.match(code, /^\d{6}$/);
-  assert.notEqual(code, "111222");
+  assert.notEqual(code, await TC.testCode());
   assert.ok(body.text.includes(code));
-  assert.equal((await F.verifyFieldOtp(u.phone!, "111222")).ok, false, "master/fixed 111222 refused");
+  assert.equal((await F.verifyFieldOtp(u.phone!, await TC.testCode())).ok, false, "master/fixed the shared code refused");
   assert.ok((await F.verifyFieldOtp(u.phone!, code)).ok, "the code PVERP sent signs in");
   const log = await db.apiLog.findFirst({ where: { erpClientId: clientId, what: { contains: "engineer_otp" } }, orderBy: { at: "desc" } });
   assert.ok(log?.reqBody && !log.reqBody.includes(code) && log.reqBody.includes("••••••"), "the code is hidden in the API log");
@@ -290,8 +292,8 @@ test("forgot password never accepts the master code (only the code sent, here th
   const r = await R.requestPasswordReset(email);
   assert.ok(r.ok, JSON.stringify(r));
   const code = lastCode();
-  assert.notEqual(code, "111222");
-  const master = await R.resetPassword(email, "111222", "Sunroof-2026x");
+  assert.notEqual(code, await TC.testCode());
+  const master = await R.resetPassword(email, await TC.testCode(), "Sunroof-2026x");
   assert.equal(master.ok, false, "the master code is refused");
   assert.ok((await R.resetPassword(email, code, "Sunroof-2026x")).ok, "the code sent works");
   await S.setWhatsAppViaPverp(false);

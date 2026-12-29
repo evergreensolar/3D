@@ -1,8 +1,8 @@
 // Site engineers: mobile number + one-time code, their own cookie (evg_f), and access only to the surveys
 // assigned to them (/field). Team sessions and APIs never accept this cookie.
-// The master test code (lib/auth/master-otp.ts) never signs anyone in. The fixed code (111222) is used only while no
+// The master test code (lib/auth/master-otp.ts) never signs anyone in. The fixed code (lib/auth/test-code.ts) is used only while no
 // channel at all (WhatsApp, or email to a real address) can reach the engineer; once one can, codes are random and
-// 111222 is refused, also a fixed code made just before WhatsApp was switched on.
+// it is refused, also a fixed code made just before WhatsApp was switched on.
 import "server-only";
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
@@ -12,6 +12,7 @@ import { env } from "@/lib/env";
 import { isConfigured } from "@/lib/config";
 import { channelsReady, codeCanReach, fixedCodeValue, fixedLoginCode, randomCode, sendCode } from "@/lib/notify/otp";
 import { staffTemplates } from "@/lib/notify/templates";
+import { testCode } from "./test-code";
 import { signJwt, verifyJwt } from "./jwt";
 
 export const FIELD_COOKIE = "evg_f";
@@ -56,7 +57,7 @@ export async function sendFieldOtp(mobile: string, ip?: string): Promise<{ ok: t
   if (recent.length >= MAX_PER_HOUR) return { ok: false, error: "Too many codes asked for. Try again in an hour." };
   const id = randomUUID();
   await channelsReady();
-  const code = fixedLoginCode({ mobile, email: realEmail(user.email) }) ?? randomCode(randomInt);
+  const code = (await fixedLoginCode({ mobile, email: realEmail(user.email) })) ?? randomCode(randomInt, [await fixedCodeValue(), await testCode()]);
   await db.staffOtp.create({ data: { id, userId: user.id, mobile, codeHash: hash(id, code), expiresAt: new Date(Date.now() + TTL_MIN * 60_000), ip } });
   // WhatsApp (and email when the engineer has a real address) — never SMS
   const r = await sendCode({ template: "engineer_otp", rendered: staffTemplates.engineerOtp({ name: user.name, code, minutes: TTL_MIN }), code, name: user.name, minutes: TTL_MIN, mobile, email: realEmail(user.email) });
@@ -81,9 +82,9 @@ export async function verifyFieldOtp(mobile: string, code: string): Promise<{ ok
   if (c.attempts >= MAX_ATTEMPTS) return { ok: false, error: "Too many wrong tries. Ask for a new code." };
   await db.staffOtp.update({ where: { id: c.id }, data: { attempts: { increment: 1 } } });
   const user = await db.user.findUnique({ where: { id: c.userId } });
-  // The fixed code is only for an engineer nothing can reach: once WhatsApp (or email) can, 111222 is refused
+  // The fixed code is only for an engineer nothing can reach: once WhatsApp (or email) can, it is refused
   await channelsReady();
-  if (user && code === fixedCodeValue() && codeCanReach({ mobile, email: realEmail(user.email) })) return { ok: false, error: "That code is not correct. Use the code that was sent to you." };
+  if (user && code === (await fixedCodeValue()) && codeCanReach({ mobile, email: realEmail(user.email) })) return { ok: false, error: "That code is not correct. Use the code that was sent to you." };
   const a = Buffer.from(hash(c.id, code)), b = Buffer.from(c.codeHash);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return { ok: false, error: "That code is not correct." };
   const used = await db.staffOtp.updateMany({ where: { id: c.id, consumedAt: null }, data: { consumedAt: new Date() } });

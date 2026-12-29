@@ -114,7 +114,7 @@ export async function sendCustomerCode(s: Sub, engineerName: string): Promise<{ 
   const id = randomUUID();
   const to = { mobile: s.customerMobile, email: realEmail(s.customerEmail) };
   await channelsReady();
-  const code = fixedOtpCode(to) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = (await fixedOtpCode(to)) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.fieldSubmission.update({
     where: { id: s.id },
     data: { otpId: id, otpHash: otpHash(id, code), otpExpiresAt: new Date(now + OTP_TTL_MIN * 60_000), otpAttempts: 0, otpSentAt: new Date(now), otpSends: fresh ? 1 : { increment: 1 }, ...(fresh ? { otpWindowAt: new Date(now) } : {}) },

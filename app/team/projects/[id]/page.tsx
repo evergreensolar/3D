@@ -82,7 +82,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const user = await requireTeamUser();
   const { id } = await params;
   if (!(await canAccessProject(user, id))) notFound();
-  await channelsReady(); // the fixed-code note below depends on whether WhatsApp (through PVERP too) is connected
+  await channelsReady(); // the shared-code note below depends on whether WhatsApp (through PVERP too) is connected
   const p = await db.project.findUnique({
     where: { id },
     // The Design Studio's autosaved drawing is big and not used here.
@@ -100,6 +100,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
     },
   });
   if (!p) notFound();
+  const sharedCode = await fixedOtpCode({ mobile: p.customerMobile, email: p.customerEmail });
   const latest = p.versions[0];
   // The newest processed version, read in full (model, shading, estimate, engineering...).
   const readyId = p.versions.find((v) => v.status === "READY")?.id;
@@ -282,9 +283,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
           <section className="card p-5">
             <CardHead icon="arrow" tone="energy" title="Share with customer" subtitle="WhatsApp or email with an OTP link" chip={p.sentToCustomerAt ? <Chip tone="energy">Sent</Chip> : <Chip>Not sent</Chip>} />
             <p className="mt-3 text-xs text-slate-500">Messages address the customer as &quot;{addressCustomer(p)}&quot;. They verify with a code sent on WhatsApp to {p.customerMobile}.</p>
-            {fixedOtpCode({ mobile: p.customerMobile, email: p.customerEmail }) && (
+            {sharedCode && (
               <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
-                No WhatsApp or email service is connected yet, so the customer&apos;s code is always <b>{fixedOtpCode({ mobile: p.customerMobile, email: p.customerEmail })}</b>. Tell the customer when you share the link. (Codes never go by SMS.)
+                No WhatsApp or email service is connected yet, so the customer&apos;s code is always <b>{sharedCode}</b>. Tell the customer when you share the link. (Codes never go by SMS.)
               </p>
             )}
             {ready && !readyEng ? (

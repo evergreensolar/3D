@@ -34,7 +34,7 @@ export async function sendOtp(project: Project, purpose: OtpPurpose, channel: "S
 
   const id = randomUUID();
   await channelsReady();
-  const code = fixedOtpCode({ mobile: project.customerMobile, email: project.customerEmail }) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const code = (await fixedOtpCode({ mobile: project.customerMobile, email: project.customerEmail })) ?? String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db.otpChallenge.create({
     data: {
       id, projectId: project.id, mobile: project.customerMobile, purpose, codeHash: hash(id, code),

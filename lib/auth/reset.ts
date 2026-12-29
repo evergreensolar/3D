@@ -9,7 +9,8 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { hashPassword, verifyPassword } from "./password";
 import { newPasswordProblem } from "./password-age";
-import { channelsReady, codeCanReach, randomCode, sendCode, emailConnected, whatsappConnected } from "@/lib/notify/otp";
+import { channelsReady, codeCanReach, fixedCodeValue, randomCode, sendCode, emailConnected, whatsappConnected } from "@/lib/notify/otp";
+import { testCode } from "./test-code";
 import { passwordAdminsOnly } from "@/lib/erp/sso";
 import { staffTemplates } from "@/lib/notify/templates";
 
@@ -45,7 +46,7 @@ export async function requestPasswordReset(email: string, ip?: string): Promise<
   }
   if (recent.length >= MAX_PER_HOUR) return { ok: false, error: "Too many codes asked for. Try again in an hour, or ask an admin." };
   const id = randomUUID();
-  const code = randomCode(randomInt); // never 111222
+  const code = randomCode(randomInt, [await fixedCodeValue(), await testCode()]); // never the shared code
   await db.staffOtp.create({ data: { id, purpose: "RESET", userId: u.id, mobile: u.phone ?? "", codeHash: hash(id, code), expiresAt: new Date(Date.now() + TTL_MIN * 60_000), ip } });
   const r = await sendCode({ template: "password_reset", rendered: staffTemplates.passwordReset({ name: u.name, code, minutes: TTL_MIN }), code, name: u.name, minutes: TTL_MIN, mobile: whatsappConnected() ? u.phone : null, email: emailConnected() ? u.email : null });
   if (!r.ok) return { ok: false, error: "The code could not be sent right now. Please try again, or ask an admin." };

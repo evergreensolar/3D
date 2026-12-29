@@ -11,9 +11,9 @@
 # DEV_SHOW_OTP="true"          # show OTP on screen while WhatsApp and email are both "console" (testing only)
 # OTP_FIXED_CODE="off"         # off = random codes even with nothing connected; or a 6-digit test code
 # OTP_MASTER_CODE="off"        # master test code: ONLY confirms a survey on the phone app (never sign-in or forgot password):
-#                               # 111222 by default, switched on/off by an admin on Team → Users; off here wins; or another 6-digit value
+#                               # the shared code by default, set and switched on/off by an admin on Team → Users; off here wins; or another 6-digit value
 #                               # Site engineer sign-in uses the fixed code only while NO channel can reach the engineer;
-#                               # once WhatsApp (e.g. through PVERP) can, codes are random and 111222 is refused.
+#                               # once WhatsApp (e.g. through PVERP) can, codes are random and the shared code is refused.
 #
 # STORAGE_DRIVER="local"       # local | s3 (s3 = new installation only: files on the disk are not copied)
 # STORAGE_LOCAL_DIR=""         # default <data dir>/storage

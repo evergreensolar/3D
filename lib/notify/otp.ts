@@ -3,6 +3,7 @@
 // team's "forgot password". The master test code (lib/auth/master-otp.ts) is not one of these: it only confirms a
 // survey on the phone app, and no sign-in or forgot-password path accepts it.
 import type { Channel } from "@prisma/client";
+import { envCode, testCode } from "@/lib/auth/test-code";
 import { dispatch } from "./index";
 import type { Rendered } from "./templates";
 
@@ -10,7 +11,7 @@ import type { Rendered } from "./templates";
  * A real WhatsApp provider is set (not the console, which only prints to the server log). "pverp" (WhatsApp through
  * PVERP) counts as connected as long as it is chosen, like meta or webhook, even while its PVERP connection does not
  * qualify (then sending fails and the admin page says NOT READY). It never falls back to "not connected": that would
- * quietly bring back the fixed code 111222 for site engineers' sign-in and mobile-only sign-in for customers.
+ * quietly bring back the fixed code for site engineers' sign-in and mobile-only sign-in for customers.
  */
 export const whatsappConnected = () => { const p = process.env.WHATSAPP_PROVIDER; return !!p && p !== "console"; };
 
@@ -23,42 +24,37 @@ export const emailConnected = () => { const p = process.env.EMAIL_PROVIDER; retu
 export const codeCanReach = (to: { mobile?: string | null; email?: string | null }) =>
   (whatsappConnected() && !!to.mobile) || (emailConnected() && !!to.email);
 
-/** The code used while nothing can deliver one (team, customers, survey confirmation). */
-export const FIXED_CODE = "111222";
-
 /**
  * While nothing real is connected (WhatsApp and email both on the console), a customer code could never arrive, so
- * it is fixed at 111222 (was 000000). OTP_FIXED_CODE=off disables that; another 6-digit value replaces it. As soon as WhatsApp (or
+ * it is the shared code an admin sets on Team → Users (lib/auth/test-code.ts). OTP_FIXED_CODE=off disables that; another 6-digit value replaces it. As soon as WhatsApp (or
  * email, for someone with an address) is connected, codes are random.
  */
-export function fixedOtpCode(to: { mobile?: string | null; email?: string | null } = {}): string | null {
-  const v = process.env.OTP_FIXED_CODE;
+export async function fixedOtpCode(to: { mobile?: string | null; email?: string | null } = {}): Promise<string | null> {
+  const v = process.env.OTP_FIXED_CODE?.trim();
   if (v === "off") return null;
-  if (v && /^\d{6}$/.test(v)) return v;
-  return codeCanReach(to) ? null : FIXED_CODE;
+  return envCode(v) ?? (codeCanReach(to) ? null : testCode());
 }
 
 /** The name in a code message: "Mr. Amit Roy" etc., or "Customer" (in place of "Sir/Ma'am" when no salutation is set). */
 export const otpName = (address: string) => (!address.trim() || address === "Sir/Ma'am" ? "Customer" : address.trim());
 
-/** The fixed value itself (OTP_FIXED_CODE when it is 6 digits, else 111222), or null when OTP_FIXED_CODE=off. */
-export function fixedCodeValue(): string | null {
-  const v = process.env.OTP_FIXED_CODE;
-  if (v === "off") return null;
-  return v && /^\d{6}$/.test(v) ? v : FIXED_CODE;
+/** The fixed value itself (OTP_FIXED_CODE when it is 6 digits, else the shared code), or null when OTP_FIXED_CODE=off. */
+export async function fixedCodeValue(): Promise<string | null> {
+  const v = process.env.OTP_FIXED_CODE?.trim();
+  return v === "off" ? null : envCode(v) ?? testCode();
 }
 
 /**
  * For signing in (site engineers): the fixed code only while NO channel can reach the person at all (else they could
  * never sign in). Unlike fixedOtpCode, a 6-digit OTP_FIXED_CODE does not make it fixed once WhatsApp or email can reach them.
  */
-export function fixedLoginCode(to: { mobile?: string | null; email?: string | null }): string | null {
+export async function fixedLoginCode(to: { mobile?: string | null; email?: string | null }): Promise<string | null> {
   return codeCanReach(to) ? null : fixedOtpCode(to);
 }
 
-/** A random 6-digit code that is never the fixed or the master test code, so "111222" is never a real code. */
+/** A random 6-digit code that is never the shared code (`avoid`: fixedCodeValue(), testCode()). */
 export function randomCode(rand: (min: number, max: number) => number, avoid: (string | null | undefined)[] = []): string {
-  const no = new Set([FIXED_CODE, fixedCodeValue(), ...avoid].filter(Boolean) as string[]);
+  const no = new Set([...avoid].filter(Boolean) as string[]);
   for (;;) {
     const c = String(rand(0, 1_000_000)).padStart(6, "0");
     if (!no.has(c)) return c;
