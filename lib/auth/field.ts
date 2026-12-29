@@ -12,7 +12,7 @@ import { env } from "@/lib/env";
 import { isConfigured } from "@/lib/config";
 import { channelsReady, codeCanReach, fixedCodeValue, fixedLoginCode, randomCode, sendCode } from "@/lib/notify/otp";
 import { staffTemplates } from "@/lib/notify/templates";
-import { testCode } from "./test-code";
+import { isRetiredCode, testCode } from "./test-code";
 import { signJwt, verifyJwt } from "./jwt";
 
 export const FIELD_COOKIE = "evg_f";
@@ -84,7 +84,7 @@ export async function verifyFieldOtp(mobile: string, code: string): Promise<{ ok
   const user = await db.user.findUnique({ where: { id: c.userId } });
   // The fixed code is only for an engineer nothing can reach: once WhatsApp (or email) can, it is refused
   await channelsReady();
-  if (user && code === (await fixedCodeValue()) && codeCanReach({ mobile, email: realEmail(user.email) })) return { ok: false, error: "That code is not correct. Use the code that was sent to you." };
+  if (user && (isRetiredCode(code) || code === (await fixedCodeValue())) && codeCanReach({ mobile, email: realEmail(user.email) })) return { ok: false, error: "That code is not correct. Use the code that was sent to you." };
   const a = Buffer.from(hash(c.id, code)), b = Buffer.from(c.codeHash);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return { ok: false, error: "That code is not correct." };
   const used = await db.staffOtp.updateMany({ where: { id: c.id, consumedAt: null }, data: { consumedAt: new Date() } });

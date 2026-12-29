@@ -258,6 +258,7 @@ test("site engineer sign-in with WhatsApp through PVERP: random code by PVERP, t
   assert.ok((await S.setWhatsAppViaPverp(true, clientId)).ok);
   const stale = await F.verifyFieldOtp(u.phone!, await TC.testCode());
   assert.equal(stale.ok, false, "the shared code refused once WhatsApp can reach the engineer");
+  assert.equal((await F.verifyFieldOtp(u.phone!, "111222")).ok, false, "an old code too");
   await db.staffOtp.deleteMany({ where: { userId: u.id } }); // past the 45-second wait
   seen.length = 0;
   answer = { status: 200, body: JSON.stringify({ id: "fake-2" }) };

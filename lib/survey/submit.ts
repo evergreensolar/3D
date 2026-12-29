@@ -134,10 +134,22 @@ export async function sendCustomerCode(s: Sub, engineerName: string): Promise<{ 
 
 /** Level 1, step 3: the code the customer read out. Right code → the engineer may leave. */
 export async function verifyCustomerCode(s: Sub, code: string, ip?: string): Promise<{ ok: true } | Fail> {
+  const r = await checkCode(s, code, ip);
+  if (!r.ok && r.status !== 502) wrongTries().set(s.engineerId, [...recentWrong(s.engineerId), Date.now()].slice(-MASTER_TRIES));
+  return r;
+}
+
+// The master code cannot be guessed: after this many wrong codes in a day it is no longer looked at for that engineer.
+// The code sent to the customer still works then (it has its own limit of tries).
+const MASTER_TRIES = 15;
+const wrongTries = (): Map<string, number[]> => ((globalThis as { __evgMasterWrong?: Map<string, number[]> }).__evgMasterWrong ??= new Map());
+const recentWrong = (engineerId: string) => (wrongTries().get(engineerId) ?? []).filter((t) => Date.now() - t < 86_400_000);
+
+async function checkCode(s: Sub, code: string, ip?: string): Promise<{ ok: true } | Fail> {
   if (s.status !== "DRAFT") return { ok: true };
   // The master code (when an admin left it on) confirms without a code being sent, for testing. This is the ONLY place
   // the master code works: never for signing in or forgot password.
-  if (await isMasterCode(code)) {
+  if (recentWrong(s.engineerId).length < MASTER_TRIES && (await isMasterCode(code))) {
     const done = await db.fieldSubmission.updateMany({
       where: { id: s.id, status: "DRAFT" },
       data: { status: "VERIFIED", verifiedAt: new Date(), verifiedIp: ip?.slice(0, 64) ?? null, verifiedByMaster: true, otpHash: null, otpId: null, otpExpiresAt: null },

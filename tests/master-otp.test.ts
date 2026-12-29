@@ -72,6 +72,11 @@ test("master code: confirms a phone-app survey with no code sent, and only while
   const off = await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, await testCode());
   assert.ok(!off.ok, "switched off: it is just a wrong code");
   await setMasterSwitch(true, "test");
+  // guessing: after 15 wrong codes in a day the master code is not looked at any more for this engineer
+  const g = globalThis as { __evgMasterWrong?: Map<string, number[]> };
+  for (let i = 0; i < 16; i++) assert.ok(!(await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, "000001")).ok);
+  assert.ok(!(await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, await testCode())).ok, "too many wrong tries: refused");
+  g.__evgMasterWrong!.set(engId, g.__evgMasterWrong!.get(engId)!.map(() => Date.now() - 25 * 3600_000)); // a day later
   const on = await verifyCustomerCode((await ownSubmission(engId, r.sub.id))!, await testCode());
   assert.ok(on.ok, JSON.stringify(on));
   const s = (await ownSubmission(engId, r.sub.id))!;

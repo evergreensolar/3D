@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 export const TEST_CODE_KEY = "testCode";
 /** Codes of earlier versions: they were written in the source, so they are never accepted again. */
 const RETIRED = ["000000", "111111", "111222"];
+export const isRetiredCode = (code: string) => RETIRED.includes(code.trim());
 let cache: { code: string; at: number } | null = null;
 
 /** Why a code may not be used, or null when it is fine. */
@@ -50,8 +51,10 @@ export async function testCode(): Promise<string> {
 export async function setTestCode(code: string, by: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const c = code.trim(), error = testCodeProblem(c);
   if (error) return { ok: false, error };
-  const value = { code: c, by, at: new Date().toISOString() };
+  const value = { code: c, by, at: new Date().toISOString() }, old = await stored();
   await db.appSetting.upsert({ where: { key: TEST_CODE_KEY }, create: { key: TEST_CODE_KEY, value }, update: { value } });
   cache = { code: c, at: Date.now() };
+  // sign-in codes site engineers asked for with the old one end here: it must not sign anyone in later
+  if (old !== c) await db.staffOtp.updateMany({ where: { purpose: "FIELD", consumedAt: null }, data: { consumedAt: new Date() } });
   return { ok: true };
 }

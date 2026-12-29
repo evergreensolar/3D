@@ -3,7 +3,7 @@
 // team's "forgot password". The master test code (lib/auth/master-otp.ts) is not one of these: it only confirms a
 // survey on the phone app, and no sign-in or forgot-password path accepts it.
 import type { Channel } from "@prisma/client";
-import { envCode, testCode } from "@/lib/auth/test-code";
+import { envCode, isRetiredCode, testCode } from "@/lib/auth/test-code";
 import { dispatch } from "./index";
 import type { Rendered } from "./templates";
 
@@ -57,7 +57,7 @@ export function randomCode(rand: (min: number, max: number) => number, avoid: (s
   const no = new Set([...avoid].filter(Boolean) as string[]);
   for (;;) {
     const c = String(rand(0, 1_000_000)).padStart(6, "0");
-    if (!no.has(c)) return c;
+    if (!no.has(c) && !isRetiredCode(c)) return c;
   }
 }
 
