@@ -12,6 +12,7 @@
 // cables and inverter (sim.ts designYield): one chain, every step once.
 import { irradianceTable, MODEL_REV, panelPoa, readEstimate, REFERENCE, tiltAzimuth, type EnergyEstimate } from "@/lib/energy/model";
 import { p90Factor, ucFor, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { heatLossPct, text1 } from "@/lib/energy/loss-summary";
 import { bifacialResult, FLUSH_MAX_M, mountOf } from "./bifacial";
 import { baseDcParams, designSky, dcRun, diodePoint, isNType, moduleDcParams, moduleLid, moduleLossesFromRun, type DcGroup } from "./module-model";
 import { compassPoint } from "@/lib/scene/sun";
@@ -569,8 +570,8 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const runDesign = dcRun(sky, grp(ucDesign), designP);
   // module temperature (PVsyst thermal model, Uc by mounting)
   const th = thermal(m, { lat: ctx.lat, design: runDesign, base: runBase, maxAmbC: d.site.maxAmbC, uc: ucDesign, ucModel, counts, poa, flush: flushOf, alpha: ea.alpha });
-  add(m.tkPmax < -0.38 && th.hotDay.lossPct > 15 ? "warn" : "ok", "Panel temperature",
-    `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${allFlush ? " (flush on the roof)" : flush ? " (panels flush on the roof / shed)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${th.annualLossPct.toFixed(1)} % with this module (${m.tkPmax} %/°C, PVsyst thermal model, Uc ${ucText(th.uc, counts)} W/m²K).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`);
+  const heatText = () => `On a ${d.site.maxAmbC} °C day the panels reach about ${th.hotDay.cellC.toFixed(0)} °C${allFlush ? " (flush on the roof)" : flush ? " (panels flush on the roof / shed)" : ""}: each ${m.wp} Wp panel gives about ${th.hotDay.wpAtHot.toFixed(0)} W at full sun (−${th.hotDay.lossPct.toFixed(1)} %). Over the year the temperature loss is ${text1(th.annualLossPct)} % with this module (${m.tkPmax} %/°C, PVsyst thermal model, Uc ${ucText(th.uc, counts)} W/m²K).${m.tkPmax < -0.38 ? " A TOPCon / HJT module (≈ −0.30 %/°C) loses less in summer." : ""}`;
+  add(m.tkPmax < -0.38 && th.hotDay.lossPct > 15 ? "warn" : "ok", "Panel temperature", heatText());
   const acKw = inv.acKw * nInv;
   const ratio = acKw ? dcKwp / acKw : 0;
   const perInvMax = inv.maxDcKw ? inv.maxDcKw / inv.acKw : 1.4;
@@ -662,7 +663,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
       const tag = `String ${row.no} (${nInv > 1 ? `inverter ${row.inverter}, ` : ""}MPPT ${row.mppt})`;
       const who = row.worst ? `${row.shadedPanels ? `${row.shadedPanels} of ${row.panels} panels ${asNow && row.shadedPanels === 1 ? "loses" : "lose"} more than 1 % of ${asNow && row.shadedPanels === 1 ? "its" : "their"} own sun to shade: panel` : "Panel"} ${row.worst.pos} of the string loses ${row.shadedPanels ? "most" : "a little"}, ${row.worst.lossPct} %` : "";
       if (row.stringLossPct >= 3 && extra >= 1) add("warn", `${tag}: shade costs the whole string ${row.stringLossPct} %`, `${who}. Panel by panel that is only ${row.panelLossPct} %, but in series the string loses ${row.stringLossPct} % a year. Put the shaded panels on their own string / MPPT, move them out of the shade, or use optimisers.`);
-      else if (row.stringLossPct >= 1) add("ok", `${tag}: shading ${row.stringLossPct} %`, `${who}. In series the string loses ${row.stringLossPct} % a year (${row.panelLossPct} % panel by panel).`);
+      else if (row.stringLossPct >= 1) add("ok", `${tag}: shading ${row.stringLossPct} %${rules >= 4 ? " of its light" : ""}`, `${who}. In series the string loses ${row.stringLossPct} % a year (${row.panelLossPct} % panel by panel).`);
     }
   }
   const bif = bifacialResult(d);
@@ -693,6 +694,17 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
   const clip = stepPct(yld ?? skyYld, "invClip");
   const clipSunny = (yld ?? skyYld)?.clipSunnyPct ?? 0;
   const chain = yld?.chain;
+  // one heat figure everywhere: the year's loss is the chain's temperature step (weighted by the energy of the year),
+  // the months keep their shape around it (a design approved before rules 4 keeps its own)
+  const heat = heatLossPct(chain), heatModel = heatLossPct(est?.lossChain);
+  if (rules >= 4 && heat !== null && heat > 0 && th.annualLossPct > 0) {
+    const k = heat / th.annualLossPct;
+    th.months = th.months.map((x) => ({ ...x, lossPct: x.lossPct * k }));
+    th.annualLossPct = heat;
+    if (heatModel !== null) th.modelLossPct = heatModel;
+    const said = checks.find((x) => x.title === "Panel temperature");
+    if (said) said.detail = heatText();
+  }
   // hybrid / off-grid: battery sizing, checks, simulation and storage losses (an on-grid design never enters here)
   const sysType: SystemType = d.systemType ?? "ON_GRID";
   let bev: BatteryEval | null = null;
@@ -776,7 +788,7 @@ export function evaluate(d: EngineeringDesign, ctx: EvalContext, poaCache?: Reco
     yieldModel,
     ...(bev ? { battery: bev.result } : {}),
     ...(old ? { oldRatings: true as const } : {}),
-    ...(asNow ? {} : { rules }),
+    ...(rules >= RATING_RULES ? {} : { rules }),
   };
 }
 

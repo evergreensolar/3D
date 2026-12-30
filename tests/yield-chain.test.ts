@@ -226,12 +226,12 @@ test("finalEstimate: one figure — the design's P50 for the kWp in strings, els
   console.log("finalEstimate:", f.annualKwh, "kWh P50,", f.p90Kwh, "P90 for", f.kwp, "kWp; base", b.annualKwh, "for", b.kwp, "kWp");
 });
 
-test("electrical view: the Electrical losses row comes from the chain", async () => {
-  const { electricalLossPct } = await import("@/lib/engineering/store");
+test("heat: the design's yearly figure is the chain's temperature step, and the months keep their shape around it", () => {
   const r = evaluate(suggestDesign(orientationGroups(south, 0).groups, perc, dual), ctx(E));
-  const pct = electricalLossPct(r)!;
-  const keep = ["mismatchStrings", "dcOhmic", "invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"].reduce((k, key) => k * chainFactor(r.chain!.find((s) => s.key === key)!), 1);
-  assert.ok(near(pct, (1 - keep) * 100, 1e-9));
-  assert.ok(pct > 2 && pct < 6, `electrical losses ${pct}`);
-  assert.equal(electricalLossPct({ chain: undefined }), null);
+  const step = r.chain!.find((s) => s.key === "temperature")!.pct;
+  assert.equal(r.thermal.annualLossPct, step);
+  const m = r.thermal.months.map((x) => x.lossPct);
+  assert.ok(Math.min(...m) < step && Math.max(...m) > step, `${step} within ${m.join(" ")}`);
+  assert.equal(r.losses.find((l) => /temperature/i.test(l.label))!.pct, step);
+  assert.ok(r.checks.find((c) => c.title === "Panel temperature")!.detail.includes(`temperature loss is ${step.toFixed(1)} %`));
 });

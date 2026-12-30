@@ -111,7 +111,7 @@ test("PDF: every Pxx row with its PR; the year's units and the monthly PR are th
 });
 
 test("loss summary: a rear-side row only when there is rear light, and the figures between are the chain's", async () => {
-  const { lossSummary } = await import("@/lib/report/pdf");
+  const { lossSummary } = await import("@/lib/energy/loss-summary");
   const e = finalOf(large()).estimate!, ls = lossSummary(e.lossChain!, e.annual.clean)!;
   assert.ok(ls.rows.some((x) => /rear side/.test(x.label) && x.pct < -1));
   assert.equal(ls.rows.at(-1)!.after, e.annual.clean);
@@ -225,7 +225,7 @@ test("a design approved with the earlier rules keeps its notes, names, lists and
   const d = large({ dcMm2: 4 });
   const row = (o: object, lockedAt: Date | null) => ({ engineering: { ...d, ...o } as never, energyEstimate: E as never, shadingSummary: null, detectedPanelCount: COUNT, lockedAt });
   const get = (o: object, at: Date | null) => evaluateSaved(project as never, row(o, at))!.result;
-  const old = get({ ratingRules: 2 }, new Date()), now = get({ ratingRules: 3 }, new Date()), open = get({ ratingRules: 2 }, null);
+  const old = get({ ratingRules: 2 }, new Date()), now = get({ ratingRules: 4 }, new Date()), three = get({ ratingRules: 3 }, new Date()), open = get({ ratingRules: 2 }, null);
   assert.equal(old.rules, 2);
   assert.ok(!old.oldRatings && now.rules === undefined);
   assert.match(old.checks.find((c) => c.title === "DC voltage drop")!.detail, /even with 4 mm² — shorten the run\.$/);
@@ -235,6 +235,12 @@ test("a design approved with the earlier rules keeps its notes, names, lists and
   assert.deepEqual(open.checks, now.checks);
   const figures = (r: typeof old) => JSON.stringify([r.cables.map((c) => [c.mm2, c.dropPct]), r.chain!.map((s) => [s.key, s.pct, s.value]), r.mppts, r.protection, r.losses.map((l) => l.pct)]);
   assert.equal(figures(old), figures(now), "no figure differs");
+  // rules 3: the drawings and notes of today, only the heat and shade figures of its approved PDF
+  assert.equal(three.rules, 3);
+  assert.equal(JSON.stringify([buildSld(d, three).items, buildConnection(d, three).shapes, three.bom]), JSON.stringify([buildSld(d, now).items, buildConnection(d, now).shapes, now.bom]));
+  assert.deepEqual(three.checks.filter((c) => c.title !== "Panel temperature"), now.checks.filter((c) => c.title !== "Panel temperature"));
+  assert.notEqual(three.thermal.annualLossPct, now.thermal.annualLossPct);
+  assert.ok(Math.abs(three.thermal.annualLossPct - now.thermal.annualLossPct) < 1);
 });
 
 test("the P50 to P99 table on the pages: open versions, and approved ones whose PDF has it", async () => {

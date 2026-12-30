@@ -2,10 +2,14 @@
 // "Electrical" tab of the 3D viewer: equipment, single line diagram (tap for full screen) and earthing.
 import { useEffect, useState } from "react";
 import type { ElectricalView } from "@/lib/engineering/store";
+import type { EnergyEstimate } from "@/lib/energy/model";
+import { LossDiagram } from "@/components/viewer/GenerationPanel";
+import { LossSummaryTable } from "@/components/viewer/LossSummary";
 import { SldView } from "./Sld";
 import { ConnectionView } from "./Connection";
 
-export function ElectricalPanel({ e }: { e: ElectricalView }) {
+/** `energy` / `kwp`: the final estimate the Generation tab and the report use, for the same loss figures here. */
+export function ElectricalPanel({ e, energy, kwp }: { e: ElectricalView; energy?: EnergyEstimate | null; kwp?: number | null }) {
   const [full, setFull] = useState<false | "sld" | "conn">(false);
   useEffect(() => {
     if (!full) return;
@@ -23,6 +27,16 @@ export function ElectricalPanel({ e }: { e: ElectricalView }) {
           </div>
         ))}
       </dl>
+
+      {energy?.lossChain?.length ? (
+        <div className="rounded-2xl bg-canvas p-4 ring-1 ring-black/5">
+          <LossSummaryTable chain={energy.lossChain} p50={energy.annual.clean} kwp={kwp ?? null} />
+          <details className="mt-2 text-xs">
+            <summary className="cursor-pointer text-slate-600">Every step, from sunlight to units at the meter</summary>
+            <LossDiagram chain={energy.lossChain} kwp={kwp ?? null} p50={energy.annual.clean} />
+          </details>
+        </div>
+      ) : null}
 
       {e.connection && (
         <div>

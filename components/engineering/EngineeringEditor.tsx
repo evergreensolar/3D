@@ -24,6 +24,8 @@ import { CardHead, Chip } from "@/components/ui/kit";
 import { LossDiagram } from "@/components/viewer/GenerationPanel";
 import { PxxTable } from "@/components/viewer/PxxTable";
 import { pxxRows } from "@/lib/energy/losschain";
+import { LOSS_TOTAL_LABEL, lossPctText, lossSummary, text1 } from "@/lib/energy/loss-summary";
+import { LossSummaryTable } from "@/components/viewer/LossSummary";
 import { Icon } from "@/components/ui/Icon";
 import { Num } from "./NumInput";
 import { SHADE_LIMITS } from "@/lib/energy/shade-view";
@@ -36,7 +38,7 @@ const LV = {
   warn: { dot: "bg-sun-500", chip: "sun" as const, label: "Note" },
   fail: { dot: "bg-alert-500", chip: "alert" as const, label: "Fail" },
 };
-const f1 = (x: number) => x.toFixed(1);
+const f1 = text1;
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
 /** The PVsyst heat-loss factors Uc of the panel groups, e.g. "25" or "20/29". */
 const ucText = (uc?: Record<string, number>) => (uc ? [...new Set(Object.values(uc))].sort((a, b) => a - b).join("/") : "");
@@ -93,6 +95,7 @@ export function EngineeringEditor(p: {
   const sld = useMemo(() => buildSld(d, r, p.title), [d, r, p.title]);
   // the design's expected units (P50): the estimate's loss chain with this module, mounting, strings, cables and inverter
   const yld = useMemo(() => adjustedYield(p.energy, r, d.inverter), [p.energy, r, d.inverter]);
+  const total = lossSummary(yld?.chain, yld?.perKwp);
   const conn = useMemo(() => buildConnection(d, r, { code: p.title.code, customer: p.title.customer, discom: p.discom, unitsYear: yld?.adjusted ? Math.round(yld.adjusted) : null }), [d, r, p.title, p.discom, yld]);
   const L = useMemo(() => stringLimits(d.module, d.inverter, d.site), [d.module, d.inverter, d.site]);
   const totalPanels = d.groups.reduce((a, g) => a + g.count, 0);
@@ -543,13 +546,14 @@ export function EngineeringEditor(p: {
         {yld && yld.chain.length > 0 && (
           <section className="card p-5">
             <CardHead icon="layers" tone="energy" title="Loss diagram" subtitle="From sunlight on the ground to units at the meter, per kWp a year, in PVsyst order — every loss counted once" chip={<Chip tone="energy">PR {yld.pr !== null ? yld.pr.toFixed(2) : "–"}</Chip>} />
-            <div className="mt-3 text-sm"><LossDiagram chain={yld.chain} kwp={yld.kwp} /></div>
+            <div className="mt-3 text-sm"><LossDiagram chain={yld.chain} kwp={yld.kwp} p50={yld.perKwp} /></div>
+            <div className="mt-4 rounded-xl bg-slate-50 p-3"><LossSummaryTable chain={yld.chain} p50={yld.perKwp} kwp={yld.kwp} /></div>
             <div className="mt-3 grid gap-2 sm:grid-cols-3">
               {[["Expected year (P50)", `${n0(yld.p50)} units`, `${n0(yld.perKwp)} per kWp`], ["Poor year (P90)", `${n0(yld.p90)} units`, "1 year in 10 makes less"], ["Before the design", `${n0(yld.base)} units`, "the estimate × this kWp"]].map(([k, v, sub]) => (
                 <div key={k} className="rounded-xl bg-slate-50 p-3"><div className="text-[11px] text-muted">{k}</div><div className="num text-lg font-bold text-ink">{v}</div><div className="text-[11px] text-muted">{sub}</div></div>
               ))}
             </div>
-            {rules.rules === undefined && yld.kwp > 0 && <div className="mt-3"><PxxTable rows={pxxRows({ annual: { clean: yld.perKwp, p90: yld.p90 / yld.kwp }, performanceRatio: yld.pr }, p.energy?.assumptions?.uncertainty)} kwp={yld.kwp} /></div>}
+            {(rules.rules === undefined || rules.rules >= 3) && yld.kwp > 0 && <div className="mt-3"><PxxTable rows={pxxRows({ annual: { clean: yld.perKwp, p90: yld.p90 / yld.kwp }, performanceRatio: yld.pr }, p.energy?.assumptions?.uncertainty)} kwp={yld.kwp} /></div>}
             {p.energy?.migratedFrom ? <p className="mt-2 text-[11px] text-sun-600">Figures converted from the older model; re-process the design for final figures.</p> : null}
           </section>
         )}
@@ -575,10 +579,15 @@ export function EngineeringEditor(p: {
             {r.losses.map((l) => (
               <div key={l.label} className="flex items-baseline justify-between gap-3 text-sm">
                 <span className="min-w-0 text-slate-600" title={l.note}>{l.label}</span>
-                <span className={`shrink-0 tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : "text-ink"}`}>{f1(l.pct)} %</span>
+                <span className={`shrink-0 tabular-nums font-semibold ${l.pct > 3 ? "text-alert-600" : l.pct <= -0.05 ? "text-money-600" : "text-ink"}`}>{lossPctText(l.pct)}</span>
               </div>
             ))}
-            {r.bifacial.gainPct > 0 && (
+            {total && (
+              <div className="flex items-baseline justify-between gap-3 border-t border-slate-100 pt-1.5 text-sm font-semibold text-ink">
+                <span className="min-w-0">{LOSS_TOTAL_LABEL}</span><span className="shrink-0 tabular-nums">{lossPctText(total.totalPct)}</span>
+              </div>
+            )}
+            {r.bifacial.gainPct > 0 && !total && (
               <div className="flex items-baseline justify-between gap-3 text-sm">
                 <span className="min-w-0 truncate text-money-600" title={r.bifacial.note}>Bifacial rear gain</span>
                 <span className="tabular-nums font-semibold text-money-600">+{f1(r.bifacial.gainPct)} %</span>

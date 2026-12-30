@@ -654,7 +654,7 @@ export function DesignViewer(p0: DesignViewerProps) {
               : <p className="text-sm text-slate-500">The yearly summary is not available yet.</p>
           )}
 
-          {tab === "electrical" && p.electrical && <ElectricalPanel e={p.electrical} />}
+          {tab === "electrical" && p.electrical && <ElectricalPanel e={p.electrical} energy={p.energy} kwp={p.kwp} />}
 
           {tab === "details" && (
             <div className="space-y-4">

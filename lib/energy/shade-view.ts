@@ -3,6 +3,7 @@
 import { MONTHS, formatHour } from "@/lib/time";
 import type { EnergyEstimate } from "./model";
 import type { ShadeCaster } from "./shadeloss";
+import { round1, shadeLossPct } from "./loss-summary";
 
 export type ShadeLevel = "good" | "watch" | "high";
 /** Under 3 % a year is good, 3–8 % needs a look, above that is high. */
@@ -36,15 +37,21 @@ export interface ShadeView {
   panelLevelPct: number | null;
 }
 
-const r1 = (x: number) => Math.round(x * 10) / 10;
+const r1 = round1;
 const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 export function shadeView(e: EnergyEstimate | null | undefined): ShadeView | null {
   if (!e || !(e.annual?.noShade > 0) || !(e.annual.clean > 0) || e.months?.length !== 12) return null;
   const pct = (got: number, free: number) => (free > 0 ? Math.max(0, (1 - got / free) * 100) : 0);
-  const months = e.months.map((m) => r1(pct(m.clean, m.noShade)));
+  // The year is the shade line of the loss list: the light blocked and, once the strings are followed, what they lose with
+  // it. Comparing the units with those of a year without shade gives a little less when shade is heavy, because shaded
+  // panels also stay cooler: the months keep their shape around the list's figure, so every page shows one number.
+  const free = pct(e.annual.clean, e.annual.noShade), chain = shadeLossPct(e.lossChain, !!e.series);
+  // (a design approved before this keeps the figures of its approved PDF)
+  const year = chain !== null && chain >= 0 && !e.shadeAsApproved ? chain : free;
+  const scale = free > 0 ? year / free : 1;
+  const months = e.months.map((m) => r1(Math.min(100, pct(m.clean, m.noShade) * scale)));
   const w = months.indexOf(Math.max(...months));
-  const year = pct(e.annual.clean, e.annual.noShade);
   const electrical = !!e.series;
   const step = (k: string) => { const s = e.lossChain?.find((x) => x.key === k); return s ? r1(s.pct) : null; };
   const f = e.shade;
@@ -57,7 +64,7 @@ export function shadeView(e: EnergyEstimate | null | undefined): ShadeView | nul
   // the share the string model leaves with electronics on every panel, of the loss shown here
   const pl = f?.panelLevel, left = electrical && pl && pl.stringPct > 0 ? r1(year * Math.min(1, pl.yearPct / pl.stringPct)) : null;
   return {
-    yearPct: r1(year), months, worst: { month: w + 1, pct: months[w] }, lostPerKwp: e.annual.noShade - e.annual.clean, electrical,
+    yearPct: r1(year), months, worst: { month: w + 1, pct: months[w] }, lostPerKwp: year < 100 && year !== free ? (e.annual.clean * year) / (100 - year) : e.annual.noShade - e.annual.clean, electrical,
     stringsInUnits: !electrical && (step("shadeElec") ?? 0) > 0, none: year < 0.1 && months[w] < 0.1, rough: e.series?.from === "codes" && year >= 0.5,
     level: !electrical ? null : year < SHADE_LIMITS.good ? "good" : year <= SHADE_LIMITS.high ? "watch" : "high",
     lightPct: step("nearShade"), stringPct: electrical ? step("shadeElec") : null,

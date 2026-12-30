@@ -111,6 +111,7 @@ export function finalEstimate(
       pxx: pxx(p50, a.uncertainty),
       aging: agingTable(p50, { degradationPctYr: deg, degr1Pct: module?.degr1Pct, degrYrPct: module?.degrYrPct }),
       ...(designApplied ? { designApplied: true } : {}),
+      ...((eng?.result.rules ?? 4) < 4 ? { shadeAsApproved: true } : {}),
     };
   };
   if ((base as FinalEnergyEstimate).designApplied) return out(base as FinalEnergyEstimate, eng ? "design" : "base", null);

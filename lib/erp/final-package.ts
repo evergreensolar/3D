@@ -14,7 +14,8 @@ import type { Design } from "@/lib/design/types";
 import type { EngineeringDesign, EngineeringResult } from "@/lib/engineering/types";
 import { stringsNote, systemSize } from "@/lib/engineering/size";
 import type { EnergyAssumptions, EnergyEstimate } from "@/lib/energy/model";
-import { chainFactor, p90Factor, PXX_P99_NOTE, PXX_PR_NOTE, pxxRows, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { p90Factor, PXX_P99_NOTE, PXX_PR_NOTE, pxxRows, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { lossSummary, round1, stepLoss } from "@/lib/energy/loss-summary";
 import { pdfText } from "@/lib/report/engineering";
 import { stringsText } from "@/lib/engineering/ratings";
 import { formatIST } from "@/lib/time";
@@ -74,7 +75,7 @@ export interface Electrical {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const r1 = (x: number) => Math.round(x * 10) / 10;
+const r1 = round1;
 /** kWp to the watt, as the system size is shown everywhere (3.69, 4.305). */
 const kwp2 = (x: number) => Math.round(x * 1000) / 1000;
 
@@ -170,7 +171,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
   if (chain.length) {
     for (const s of chain) {
       if (s.kind === "level" || (ONLY_IF_ANY.has(s.key) && Math.abs(s.pct) < 0.005)) continue;
-      const lossPct = (1 - chainFactor(s)) * 100; // gains negative
+      const lossPct = stepLoss(s); // gains negative
       const plain = s.key === "nearShade" || s.key === "soiling" || s.key === "unavailability";
       losses.push({ label: ERP_LABEL[s.key] ?? s.label, pct: r1(lossPct), note: (plain ? ERP_NOTE[s.key] : s.note || ERP_NOTE[s.key]) ?? "", inTotal: true });
     }
@@ -185,8 +186,8 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
     if (!r && a?.marginPct) losses.push({ label: "Allowance for a weak year (older estimate)", pct: a.marginPct, note: "Older estimates held this allowance; re-process the design for the P50 figure", inTotal: true });
   }
   // the total from the chain itself (= 1 − PR), not from the rows rounded to 0.1 %
-  const start = chain.find((s) => s.key === "globInc")?.value, end = chain.find((s) => s.key === "eGrid")?.value;
-  const keep = start && end ? end / start : losses.filter((l) => l.inTotal).reduce((k, l) => k * (1 - l.pct / 100), 1);
+  const sum = lossSummary(chain);
+  const keep = sum ? 1 - sum.totalPct / 100 : losses.filter((l) => l.inTotal).reduce((k, l) => k * (1 - l.pct / 100), 1);
   let generation: Electrical["generation"] = null;
   const kwp = r?.dcKwp ?? o.kwp;
   let p90Pct: number | null = null;
@@ -206,7 +207,7 @@ export function electricalOf(o: { eng: { design: EngineeringDesign; result: Engi
   }
   const stringEffect = losses.some((l) => /string effect/i.test(l.label)) || !!r?.stringShade;
   const caveats = generationCaveats({ assumptions: a, p90Pct, migratedFrom: e?.migratedFrom ?? null, stringEffect, degradationPctYr: e?.aging && e.aging.length > 1 ? Math.round((1 - e.aging[1].factor / e.aging[0].factor) * 10000) / 100 : null });
-  return { params, mppts, cables, protection, earthing, losses, totalLossPct: r1((1 - keep) * 100), generation, caveats };
+  return { params, mppts, cables, protection, earthing, losses, totalLossPct: r1(sum ? sum.totalPct : (1 - keep) * 100), generation, caveats };
 }
 
 export interface SurveySnapshot { readAt: string; sections: Section[]; notes: Row[]; media: string | null }

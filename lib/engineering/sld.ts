@@ -47,7 +47,7 @@ export function buildSld(d: EngineeringDesign, r: EngineeringResult, title?: { c
   const br = breakerOf(r.protection.acMcb), brMain = r.protection.acMain ? breakerOf(r.protection.acMain) : br;
   const mcbSym = (b: typeof br, x: number, y: number): SldItem => ({ type: "sym", kind: "mcb", x, y, label: `${b.a} A`, ...(b.kind === "MCB" ? {} : { dev: b.kind }) });
   const relay = !/RCCB/.test(r.protection.rccb);
-  const words = siteWords(inv, r), asNow = r.rules === undefined;
+  const words = siteWords(inv, r), asNow = (r.rules ?? 3) >= 3;
   // many MPPTs: one earth line for the frames (left of the boxes) and one for the SPDs, not a line through every row
   const joined = asNow && used.length > 2;
 

@@ -6,7 +6,7 @@ import { nullIfMissing } from "@/lib/storage/errors";
 import type { PanelsFile } from "@/lib/scene/panels";
 import { readEstimate, type EnergyEstimate } from "@/lib/energy/model";
 import { seriesYear, YearShade, type SeriesInfo } from "@/lib/energy/shadeloss";
-import { chainFactor, type LossKey } from "@/lib/energy/losschain";
+import { heatLossPct, lossSummary, text1 } from "@/lib/energy/loss-summary";
 import { defaultBatteries, defaultHybridInverters, defaultInverters, defaultModules, vikram630 } from "./catalog";
 import { equipmentKey } from "./equipment-key";
 import { adjustedYield, orientationGroups } from "./calc";
@@ -252,16 +252,6 @@ export async function projectEngineering(p: Pick<Project, "id" | "latitude" | "l
   return savedEngineering(p, v, sup, { monthlyUnits: financeUnitsOf(p) });
 }
 
-/** Steps of the chain that belong to the electrical design (strings, cables, inverter). */
-const ELECTRICAL_STEPS: LossKey[] = ["mismatchStrings", "dcOhmic", "invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"];
-
-/** The design's electrical losses (%) from its chain: strings, DC and AC cables, inverter; null without a chain. */
-export function electricalLossPct(r: Pick<EngineeringResult, "chain">) {
-  const steps = (r.chain ?? []).filter((s) => ELECTRICAL_STEPS.includes(s.key));
-  if (!steps.length) return null;
-  return (1 - steps.reduce((k, s) => k * chainFactor(s), 1)) * 100;
-}
-
 const h1 = (x: number) => (Math.round(x * 10) / 10).toString();
 /** Viewer rows for a design with a battery (none for an on-grid design). */
 export function batteryRows(d: Pick<EngineeringDesign, "battery" | "backup">, r: Pick<EngineeringResult, "battery">): { label: string; value: string }[] {
@@ -297,9 +287,11 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
   const { design: d, result: r } = eng;
   const used = r.mppts.filter((m) => m.strings > 0);
   const y = adjustedYield(readEstimate(v.energyEstimate), r, d.inverter);
-  const elec = electricalLossPct(r);
+  const est = finalEstimate({ ...p, systemSizeKw: null }, v, { engineering: eng }).estimate;
+  // with a loss chain the tab lists every loss next to these rows (components/viewer/LossSummary.tsx), as the report does
+  const heat = heatLossPct(est?.lossChain) ?? r.thermal.annualLossPct;
   // the units lost to shade, as the pages show them (older designs: the strings' own figure)
-  const fin = r.stringShade?.k ? shadeView(finalEstimate({ ...p, systemSizeKw: null }, v, { engineering: eng }).estimate) : null;
+  const fin = r.stringShade?.k ? shadeView(est) : null;
   return {
     sld: buildSld(d, r, { code: p.code, customer: customer ?? p.customerName, date: d.savedAt?.slice(0, 10) }),
     connection: buildConnection(d, r, {
@@ -314,14 +306,12 @@ export function electricalView(p: Pick<Project, "latitude" | "longitude" | "nort
       { label: "DC / AC", value: `${r.dcKwp.toFixed(2)} kWp / ${r.acKw} kW (ratio ${r.dcAcRatio.toFixed(2)})` },
       ...batteryRows(d, r),
       ...(y && y.adjusted > 0 ? [{ label: "Expected generation", value: `${Math.round(y.p50).toLocaleString("en-IN")} units a year (P50, average year) · poor year, 1 in 10 (P90): ${Math.round(y.p90).toLocaleString("en-IN")}${y.pr ? ` · PR ${y.pr.toFixed(2)}` : ""}` }] : []),
-      elec !== null
-        ? { label: "Electrical losses", value: `${elec.toFixed(1)} % (string mismatch, DC & AC cables, inverter, clipping, voltage window)` }
-        : { label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` },
-      ...(fin?.electrical ? [{ label: "Lost to shade", value: fin.none ? "Practically nothing" : `${fin.yearPct.toFixed(1)} % of the units a year, ${fin.worst.pct.toFixed(1)} % in ${MONTHS[fin.worst.month - 1]} (light blocked ${(fin.lightPct ?? 0).toFixed(1)} %, strings held back ${(fin.stringPct ?? 0).toFixed(1)} %)` }]
-        : r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
+      ...(lossSummary(est?.lossChain) ? [] : [{ label: "Electrical losses", value: `${(r.mismatchPct + r.clippingPct + r.voltageLossPct).toFixed(1)} % (mismatch, voltage, clipping)` }]),
+      ...(fin?.electrical ? [{ label: "Lost to shade", value: fin.none ? "Practically nothing" : `${text1(fin.yearPct)} % of the units a year, ${fin.worst.pct.toFixed(1)} % in ${MONTHS[fin.worst.month - 1]} (light blocked ${(fin.lightPct ?? 0).toFixed(1)} %, strings held back ${(fin.stringPct ?? 0).toFixed(1)} %)` }]
+        : r.stringShade ? [{ label: "Shading (string by string)", value: `${r.stringShade.stringLossPct.toFixed(1)} % of the light a year${r.stringShade.extraPct >= 0.1 ? ` (${r.stringShade.panelLossPct.toFixed(1)} % panel by panel + ${r.stringShade.extraPct.toFixed(1)} % from series strings)` : ""}` }] : []),
       ...(mountingSummary(d) ? [{ label: "Mounting", value: mountingSummary(d)! }] : []),
       ...(r.bifacial.bifacial ? [{ label: "Bifacial rear gain", value: r.bifacial.flush ? "None — flush on the roof, the rear side gets no light" : `+${r.bifacial.gainPct.toFixed(1)} % (light reflected from the roof, ${r.bifacial.heightM.toFixed(1)} m below${r.bifacial.parts?.some((x) => x.flush) ? "; raised panels only" : ""})` }] : []),
-      { label: "Heat loss", value: `${r.thermal.annualLossPct.toFixed(1)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },
+      { label: "Heat loss", value: `${text1(heat)} % a year · ${Math.round(r.thermal.hotDay.wpAtHot)} W per panel on a ${r.thermal.hotDay.ambC} °C day` },
       { label: "Protection", value: `DC & AC surge protection, ${r.protection.acMain ? `${d.inverterCount} × ` : ""}${r.protection.acMcb.split(",")[0]}${r.protection.acMain ? `, main ${r.protection.acMain.split(",")[0]}` : ""}` },
     ],
     earthing: r.earthing.map((e) => ({ pit: e.pit, purpose: e.purpose, connects: e.connects })),

@@ -43,7 +43,7 @@ export function buildConnection(d: EngineeringDesign, r: EngineeringResult, o: C
   // many strings do not fit on one line of the drawing: how many there are and how long they are
   const stringsLine = (x: string, max: number) => {
     const all = listStrings(x);
-    if (r.rules !== undefined || all.length <= max) return all;
+    if ((r.rules ?? 3) < 3 || all.length <= max) return all;
     const lens = used.flatMap((m) => stringLengths(d, m)), lo = Math.min(...lens), hi = Math.max(...lens);
     return `${lens.length} strings of ${lo === hi ? lo : `${lo}–${hi}`} panels`;
   };

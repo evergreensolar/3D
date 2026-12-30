@@ -92,10 +92,11 @@ export const MAX_DROP_PCT = 1.5;
  * Rules a design was approved with. 2 = breakers, isolators and cables above the home sizes, a common breaker for
  * several inverters, lead-acid backup hours at the real discharge rate. 3 = notes and drawings only: string voltage a
  * little below the best is a note, voltage-drop advice names the size, "Building load" on larger systems, the earth
- * lines of many MPPTs joined, the main AC cable in the material list. An approved version without this mark (approved
+ * lines of many MPPTs joined, the main AC cable in the material list. 4 = one figure for the heat and one for the shade,
+ * those of the loss list (lib/energy/loss-summary.ts). An approved version without this mark (approved
  * before) keeps showing what its approved PDF shows.
  */
-export const RATING_RULES = 3;
+export const RATING_RULES = 4;
 type RulesRow = { lockedAt?: unknown; engineering?: unknown };
 export const rulesOf = (v: RulesRow) => (v.lockedAt ? (v.engineering as { ratingRules?: number } | null)?.ratingRules ?? 1 : RATING_RULES);
 /** Approved before rules 2: the smaller breaker, isolator and cable choices. */

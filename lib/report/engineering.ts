@@ -12,6 +12,7 @@ import type { EnergyEstimate } from "@/lib/energy/model";
 import type { StringPlan } from "@/lib/engineering/stringplan";
 import { mountingSummary } from "@/lib/engineering/bifacial";
 import { agingTable, chainFactor, DEFAULT_UNCERTAINTY, monthPr, p90Factor, PXX_P99_NOTE, PXX_PR_NOTE, pxxRows, sigmaPct, yearPr, type LossKey, type LossStep } from "@/lib/energy/losschain";
+import { LOSS_TOTAL_LABEL, lossPctText, lossSummary, stepLoss, text1 } from "@/lib/energy/loss-summary";
 import { estimateAssumptions } from "@/lib/engineering/sim";
 
 /** Standard PDF fonts only have WinAnsi glyphs: swap the few symbols they lack. */
@@ -41,23 +42,16 @@ export interface EngPdfCtx {
 
 const MONTHS3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LEVEL = { ok: "#16a34a", warn: "#d97706", fail: "#dc2626" } as const;
-const f1 = (x: number) => x.toFixed(1);
+const f1 = text1;
 const n0 = (x: number) => Math.round(x).toLocaleString("en-IN");
 
-/** Steps between the array and the meter: what the electrical design decides. */
-const ELECTRICAL_STEPS: LossKey[] = ["mismatchStrings", "dcOhmic", "invEff", "invClip", "invVoltage", "invThreshold", "invNight", "acOhmic"];
 /** Steps listed only when they do something (the chain keeps them at 0). */
 const ONLY_IF_ANY = new Set<LossKey>(["farShade", "spectral", "bifacial", "shadeElec", "quality", "mismatchStrings", "invVoltage", "invThreshold", "invNight"]);
 export const SOURCE_TAG: Record<LossStep["source"], string> = { pvsyst: "PVsyst", model: "model", "ray-traced": "3D model", pan: "PAN file", ond: "OND file", design: "design" };
-/** A step's loss in % (gains negative), 0 when the chain does not have it. */
-const stepPct = (chain: LossStep[], key: LossKey) => {
-  const s = chain.find((x) => x.key === key);
-  return s ? (1 - chainFactor(s)) * 100 : 0;
-};
 const shownSteps = (chain: LossStep[]) => chain.filter((s) => !(ONLY_IF_ANY.has(s.key) && Math.abs(s.pct) < 0.005));
-const signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "-" : ""}${Math.abs(x).toFixed(1)} %`;
+const signed = (x: number) => `${x > 0 ? "+" : x < 0 ? "-" : ""}${text1(Math.abs(x))} %`;
 /** A loss / gain row as PVsyst prints it: −3.0 % for a loss, +3.9 % for a gain. */
-const lossText = (s: Pick<LossStep, "kind" | "pct">) => signed((chainFactor(s) - 1) * 100);
+const lossText = (s: Pick<LossStep, "kind" | "pct">) => signed(-stepLoss(s));
 
 /**
  * The largest font size from `start` down to `floor` (in `step`s) at which `width(size)` is at most `maxW`; `floor` when
@@ -192,14 +186,14 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
   const yld = c.energy && !(c.energy as { designApplied?: boolean }).designApplied ? adjustedYield(c.energy, r, inv) : null;
   // the design's chain: from the evaluated yield, else the final estimate's, else the result's own
   const chain: LossStep[] = yld?.chain.length ? yld.chain : c.final?.estimate?.lossChain?.length ? c.final.estimate.lossChain : r.chain ?? [];
-  const elecSteps = chain.filter((s) => ELECTRICAL_STEPS.includes(s.key));
-  const elecPct = elecSteps.length ? (1 - elecSteps.reduce((k, s) => k * chainFactor(s), 1)) * 100 : null;
+  // all losses from the sunlight on the panels to the meter, as on the generation page and in the online design
+  const sum = lossSummary(chain, c.final?.estimate && chain === c.final.estimate.lossChain ? c.final.estimate.annual.clean : yld?.perKwp);
   const status = r.score === "ok" ? "All checks pass" : r.score === "warn" ? "Pass, with notes" : "Needs changes";
   const tiles: [string, string, string, string?][] = [
     ["DC capacity", `${r.dcKwp.toFixed(2)} kWp`, `${r.panelsUsed} × ${m.wp} Wp`],
     ["AC capacity", `${r.acKw} kW`, `DC/AC ratio ${r.dcAcRatio.toFixed(2)}`],
-    elecPct !== null
-      ? ["Electrical losses", `${f1(elecPct)} %`, `strings ${f1(stepPct(chain, "mismatchStrings"))} · cables ${f1(stepPct(chain, "dcOhmic") + stepPct(chain, "acOhmic"))} · inverter ${f1(stepPct(chain, "invEff") + stepPct(chain, "invClip") + stepPct(chain, "invVoltage"))} %`]
+    sum
+      ? ["All losses", lossPctText(sum.totalPct).replace("−", ""), `${sum.rows.filter((x) => x.id === "heat" || x.id === "dc" || x.id === "ac").map((x) => `${x.short} ${f1(x.pct)}`).join(" · ")} %`]
       : ["Electrical losses", `${f1(r.mismatchPct + r.clippingPct + r.voltageLossPct)} %`, `mismatch ${f1(r.mismatchPct)} · voltage ${f1(r.voltageLossPct)} · clipping ${f1(r.clippingPct)} %`],
     // hybrid / off-grid: the battery tile (an on-grid page keeps its four tiles); the chemistry goes under the kWh so the value fits
     ...(r.battery ? [["Battery", `${r.battery.nomKwh.toFixed(2)} kWh`, `${d.battery?.spec.chem === "LFP" ? "LFP" : "Lead-acid"} · ${r.battery.backupHoursGuaranteed.toFixed(1)}-${r.battery.backupHoursFull.toFixed(1)} h backup at ${r.battery.backup.criticalKw.toFixed(1)} kW`] as [string, string, string]] : []),
@@ -337,9 +331,11 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     h2("Loss chain of this design (PVsyst order, year, per kWp)", tA);
     const rows = shownSteps(chain);
     table([{ h: "Step", w: 190 }, { h: "%", w: 48, align: "right" }, { h: "After", w: 60, align: "right" }, { h: "Source", w: 58 }, { h: "Why", w: 218 }],
-      rows.map((s) => [s.label, s.kind === "level" ? (s.key === "globHor" ? "" : signed(s.pct)) : lossText(s), f1(s.value), SOURCE_TAG[s.source] ?? s.source, s.note ?? ""]),
-      { title: tA, bold: (i) => rows[i].kind === "level", tint: (i) => (rows[i].kind === "level" ? "#eef2ff" : null) });
-    para(c, "After: kWh/m² down to the effective irradiation, kWh/kWp from there (1 kWp makes 1 kWh from 1 kWh/m² at STC). Losses in % of the row before; gains marked +. Every step is counted once: the inverter, AC cable and unavailability start from this design's array energy, never from the estimate's. Rows that are zero for this design (far shading, spectral, power threshold, night use) are left out; the loss diagram page shows the whole chain.", tA, { size: 7.8, color: C.MUTED, dy: -4 });
+      rows.map((s) => [s.label, s.kind === "level" ? (s.key === "globInc" ? signed(s.pct) : "") : lossText(s), f1(s.value), SOURCE_TAG[s.source] ?? s.source, s.note ?? ""])
+        .concat(sum ? [[LOSS_TOTAL_LABEL, lossPctText(sum.totalPct), "", "", "From the sunlight on the panels to the meter (1 − performance ratio)"]] : []),
+      { title: tA, bold: (i) => rows[i]?.kind !== "loss" && rows[i]?.kind !== "gain", tint: (i) => (!rows[i] || rows[i].kind === "level" ? "#eef2ff" : null) });
+    if (sum) para(c, `The same losses in short, as on the generation page and in the online design: ${sum.rows.map((x) => `${x.short} ${lossPctText(x.pct)}`).join(", ")}. Each is a share of what is left after the ones before it.`, tA, { size: 7.8, color: C.INK, dy: -4 });
+    para(c, "After: kWh/m² down to the effective irradiation, kWh/kWp from there (1 kWp makes 1 kWh from 1 kWh/m² at STC). Losses in % of the row before; gains marked +. Every step is counted once: the inverter, AC cable and unavailability start from this design's array energy, never from the estimate's. Rows that are zero for this design (far shading, spectral, power threshold, night use) are left out; the loss diagram page shows the whole chain.", tA, { size: 7.8, color: C.MUTED, dy: sum ? 2 : -4 });
     doc.moveDown(0.6);
   } else {
     h2("Losses from the electrical design", tA);
@@ -381,16 +377,19 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
         x.shadedPanels ? `${x.shadedPanels}${x.worst ? ` (worst no. ${x.worst.pos}: ${x.worst.lossPct} %)` : ""}` : "none",
         f1(x.panelLossPct), f1(x.stringLossPct), `+${f1(Math.max(0, x.stringLossPct - x.panelLossPct))}`,
       ]),
-      ["All strings", "", "", f1(ss.panelLossPct), f1(ss.stringLossPct), `+${f1(ss.extraPct)}`],
+      ["All strings, share of the light", "", "", f1(ss.panelLossPct), f1(ss.stringLossPct), `+${f1(ss.extraPct)}`],
     ], { title: tA, bold: (i) => i === ss.rows.length, tint: (i) => (i < ss.rows.length && ss.rows[i].stringLossPct - ss.rows[i].panelLossPct >= 1 ? "#fef3c7" : null) });
     if (ss.months?.length === 12 && ss.stringLossPct >= 0.1) {
       table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
-        ["As wired %", ...ss.months.map((x) => x.toFixed(1))],
+        ["Light, as wired %", ...ss.months.map((x) => x.toFixed(1))],
         ...(ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5 ? [["Each panel *", ...ss.panelLevel.months.map((x) => x.toFixed(1))]] : []),
       ], { title: tA });
       if (ss.panelLevel && ss.stringLossPct - ss.panelLevel.yearPct >= 0.5) para(c, `* With a micro-inverter or optimiser on every panel: about ${f1(ss.panelLevel.yearPct)} % a year instead of ${f1(ss.stringLossPct)} %.`, tA, { size: 7.8, color: C.MUTED, dy: -4 });
       doc.moveDown(0.5);
     }
+    const units = sum?.rows.find((x) => x.id === "shade");
+    if (units && units.pct >= 0.05) para(c, `These are shares of the light. In units at the meter, shade costs ${f1(units.pct)} % a year, as in the loss list.`, tA, { size: 7.8, color: C.INK, dy: -4 });
+    doc.moveDown(0.3);
   }
 
   h2("Panel temperature & heat loss", tA);
@@ -401,7 +400,7 @@ export function engineeringPages(c: EngPdfCtx, d: EngineeringDesign, r: Engineer
     table([{ h: "", w: 70 }, ...MONTHS3.map((mn) => ({ h: mn, w: 32, align: "center" as const }))], [
       ["Air (day)", ...th.months.map((x) => `${x.ambC}°`)],
       ["Cells, noon", ...th.months.map((x) => `${x.cellNoonC}°`)],
-      ["Heat loss %", ...th.months.map((x) => x.lossPct.toFixed(1))],
+      ["Heat loss %", ...th.months.map((x) => f1(x.lossPct))],
     ], { title: tA, bold: (i) => i === 2 });
   }
 

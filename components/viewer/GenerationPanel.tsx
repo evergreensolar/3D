@@ -4,6 +4,8 @@
 // curve for the selected month with the current time marked, a table view and the PVsyst-style loss diagram.
 import { useState } from "react";
 import { cleanSoilingPct, type EnergyEstimate, type LossStep } from "@/lib/energy/model";
+import { text1 } from "@/lib/energy/loss-summary";
+import { LossSummaryTable } from "./LossSummary";
 import { monthPr, p90Factor, pxxRows, sigmaPct, yearPr } from "@/lib/energy/losschain";
 import { shadeView } from "@/lib/energy/shade-view";
 import { MONTHS, formatHour } from "@/lib/time";
@@ -13,7 +15,7 @@ const CLEAN = "#2563eb";
 const DIRTY = "#f5a300";
 const AVG = "#64748b";
 const fmt = (n: number) => Math.round(n).toLocaleString("en-IN");
-const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
+const f1 = text1;
 
 export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, notice, showPxx = true }: {
   energy: EnergyEstimate;
@@ -52,7 +54,7 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
         <Stat label="Expected year (P50)" value={fmt(yrClean)} unit={unit} strong note={`Average year, cleaned regularly${source === "design" ? " · with the electrical design" : ""}`} />
         <Stat label="Poor year (P90)" value={fmt(yrP90)} unit={unit} note={`1 year in 10 is below this (−${f1(((yrClean - yrP90) / Math.max(1e-9, yrClean)) * 100)}%)`} />
         <Stat label="Never cleaned" value={fmt(yrDirty)} unit={unit} note={`${fmt(yrClean - yrDirty)} less (−${(((yrClean - yrDirty) / Math.max(1e-9, yrClean)) * 100).toFixed(0)}%)`} />
-        <Stat label="Lost to shade" value={fmt(yrFree - yrClean)} unit={`${unit}/yr`} note={shade?.none ? "practically nothing in any month" : shade ? `${shade.yearPct}% of possible · worst in ${MONTHS[shade.worst.month - 1]} (${shade.worst.pct}%)` : undefined} />
+        <Stat label="Lost to shade" value={fmt(shade ? shade.lostPerKwp * k : yrFree - yrClean)} unit={`${unit}/yr`} note={shade?.none ? "practically nothing in any month" : shade ? `${shade.yearPct}% of ${shade.stringsInUnits ? "the light; the strings lose more (see the list below)" : "possible"} · worst in ${MONTHS[shade.worst.month - 1]} (${shade.worst.pct}%)` : undefined} />
         <Stat label="Average per day" value={(yrClean / 365).toFixed(1)} unit={unit} note="Expected year (P50)" />
         <Stat label="Performance ratio (PR)" value={pr ? pr.toFixed(2) : "–"} unit="" note="Units at the meter ÷ sunlight on the panels" />
       </div>
@@ -76,10 +78,13 @@ export function GenerationPanel({ energy, kwp, month, hour, onMonth, source, not
       </div>
 
       {energy.lossChain?.length ? (
-        <details className="text-xs">
-          <summary className="cursor-pointer text-slate-600">Loss diagram — from sunlight to units at the meter</summary>
-          <LossDiagram chain={energy.lossChain} kwp={kwp} />
-        </details>
+        <div className="space-y-2">
+          <LossSummaryTable chain={energy.lossChain} p50={energy.annual.clean} kwp={kwp} />
+          <details className="text-xs">
+            <summary className="cursor-pointer text-slate-600">Loss diagram — every step from sunlight to units at the meter</summary>
+            <LossDiagram chain={energy.lossChain} kwp={kwp} p50={energy.annual.clean} />
+          </details>
+        </div>
       ) : null}
 
       <details className="text-xs">
@@ -126,7 +131,8 @@ const SOURCE: Record<LossStep["source"], string> = { pvsyst: "PVsyst default", m
  * reflection and dust, at the array, at the meter) as full bars, each loss as the slice it takes off, gains in green.
  * Values are per year: kWh/m² for sunlight, kWh per kWp for energy (1 kW/m² ↔ 1 kWp, so the bars share one scale).
  */
-export function LossDiagram({ chain, kwp }: { chain: LossStep[]; kwp: number | null }) {
+/** `p50`: the unrounded kWh per kWp at the meter, so its units are the same number as everywhere else. */
+export function LossDiagram({ chain, kwp, p50 }: { chain: LossStep[]; kwp: number | null; p50?: number }) {
   const rows = chain.filter((s) => s.kind === "level" || Math.abs(s.pct) >= 0.05);
   const max = Math.max(1, ...chain.map((s) => s.value));
   let prev = rows[0]?.value ?? 0;
@@ -144,7 +150,7 @@ export function LossDiagram({ chain, kwp }: { chain: LossStep[]; kwp: number | n
             <div className="flex items-baseline justify-between gap-2">
               <span className={`min-w-0 ${level ? "font-semibold text-ink" : "text-slate-600"}`}>{s.label}{!level && s.source !== "model" ? <span className="ml-1 text-[10px] text-slate-400">{SOURCE[s.source]}</span> : null}</span>
               <span className={`shrink-0 tabular-nums ${level ? "font-semibold text-ink" : gain ? "text-money-600" : "text-alert-600"}`}>
-                {level ? `${fmt(s.value)} ${unit}${s.key === "eGrid" && kwp ? ` · ${fmt(s.value * kwp)} units` : ""}${s.key === "globInc" && s.pct ? ` (${s.pct > 0 ? "+" : "−"}${f1(Math.abs(s.pct))}%)` : ""}`
+                {level ? `${fmt(s.value)} ${unit}${s.key === "eGrid" && kwp ? ` · ${fmt((p50 ?? s.value) * kwp)} units` : ""}${s.key === "globInc" && s.pct ? ` (${s.pct > 0 ? "+" : "−"}${f1(Math.abs(s.pct))}%)` : ""}`
                   : `${gain ? "+" : "−"}${f1(Math.abs(s.pct))}%`}
               </span>
             </div>

@@ -202,6 +202,8 @@ export interface EnergyEstimate {
   migratedFrom?: number;
   /** PVsyst-style loss diagram from GlobHor to E_Grid (yearly, per kWp). */
   lossChain?: LossStep[];
+  /** Approved before the shade figure followed the loss list: it stays as in the approved PDF (lib/energy/shade-view.ts). */
+  shadeAsApproved?: boolean;
   /** P50 / P75 / P90 / P95 (kWh/kWp per year). */
   pxx?: Pxx;
   /** 25-year ageing of the yearly yield. */
@@ -524,7 +526,7 @@ function normalized(globInc: number, eArray: number, eGrid: number) {
 }
 
 const CHAIN_META: NonNullable<Parameters<typeof chainFromValues>[1]> = {
-  globHor: { source: "model", note: "NASA POWER long-term monthly means, lowered 7.5 % for haze" },
+  globHor: { source: "model", note: "Long-term monthly averages for West Bengal (NASA POWER), with the haze of the plains counted" },
   globInc: { source: "model", note: "Isotropic sky, ground albedo 0.2" },
   farShade: { source: "pvsyst", note: "No horizon profile; 3D objects count as near shading" },
   nearShade: { source: "ray-traced", note: "Direct light ray-traced every 30 min; sky light by each panel's view of the sky" },

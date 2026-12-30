@@ -24,7 +24,9 @@ export const PIPELINE_VERSION = 9;
 //     Also P75, P95 and P99 next to P50 and P90, each with its performance ratio; one rounding of each figure on every page;
 //     the rear-side light of bifacial panels in its own row; clearer cable and string voltage notes and drawings
 //     (lib/engineering/ratings.ts RATING_RULES 3).
-export const REPORT_REV = 6;
+// 7 = one loss list everywhere: the generation page, the electrical pages and the online design show the same lines and the
+//     same total (lib/energy/loss-summary.ts); one heat-loss figure.
+export const REPORT_REV = 7;
 /** The first REPORT_REV with those savings: a version approved with an older PDF keeps the savings it was approved with. */
 export const SAVINGS_REV = 5;
 /** The first REPORT_REV with P75, P95 and P99 and their performance ratio. */

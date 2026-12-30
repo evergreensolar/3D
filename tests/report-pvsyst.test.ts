@@ -116,7 +116,7 @@ test("engineering PDF builds for an estimate without a loss chain (older estimat
 });
 
 test("customer loss summary: seven lines from the sunlight on the panels to the meter multiply out", async () => {
-  const { lossSummary } = await import("@/lib/report/pdf");
+  const { lossSummary } = await import("@/lib/energy/loss-summary");
   const ls = lossSummary(E.lossChain!)!;
   assert.equal(ls.rows.length, 6);
   assert.ok(Math.abs(ls.rows[ls.rows.length - 1].after - ls.end) / ls.end < 0.002, `${ls.rows.at(-1)!.after} vs ${ls.end}`);
