@@ -10,11 +10,11 @@ import { passwordAdminsOnly } from "@/lib/erp/sso";
 import { logLogin } from "@/lib/loginlog";
 import { overLimit } from "@/lib/ratelimit";
 import { headers } from "next/headers";
-import { callerIp } from "@/lib/erp/guard";
+import { callerIp, netOf } from "@/lib/erp/guard";
 
 const safeNext = (v: unknown) => { const n = String(v || "/team"); return n.startsWith("/team") && !n.startsWith("//") ? n : "/team"; };
 const myIp = async () => { const h = await headers().catch(() => null); return (h ? callerIp({ headers: h }).ip : null) ?? "?"; };
-const ipKey = async (what: string) => `${what}:${await myIp()}`;
+const ipKey = async (what: string) => `${what}:${netOf(await myIp())}`;
 
 export async function login(_: unknown, form: FormData) {
   const email = String(form.get("email") || "").trim().toLowerCase().slice(0, 200);
@@ -28,13 +28,13 @@ export async function login(_: unknown, form: FormData) {
     return { error: "Wrong email or password" };
   }
   // With PVERP sign-in switched on, only admins use a password here; everybody else opens the portal from PVERP.
-  if (user.role !== "ADMIN" && (await passwordAdminsOnly())) { await logLogin({ kind: "STAFF_PASSWORD", ok: false, userId: user.id, who, detail: "Password sign-in is for admins only (use PVERP)" }); return { error: "Please open the Design Portal from PVERP (no password needed)." }; }
+  if (user.role !== "ADMIN" && (await passwordAdminsOnly())) { await logLogin({ kind: "STAFF_PASSWORD", ok: false, userId: user.id, who, detail: "Password sign-in is for admins only (use PVERP)", guess: false }); return { error: "Please open the Design Portal from PVERP (no password needed)." }; }
   // Password age: 7 days → change it now; 10 days → it no longer works ("Forgot password" sets a new one).
   // When no WhatsApp/email can reach this person a reset code could never arrive, so they change it here instead.
   const state = passwordState(user);
   if (state === "EXPIRED") await channelsReady();
   if (state === "EXPIRED" && codeCanReach({ mobile: user.phone, email: user.email })) {
-    await logLogin({ kind: "STAFF_PASSWORD", ok: false, userId: user.id, who, detail: "Password older than 10 days (expired)" });
+    await logLogin({ kind: "STAFF_PASSWORD", ok: false, userId: user.id, who, detail: "Password older than 10 days (expired)", guess: false });
     return { error: "Your password is more than 10 days old and no longer works. Use “Forgot password?” below to set a new one.", expired: true };
   }
   await startTeamSession(user, "pw");

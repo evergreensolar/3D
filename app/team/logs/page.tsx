@@ -6,9 +6,9 @@ import { requireTeamUser } from "@/lib/auth/session";
 import { PageHeader, Chip, rv } from "@/components/ui/kit";
 import { formatIST } from "@/lib/time";
 import { headers } from "next/headers";
-import { callerIp } from "@/lib/erp/guard";
-import { cleanIpEntry, isPrivate, THRESHOLD, WEIGHTS } from "@/lib/security/shield";
-import { AllowForm, BlockForm, RowButton } from "./SecurityAdmin";
+import { callerIp, netOf } from "@/lib/erp/guard";
+import { cleanIpEntry, isPrivate, liftedForOffice, OFFICE_FACTOR, OFFICE_PEOPLE, offices, ready, THRESHOLD, WEIGHTS } from "@/lib/security/shield";
+import { AllowForm, BlockForm, NeverBlockButton, RowButton } from "./SecurityAdmin";
 import { Segmented } from "@/components/ui/Segmented";
 
 export const dynamic = "force-dynamic";
@@ -236,6 +236,7 @@ async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) 
   const me = callerIp({ headers: h }).ip;
   const raw = [["x-forwarded-for", h.get("x-forwarded-for")], ["x-real-ip", h.get("x-real-ip")], ["cf-connecting-ip", h.get("cf-connecting-ip")]].filter(([, v]) => v) as [string, string][];
   const ipq = sp.ip ? cleanIpEntry(sp.ip) ?? sp.ip.trim().slice(0, 64) : null;
+  await ready();
   const now = new Date();
   const where: Prisma.SecurityEventWhereInput = {
     ...(ipq ? { ip: { contains: ipq } } : {}),
@@ -268,7 +269,7 @@ async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) 
       </div>
 
       <p className="mt-4 text-xs text-muted">Last 24 hours: <b className="text-alert-600">{n("AUTO_BLOCK")}</b> blocked automatically · <b>{blocks.reduce((a, b) => a + b.hits, 0)}</b> requests refused by the blocks now in force · <b>{n("AI_BOT")}</b> AI bots · <b>{n("SCRIPT")}</b> scripts · <b>{n("PROBE")}</b> probes · <b>{n("RATE_LIMIT")}</b> too fast · <b>{n("LOGIN_FAIL")}</b> failed sign-ins</p>
-      <p className="mt-1 text-xs text-muted">How it works: each suspicious request counts ({Object.entries(WEIGHTS).map(([k, v]) => `${EVENT[k]?.label.toLowerCase() ?? k} ${v}`).join(", ")}). {THRESHOLD} within 10 minutes blocks the address — 1 hour the first time, 24 hours the second, 7 days after that (within 30 days). Blocks run out by themselves because many mobile customers share one address. Signed-in team members are never stopped.</p>
+      <p className="mt-1 text-xs text-muted">How it works: each suspicious request counts ({Object.entries(WEIGHTS).map(([k, v]) => `${EVENT[k]?.label.toLowerCase() ?? k} ${v}`).join(", ")}). {THRESHOLD} within 10 minutes blocks the address — 1 hour the first time, 24 hours the second, 7 days after that (within 30 days). Blocks run out by themselves because many mobile customers share one address. Signed-in team members are never stopped. Where {OFFICE_PEOPLE} or more of the team signed in within 30 days (an office), too many requests and failed sign-ins count {OFFICE_FACTOR} times less.</p>
 
       <section className="card mt-4 p-4">
         <h2 className="font-bold text-ink">Blocked now <span className="text-sm font-normal text-muted">({blocks.length})</span></h2>
@@ -283,7 +284,7 @@ async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) 
                   <td className="py-2 pr-3"><Link className="font-mono font-semibold text-ink hover:text-brand-600" href={`/team/logs?tab=security&ip=${encodeURIComponent(b.ip)}`}>{b.ip}</Link></td>
                   <td className="px-3 py-2"><Chip tone={b.source === "MANUAL" ? "navy" : "alert"}>{b.source === "MANUAL" ? `by ${b.createdBy ?? "admin"}` : "automatic"}</Chip></td>
                   <td className="px-3 py-2 text-xs text-muted">{b.reason}</td>
-                  <td className="px-3 py-2 text-xs text-muted whitespace-nowrap">{at(b.createdAt)}<br />{left(b.until)}</td>
+                  <td className="px-3 py-2 text-xs text-muted whitespace-nowrap">{at(b.createdAt)}<br />{liftedForOffice(b) ? <b className="text-money-600">not applied: an office</b> : left(b.until)}</td>
                   <td className="px-3 py-2 text-xs tabular-nums">{b.hits}{b.lastHitAt ? <span className="text-muted"> · last {at(b.lastHitAt)}</span> : null}</td>
                   <td className="py-2 text-right"><RowButton action="unblock" ip={b.ip} label="Unblock" done={`${b.ip} unblocked`} /></td>
                 </tr>
@@ -314,6 +315,24 @@ async function SecurityView(sp: SP, before: Date | null, link: (o: Partial<SP>) 
           {allow.length === 0 && erpIps.length === 0 && <li className="py-2 text-xs text-muted">Nothing yet.</li>}
         </ul>
       </section>
+
+      {offices().length > 0 && (
+        <section className="card mt-4 p-4">
+          <h2 className="font-bold text-ink">Offices, found by themselves</h2>
+          <p className="mt-1 text-xs text-muted">Two or more of the team signed in from these addresses. Too many requests and failed sign-ins count {OFFICE_FACTOR} times less here, but a probe, a bot or a script still blocks them. To be sure an office is never stopped, press the button.</p>
+          <ul className="mt-3 divide-y divide-slate-100 text-sm">
+            {offices().map((o) => {
+              const safe = allow.some((a) => a.ip === o.ip);
+              return (
+                <li key={o.ip} className="flex flex-wrap items-center gap-3 py-2">
+                  <code className="font-semibold text-ink">{o.ip}</code><span className="text-xs text-muted">{o.people} of the team{me && netOf(me) === o.ip ? " · your address now" : ""}</span>
+                  <span className="ml-auto">{safe ? <Chip tone="money">never blocked</Chip> : <NeverBlockButton ip={o.ip} />}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <h2 className="mt-6 font-bold text-ink">Security log</h2>
       <form className="mt-2 flex flex-wrap items-end gap-2 text-sm">

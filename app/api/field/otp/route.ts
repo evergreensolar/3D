@@ -4,6 +4,7 @@ import { normaliseMobile } from "@/lib/validation";
 import { sendFieldOtp, verifyFieldOtp } from "@/lib/auth/field";
 import { clientMeta } from "@/lib/request";
 import { logLogin, maskMobile } from "@/lib/loginlog";
+import { netOf } from "@/lib/erp/guard";
 import { db } from "@/lib/db";
 import { ipOf, overLimit } from "@/lib/ratelimit";
 
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
   }
   if (b.action === "verify") {
     // 20 tries per address per 10 minutes, and 10 per number: nobody can guess codes (the master test code never signs anyone in)
-    if (overLimit(`field-verify:${ipOf(req)}`, 20, 600_000) || overLimit(`field-verify-m:${mobile}`, 10, 600_000))
+    if (overLimit(`field-verify:${netOf(ipOf(req))}`, 20, 600_000) || overLimit(`field-verify-m:${mobile}`, 10, 600_000))
       return NextResponse.json({ error: "Too many tries. Wait 10 minutes and try again." }, { status: 429 });
     const r = await verifyFieldOtp(mobile, String(b.code ?? ""));
     const eng = await db.user.findFirst({ where: { role: "SITE_ENGINEER", phone: mobile }, select: { id: true, name: true } });

@@ -91,23 +91,70 @@ export function urlBlocked(c: Pick<ErpClient, "allowedDomain" | "fileHosts"> & P
 // ------------------------------------------------------------------ addresses of calls in
 
 /**
- * The caller's address. The proxy in front of the app appends the address it saw to X-Forwarded-For, so the
- * entry TRUST_PROXY_HOPS from the right (default 1: the last one) is the one a caller cannot fake.
+ * Cloudflare's own servers (https://www.cloudflare.com/ips/). When the address the proxy saw is one of them, the visitor
+ * is behind it: many visitors share it, and it must never be blocked or counted as one person.
  */
-export function callerIp(req: { headers: Headers }): { ip: string | null; chain: string | null } {
+const CLOUDFLARE = [
+  "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20",
+  "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+  "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
+];
+/** People who use Cloudflare's WARP app come from here: an address of their own, not a server in front of the portal. */
+const WARP = ["104.28.0.0/16"];
+export const isCloudflare = (ip: string) => ipInList(ip, CLOUDFLARE) && !ipInList(ip, WARP);
+
+/**
+ * The caller's address. The proxy in front of the app appends the address it saw to X-Forwarded-For, so the
+ * entry TRUST_PROXY_HOPS from the right (default 1: the last one) is the one a caller cannot fake. When that is a
+ * Cloudflare server, Cloudflare's CF-Connecting-IP (which it always writes itself) says who the visitor is; `edge` is
+ * then the Cloudflare address. The header is ignored on requests that did not come through Cloudflare.
+ */
+export function callerIp(req: { headers: Headers }): { ip: string | null; chain: string | null; edge?: string } {
   const fwd = req.headers.get("x-forwarded-for");
   const real = req.headers.get("x-real-ip")?.trim() || null;
   const list = (fwd ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   const hops = Math.max(1, Number(process.env.TRUST_PROXY_HOPS) || 1);
   const ip = list.length ? list[Math.max(0, list.length - hops)] : real;
-  const chain = [fwd ? `x-forwarded-for: ${fwd}` : null, real ? `x-real-ip: ${real}` : null].filter(Boolean).join(" · ") || null;
-  return { ip: ip ? normIp(ip) : null, chain: chain ? chain.slice(0, 500) : null };
+  const cf = req.headers.get("cf-connecting-ip")?.trim() || null;
+  const chain = [fwd ? `x-forwarded-for: ${fwd}` : null, real ? `x-real-ip: ${real}` : null, cf ? `cf-connecting-ip: ${cf}` : null].filter(Boolean).join(" · ") || null;
+  const seen = ip ? normIp(ip) : null, visitor = cf ? normIp(cf) : null;
+  const behind = !!seen && !!visitor && net.isIP(visitor) > 0 && visitor !== seen && isCloudflare(seen);
+  return { ip: behind ? visitor : seen, chain: chain ? chain.slice(0, 500) : null, ...(behind ? { edge: seen! } : {}) };
 }
 
 const normIp = (ip: string) => {
   const v = ip.trim().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
   return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(v) ? v.slice(7) : v;
 };
+
+/**
+ * What one internet line is counted by: an IPv4 address as it is; for IPv6 its /64, because one home or server owns the
+ * whole /64 and can use a new address for every request.
+ */
+export function netOf(ip: string): string {
+  if (ip.includes("/") || net.isIP(ip) !== 6) return ip;
+  const [head, tail] = ip.toLowerCase().split("::");
+  const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
+  const n = b.length + (tail?.includes(".") ? 1 : 0);
+  const all = tail === undefined ? a : [...a, ...Array<string>(Math.max(0, 8 - a.length - n)).fill("0"), ...b];
+  return `${all.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(":")}::/64`;
+}
+
+/** Loopback, private and link-local addresses: the server itself and the hosting's own network. */
+const PRIVATE_RANGES = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"];
+export const isPrivate = (ip: string): boolean => ipInList(ip, PRIVATE_RANGES); // one list, built once (ipInList keeps it)
+
+/**
+ * The visitor's address for request limits: callerIp's, which cannot be faked. Only when that is a server in between
+ * (the hosting's own network, or Cloudflare without saying for whom) the first X-Forwarded-For entry is used, so that
+ * visitors are not all counted as one.
+ */
+export function visitorIp(req: { headers: Headers }): string | null {
+  const { ip } = callerIp(req);
+  if (ip && !isPrivate(ip) && !isCloudflare(ip)) return ip;
+  const first = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip")?.trim();
+  return first ? normIp(first) : ip;
+}
 
 /** Entries the address list accepts: an IPv4 / IPv6 address or a CIDR range. Returns the bad ones. */
 export function badIpEntries(list: string): string[] {

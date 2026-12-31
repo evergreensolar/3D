@@ -100,3 +100,14 @@ export function AllowForm() {
     </form>
   );
 }
+
+/** An office the portal found by itself: onto the never-block list with one press. */
+export function NeverBlockButton({ ip }: { ip: string }) {
+  const { busy, err, act } = useAct();
+  return (
+    <span className="inline-flex items-center gap-2">
+      {err && <span className="text-xs text-alert-600">{err}</span>}
+      <button type="button" disabled={busy} className="btn-ghost px-3 py-1 text-xs" onClick={() => act({ action: "allow", ip, note: "Office" })}>{busy ? "Saving…" : "Never block"}</button>
+    </span>
+  );
+}

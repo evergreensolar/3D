@@ -2,6 +2,8 @@
 // its window ends. `cost` lets one request count as several (e.g. a batch of price previews).
 // Works in the Node runtime and in middleware (the map lives on globalThis, so it survives module reloads).
 
+import { visitorIp } from "@/lib/erp/guard";
+
 type Bucket = { start: number; n: number };
 const g = globalThis as unknown as { __evgRate?: Map<string, Bucket> };
 const buckets = () => (g.__evgRate ??= new Map());
@@ -32,9 +34,7 @@ export function retryAfter(key: string, windowMs: number): number {
   return b ? Math.max(1, Math.ceil((b.start + windowMs - Date.now()) / 1000)) : 1;
 }
 
-/** The caller's address as the proxy in front of the app reports it. */
+/** The caller's address as the proxy in front of the app reports it (not what the caller writes). */
 export function ipOf(req: Request | { headers: Headers }): string {
-  const h = req.headers;
-  const fwd = h.get("x-forwarded-for");
-  return ((fwd ? fwd.split(",")[0] : h.get("x-real-ip") ?? "") || "unknown").trim();
+  return visitorIp(req) ?? "unknown";
 }

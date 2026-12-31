@@ -10,6 +10,7 @@ import { loadCatalog } from "@/modules/configurator-quote/server/catalog";
 import { cachedQuotePdf } from "@/modules/configurator-quote/server/pdf";
 import { fail, handleError, json, readJson, sameOrigin } from "@/modules/configurator-quote/server/http";
 import { logLogin, maskMobile } from "@/lib/loginlog";
+import { isRetiredCode } from "@/lib/auth/test-code";
 
 export const runtime = "nodejs";
 /** Most selections one preview request may ask for. */
@@ -22,8 +23,8 @@ export async function POST(req: Request, ctx: Ctx) {
   const q = await quoteByToken(token);
   if (!q) return fail(404, "This link is not valid or has expired.");
   const meta = clientMeta(req);
-  const quoteLogin = (kind: "QUOTE_OTP" | "QUOTE_MOBILE" | "QUOTE_CODE", r: { ok: boolean; error?: string }, typed: string) =>
-    logLogin({ kind, ok: r.ok, who: `${q.customerName ?? "Customer"} (${maskMobile(r.ok ? q.customerMobile : typed)})`, detail: `Quotation ${q.code}${r.ok ? "" : ` · ${r.error}`}`, req });
+  const quoteLogin = (kind: "QUOTE_OTP" | "QUOTE_MOBILE" | "QUOTE_CODE", r: { ok: boolean; code?: string; error?: string }, typed: string, code = "") =>
+    logLogin({ kind, ok: r.ok, who: `${q.customerName ?? "Customer"} (${maskMobile(r.ok ? q.customerMobile : typed)})`, detail: `Quotation ${q.code}${r.ok ? "" : ` · ${r.error}`}`, req, guess: !(r.code === "WRONG" && isRetiredCode(code)) }); // an old shared code; a wrong mobile always counts
   try {
     const body = await readJson(req, action === "preview" ? 256 * 1024 : 32 * 1024);
     if (action === "otp") {
@@ -34,7 +35,7 @@ export async function POST(req: Request, ctx: Ctx) {
     if (action === "verify") {
       const b = z.object({ mobile: z.string().max(20), code: z.string().max(10) }).parse(body);
       const r = await verifyQuoteOtp(q, b.mobile, b.code, meta);
-      await quoteLogin("QUOTE_OTP", r, b.mobile);
+      await quoteLogin("QUOTE_OTP", r, b.mobile, b.code);
       if (r.ok) await startQuoteSession(q);
       return json(r, r.ok ? 200 : r.code === "LOCKED" ? 429 : 400);
     }

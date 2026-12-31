@@ -38,7 +38,10 @@ export async function authenticateErp(req: Request, raw: Buffer): Promise<{ clie
   if (!client || !client.active) { noteCall(req, { blocked: true }); return { res: erpError(401, "Unknown or disabled API key") }; }
   noteCall(req, { client });
   // Lock to PVERP: with the address lock on, only PVERP's servers get past this point.
-  const refused = await inboundBlocked(client, callerIp(req).ip);
+  // (a Cloudflare address on the list keeps working as before)
+  const from = callerIp(req);
+  let refused = await inboundBlocked(client, from.ip);
+  if (refused && from.edge && !(await inboundBlocked(client, from.edge))) refused = null;
   if (refused) { noteCall(req, { blocked: true }); return { res: erpError(403, refused) }; }
   // Test mode (while PVERP is being built, e.g. from Postman): the API key is enough, no signature needed.
   const testing = testOpen(client);
